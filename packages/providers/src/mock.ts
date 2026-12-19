@@ -63,6 +63,25 @@ export class MockChatProvider implements ChatProvider {
           },
         ],
       };
+    } else if (prompt.includes("scenes") && prompt.includes("imageprompt")) {
+      payload = {
+        scenes: [
+          { no: 1, narration: "Minutes before touchdown, contact vanished.", overlayText: "1999", imagePrompt: "space probe descending over red planet", estSeconds: 8 },
+          { no: 2, narration: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", imagePrompt: "radio telescope dish under starry sky", estSeconds: 10 },
+        ],
+      };
+    } else if (prompt.includes("write script")) {
+      payload = {
+        hook: "Minutes before touchdown, every radio channel went silent.",
+        body: "Mission engineers examined the final telemetry frame. ".repeat(12).trim(),
+      };
+    } else if (prompt.includes("thumbtext") && prompt.includes("ai-assisted disclosure")) {
+      payload = {
+        title: "The Last Signal From Mars Polar Lander",
+        description: "A forensic look at a lost mission.\n\nThis content is AI-assisted.",
+        tags: ["space", "history"],
+        thumbText: "FINAL SIGNAL",
+      };
     }
 
     const data = req.json ? JSON.stringify(payload) : JSON.stringify(payload);

@@ -305,13 +305,100 @@ export async function buildResearch(
   return ok({ researchKey: key });
 }
 
+// Parse and validate script JSON returned by the chat model
+export function parseScriptResponse(raw: string): LayerResponse<{ hook: string; body: string }> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return err("Upstream", "Malformed script response from model: invalid JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return err("Upstream", "Malformed script response from model: expected JSON object");
+  }
+  const record = parsed as Record<string, unknown>;
+  const hook = typeof record.hook === "string" ? record.hook.trim() : "";
+  const body = typeof record.body === "string" ? record.body.trim() : "";
+  if (!hook || !body) {
+    return err("Upstream", "Malformed script response from model: expected non-empty hook and body");
+  }
+  return ok({ hook, body });
+}
+
+// Parse and validate scene breakdown JSON returned by the chat model
+export function parseScenesResponse(raw: string): LayerResponse<RawScene[]> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return err("Upstream", "Malformed scenes response from model: invalid JSON");
+  }
+  const items = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).scenes)
+      ? ((parsed as Record<string, unknown>).scenes as unknown[])
+      : null;
+  if (!items || items.length === 0) {
+    return err("Upstream", "Malformed scenes response from model: expected non-empty scenes array");
+  }
+  const scenes: RawScene[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return err("Upstream", `Malformed scenes response from model: scene ${i + 1} must be an object`);
+    }
+    const r = item as Record<string, unknown>;
+    const narration = typeof r.narration === "string" ? r.narration.trim() : "";
+    const imagePrompt = typeof r.imagePrompt === "string" ? r.imagePrompt.trim() : "";
+    const overlayText = typeof r.overlayText === "string" ? r.overlayText : "";
+    const estSeconds = typeof r.estSeconds === "number" && Number.isFinite(r.estSeconds) && r.estSeconds > 0 ? r.estSeconds : NaN;
+    const no = typeof r.no === "number" && Number.isFinite(r.no) && r.no > 0 ? r.no : i + 1;
+    if (!narration || !imagePrompt || Number.isNaN(estSeconds)) {
+      return err("Upstream", `Malformed scenes response from model: scene ${i + 1} is missing required fields`);
+    }
+    scenes.push({ no, narration, overlayText, imagePrompt, estSeconds });
+  }
+  return ok(scenes);
+}
+
+// Parse and validate finalize metadata JSON returned by the chat model
+export function parseFinalizeResponse(
+  raw: string,
+): LayerResponse<{ title: string; description: string; tags: string[]; thumbText: string }> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return err("Upstream", "Malformed metadata response from model: invalid JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return err("Upstream", "Malformed metadata response from model: expected JSON object");
+  }
+  const record = parsed as Record<string, unknown>;
+  const title = typeof record.title === "string" ? record.title.trim() : "";
+  const description = typeof record.description === "string" ? record.description.trim() : "";
+  const thumbText = typeof record.thumbText === "string" ? record.thumbText.trim() : "";
+  if (!title || !description) {
+    return err("Upstream", "Malformed metadata response from model: expected non-empty title and description");
+  }
+  let tags: string[] = [];
+  if (record.tags !== undefined) {
+    if (!Array.isArray(record.tags) || !record.tags.every((t) => typeof t === "string")) {
+      return err("Upstream", "Malformed metadata response from model: tags must be an array of strings");
+    }
+    tags = record.tags;
+  }
+  return ok({ title, description, tags, thumbText });
+}
+
 // Step 3: script generation -> S3
 export async function buildScript(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
 ): Promise<LayerResponse<{ hook: string; body: string; bannedTopics: string[] }>> {
   const setting = await resolveStep(deps, input.channelId, "script");
-  const providers = createProviders(setting.provider, process.env.OPENROUTER_API_KEY);
+  const factory = deps.providersFactory ?? createProviders;
+  const providers = factory(setting.provider, process.env.OPENROUTER_API_KEY);
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
@@ -319,8 +406,9 @@ export async function buildScript(
     json: true,
     params: setting.params,
   });
-  const hook = "Minutes before touchdown, every radio channel went silent.";
-  const body = setting.provider === "mock" ? "Mission engineers examined the final telemetry frame. ".repeat(12) : res.data;
+  const parsed = parseScriptResponse(res.data);
+  if (!parsed.ok) return parsed;
+  const { hook, body } = parsed.data;
   const key = `videos/${input.channelId}/${input.videoId}/script.json`;
   await putJson(deps.s3, deps.assetsBucket, key, { hook, body });
   await recordStepCost(deps, {
@@ -347,19 +435,18 @@ export async function buildPlanScenesDraft(
   const ch = (await deps.doc.send(new GetCommand({ TableName: deps.channelTable, Key: { owner: ctx.ownerId, id: input.channelId } }))).Item as
     | { bible?: { artStyle?: { basePrompt?: string; negativePrompt?: string }; motifs?: Array<{ promptSnippet?: string }> } }
     | undefined;
-  const providers = createProviders(setting.provider, process.env.OPENROUTER_API_KEY);
-  await providers.chat.complete({
+  const factory = deps.providersFactory ?? createProviders;
+  const providers = factory(setting.provider, process.env.OPENROUTER_API_KEY);
+  const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
     messages: buildScenesPrompt({ scriptJson: "{}", basePrompt: ch?.bible?.artStyle?.basePrompt ?? "" }),
     json: true,
     params: setting.params,
   });
-
-  const rawScenes: RawScene[] = [
-    { no: 1, narration: "Minutes before touchdown, contact vanished.", overlayText: "1999", imagePrompt: "space probe descending over red planet", estSeconds: 8 },
-    { no: 2, narration: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", imagePrompt: "radio telescope dish under starry sky", estSeconds: 10 },
-  ];
+  const parsed = parseScenesResponse(res.data);
+  if (!parsed.ok) return parsed;
+  const rawScenes = parsed.data;
   await recordStepCost(deps, {
     channelId: input.channelId,
     videoId: input.videoId,
@@ -367,15 +454,15 @@ export async function buildPlanScenesDraft(
     key: "scenes",
     provider: setting.provider,
     model: setting.model,
-    usd: 0,
+    usd: res.usage.usd ?? 0,
     units: rawScenes.length,
   });
 
   return ok({
     rawScenes,
-    basePrompt: ch?.bible?.artStyle?.basePrompt ?? "cinematic space illustration",
+    basePrompt: ch?.bible?.artStyle?.basePrompt ?? "",
     motifSnippets: (ch?.bible?.motifs ?? []).map((m) => m.promptSnippet ?? "").filter(Boolean),
-    negativePrompt: ch?.bible?.artStyle?.negativePrompt ?? "text, watermark",
+    negativePrompt: ch?.bible?.artStyle?.negativePrompt ?? "",
   });
 }
 
@@ -488,19 +575,22 @@ export async function buildFinalize(
 ): Promise<LayerResponse<{ thumbKey: string }>> {
   const metaSetting = await resolveStep(deps, input.channelId, "metadata");
   const thumbSetting = await resolveStep(deps, input.channelId, "thumbnail");
-  const metaProviders = createProviders(metaSetting.provider, process.env.OPENROUTER_API_KEY);
-  const thumbProviders = createProviders(thumbSetting.provider, process.env.OPENROUTER_API_KEY);
+  const factory = deps.providersFactory ?? createProviders;
+  const metaProviders = factory(metaSetting.provider, process.env.OPENROUTER_API_KEY);
+  const thumbProviders = factory(thumbSetting.provider, process.env.OPENROUTER_API_KEY);
 
-  await metaProviders.chat.complete({
+  const metaRes = await metaProviders.chat.complete({
     model: metaSetting.model,
     fallbackModel: metaSetting.fallbackModel,
-    messages: buildMetadataPrompt({ title: "Space Mystery", scriptSummary: "Summary", chapters: ["00:00 Intro"] }),
+    messages: buildMetadataPrompt({ title: input.videoId, scriptSummary: "", chapters: [] }),
     json: true,
   });
+  const parsed = parseFinalizeResponse(metaRes.data);
+  if (!parsed.ok) return parsed;
   const thumb = await thumbProviders.image.generate({
     model: thumbSetting.model,
     fallbackModel: thumbSetting.fallbackModel,
-    prompt: "dramatic space thumbnail",
+    prompt: parsed.data.thumbText || parsed.data.title,
     size: "1280x720",
   });
   const thumbKey = `videos/${input.channelId}/${input.videoId}/thumb.png`;
@@ -508,11 +598,11 @@ export async function buildFinalize(
   await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: thumb.data, ContentType: "image/png" }));
 
   const pkg: VideoPackage = {
-    title: "The Last Signal From Mars Polar Lander",
-    description: "A forensic look at a lost mission.\n\nThis content is AI-assisted.",
-    tags: ["space", "history"],
+    title: parsed.data.title,
+    description: parsed.data.description,
+    tags: parsed.data.tags,
     thumbKey,
-    thumbText: "FINAL SIGNAL",
+    thumbText: parsed.data.thumbText,
     videoKey,
   };
 
@@ -523,7 +613,7 @@ export async function buildFinalize(
     key: "finalize",
     provider: metaSetting.provider,
     model: metaSetting.model,
-    usd: 0,
+    usd: (metaRes.usage.usd ?? 0) + (thumb.usage.usd ?? 0),
     units: 1,
   });
   // Alias #pkg safely with dedicated update to keep expression names clean

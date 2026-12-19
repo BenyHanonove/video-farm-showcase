@@ -59,6 +59,13 @@ aws ssm put-parameter --profile benjamin --region eu-west-1 --type String --over
      ```
    - `FleetReaper` terminates stuck instances automatically after 3 hours (or 15 minutes when idle). To stop new launches while investigating, trip the kill-switch above (`max-instances=0`).
 
+## Unimplemented Integrations (`501 NotImplemented`)
+
+- **Google Drive archive (`drive.uploadFromS3`)**: Backed by `uploadFromS3Fixture`. On `dev` it returns a synthetic fixture marked `source: "fixture"`. On `live` it throws `NotImplementedError` and the handler returns HTTP `501` (`"Drive archive not implemented"`). `scripts/link-drive.ts` only prints manual setup instructions.
+- **YouTube OAuth link/callback**: Outside fixture mode on `dev`, `completeLink` returns `501 NOT_IMPLEMENTED` without consuming the OAuth state record.
+- **YouTube metrics sync**: Outside `YOUTUBE_FIXTURE=1` fixture mode, `syncChannelMetrics` returns `NotImplementedError` (`501`) rather than silently reporting `{ synced: false }`.
+- **Stub render output guard**: `approveVideoUseCase` rejects with `Conflict("video contains stub render output")` if the manifest or render artifact contains `VF_RENDER_STUB_MP4`.
+
 ## Auth Lockout (`PreAuthentication failed`)
 
 1. Confirm your email is present in SSM `/vf/<stage>/auth/allowed-emails`:

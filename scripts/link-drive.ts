@@ -1,4 +1,4 @@
-// One-time owner loopback OAuth script for Google Drive archive (scope: drive.file)
+// INSTRUCTION-ONLY SCRIPT: prints manual Google Drive OAuth setup instructions; does not perform OAuth or write secrets.
 // Usage: AWS_PROFILE=benjamin AWS_REGION=eu-west-1 npx tsx scripts/link-drive.ts --stage dev
 import { fileURLToPath } from "node:url";
 
