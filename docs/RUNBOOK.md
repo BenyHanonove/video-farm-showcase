@@ -19,17 +19,44 @@
 
 ## Stuck Render Workers or Queue Backlog
 
-1. Check live queue depth and running instances:
+### How the Render Fleet Works
+
+- **Workflow integration**: `PrepareRender` writes a `queued` `RenderJob` record (`buildEnqueueRender`), then the `Render` state sends `{ taskToken, jobId, videoId, manifestKey }` directly to SQS via `arn:aws:states:::sqs:sendMessage.waitForTaskToken` (`TimeoutSeconds: 7200`, `HeartbeatSeconds: 300`, `Catch` -> `MarkFailed`). The worker enforces a hard per-render deadline via `RENDER_MAX_SECONDS` (default `5400`s) and sends heartbeats + extends SQS visibility to 900s every 60s.
+- **Launch template & safe launch**: `RenderWorkerLaunchTemplate` resolves `imageId` from SSM `/vf/<stage>/production/render-ami-id` (initialized to `"unconfigured"`), enforces IMDSv2, and terminates on shutdown. `launchRenderWorker` refuses to launch while the AMI param is `"unconfigured"`, passes idempotent `ClientToken = "render-<jobId>"` (`"render-<jobId>-od"` on Spot fallback), sets `InstanceInitiatedShutdownBehavior: "terminate"`, and tags `vf:role=render-worker`, `vf:launchedAt`, and `vf:stage=<stage>`. Spot fallback triggers only on `InsufficientInstanceCapacity`, `MaxSpotInstanceCountExceeded`, `SpotMaxPriceTooLow`, or `Server.SpotInstanceCapacity`.
+- **Scaler (`FleetScaler`, `rate(1 minute)`)**: Reads live SQS depth (`ApproximateNumberOfMessages` + `ApproximateNumberOfMessagesNotVisible`) and counts `pending`/`running` EC2 instances via `DescribeInstances` filtered by `vf:role=render-worker` and `vf:stage=<stage>` (not from a DynamoDB `FLEET` item). Launches 1 worker when the fleet is empty and queue depth > 0, and scales up when `queueDepth / runningCount > 6`, strictly capped at `min(/vf/<stage>/render/max-workers, /vf/<stage>/render/max-instances, MAX_RENDER_INSTANCES)` (default hard cap `2`).
+- **Reaper (`FleetReaper`, `rate(5 minutes)`)**: Terminates only EC2 instances tagged `vf:role=render-worker` (and `vf:stage=<stage>`) that are older than **3 hours**, or running **> 15 minutes** with an empty SQS queue and no `queued`/`running` `RenderJob` record. Its `ec2:TerminateInstances` IAM permission is conditioned on `ec2:ResourceTag/vf:role = render-worker`. Untagged or non-worker instances are never touched.
+
+### Manual Kill-Switch (`MAX_RENDER_INSTANCES=0`)
+
+To immediately prevent the scaler from launching any new render instances:
+
+```bash
+aws ssm put-parameter --profile benjamin --region eu-west-1 --type String --overwrite \
+  --name /vf/<stage>/render/max-instances --value 0
+```
+
+To restore normal scaling (default hard cap `2`):
+
+```bash
+aws ssm put-parameter --profile benjamin --region eu-west-1 --type String --overwrite \
+  --name /vf/<stage>/render/max-instances --value 2
+```
+
+### Troubleshooting
+
+1. Check queue depth:
    ```bash
    npx tsx packages/testing/cli/vf.ts call GET /render/fleet --stage <dev|live> --service production
    ```
-2. If alarm `vf-<stage>-render-stuck` fires (message age > 2 hours):
-   - Check `vf-<stage>-render-dlq` in SQS for poison messages (max 3 receives).
-   - List running workers tagged `vf:stage=<stage>` and terminate any running > 4 hours:
+   (For the authoritative running instance list, use `aws ec2 describe-instances` below rather than relying on the legacy `FLEET` DynamoDB item.)
+2. If alarm `vf-<stage>-render-stuck` fires (message age > 2 hours) or `vf-<stage>-render-dlq-visible` fires:
+   - Check `vf-<stage>-render-dlq` in SQS for poison messages (max 3 receives; `RenderDlqHandler` marks the job failed and fails the Step Functions task token).
+   - List running/pending render workers tagged `vf:role=render-worker` and `vf:stage=<stage>`:
      ```bash
      aws ec2 describe-instances --profile benjamin --region eu-west-1 \
-       --filters "Name=tag:vf:stage,Values=<stage>" "Name=instance-state-name,Values=running"
+       --filters "Name=tag:vf:role,Values=render-worker" "Name=tag:vf:stage,Values=<stage>" "Name=instance-state-name,Values=pending,running"
      ```
+   - `FleetReaper` terminates stuck instances automatically after 3 hours (or 15 minutes when idle). To stop new launches while investigating, trip the kill-switch above (`max-instances=0`).
 
 ## Auth Lockout (`PreAuthentication failed`)
 

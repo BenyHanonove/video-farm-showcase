@@ -9,7 +9,7 @@ Backend-only serverless system that produces narrated, illustrated long-form You
 1. `services/core` (`vf-core`) — Cognito single-user pool + `auth-guard` Lambda triggers, private S3 assets bucket, EventBridge bus + 30-day archive, AWS Budget + SNS alerts, SSM defaults.
 2. `services/channels` (`vf-channels`) — 4-layer service (`api -> application -> infrastructure/domain`) for channels, bibles, and per-channel model settings.
 3. `services/pitches` (`vf-pitches`) — 4-layer service for pitch generation with Jaccard dedupe, concept thumbnails, revise loop, approve/reject/batch.
-4. `services/production` (`vf-production`) — 4-layer service with Step Functions build state machine, cost tracking, render fleet (`SQS`, `RenderJob`, EC2 worker bundle), Drive archive helpers, and video review loop.
+4. `services/production` (`vf-production`) — 4-layer service with Step Functions build state machine (`PrepareRender` + SQS `waitForTaskToken` `Render` state), cost tracking, EC2 render fleet (`SQS`, `RenderJob`, `LaunchTemplate`, 1-minute `FleetScaler`, 5-minute `FleetReaper`, DLQ handler, worker bundle), Drive archive helpers, and video review loop.
 5. `services/insights` (`vf-insights`) — 4-layer service for YouTube OAuth link/callback, fixture sync (`YOUTUBE_FIXTURE=1` on `dev`), daily metrics, and summary leaderboard.
 
 Shared workspace packages:
@@ -64,6 +64,7 @@ npm run pipeline
    ```bash
    npx tsx scripts/build-render-ami.ts --stage <dev|live>
    ```
+   Until `/vf/<stage>/production/render-ami-id` is set to a real AMI ID (no longer `"unconfigured"`), `launchRenderWorker` refuses to launch instances and `FleetScaler` safely skips launches. The fleet scales up via `FleetScaler` (`rate(1 minute)`, counting live EC2 instances tagged `vf:role=render-worker`, capped at `MAX_RENDER_INSTANCES` / `/vf/<stage>/render/max-instances`, default `2`) and cleans up stuck or idle workers via `FleetReaper` (`rate(5 minutes)`, 3h max age / 15m idle). To halt new launches immediately, set `/vf/<stage>/render/max-instances` to `0` (see [docs/RUNBOOK.md](docs/RUNBOOK.md)).
 6. **Google Drive archive & YouTube linking**:
    ```bash
    npx tsx scripts/link-drive.ts --stage <dev|live>
