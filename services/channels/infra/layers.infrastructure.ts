@@ -12,6 +12,7 @@ export function createChannelsLayers(
   modelSettingTable: aws.dynamodb.Table,
   eventBusName: string,
   eventBusArn: string,
+  alertsTopicArn?: aws.Output<string> | string,
 ) {
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ChannelsDomain", {
@@ -85,6 +86,46 @@ export function createChannelsLayers(
       },
     ],
   });
+
+  // CloudWatch Errors and Throttles alarms per layer function
+  const alarmActions = alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {};
+  const layerFns = [
+    ["Domain", domainFn],
+    ["Infrastructure", infraFn],
+    ["Application", appFn],
+    ["Api", apiFn],
+  ] as const;
+  for (const [label, fn] of layerFns) {
+    const slug = label.toLowerCase();
+    new aws.cloudwatch.MetricAlarm(`Channels${label}ErrorsAlarm`, {
+      name: `vf-${stage}-channels-${slug}-errors`,
+      comparisonOperator: "GreaterThanThreshold",
+      evaluationPeriods: 1,
+      metricName: "Errors",
+      namespace: "AWS/Lambda",
+      period: 60,
+      statistic: "Sum",
+      threshold: 0,
+      treatMissingData: "notBreaching",
+      dimensions: { FunctionName: fn.name },
+      alarmDescription: `Channels ${label} Lambda errors > 0`,
+      ...alarmActions,
+    });
+    new aws.cloudwatch.MetricAlarm(`Channels${label}ThrottlesAlarm`, {
+      name: `vf-${stage}-channels-${slug}-throttles`,
+      comparisonOperator: "GreaterThanThreshold",
+      evaluationPeriods: 1,
+      metricName: "Throttles",
+      namespace: "AWS/Lambda",
+      period: 60,
+      statistic: "Sum",
+      threshold: 0,
+      treatMissingData: "notBreaching",
+      dimensions: { FunctionName: fn.name },
+      alarmDescription: `Channels ${label} Lambda throttles > 0`,
+      ...alarmActions,
+    });
+  }
 
   return { domainFn, infraFn, appFn, apiFn };
 }

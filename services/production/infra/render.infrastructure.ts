@@ -11,6 +11,7 @@ export function createRenderFleetInfrastructure(
   assetsBucket: string,
   stateMachineArn: aws.Output<string> | string,
   alertsTopicArn?: aws.Output<string> | string,
+  maxRenderInstances = 2,
 ) {
   const renderJobTable = new aws.dynamodb.Table("RenderJobTable", {
     name: isLive ? "VF-RenderJob" : "VF-Dev-RenderJob",
@@ -118,7 +119,7 @@ export function createRenderFleetInfrastructure(
     ],
   });
 
-  // CloudWatch alarm if any render job sits in queue > 2 hours
+  // CloudWatch alarm if any render job sits in queue > 30 minutes
   new aws.cloudwatch.MetricAlarm("RenderQueueAgeAlarm", {
     name: `vf-${stage}-render-stuck`,
     comparisonOperator: "GreaterThanThreshold",
@@ -127,9 +128,25 @@ export function createRenderFleetInfrastructure(
     namespace: "AWS/SQS",
     period: 300,
     statistic: "Maximum",
-    threshold: 7200,
+    threshold: 1800,
     dimensions: { QueueName: renderQueue.name },
-    alarmDescription: "Render queue message older than 2 hours",
+    alarmDescription: "Render queue message older than 30 minutes",
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
+
+  // CloudWatch alarm if running render instances exceed configured MAX_RENDER_INSTANCES
+  new aws.cloudwatch.MetricAlarm("RenderInstancesHighAlarm", {
+    name: `vf-${stage}-render-instances-high`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "RunningRenderInstances",
+    namespace: "VideoFarm/Render",
+    period: 60,
+    statistic: "Maximum",
+    threshold: maxRenderInstances,
+    treatMissingData: "notBreaching",
+    dimensions: { Stage: stage },
+    alarmDescription: `Running render instances exceeded MAX_RENDER_INSTANCES (${maxRenderInstances})`,
     ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
   });
 

@@ -10,25 +10,69 @@ interface LogEntry {
   [key: string]: unknown;
 }
 
-// Write a single JSON log line to the target stream
-function writeLine(stream: NodeJS.WriteStream, entry: LogEntry): void {
-  stream.write(`${JSON.stringify(entry)}\n`);
+// Safely JSON-stringify any value: handles circular refs, BigInt, and Error (stack only when LOG_STACKS=1); never throws
+export function safeStringify(value: unknown): string {
+  const includeStacks = process.env.LOG_STACKS === "1";
+  const ancestors: object[] = [];
+
+  try {
+    const serialized = JSON.stringify(value, function (this: unknown, _key: string, val: unknown) {
+      if (typeof val === "bigint") {
+        return val.toString();
+      }
+
+      if (val instanceof Error) {
+        const out: Record<string, unknown> = {
+          name: val.name,
+          message: val.message,
+        };
+        if (includeStacks && val.stack !== undefined) {
+          out.stack = val.stack;
+        }
+        return out;
+      }
+
+      if (typeof val === "object" && val !== null) {
+        // Pop ancestors until `this` is on top of the stack (handles shared non-circular refs)
+        while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+          ancestors.pop();
+        }
+        if (ancestors.includes(val)) {
+          return "[Circular]";
+        }
+        ancestors.push(val);
+      }
+
+      return val;
+    });
+    return serialized ?? "null";
+  } catch {
+    return JSON.stringify("[Unserializable]");
+  }
 }
 
-// Safely extract message, name, and stack from unknown thrown values
+// Write a single JSON log line to the target stream
+function writeLine(stream: NodeJS.WriteStream, entry: LogEntry): void {
+  stream.write(`${safeStringify(entry)}\n`);
+}
+
+// Safely extract message, name, and optional stack from unknown thrown values
 function serializeError(err: unknown): {
   message: string;
   errorName?: string;
   stack?: string;
 } {
   if (err instanceof Error) {
-    return {
+    const info: { message: string; errorName?: string; stack?: string } = {
       message: err.message,
       errorName: err.name,
-      stack: err.stack,
     };
+    if (process.env.LOG_STACKS === "1" && err.stack !== undefined) {
+      info.stack = err.stack;
+    }
+    return info;
   }
-  return { message: typeof err === "string" ? err : JSON.stringify(err) };
+  return { message: typeof err === "string" ? err : safeStringify(err) };
 }
 
 // Structured JSON logger for all backend Lambdas and scripts

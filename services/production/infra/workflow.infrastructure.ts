@@ -268,6 +268,7 @@ export function createBuildWorkflow(
   apiFn: { arn: FunctionArn },
   reconcilerFn?: { arn: FunctionArn },
   renderQueue?: { url: FunctionArn; arn: FunctionArn },
+  alertsTopicArn?: FunctionArn | string,
 ) {
   const role = new aws.iam.Role("BuildWorkflowRole", {
     name: stage === "live" ? "vf-production-sfn-role" : "vf-dev-production-sfn-role",
@@ -376,6 +377,38 @@ export function createBuildWorkflow(
     type: "String",
     value: stateMachine.arn,
     overwrite: true,
+  });
+
+  // CloudWatch alarms for failed and timed-out workflow executions
+  const alarmActions = alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {};
+  new aws.cloudwatch.MetricAlarm("BuildWorkflowExecutionsFailedAlarm", {
+    name: `vf-${stage}-build-workflow-failed`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "ExecutionsFailed",
+    namespace: "AWS/States",
+    period: 60,
+    statistic: "Sum",
+    threshold: 0,
+    treatMissingData: "notBreaching",
+    dimensions: { StateMachineArn: stateMachine.arn },
+    alarmDescription: "One or more build workflow executions failed",
+    ...alarmActions,
+  });
+
+  new aws.cloudwatch.MetricAlarm("BuildWorkflowExecutionsTimedOutAlarm", {
+    name: `vf-${stage}-build-workflow-timed-out`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "ExecutionsTimedOut",
+    namespace: "AWS/States",
+    period: 60,
+    statistic: "Sum",
+    threshold: 0,
+    treatMissingData: "notBreaching",
+    dimensions: { StateMachineArn: stateMachine.arn },
+    alarmDescription: "One or more build workflow executions timed out",
+    ...alarmActions,
   });
 
   if (reconcilerFn) {

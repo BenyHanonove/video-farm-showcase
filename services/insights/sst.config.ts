@@ -28,7 +28,7 @@ export default $config({
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
       args.logging = {
-        retention: isLive ? "1 month" : "1 week",
+        retention: "1 month",
       };
       const layer = name.replace(/^Insights/, "").toLowerCase();
       args.name ??= isLive ? `vf-insights-${layer}` : `vf-dev-insights-${layer}`;
@@ -46,14 +46,20 @@ export default $config({
     const eventBusArn = await param(`/vf/${stage}/events/bus-arn`);
     const channelTableArn = await param(`/vf/${stage}/channels/tables/channel/arn`);
     const videoTableArn = await param(`/vf/${stage}/production/tables/video/arn`);
+    const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
     const tables = createInsightsTables(stage, isLive);
-    const { apiFn } = createInsightsLayers(stage, tables, {
-      channelTableArn,
-      videoTableArn,
-      eventBusName,
-      eventBusArn,
-    });
+    const { apiFn } = createInsightsLayers(
+      stage,
+      tables,
+      {
+        channelTableArn,
+        videoTableArn,
+        eventBusName,
+        eventBusArn,
+      },
+      alertsTopicArn,
+    );
     const { api } = createInsightsApi(stage, apiFn, userPoolId, clientId);
 
     return {

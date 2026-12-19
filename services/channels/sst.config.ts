@@ -30,7 +30,7 @@ export default $config({
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
       args.logging = {
-        retention: isLive ? "1 month" : "1 week",
+        retention: "1 month",
       };
       const layer = name.replace(/^Channels/, "").toLowerCase();
       args.name ??= isLive ? `vf-channels-${layer}` : `vf-dev-channels-${layer}`;
@@ -48,9 +48,10 @@ export default $config({
     const clientId = (await aws.ssm.getParameter({ name: `/vf/${stage}/cognito/client-id` })).value;
     const eventBusName = (await aws.ssm.getParameter({ name: `/vf/${stage}/events/bus-name` })).value;
     const eventBusArn = (await aws.ssm.getParameter({ name: `/vf/${stage}/events/bus-arn` })).value;
+    const alertsTopicArn = (await aws.ssm.getParameter({ name: `/vf/${stage}/alerts/topic-arn` })).value;
 
     const { channelTable, modelSettingTable } = createChannelsTables(stage, isLive);
-    const { apiFn } = createChannelsLayers(stage, accountId, channelTable, modelSettingTable, eventBusName, eventBusArn);
+    const { apiFn } = createChannelsLayers(stage, accountId, channelTable, modelSettingTable, eventBusName, eventBusArn, alertsTopicArn);
     const { api } = createChannelsApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {

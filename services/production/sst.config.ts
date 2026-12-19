@@ -28,7 +28,7 @@ export default $config({
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
       args.logging = {
-        retention: isLive ? "1 month" : "1 week",
+        retention: "1 month",
       };
       const layer = name.replace(/^Production/, "").toLowerCase();
       args.name ??= isLive ? `vf-production-${layer}` : `vf-dev-production-${layer}`;
@@ -63,18 +63,23 @@ export default $config({
     const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
     const { videoTable } = createProductionTables(stage, isLive);
-    const { apiFn } = createProductionLayers(stage, videoTable, {
-      accountId,
-      channelTableName,
-      channelTableArn,
-      modelTableName,
-      modelTableArn,
-      pitchTableName,
-      pitchTableArn,
-      assetsBucket,
-      eventBusName,
-      eventBusArn,
-    });
+    const { apiFn } = createProductionLayers(
+      stage,
+      videoTable,
+      {
+        accountId,
+        channelTableName,
+        channelTableArn,
+        modelTableName,
+        modelTableArn,
+        pitchTableName,
+        pitchTableArn,
+        assetsBucket,
+        eventBusName,
+        eventBusArn,
+      },
+      alertsTopicArn,
+    );
     const reconcilerFn = new sst.aws.Function("BuildReconciler", {
       handler: "infrastructure/reconciler.handler",
       timeout: "60 seconds",
@@ -99,7 +104,7 @@ export default $config({
       stateMachineArn,
       alertsTopicArn,
     );
-    const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn, renderQueue);
+    const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn, renderQueue, alertsTopicArn);
     const reaperFn = new sst.aws.Function("FleetReaper", {
       handler: "infrastructure/fleet-reaper.handler",
       timeout: "60 seconds",

@@ -44,6 +44,16 @@ export function createBudgetInfrastructure(stage: Stage, isLive: boolean) {
     ),
   });
 
+  // Subscribe ALERT_EMAIL when configured via environment variable (matches vf-alerts topic)
+  const alertEmail = process.env.ALERT_EMAIL?.trim();
+  if (alertEmail) {
+    new aws.sns.TopicSubscription("BudgetAlertsEmailSubscription", {
+      topic: alertTopic.arn,
+      protocol: "email",
+      endpoint: alertEmail,
+    });
+  }
+
   // Alert at 50%, 80%, and 100% of monthly spend
   new aws.budgets.Budget("MonthlyBudget", {
     name: `vf-${stage}-monthly`,

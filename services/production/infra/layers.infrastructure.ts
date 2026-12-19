@@ -22,6 +22,7 @@ export function createProductionLayers(
   stage: Stage,
   videoTable: aws.dynamodb.Table,
   upstream: ProductionUpstreamConfig,
+  alertsTopicArn?: aws.Output<string> | string,
 ) {
   const stateMachineArn = `arn:aws:states:eu-west-1:${upstream.accountId}:stateMachine:${
     stage === "live" ? "vf-build-video" : "vf-dev-build-video"
@@ -119,6 +120,46 @@ export function createProductionLayers(
       },
     ],
   });
+
+  // CloudWatch Errors and Throttles alarms per layer function
+  const alarmActions = alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {};
+  const layerFns = [
+    ["Domain", domainFn],
+    ["Infrastructure", infraFn],
+    ["Application", appFn],
+    ["Api", apiFn],
+  ] as const;
+  for (const [label, fn] of layerFns) {
+    const slug = label.toLowerCase();
+    new aws.cloudwatch.MetricAlarm(`Production${label}ErrorsAlarm`, {
+      name: `vf-${stage}-production-${slug}-errors`,
+      comparisonOperator: "GreaterThanThreshold",
+      evaluationPeriods: 1,
+      metricName: "Errors",
+      namespace: "AWS/Lambda",
+      period: 60,
+      statistic: "Sum",
+      threshold: 0,
+      treatMissingData: "notBreaching",
+      dimensions: { FunctionName: fn.name },
+      alarmDescription: `Production ${label} Lambda errors > 0`,
+      ...alarmActions,
+    });
+    new aws.cloudwatch.MetricAlarm(`Production${label}ThrottlesAlarm`, {
+      name: `vf-${stage}-production-${slug}-throttles`,
+      comparisonOperator: "GreaterThanThreshold",
+      evaluationPeriods: 1,
+      metricName: "Throttles",
+      namespace: "AWS/Lambda",
+      period: 60,
+      statistic: "Sum",
+      threshold: 0,
+      treatMissingData: "notBreaching",
+      dimensions: { FunctionName: fn.name },
+      alarmDescription: `Production ${label} Lambda throttles > 0`,
+      ...alarmActions,
+    });
+  }
 
   return { domainFn, infraFn, appFn, apiFn };
 }
