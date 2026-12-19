@@ -189,7 +189,7 @@ export function createRenderFleetInfrastructure(
     [`/vf/${stage}/production/render-queue-url`, "", false],
     [`/vf/${stage}/production/render-ami-id`, "unconfigured", true],
     [`/vf/${stage}/render/max-workers`, "1", true],
-    [`/vf/${stage}/render/batch-window-seconds`, "300", true],
+    [`/vf/${stage}/render/max-instances`, "2", true],
     [`/vf/${stage}/render/instance-type`, "c7g.xlarge", true],
     [`/vf/${stage}/render/use-spot`, isLive ? "true" : "false", true],
   ];
@@ -241,6 +241,31 @@ export function attachFleetReaperSchedule(
   new aws.lambda.Permission("FleetReaperPermission", {
     action: "lambda:InvokeFunction",
     function: reaperFn.arn,
+    principal: "events.amazonaws.com",
+    sourceArn: rule.arn,
+  });
+
+  return { rule };
+}
+
+// Attach EventBridge 1-minute schedule rule invoking the fleet scaler Lambda
+export function attachFleetScalerSchedule(
+  stage: Stage,
+  scalerFn: { arn: FunctionArn },
+) {
+  const rule = new aws.cloudwatch.EventRule("FleetScalerRule", {
+    name: `vf-${stage}-fleet-scaler`,
+    scheduleExpression: "rate(1 minute)",
+  });
+
+  new aws.cloudwatch.EventTarget("FleetScalerTarget", {
+    rule: rule.name,
+    arn: scalerFn.arn,
+  });
+
+  new aws.lambda.Permission("FleetScalerPermission", {
+    action: "lambda:InvokeFunction",
+    function: scalerFn.arn,
     principal: "events.amazonaws.com",
     sourceArn: rule.arn,
   });

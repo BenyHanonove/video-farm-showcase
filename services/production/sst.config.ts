@@ -38,7 +38,11 @@ export default $config({
     const { createProductionTables } = await import("@vf/production/infra/tables.infrastructure");
     const { createProductionLayers } = await import("@vf/production/infra/layers.infrastructure");
     const { createBuildWorkflow } = await import("@vf/production/infra/workflow.infrastructure");
-    const { attachFleetReaperSchedule, createRenderFleetInfrastructure } = await import("@vf/production/infra/render.infrastructure");
+    const {
+      attachFleetReaperSchedule,
+      attachFleetScalerSchedule,
+      createRenderFleetInfrastructure,
+    } = await import("@vf/production/infra/render.infrastructure");
     const { createProductionApi } = await import("@vf/production/infra/api.infrastructure");
 
     const accountId = (await aws.getCallerIdentity({})).accountId;
@@ -86,7 +90,7 @@ export default $config({
       ],
     });
     const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn);
-    const { renderJobTable, renderQueue } = createRenderFleetInfrastructure(
+    const { renderJobTable, renderQueue, workerRole, launchTemplate } = createRenderFleetInfrastructure(
       stage,
       isLive,
       assetsBucket,
@@ -129,6 +133,58 @@ export default $config({
       ],
     });
     attachFleetReaperSchedule(stage, reaperFn);
+    const scalerFn = new sst.aws.Function("FleetScaler", {
+      handler: "infrastructure/fleet-scaler.handler",
+      timeout: "60 seconds",
+      memory: "256 MB",
+      environment: {
+        RENDER_QUEUE_URL: renderQueue.url,
+        LAUNCH_TEMPLATE_ID: launchTemplate.id,
+        MAX_RENDER_INSTANCES: "2",
+        STAGE: stage,
+      },
+      permissions: [
+        {
+          actions: ["sqs:GetQueueAttributes"],
+          resources: [renderQueue.arn],
+        },
+        {
+          actions: ["ec2:DescribeInstances"],
+          resources: ["*"],
+        },
+        {
+          actions: ["ec2:RunInstances", "ec2:CreateTags"],
+          resources: [
+            `arn:aws:ec2:${region}:${accountId}:instance/*`,
+            `arn:aws:ec2:${region}:${accountId}:launch-template/*`,
+            `arn:aws:ec2:${region}:${accountId}:subnet/*`,
+            `arn:aws:ec2:${region}:${accountId}:network-interface/*`,
+            `arn:aws:ec2:${region}:${accountId}:security-group/*`,
+            `arn:aws:ec2:${region}:${accountId}:volume/*`,
+            `arn:aws:ec2:${region}::image/*`,
+          ],
+        },
+        {
+          actions: ["iam:PassRole"],
+          resources: [workerRole.arn],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "iam:PassedToService",
+              values: ["ec2.amazonaws.com"],
+            },
+          ],
+        },
+        {
+          actions: ["ssm:GetParameter"],
+          resources: [
+            `arn:aws:ssm:${region}:${accountId}:parameter/vf/${stage}/production/render-ami-id`,
+            `arn:aws:ssm:${region}:${accountId}:parameter/vf/${stage}/render/*`,
+          ],
+        },
+      ],
+    });
+    attachFleetScalerSchedule(stage, scalerFn);
     const { api } = createProductionApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {

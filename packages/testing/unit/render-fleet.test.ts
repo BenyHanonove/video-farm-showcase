@@ -25,6 +25,10 @@ import {
   DEFAULT_MAX_AGE_MS,
   runFleetReaper,
 } from "@vf/production/infrastructure/fleet-reaper";
+import {
+  DEFAULT_MAX_RENDER_INSTANCES,
+  runFleetScaler,
+} from "@vf/production/infrastructure/fleet-scaler";
 import { ConfigError } from "@vf/shared";
 
 describe("render worker FFmpeg args", () => {
@@ -960,5 +964,152 @@ describe("fleet reaper", () => {
     );
     assert.deepEqual(busyJobRes, { terminated: [] });
     assert.deepEqual(terminated, []);
+  });
+});
+
+describe("fleet scaler", () => {
+  const nowMs = Date.parse("2026-12-19T18:00:00.000Z");
+
+  it("scaler never exceeds MAX_RENDER_INSTANCES", async () => {
+    const launched: string[] = [];
+    const atCap = await runFleetScaler(
+      {
+        getQueueCounts: async () => ({ visible: 50, inFlight: 10 }),
+        listWorkerInstances: async () => [
+          { instanceId: "i-1", launchedAtMs: nowMs - 60_000, tags: { "vf:role": "render-worker" } },
+          { instanceId: "i-2", launchedAtMs: nowMs - 60_000, tags: { "vf:role": "render-worker" } },
+        ],
+        getMaxWorkers: async () => 10,
+        getMaxRenderInstances: async () => DEFAULT_MAX_RENDER_INSTANCES,
+        launchWorker: async ({ jobId }) => {
+          launched.push(jobId);
+          return { instanceId: "i-should-not-launch" };
+        },
+      },
+      nowMs,
+    );
+    assert.deepEqual(atCap, { action: "noop", launched: 0 });
+    assert.deepEqual(launched, []);
+
+    const killLaunched: string[] = [];
+    const killSwitch = await runFleetScaler(
+      {
+        getQueueCounts: async () => ({ visible: 10, inFlight: 0 }),
+        listWorkerInstances: async () => [],
+        getMaxWorkers: async () => 5,
+        getMaxRenderInstances: async () => 0,
+        launchWorker: async ({ jobId }) => {
+          killLaunched.push(jobId);
+          return { instanceId: "i-killswitch" };
+        },
+      },
+      nowMs,
+    );
+    assert.deepEqual(killSwitch, { action: "noop", launched: 0 });
+    assert.deepEqual(killLaunched, []);
+  });
+
+  it("scaler counts running instances from EC2 not DynamoDB", async () => {
+    const launched: string[] = [];
+    let listCalls = 0;
+    const res = await runFleetScaler(
+      {
+        getQueueCounts: async () => ({ visible: 5, inFlight: 0 }),
+        listWorkerInstances: async () => {
+          listCalls += 1;
+          return [
+            { instanceId: "i-ec2-1", launchedAtMs: nowMs - 10_000, tags: { "vf:role": "render-worker" } },
+          ];
+        },
+        getMaxWorkers: async () => 2,
+        getMaxRenderInstances: async () => 2,
+        launchWorker: async ({ jobId }) => {
+          launched.push(jobId);
+          return { instanceId: "i-2" };
+        },
+      },
+      nowMs,
+    );
+    assert.equal(listCalls, 1);
+    assert.deepEqual(res, { action: "noop", launched: 0 });
+    assert.deepEqual(launched, []);
+  });
+
+  it("scaler noop when queue empty", async () => {
+    const launched: string[] = [];
+    const res = await runFleetScaler(
+      {
+        getQueueCounts: async () => ({ visible: 0, inFlight: 0 }),
+        listWorkerInstances: async () => [],
+        getMaxWorkers: async () => 2,
+        getMaxRenderInstances: async () => 2,
+        launchWorker: async ({ jobId }) => {
+          launched.push(jobId);
+          return { instanceId: "i-nope" };
+        },
+      },
+      nowMs,
+    );
+    assert.deepEqual(res, { action: "noop", launched: 0 });
+    assert.deepEqual(launched, []);
+  });
+
+  it("scaler launches one per 6 queued jobs", async () => {
+    const launched: string[] = [];
+    const first = await runFleetScaler(
+      {
+        getQueueCounts: async () => ({ visible: 1, inFlight: 0 }),
+        listWorkerInstances: async () => [],
+        getMaxWorkers: async () => 2,
+        getMaxRenderInstances: async () => 2,
+        launchWorker: async ({ jobId }) => {
+          launched.push(jobId);
+          return { instanceId: "i-first" };
+        },
+      },
+      nowMs,
+    );
+    assert.deepEqual(first, { action: "schedule_start", launched: 1 });
+    assert.equal(launched.length, 1);
+
+    // At 6 queued jobs for 1 worker (6 / 1 > 6 is false): noop
+    const sixJobs = await runFleetScaler(
+      {
+        getQueueCounts: async () => ({ visible: 6, inFlight: 0 }),
+        listWorkerInstances: async () => [
+          { instanceId: "i-first", launchedAtMs: nowMs - 10_000, tags: { "vf:role": "render-worker" } },
+        ],
+        getMaxWorkers: async () => 2,
+        getMaxRenderInstances: async () => 2,
+        launchWorker: async ({ jobId }) => {
+          launched.push(jobId);
+          return { instanceId: "i-not-yet" };
+        },
+      },
+      nowMs,
+    );
+    assert.deepEqual(sixJobs, { action: "noop", launched: 0 });
+    assert.equal(launched.length, 1);
+
+    // At 7 queued jobs for 1 worker (7 / 1 > 6 is true): scale_up
+    const sevenJobs = await runFleetScaler(
+      {
+        getQueueCounts: async () => ({ visible: 5, inFlight: 2 }),
+        listWorkerInstances: async () => [
+          { instanceId: "i-first", launchedAtMs: nowMs - 10_000, tags: { "vf:role": "render-worker" } },
+        ],
+        getMaxWorkers: async () => 2,
+        getMaxRenderInstances: async () => 2,
+        launchWorker: async ({ jobId }) => {
+          launched.push(jobId);
+          return { instanceId: "i-second" };
+        },
+      },
+      nowMs,
+    );
+    assert.deepEqual(sevenJobs, { action: "scale_up", launched: 1 });
+    assert.equal(launched.length, 2);
+    assert.equal(launched[0], `scale-${Math.floor(nowMs / 60_000)}-0`);
+    assert.equal(launched[1], `scale-${Math.floor(nowMs / 60_000)}-1`);
   });
 });
