@@ -298,21 +298,46 @@ export async function stepMarkReady(invoker: Invoker, input: BuildInput, ctx: Re
   return ok(input);
 }
 
+const MAX_FAILURE_MESSAGE_LENGTH = 1000;
+
+// Extract only errorMessage from JSON Cause if possible, strip stack frames, and truncate
+function sanitizeFailureMessage(raw?: string): string {
+  if (!raw || raw.trim().length === 0) return "Build workflow failed";
+  let text = raw;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      text =
+        typeof record.errorMessage === "string" && record.errorMessage.trim().length > 0
+          ? record.errorMessage
+          : "Build workflow failed";
+    }
+  } catch {
+    // Non-JSON message; continue to strip stack frames and truncate
+  }
+  const withoutStack = text.replace(/\r?\n\s*at\s+[\s\S]*$/m, "").trim();
+  const message = withoutStack.length > 0 ? withoutStack : "Build workflow failed";
+  return message.slice(0, MAX_FAILURE_MESSAGE_LENGTH);
+}
+
 // Catch-all failure step: record failure and publish video.failed
 export async function stepMarkFailed(
   invoker: Invoker,
   input: BuildInput & { step?: string; message?: string },
   ctx: RequestContext,
 ) {
+  const step = input.step ?? "unknown";
+  const message = sanitizeFailureMessage(input.message);
   await invoker.call("infrastructure", "videoRepo.markFailed", {
     channelId: input.channelId,
     id: input.videoId,
-    step: input.step ?? "unknown",
-    message: input.message ?? "Build workflow failed",
+    step,
+    message,
   }, ctx);
   await invoker.call("infrastructure", "events.publish", {
     detailType: "video.failed",
-    detail: { channelId: input.channelId, videoId: input.videoId, step: input.step ?? "unknown", message: input.message ?? "Build workflow failed" },
+    detail: { channelId: input.channelId, videoId: input.videoId, step, message },
   }, ctx);
   return ok({ failed: true });
 }
