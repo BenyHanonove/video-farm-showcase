@@ -188,6 +188,40 @@ export async function markJobRunning(
   }
 }
 
+// Release a running job claim back to queued so another worker can claim it after spot interruption
+export async function releaseJobClaim(
+  doc: Pick<DynamoDBDocumentClient, "send">,
+  tableName: string,
+  jobId: string,
+  workerId: string,
+): Promise<void> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { id: jobId },
+        ConditionExpression: "#st = :running AND workerId = :workerId",
+        UpdateExpression: "SET #st = :queued REMOVE workerId",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: {
+          ":queued": "queued",
+          ":running": "running",
+          ":workerId": workerId,
+        },
+      }),
+    );
+  } catch (err) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "ConditionalCheckFailedException"
+    ) {
+      return;
+    }
+    throw err;
+  }
+}
+
 // Escape single quotes for FFmpeg concat demuxer file lines
 function escapeConcatPath(p: string): string {
   return p.replaceAll("'", "'\\''");
@@ -310,6 +344,7 @@ function startWorker(): void {
   const workerId = process.env.WORKER_ID?.trim() || hostname();
   const deps: WorkerDeps = {
     markRunning: (jobId) => markJobRunning(doc, RENDER_JOB_TABLE, jobId, workerId),
+    releaseJob: (jobId) => releaseJobClaim(doc, RENDER_JOB_TABLE, jobId, workerId),
     renderJob: renderManifest,
     markDone: async (jobId, outputKey) => {
       await doc.send(

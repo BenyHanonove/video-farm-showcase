@@ -21,6 +21,7 @@ export type ParseRenderMessageResult =
 
 export interface WorkerDeps {
   markRunning(jobId: string): Promise<{ claimed: boolean }>;
+  releaseJob?(jobId: string): Promise<void>;
   renderJob(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string>;
   markDone(jobId: string, outputKey: string): Promise<void>;
   markFailed(jobId: string, message: string): Promise<void>;
@@ -124,8 +125,15 @@ export async function processRenderMessage(
       logger.error(err, { jobId: msg.jobId, stage: "deleteMessage" });
     }
   } catch (error) {
-    // Requeue immediately on 2-minute spot interruption notice or shutdown abort
+    // Release claim and requeue immediately on 2-minute spot interruption notice or shutdown abort
     if (deps.isSpotInterrupted() || opts?.signal?.aborted) {
+      if (deps.releaseJob) {
+        try {
+          await deps.releaseJob(msg.jobId);
+        } catch (err) {
+          logger.error(err, { jobId: msg.jobId, stage: "releaseJob" });
+        }
+      }
       try {
         await deps.requeueMessage(msg.receiptHandle);
       } catch (err) {

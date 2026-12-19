@@ -13,7 +13,7 @@ import {
   type RenderQueueMessage,
   type WorkerDeps,
 } from "@vf/production/worker/worker-loop";
-import { markJobRunning, runFfmpeg } from "@vf/production/worker/main";
+import { markJobRunning, releaseJobClaim, runFfmpeg } from "@vf/production/worker/main";
 import { handleDlqMessage } from "@vf/production/infrastructure/dlq-handler";
 import {
   decideFleetAction,
@@ -581,5 +581,85 @@ describe("render worker message processing", () => {
         },
       ),
     );
+  });
+
+  it("releases job claim on spot-interruption requeue so another worker can claim it", async () => {
+    const state = { status: "queued", workerId: undefined as string | undefined };
+    const events: string[] = [];
+
+    const fakeDoc = {
+      send: async (cmd: { input?: Record<string, unknown> }) => {
+        const input = cmd.input ?? {};
+        const expr = String(input.UpdateExpression ?? "");
+        const values = (input.ExpressionAttributeValues ?? {}) as Record<string, unknown>;
+        if (expr.includes("REMOVE workerId")) {
+          if (state.status !== "running" || state.workerId !== values[":workerId"]) {
+            const err = new Error("Conditional check failed");
+            err.name = "ConditionalCheckFailedException";
+            throw err;
+          }
+          state.status = "queued";
+          state.workerId = undefined;
+          return {};
+        }
+        // markJobRunning
+        const canClaim =
+          state.status === "queued" ||
+          (state.status === "running" && state.workerId === values[":workerId"]);
+        if (!canClaim) {
+          const err = new Error("Conditional check failed");
+          err.name = "ConditionalCheckFailedException";
+          throw err;
+        }
+        state.status = "running";
+        state.workerId = String(values[":workerId"]);
+        return {};
+      },
+    };
+
+    const msg: RenderQueueMessage = {
+      receiptHandle: "rh-spot",
+      jobId: "j-spot",
+      manifestKey: "videos/c1/v1/manifest.json",
+      taskToken: "tok-spot",
+    };
+
+    const workerADeps: WorkerDeps = {
+      markRunning: (jobId) => markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", jobId, "worker-A"),
+      releaseJob: async (jobId) => {
+        events.push("release:worker-A");
+        await releaseJobClaim(fakeDoc as never, "VF-Dev-RenderJob", jobId, "worker-A");
+      },
+      renderJob: async () => {
+        events.push("render:worker-A");
+        throw new Error("spot interruption");
+      },
+      markDone: async () => {},
+      markFailed: async () => { events.push("failed"); },
+      sendTaskSuccess: async () => {},
+      sendTaskFailure: async () => { events.push("taskFailure"); },
+      sendHeartbeat: async () => {},
+      changeMessageVisibility: async () => {},
+      deleteMessage: async () => { events.push("delete"); },
+      requeueMessage: async () => { events.push("requeue"); },
+      isSpotInterrupted: () => true,
+    };
+
+    await processRenderMessage(workerADeps, msg);
+    assert.deepEqual(events, ["render:worker-A", "release:worker-A", "requeue"]);
+    assert.equal(state.status, "queued");
+    assert.equal(state.workerId, undefined);
+
+    // Worker B can now claim the released job
+    const workerBClaim = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-spot", "worker-B");
+    assert.deepEqual(workerBClaim, { claimed: true });
+    assert.equal(state.status, "running");
+    assert.equal(state.workerId, "worker-B");
+
+    // Releasing by worker-A after worker-B claimed is a no-op (swallows ConditionalCheckFailedException)
+    await assert.doesNotReject(() =>
+      releaseJobClaim(fakeDoc as never, "VF-Dev-RenderJob", "j-spot", "worker-A"),
+    );
+    assert.equal(state.workerId, "worker-B");
   });
 });
