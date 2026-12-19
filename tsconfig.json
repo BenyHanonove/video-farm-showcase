@@ -14,6 +14,7 @@
       "@vf/channels/*": ["services/channels/*.ts"],
       "@vf/pitches/*": ["services/pitches/*.ts"],
       "@vf/production/*": ["services/production/*.ts"],
+      "@vf/insights/*": ["services/insights/*.ts"],
       "@vf/scripts/*": ["scripts/*.ts"]
     }
   },

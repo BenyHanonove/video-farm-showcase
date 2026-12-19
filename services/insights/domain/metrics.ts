@@ -1,0 +1,99 @@
+// Daily channel metric row stored in ChannelMetricDaily
+export interface ChannelMetricRow {
+  channelId: string;
+  date: string;
+  views: number;
+  estimatedMinutesWatched: number;
+  subscribersGained: number;
+  subscribersLost: number;
+  impressions: number;
+  impressionsCtr: number;
+  estimatedRevenueUsd: number | null;
+}
+
+// Daily video metric row stored in VideoMetricDaily
+export interface VideoMetricRow {
+  channelVideo: string;
+  date: string;
+  views: number;
+  averageViewDurationSec: number;
+  averageViewPercentage: number;
+  likes: number;
+  comments: number;
+  impressions: number;
+  impressionsCtr: number;
+  estimatedRevenueUsd: number | null;
+}
+
+// Required read-only YouTube OAuth scopes
+const YOUTUBE_SCOPES = [
+  "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/yt-analytics.readonly",
+  "https://www.googleapis.com/auth/yt-analytics-monetary.readonly",
+];
+
+// Build Google OAuth consent URL with offline access and forced consent prompt
+export function buildYoutubeConsentUrl(input: {
+  clientId: string;
+  redirectUri: string;
+  state: string;
+}): string {
+  const params = new URLSearchParams({
+    client_id: input.clientId,
+    redirect_uri: input.redirectUri,
+    response_type: "code",
+    scope: YOUTUBE_SCOPES.join(" "),
+    access_type: "offline",
+    prompt: "consent",
+    state: input.state,
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+}
+
+// Compute per-channel totals and per-video leaderboard from daily rows
+export function summarizeInsights(input: {
+  channelRows: ChannelMetricRow[];
+  videoRows: VideoMetricRow[];
+}) {
+  const channels: Record<
+    string,
+    { views: number; estimatedMinutesWatched: number; netSubscribers: number; estimatedRevenueUsd: number }
+  > = {};
+
+  for (const row of input.channelRows) {
+    const cur = channels[row.channelId] ?? {
+      views: 0,
+      estimatedMinutesWatched: 0,
+      netSubscribers: 0,
+      estimatedRevenueUsd: 0,
+    };
+    cur.views += row.views;
+    cur.estimatedMinutesWatched += row.estimatedMinutesWatched;
+    cur.netSubscribers += row.subscribersGained - row.subscribersLost;
+    cur.estimatedRevenueUsd = Number((cur.estimatedRevenueUsd + (row.estimatedRevenueUsd ?? 0)).toFixed(2));
+    channels[row.channelId] = cur;
+  }
+
+  const videoTotals = new Map<string, { channelId: string; videoId: string; views: number; avgPctSum: number; ctrSum: number; count: number }>();
+  for (const row of input.videoRows) {
+    const [channelId = "", videoId = ""] = row.channelVideo.split("#");
+    const cur = videoTotals.get(row.channelVideo) ?? { channelId, videoId, views: 0, avgPctSum: 0, ctrSum: 0, count: 0 };
+    cur.views += row.views;
+    cur.avgPctSum += row.averageViewPercentage;
+    cur.ctrSum += row.impressionsCtr;
+    cur.count += 1;
+    videoTotals.set(row.channelVideo, cur);
+  }
+
+  const leaderboard = Array.from(videoTotals.values())
+    .map((v) => ({
+      channelId: v.channelId,
+      videoId: v.videoId,
+      views: v.views,
+      avgViewPercentage: Number((v.avgPctSum / v.count).toFixed(2)),
+      impressionsCtr: Number((v.ctrSum / v.count).toFixed(4)),
+    }))
+    .sort((a, b) => b.views - a.views);
+
+  return { channels, leaderboard };
+}
