@@ -1,9 +1,14 @@
+// External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
+
+// Shared stage type
 import type { Stage } from "@vf/shared";
 
+// Provision single-user Cognito pool, ADMIN group, client, auth-guard trigger, and SSM params
 export function createAuthInfrastructure(stage: Stage, isLive: boolean, accountId: string) {
   const allowedEmailsParamName = `/vf/${stage}/auth/allowed-emails`;
 
+  // Trigger Lambda enforcing no self-signup and allowed-email sign-in
   const authGuard = new sst.aws.Function("AuthGuard", {
     handler: "auth-guard/index.handler",
     timeout: "10 seconds",
@@ -19,6 +24,7 @@ export function createAuthInfrastructure(stage: Stage, isLive: boolean, accountI
     ],
   });
 
+  // Single-user Cognito pool (MFA optional TOTP on live, off on dev)
   const userPool = new aws.cognito.UserPool("Users", {
     name: isLive ? "vf-users" : "vf-dev-users",
     usernameAttributes: ["email"],
@@ -40,6 +46,7 @@ export function createAuthInfrastructure(stage: Stage, isLive: boolean, accountI
     },
   });
 
+  // Allow Cognito to invoke auth-guard trigger Lambda
   new aws.lambda.Permission("CognitoInvokeAuthGuard", {
     action: "lambda:InvokeFunction",
     function: authGuard.name,
@@ -47,12 +54,14 @@ export function createAuthInfrastructure(stage: Stage, isLive: boolean, accountI
     sourceArn: userPool.arn,
   });
 
+  // Only the ADMIN group exists in this single-user system
   new aws.cognito.UserGroup("AdminGroup", {
     name: "ADMIN",
     userPoolId: userPool.id,
     description: "The single owner of Video Farm",
   });
 
+  // Public app client used by CLI and automated dev lifecycles
   const userPoolClient = new aws.cognito.UserPoolClient("WebClient", {
     name: isLive ? "vf-web" : "vf-dev-web",
     userPoolId: userPool.id,
@@ -69,6 +78,7 @@ export function createAuthInfrastructure(stage: Stage, isLive: boolean, accountI
     },
   });
 
+  // Publish pool identifiers to SSM for downstream services
   new aws.ssm.Parameter("SsmUserPoolId", {
     name: `/vf/${stage}/cognito/user-pool-id`,
     type: "String",

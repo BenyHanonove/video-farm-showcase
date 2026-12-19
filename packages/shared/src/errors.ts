@@ -1,10 +1,13 @@
-import type { DomainErrorType } from "./layer-contract.js";
+// Shared layer contract types
+import type { DomainErrorType } from "@vf/shared/layer-contract";
 
+// Standard HTTP API response wrapper
 export interface ApiResponse<T> {
   message: string;
   data: T | null;
 }
 
+// Map domain error categories to HTTP status codes
 export const ERROR_HTTP_STATUS: Record<DomainErrorType, number> = {
   Validation: 400,
   Forbidden: 403,
@@ -15,6 +18,7 @@ export const ERROR_HTTP_STATUS: Record<DomainErrorType, number> = {
   Upstream: 502,
 };
 
+// Typed exception for structured domain failures
 export class DomainException extends Error {
   readonly type: DomainErrorType;
   readonly details?: unknown;

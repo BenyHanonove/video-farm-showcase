@@ -1,6 +1,11 @@
+// Node built-in test runner and assertions
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+
+// External AWS Lambda event types
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
+
+// Shared layer contracts and runtime helpers under test
 import {
   createLayerHandler,
   LambdaInvoker,
@@ -12,12 +17,14 @@ import {
 } from "@vf/runtime";
 import { ok, err, type RequestContext } from "@vf/shared";
 
+// Shared test request context
 const ctx: RequestContext = {
   requestId: "req-1",
   ownerId: "user-1",
   stage: "dev",
 };
 
+// Build a mock API Gateway HTTP API v2 event with optional JWT claims
 function makeJwtEvent(claims?: Record<string, unknown>): APIGatewayProxyEventV2WithJWTAuthorizer {
   return {
     version: "2.0",

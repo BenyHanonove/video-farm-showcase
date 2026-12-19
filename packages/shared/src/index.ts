@@ -1,5 +1,6 @@
-export * from "./layer-contract.js";
-export * from "./errors.js";
-export * from "./ids.js";
-export * from "./logger.js";
-export * from "./config.js";
+// Shared contracts, errors, IDs, logging, and config types
+export * from "@vf/shared/layer-contract";
+export * from "@vf/shared/errors";
+export * from "@vf/shared/ids";
+export * from "@vf/shared/logger";
+export * from "@vf/shared/config";

@@ -1,12 +1,17 @@
+// External AWS Lambda types and HTTP status codes
 import type { APIGatewayProxyEventV2WithJWTAuthorizer, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 import { StatusCodes } from "http-status-codes";
-import { parseClaims, type AuthClaims } from "./claims.js";
-import { toHttpResponse } from "./http-response.js";
 
+// Internal runtime auth and response helpers
+import { parseClaims, type AuthClaims } from "@vf/runtime/claims";
+import { toHttpResponse } from "@vf/runtime/http-response";
+
+// Discriminated result returned by the role guard
 export type GuardResult =
   | { ok: true; claims: AuthClaims }
   | { ok: false; response: APIGatewayProxyStructuredResultV2 };
 
+// Enforce authenticated JWT claims and required Cognito groups
 export function RolesGuard(allowedRoles: readonly string[]) {
   return (event: APIGatewayProxyEventV2WithJWTAuthorizer): GuardResult => {
     const claims = parseClaims(event);

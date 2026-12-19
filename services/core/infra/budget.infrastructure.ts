@@ -1,9 +1,14 @@
+// External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
+
+// Shared stage type
 import type { Stage } from "@vf/shared";
 
+// Provision monthly AWS Budget alarm, SNS alert topic, and SSM threshold param
 export function createBudgetInfrastructure(stage: Stage, isLive: boolean) {
   const defaultLimitUsd = isLive ? "150" : "20";
 
+  // Owner-configurable monthly spend ceiling
   new aws.ssm.Parameter(
     "SsmBudgetMonthlyUsd",
     {
@@ -20,6 +25,7 @@ export function createBudgetInfrastructure(stage: Stage, isLive: boolean) {
     name: `vf-${stage}-budget-alerts`,
   });
 
+  // Permit AWS Budgets service to publish alerts to the SNS topic
   new aws.sns.TopicPolicy("BudgetAlertsTopicPolicy", {
     arn: alertTopic.arn,
     policy: alertTopic.arn.apply((arn) =>
@@ -38,6 +44,7 @@ export function createBudgetInfrastructure(stage: Stage, isLive: boolean) {
     ),
   });
 
+  // Alert at 50%, 80%, and 100% of monthly spend
   new aws.budgets.Budget("MonthlyBudget", {
     name: `vf-${stage}-monthly`,
     budgetType: "COST",

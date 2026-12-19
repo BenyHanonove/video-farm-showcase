@@ -1,10 +1,14 @@
+// Node built-in test runner, assertions, and temp filesystem helpers
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { scanSecrets } from "../pipeline/secret-scan.js";
 
+// Subject under test
+import { scanSecrets } from "@vf/testing/pipeline/secret-scan";
+
+// Execute callback inside an isolated temporary directory
 function withTempDir(fn: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), "vf-secret-test-"));
   try {

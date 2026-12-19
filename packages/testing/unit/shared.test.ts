@@ -1,5 +1,8 @@
+// Node built-in test runner and assertions
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+
+// Shared package exports under test
 import {
   ok,
   err,

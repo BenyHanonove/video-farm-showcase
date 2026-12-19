@@ -1,3 +1,4 @@
+// Shared layer contract and logger utilities
 import {
   err,
   logger,
@@ -6,6 +7,7 @@ import {
   type RequestContext,
 } from "@vf/shared";
 
+// Layer operation handler signature
 export type OpHandler<P = unknown, R = unknown> = (
   payload: P,
   ctx: RequestContext,
@@ -13,6 +15,7 @@ export type OpHandler<P = unknown, R = unknown> = (
 
 export type LayerRegistry = Record<string, OpHandler<unknown, unknown>>;
 
+// Runtime guard validating incoming Lambda layer requests
 function isLayerRequest(input: unknown): input is LayerRequest<unknown> {
   if (typeof input !== "object" || input === null) return false;
   const candidate = input as Record<string, unknown>;
@@ -22,6 +25,7 @@ function isLayerRequest(input: unknown): input is LayerRequest<unknown> {
   return typeof ctx.requestId === "string" && typeof ctx.ownerId === "string";
 }
 
+// Wrap an op-to-handler registry into a Lambda entry point
 export function createLayerHandler(registry: LayerRegistry) {
   return async (event: unknown): Promise<LayerResponse<unknown>> => {
     if (!isLayerRequest(event)) {

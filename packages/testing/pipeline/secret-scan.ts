@@ -1,3 +1,4 @@
+// Node built-ins for filesystem traversal and path handling
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5,9 +6,11 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_ROOT = join(__dirname, "..", "..", "..");
 
+// Directories and self-referencing files excluded from scanning
 const SKIP_DIRS = new Set(["node_modules", ".sst", "dist", ".git", ".worktrees"]);
 const SKIP_FILES = new Set(["package-lock.json", "packages/testing/pipeline/secret-scan.ts", "packages/testing/unit/secret-scan.test.ts"]);
 
+// Regex patterns for common credential leaks
 const SECRET_PATTERNS: Array<{ name: string; regex: RegExp }> = [
   { name: "OpenRouter API key", regex: /\bsk-or-v1-[A-Za-z0-9]{16,}\b/ },
   { name: "AWS Access Key ID", regex: /\bAKIA[0-9A-Z]{16}\b/ },
@@ -15,6 +18,7 @@ const SECRET_PATTERNS: Array<{ name: string; regex: RegExp }> = [
   { name: "Private Key Block", regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
 ];
 
+// Recursively collect candidate files under rootDir
 function walkFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
     if (SKIP_DIRS.has(entry)) continue;
@@ -26,6 +30,7 @@ function walkFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+// Scan text files for accidental secret patterns
 export function scanSecrets(rootDir: string = DEFAULT_ROOT): string[] {
   const findings: string[] = [];
   for (const file of walkFiles(rootDir)) {
@@ -46,6 +51,7 @@ export function scanSecrets(rootDir: string = DEFAULT_ROOT): string[] {
   return findings;
 }
 
+// CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("secret-scan")) {
   const findings = scanSecrets(DEFAULT_ROOT);

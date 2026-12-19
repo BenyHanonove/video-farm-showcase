@@ -1,4 +1,7 @@
+// AWS Lambda SDK client (only imported inside packages/runtime)
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+
+// Shared layer contract and logger utilities
 import {
   err,
   logger,
@@ -10,6 +13,7 @@ import {
   type RequestContext,
 } from "@vf/shared";
 
+// Minimal Lambda send interface for testability
 export interface LambdaSendClient {
   send(command: InvokeCommand): Promise<{
     FunctionError?: string;
@@ -19,8 +23,10 @@ export interface LambdaSendClient {
 
 export type TargetArnMap = Partial<Record<LayerTarget, string>>;
 
+// Shared client reused across warm Lambda invocations
 const defaultLambdaClient = new LambdaClient({});
 
+// Read target layer ARNs from environment variables set by IaC
 function defaultArnsFromEnv(): TargetArnMap {
   return {
     application: process.env.APPLICATION_ARN,
@@ -29,6 +35,7 @@ function defaultArnsFromEnv(): TargetArnMap {
   };
 }
 
+// Identify transient AWS throttling errors eligible for one retry
 function isThrottlingError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return (
@@ -38,6 +45,7 @@ function isThrottlingError(error: unknown): boolean {
   );
 }
 
+// Invokes downstream layer Lambdas via AWS SDK with single throttling retry
 export class LambdaInvoker implements Invoker {
   private readonly client: LambdaSendClient;
   private readonly arns: TargetArnMap;
@@ -47,6 +55,7 @@ export class LambdaInvoker implements Invoker {
     this.arns = arns;
   }
 
+  // Call a target layer operation and return a typed LayerResponse
   async call<Res>(
     target: LayerTarget,
     op: string,
@@ -72,6 +81,7 @@ export class LambdaInvoker implements Invoker {
       return err("Upstream", `Failed to invoke ${target} layer`);
     }
 
+    // Map unhandled Lambda crashes to Upstream without leaking stack traces
     if (result.FunctionError) {
       const bodyText = result.Payload ? new TextDecoder().decode(result.Payload) : "";
       logger.error(new Error(`Lambda FunctionError: ${result.FunctionError}`), {
@@ -95,6 +105,7 @@ export class LambdaInvoker implements Invoker {
     }
   }
 
+  // Retry once on transient Lambda throttling errors
   private async invokeWithSingleRetry(command: InvokeCommand) {
     try {
       return await this.client.send(command);
@@ -105,6 +116,7 @@ export class LambdaInvoker implements Invoker {
   }
 }
 
+// Create typed per-target layer clients bound to a request context
 export function createLayerClients(invoker: Invoker, ctx: RequestContext): {
   app: LayerClient;
   infra: LayerClient;

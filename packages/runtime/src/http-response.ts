@@ -1,7 +1,11 @@
+// External AWS Lambda types and HTTP status codes
 import type { APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 import { StatusCodes } from "http-status-codes";
+
+// Shared API response wrapper and error status mapping
 import { ERROR_HTTP_STATUS, type ApiResponse, type LayerResponse } from "@vf/shared";
 
+// Format a standard { message, data } JSON HTTP response
 export function toHttpResponse<T>(
   statusCode: number,
   message: string,
@@ -15,6 +19,7 @@ export function toHttpResponse<T>(
   };
 }
 
+// Convert a failed LayerResponse into an HTTP error response
 export function layerErrorToHttp<R>(
   response: Extract<LayerResponse<R>, { ok: false }>,
 ): APIGatewayProxyStructuredResultV2 {

@@ -1,3 +1,4 @@
+// Stage and execution context types shared across all layers
 export type Stage = "dev" | "live";
 
 export interface RequestContext {
@@ -7,12 +8,14 @@ export interface RequestContext {
   callerIp?: string;
 }
 
+// Inbound envelope passed between layer Lambdas
 export interface LayerRequest<P = unknown> {
   op: string;
   payload: P;
   ctx: RequestContext;
 }
 
+// Allowed in-band domain error categories
 export type DomainErrorType =
   | "NotFound"
   | "Forbidden"
@@ -28,10 +31,12 @@ export interface LayerError {
   details?: unknown;
 }
 
+// Discriminated response returned by every layer handler
 export type LayerResponse<R> =
   | { ok: true; data: R }
   | { ok: false; error: LayerError };
 
+// Target layer names that an invoker can address
 export type LayerTarget = "application" | "infrastructure" | "domain";
 
 export interface Invoker {
@@ -47,10 +52,12 @@ export interface LayerClient {
   call<Res>(op: string, payload: unknown): Promise<LayerResponse<Res>>;
 }
 
+// Build a successful layer response
 export function ok<R>(data: R): LayerResponse<R> {
   return { ok: true, data };
 }
 
+// Build an in-band failed layer response
 export function err(
   type: DomainErrorType,
   message: string,

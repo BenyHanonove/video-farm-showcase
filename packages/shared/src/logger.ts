@@ -1,3 +1,4 @@
+// Log severity and structured payload types
 type LogLevel = "debug" | "info" | "warn" | "error";
 
 interface LogEntry {
@@ -9,10 +10,12 @@ interface LogEntry {
   [key: string]: unknown;
 }
 
+// Write a single JSON log line to the target stream
 function writeLine(stream: NodeJS.WriteStream, entry: LogEntry): void {
   stream.write(`${JSON.stringify(entry)}\n`);
 }
 
+// Safely extract message, name, and stack from unknown thrown values
 function serializeError(err: unknown): {
   message: string;
   errorName?: string;
@@ -28,6 +31,7 @@ function serializeError(err: unknown): {
   return { message: typeof err === "string" ? err : JSON.stringify(err) };
 }
 
+// Structured JSON logger for all backend Lambdas and scripts
 export const logger = {
   debug(message: string, meta?: Record<string, unknown>): void {
     writeLine(process.stdout, {

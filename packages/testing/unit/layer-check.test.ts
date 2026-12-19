@@ -1,10 +1,14 @@
+// Node built-in test runner, assertions, and temp filesystem helpers
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { checkLayers, checkIacIam } from "../pipeline/layer-check.js";
 
+// Subject under test
+import { checkLayers, checkIacIam } from "@vf/testing/pipeline/layer-check";
+
+// Execute callback inside an isolated temporary repo directory
 function withTempRepo(fn: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), "vf-layer-test-"));
   try {
@@ -14,6 +18,7 @@ function withTempRepo(fn: (dir: string) => void): void {
   }
 }
 
+// Write a fixture source file inside the temporary repo
 function writeFixture(root: string, relPath: string, content: string): void {
   const full = join(root, relPath);
   mkdirSync(join(full, ".."), { recursive: true });

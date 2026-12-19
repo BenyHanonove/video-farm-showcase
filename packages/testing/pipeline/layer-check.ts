@@ -1,6 +1,9 @@
+// Node built-ins for filesystem traversal and module resolution
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, posix, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// External TypeScript AST parser
 import ts from "typescript";
 
 export type Layer = "domain" | "application" | "infrastructure" | "api" | "main";
@@ -8,12 +11,14 @@ export type Layer = "domain" | "application" | "infrastructure" | "api" | "main"
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_ROOT = join(__dirname, "..", "..", "..");
 
+// Directories ignored when walking source files
 const SKIP_DIRS = new Set(["node_modules", ".sst", "dist", ".git", ".worktrees"]);
 
 function normalizeRel(relPath: string): string {
   return relPath.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
+// Files exempt from the 4-layer import rules
 export function isExempt(relPath: string): boolean {
   const p = normalizeRel(relPath);
   if (!p.endsWith(".ts") || p.endsWith(".d.ts")) return true;
@@ -31,6 +36,7 @@ interface ServiceLayerInfo {
   layer: Layer | "shared" | "runtime" | "providers";
 }
 
+// Map a repo-relative file path to its owning service and layer
 export function classifyFile(relPath: string): ServiceLayerInfo | null {
   const p = normalizeRel(relPath);
   if (p.startsWith("packages/shared/")) return { service: null, layer: "shared" };
@@ -48,6 +54,7 @@ export function classifyFile(relPath: string): ServiceLayerInfo | null {
   return { service, layer: folder };
 }
 
+// Allowed third-party packages per architectural layer
 function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boolean {
   if (layer === "main") return true;
   if (layer === "domain") return false;
@@ -83,6 +90,7 @@ function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boole
   return false;
 }
 
+// Resolve workspace @vf/* import aliases into layer descriptors
 function resolvePackageImport(specifier: string): ServiceLayerInfo | null {
   if (specifier === "@vf/shared" || specifier.startsWith("@vf/shared/")) {
     return { service: null, layer: "shared" };
@@ -96,6 +104,7 @@ function resolvePackageImport(specifier: string): ServiceLayerInfo | null {
   return null;
 }
 
+// Enforce directional import dependencies and forbid cross-service imports
 function isAllowedInternal(from: ServiceLayerInfo, target: ServiceLayerInfo): boolean {
   if (from.layer === "main") return true;
 
@@ -135,6 +144,7 @@ function isAllowedInternal(from: ServiceLayerInfo, target: ServiceLayerInfo): bo
   return false;
 }
 
+// Check a single import specifier from a file and return violation text if disallowed
 export function violationOf(fromRel: string, specifier: string): string | null {
   const from = normalizeRel(fromRel);
   const fromInfo = classifyFile(from);
@@ -165,6 +175,7 @@ export function violationOf(fromRel: string, specifier: string): string | null {
   return null;
 }
 
+// Parse static and dynamic import specifiers from a TypeScript file
 function extractSpecifiers(filePath: string): string[] {
   const content = readFileSync(filePath, "utf8");
   const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true);
@@ -195,6 +206,7 @@ function extractSpecifiers(filePath: string): string[] {
   return specs;
 }
 
+// Recursively collect TypeScript source files under a directory
 function walkTs(dir: string, out: string[] = []): string[] {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir)) {
@@ -207,6 +219,7 @@ function walkTs(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+// Verify import boundaries across packages/ and services/
 export function checkLayers(rootDir: string = DEFAULT_ROOT): string[] {
   const files = [...walkTs(join(rootDir, "packages")), ...walkTs(join(rootDir, "services"))];
   const violations = new Set<string>();
@@ -228,6 +241,7 @@ export function checkLayers(rootDir: string = DEFAULT_ROOT): string[] {
   return Array.from(violations).sort();
 }
 
+// Infer a Lambda's architectural layer from its name or handler path
 function detectLayerFromFnName(fnName: string, configText: string): Layer | null {
   const lower = `${fnName} ${configText}`.toLowerCase();
   if (lower.includes("domain")) return "domain";
@@ -237,6 +251,7 @@ function detectLayerFromFnName(fnName: string, configText: string): Layer | null
   return null;
 }
 
+// Look up a named property initializer on an object literal AST node
 function getPropertyExpr(obj: ts.ObjectLiteralExpression, propName: string): ts.Expression | undefined {
   for (const prop of obj.properties) {
     if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === propName) {
@@ -246,6 +261,7 @@ function getPropertyExpr(obj: ts.ObjectLiteralExpression, propName: string): ts.
   return undefined;
 }
 
+// Verify IaC Lambda IAM invoke permissions match the allowed call graph
 export function checkIacIam(rootDir: string = DEFAULT_ROOT): string[] {
   const servicesDir = join(rootDir, "services");
   if (!existsSync(servicesDir)) return [];
@@ -309,6 +325,7 @@ export function checkIacIam(rootDir: string = DEFAULT_ROOT): string[] {
   return violations;
 }
 
+// CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("layer-check")) {
   const importViolations = checkLayers(DEFAULT_ROOT);

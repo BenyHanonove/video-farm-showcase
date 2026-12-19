@@ -1,7 +1,8 @@
-// Run once per stage by the owner. Password is typed hidden into the terminal.
-// AWS_PROFILE=benjamin AWS_REGION=eu-west-1 USER_POOL_ID=<id> npx tsx scripts/create-admin.ts
+// Node built-ins for hidden terminal prompts
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
+
+// External AWS Cognito SDK commands
 import {
   AdminAddUserToGroupCommand,
   AdminCreateUserCommand,
@@ -9,14 +10,19 @@ import {
   CognitoIdentityProviderClient,
   ListUsersCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
+
+// Shared structured logger
 import { logger } from "@vf/shared";
 
+// Run once per stage by the owner. Password is typed hidden into the terminal.
+// AWS_PROFILE=benjamin AWS_REGION=eu-west-1 USER_POOL_ID=<id> npx tsx scripts/create-admin.ts
 const userPoolId = process.env.USER_POOL_ID;
 if (!userPoolId) {
   process.stderr.write("Set USER_POOL_ID (from SSM /vf/<stage>/cognito/user-pool-id).\n");
   process.exit(1);
 }
 
+// Terminal output wrapper that suppresses echoed password characters
 let muted = false;
 const output = new Writable({
   write(chunk, encoding, callback) {
@@ -26,6 +32,7 @@ const output = new Writable({
 });
 const rl = createInterface({ input: process.stdin, output, terminal: true });
 
+// Prompt the user for input with optional hidden echo
 const ask = (question: string, hidden: boolean): Promise<string> =>
   new Promise((resolve) => {
     rl.question(question, (answer) => {
@@ -36,9 +43,11 @@ const ask = (question: string, hidden: boolean): Promise<string> =>
     muted = hidden;
   });
 
+// Create the single ADMIN user in the Cognito pool if none exist yet
 const main = async (): Promise<void> => {
   const cognito = new CognitoIdentityProviderClient({});
 
+  // Refuse if the pool already contains a user
   const existing = await cognito.send(new ListUsersCommand({ UserPoolId: userPoolId, Limit: 1 }));
   if ((existing.Users ?? []).length > 0) {
     process.stderr.write("This pool already has a user. Only one admin is allowed; nothing was changed.\n");
@@ -49,6 +58,7 @@ const main = async (): Promise<void> => {
   const password = await ask("Password (min 12 chars, upper + lower + number): ", true);
   const again = await ask("Repeat password: ", true);
 
+  // Validate email format and password complexity
   if (!/^\S+@\S+\.\S+$/.test(email)) {
     process.stderr.write("That does not look like an email address.\n");
     return;
@@ -62,6 +72,7 @@ const main = async (): Promise<void> => {
     return;
   }
 
+  // Create user, set permanent password, and assign ADMIN group
   await cognito.send(
     new AdminCreateUserCommand({
       UserPoolId: userPoolId,

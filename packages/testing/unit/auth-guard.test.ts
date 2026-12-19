@@ -1,8 +1,14 @@
+// Node built-in test runner and assertions
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import type { PreAuthenticationTriggerEvent, PreSignUpTriggerEvent } from "aws-lambda";
-import { handleAuthGuard } from "../../../services/core/auth-guard/index.js";
 
+// External AWS Lambda trigger event types
+import type { PreAuthenticationTriggerEvent, PreSignUpTriggerEvent } from "aws-lambda";
+
+// Subject under test
+import { handleAuthGuard } from "@vf/core/auth-guard/index";
+
+// Build a mock Cognito PreSignUp trigger event
 function makePreSignUpEvent(email: string): PreSignUpTriggerEvent {
   return {
     version: "1",
@@ -20,6 +26,7 @@ function makePreSignUpEvent(email: string): PreSignUpTriggerEvent {
   };
 }
 
+// Build a mock Cognito PreAuthentication trigger event
 function makePreAuthEvent(email: string): PreAuthenticationTriggerEvent {
   return {
     version: "1",
