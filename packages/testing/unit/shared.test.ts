@@ -1,0 +1,63 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  ok,
+  err,
+  ERROR_HTTP_STATUS,
+  newId,
+  isValidUlid,
+  logger,
+} from "@vf/shared";
+
+describe("packages/shared", () => {
+  it("builds ok and err LayerResponse shapes", () => {
+    const success = ok({ count: 3 });
+    assert.deepEqual(success, { ok: true, data: { count: 3 } });
+
+    const failure = err("NotFound", "Channel not found", { id: "123" });
+    assert.deepEqual(failure, {
+      ok: false,
+      error: { type: "NotFound", message: "Channel not found", details: { id: "123" } },
+    });
+  });
+
+  it("maps DomainErrorType to expected HTTP status codes", () => {
+    assert.equal(ERROR_HTTP_STATUS.Validation, 400);
+    assert.equal(ERROR_HTTP_STATUS.Forbidden, 403);
+    assert.equal(ERROR_HTTP_STATUS.NotFound, 404);
+    assert.equal(ERROR_HTTP_STATUS.AlreadyExists, 409);
+    assert.equal(ERROR_HTTP_STATUS.Conflict, 409);
+    assert.equal(ERROR_HTTP_STATUS.Policy, 422);
+    assert.equal(ERROR_HTTP_STATUS.Upstream, 502);
+  });
+
+  it("generates and validates ULIDs", () => {
+    const id1 = newId();
+    const id2 = newId();
+    assert.equal(isValidUlid(id1), true);
+    assert.equal(isValidUlid(id2), true);
+    assert.notEqual(id1, id2);
+    assert.equal(isValidUlid("not-a-ulid"), false);
+  });
+
+  it("logs structured JSON without throwing on Error objects", () => {
+    const lines: string[] = [];
+    const originalWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      lines.push(chunk.toString());
+      return true;
+    }) as typeof process.stderr.write;
+
+    try {
+      logger.error(new Error("boom"), { requestId: "req-1" });
+    } finally {
+      process.stderr.write = originalWrite;
+    }
+
+    assert.equal(lines.length, 1);
+    const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+    assert.equal(parsed.level, "error");
+    assert.equal(parsed.message, "boom");
+    assert.equal(parsed.requestId, "req-1");
+  });
+});

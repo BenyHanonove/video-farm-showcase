@@ -1,0 +1,33 @@
+{
+  "name": "video-farm",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "type-check": "tsc --noEmit",
+    "lint": "eslint .",
+    "layer-check": "tsx packages/testing/pipeline/layer-check.ts",
+    "secret-scan": "tsx packages/testing/pipeline/secret-scan.ts",
+    "test": "npm run test:unit",
+    "test:unit": "node packages/testing/pipeline/run-unit-tests.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.25.0",
+    "@types/aws-lambda": "^8.10.149",
+    "@types/node": "^22.14.0",
+    "eslint": "^9.25.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0"
+  },
+  "dependencies": {
+    "@aws-sdk/client-lambda": "^3.787.0",
+    "http-status-codes": "^2.3.0",
+    "ulid": "^2.3.0"
+  }
+}
