@@ -12,6 +12,7 @@
       "@vf/testing/*": ["packages/testing/*.ts"],
       "@vf/core/*": ["services/core/*.ts"],
       "@vf/channels/*": ["services/channels/*.ts"],
+      "@vf/pitches/*": ["services/pitches/*.ts"],
       "@vf/scripts/*": ["scripts/*.ts"]
     }
   },
