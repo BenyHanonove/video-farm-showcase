@@ -219,6 +219,27 @@ describe("render fleet scaling decisions", () => {
     assert.equal(called, false);
   });
 
+  it("launchRenderWorker passes ImageId from configured render-ami-id", async () => {
+    const sent: Array<{ input?: Record<string, unknown> }> = [];
+    const fakeEc2 = {
+      send: async (cmd: { input?: Record<string, unknown> }) => {
+        sent.push(cmd);
+        return { Instances: [{ InstanceId: "i-with-ami" }] };
+      },
+    };
+    const res = await launchRenderWorker(
+      {
+        ec2: fakeEc2 as never,
+        launchTemplateId: "lt-012345",
+        useSpot: false,
+        renderAmiId: "ami-0abc1234def567890",
+      },
+      { jobId: "job-ami" },
+    );
+    assert.deepEqual(res, { instanceId: "i-with-ami" });
+    assert.equal(sent[0]?.input?.ImageId, "ami-0abc1234def567890");
+  });
+
   it("launchRenderWorker uses distinct ClientToken on on-demand fallback after spot capacity error", async () => {
     const tokens: string[] = [];
     const fakeEc2 = {

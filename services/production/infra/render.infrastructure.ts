@@ -90,38 +90,33 @@ export function createRenderFleetInfrastructure(
 
   // SSM parameter holding the built worker AMI ID (initialized to "unconfigured" so safe launch refuses until built)
   const renderAmiParamName = `/vf/${stage}/production/render-ami-id`;
-  const renderAmiParam = new aws.ssm.Parameter(
+  new aws.ssm.Parameter(
     `Ssm${renderAmiParamName.replace(/[^a-zA-Z0-9]/g, "")}`,
     { name: renderAmiParamName, type: "String", value: "unconfigured", overwrite: true },
     { ignoreChanges: ["value"] },
   );
 
-  // EC2 LaunchTemplate referencing the SSM AMI parameter (no hardcoded region or account ID)
-  const launchTemplate = new aws.ec2.LaunchTemplate(
-    "RenderWorkerLaunchTemplate",
-    {
-      name: `vf-${stage}-render-worker`,
-      updateDefaultVersion: true,
-      imageId: `resolve:ssm:${renderAmiParamName}`,
-      instanceType: "c7g.xlarge",
-      iamInstanceProfile: { arn: workerProfile.arn },
-      instanceInitiatedShutdownBehavior: "terminate",
-      metadataOptions: {
-        httpEndpoint: "enabled",
-        httpTokens: "required",
-      },
-      tagSpecifications: [
-        {
-          resourceType: "instance",
-          tags: {
-            "vf:role": "render-worker",
-            "vf:stage": stage,
-          },
-        },
-      ],
+  // EC2 LaunchTemplate without imageId so initial pre-AMI deploys succeed; launchRenderWorker supplies ImageId from SSM
+  const launchTemplate = new aws.ec2.LaunchTemplate("RenderWorkerLaunchTemplate", {
+    name: `vf-${stage}-render-worker`,
+    updateDefaultVersion: true,
+    instanceType: "c7g.xlarge",
+    iamInstanceProfile: { arn: workerProfile.arn },
+    instanceInitiatedShutdownBehavior: "terminate",
+    metadataOptions: {
+      httpEndpoint: "enabled",
+      httpTokens: "required",
     },
-    { dependsOn: [renderAmiParam] },
-  );
+    tagSpecifications: [
+      {
+        resourceType: "instance",
+        tags: {
+          "vf:role": "render-worker",
+          "vf:stage": stage,
+        },
+      },
+    ],
+  });
 
   // CloudWatch alarm if any render job sits in queue > 2 hours
   new aws.cloudwatch.MetricAlarm("RenderQueueAgeAlarm", {

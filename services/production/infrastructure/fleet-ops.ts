@@ -86,6 +86,7 @@ export async function launchRenderWorker(
     const res = await deps.ec2.send(
       new RunInstancesCommand({
         LaunchTemplate: { LaunchTemplateId: deps.launchTemplateId },
+        ImageId: amiId,
         MinCount: 1,
         MaxCount: 1,
         ClientToken: clientToken,

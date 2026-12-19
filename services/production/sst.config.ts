@@ -156,15 +156,29 @@ export default $config({
           resources: ["*"],
         },
         {
-          actions: ["ec2:RunInstances", "ec2:CreateTags"],
+          actions: ["ec2:RunInstances"],
           resources: [
             `arn:aws:ec2:${region}:${accountId}:instance/*`,
-            `arn:aws:ec2:${region}:${accountId}:launch-template/*`,
+            launchTemplate.arn,
             `arn:aws:ec2:${region}:${accountId}:subnet/*`,
             `arn:aws:ec2:${region}:${accountId}:network-interface/*`,
             `arn:aws:ec2:${region}:${accountId}:security-group/*`,
             `arn:aws:ec2:${region}:${accountId}:volume/*`,
             `arn:aws:ec2:${region}::image/*`,
+          ],
+        },
+        {
+          actions: ["ec2:CreateTags"],
+          resources: [
+            `arn:aws:ec2:${region}:${accountId}:instance/*`,
+            `arn:aws:ec2:${region}:${accountId}:volume/*`,
+          ],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "ec2:CreateAction",
+              values: ["RunInstances"],
+            },
           ],
         },
         {
