@@ -4,3 +4,4 @@ export * from "@vf/runtime/lambda-invoker";
 export * from "@vf/runtime/claims";
 export * from "@vf/runtime/roles-guard";
 export * from "@vf/runtime/http-response";
+export * from "@vf/runtime/retry";
