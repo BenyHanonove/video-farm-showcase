@@ -8,7 +8,8 @@
       "@vf/runtime": ["packages/runtime/src/index.ts"],
       "@vf/runtime/*": ["packages/runtime/src/*.ts"],
       "@vf/testing/*": ["packages/testing/*.ts"],
-      "@vf/core/*": ["services/core/*.ts"]
+      "@vf/core/*": ["services/core/*.ts"],
+      "@vf/scripts/*": ["scripts/*.ts"]
     }
   },
   "include": [
