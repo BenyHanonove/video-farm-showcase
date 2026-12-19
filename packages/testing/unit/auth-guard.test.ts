@@ -34,11 +34,20 @@ function makePreAuthEvent(email: string): PreAuthenticationTriggerEvent {
 }
 
 describe("auth-guard", () => {
-  it("always rejects preSignUp", async () => {
+  it("always rejects preSignUp self-signup", async () => {
     await assert.rejects(
       () => handleAuthGuard(makePreSignUpEvent("owner@example.com"), async () => ["owner@example.com"]),
       /Sign-up is disabled/,
     );
+  });
+
+  it("allows PreSignUp_AdminCreateUser", async () => {
+    const event: PreSignUpTriggerEvent = {
+      ...makePreSignUpEvent("owner@example.com"),
+      triggerSource: "PreSignUp_AdminCreateUser",
+    };
+    const result = await handleAuthGuard(event, async () => []);
+    assert.equal(result, event);
   });
 
   it("rejects preAuthentication when email is not in allowed list", async () => {

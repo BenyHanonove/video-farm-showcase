@@ -20,6 +20,10 @@ export async function handleAuthGuard(
   event: AuthGuardEvent,
   getAllowedEmails: () => Promise<string[]> = fetchAllowedEmailsFromSsm,
 ): Promise<AuthGuardEvent> {
+  if (event.triggerSource === "PreSignUp_AdminCreateUser") {
+    return event;
+  }
+
   if (event.triggerSource.startsWith("PreSignUp_")) {
     throw new Error("Sign-up is disabled");
   }
