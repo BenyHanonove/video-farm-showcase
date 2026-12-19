@@ -11,11 +11,14 @@
   },
   "include": [
     "packages/**/*.ts",
-    "services/**/*.ts"
+    "services/**/*.ts",
+    "scripts/**/*.ts"
   ],
   "exclude": [
     "node_modules",
     ".sst",
-    "dist"
+    "dist",
+    "services/*/sst.config.ts",
+    "services/*/infra/**"
   ]
 }
