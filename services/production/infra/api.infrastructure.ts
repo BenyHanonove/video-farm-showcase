@@ -7,7 +7,11 @@ import type { Stage } from "@vf/shared";
 const PROTECTED_ROUTES = [
   "GET /videos",
   "GET /videos/{id}",
+  "POST /videos/{id}/approve",
+  "POST /videos/{id}/changes",
+  "POST /videos/{id}/reject",
   "POST /videos/{id}/retry",
+  "POST /videos/{id}/mark-published",
   "GET /costs",
   "GET /render/fleet",
 ] as const;

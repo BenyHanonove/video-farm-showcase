@@ -3,10 +3,14 @@ import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
 // Application use cases and workflow step handlers
 import {
+  approveVideoUseCase,
   getCostsUseCase,
   getFleetUseCase,
   getVideoUseCase,
   listVideosUseCase,
+  markPublishedUseCase,
+  rejectVideoUseCase,
+  requestChangesUseCase,
   retryVideoUseCase,
   startBuildUseCase,
   stepAssets,
@@ -33,6 +37,14 @@ export const handler = createLayerHandler({
     listVideosUseCase(invoker, (payload ?? {}) as { channelId?: string; status?: string }, ctx),
   "production.query.get": (payload, ctx) => getVideoUseCase(invoker, payload as { id: string }, ctx),
   "production.command.retry": (payload, ctx) => retryVideoUseCase(invoker, payload as { id: string }, ctx),
+  "production.command.approve": (payload, ctx) =>
+    approveVideoUseCase(invoker, payload as { id: string; timestamp: number }, ctx),
+  "production.command.requestChanges": (payload, ctx) =>
+    requestChangesUseCase(invoker, payload as { id: string; text: string; scope: "metadata" | "thumbnail" | "rebuild"; timestamp: number }, ctx),
+  "production.command.reject": (payload, ctx) =>
+    rejectVideoUseCase(invoker, payload as { id: string; timestamp: number; reason?: string }, ctx),
+  "production.command.markPublished": (payload, ctx) =>
+    markPublishedUseCase(invoker, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
   "production.query.costs": (payload, ctx) =>
     getCostsUseCase(invoker, (payload ?? {}) as { channelId?: string; from?: string; to?: string }, ctx),
   "production.query.fleet": (_payload, ctx) => getFleetUseCase(invoker, ctx),

@@ -104,6 +104,38 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
         return toHttpResponse(StatusCodes.ACCEPTED, "Video retry started", res.data);
       }
 
+      const approveMatch = path.match(/^\/videos\/([^/]+)\/approve$/);
+      if (method === "POST" && approveMatch) {
+        const body = httpEvent.body ? (JSON.parse(httpEvent.body) as Record<string, unknown>) : {};
+        const res = await invoker.call("application", "production.command.approve", { id: approveMatch[1], ...body }, ctx);
+        if (!res.ok) return layerErrorToHttp(res);
+        return toHttpResponse(StatusCodes.OK, "Video approved", res.data);
+      }
+
+      const changesMatch = path.match(/^\/videos\/([^/]+)\/changes$/);
+      if (method === "POST" && changesMatch) {
+        const body = httpEvent.body ? (JSON.parse(httpEvent.body) as Record<string, unknown>) : {};
+        const res = await invoker.call("application", "production.command.requestChanges", { id: changesMatch[1], ...body }, ctx);
+        if (!res.ok) return layerErrorToHttp(res);
+        return toHttpResponse(StatusCodes.OK, "Changes processed", res.data);
+      }
+
+      const rejectMatch = path.match(/^\/videos\/([^/]+)\/reject$/);
+      if (method === "POST" && rejectMatch) {
+        const body = httpEvent.body ? (JSON.parse(httpEvent.body) as Record<string, unknown>) : {};
+        const res = await invoker.call("application", "production.command.reject", { id: rejectMatch[1], ...body }, ctx);
+        if (!res.ok) return layerErrorToHttp(res);
+        return toHttpResponse(StatusCodes.OK, "Video rejected", res.data);
+      }
+
+      const publishMatch = path.match(/^\/videos\/([^/]+)\/mark-published$/);
+      if (method === "POST" && publishMatch) {
+        const body = httpEvent.body ? (JSON.parse(httpEvent.body) as Record<string, unknown>) : {};
+        const res = await invoker.call("application", "production.command.markPublished", { id: publishMatch[1], ...body }, ctx);
+        if (!res.ok) return layerErrorToHttp(res);
+        return toHttpResponse(StatusCodes.OK, "Video marked published", res.data);
+      }
+
       const idMatch = path.match(/^\/videos\/([^/]+)$/);
       if (method === "GET" && idMatch) {
         const res = await invoker.call("application", "production.query.get", { id: idMatch[1] }, ctx);

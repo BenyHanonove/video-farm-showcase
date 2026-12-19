@@ -105,6 +105,91 @@ export async function getFleetUseCase(
   return invoker.call("infrastructure", "fleet.status", {}, ctx);
 }
 
+// Approve an awaiting_approval video and publish video.approved
+export async function approveVideoUseCase(
+  invoker: Invoker,
+  input: { id: string; timestamp: number },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto>> {
+  const approved = await invoker.call<VideoDto>("infrastructure", "videoRepo.approve", input, ctx);
+  if (!approved.ok) return approved;
+  await invoker.call("infrastructure", "events.publish", {
+    detailType: "video.approved",
+    detail: { channelId: approved.data.channelId, videoId: approved.data.id, ownerId: ctx.ownerId },
+  }, ctx);
+  return approved;
+}
+
+// Request changes (metadata/thumbnail revise inline; rebuild restarts workflow)
+export async function requestChangesUseCase(
+  invoker: Invoker,
+  input: { id: string; text: string; scope: "metadata" | "thumbnail" | "rebuild"; timestamp: number },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto>> {
+  if (!input.text || input.text.trim().length === 0) {
+    return err("Validation", "Change request text is required");
+  }
+  if (!["metadata", "thumbnail", "rebuild"].includes(input.scope)) {
+    return err("Validation", "scope must be metadata, thumbnail, or rebuild");
+  }
+  const updated = await invoker.call<VideoDto>("infrastructure", "videoRepo.addComment", input, ctx);
+  if (!updated.ok) return updated;
+
+  if (input.scope === "rebuild") {
+    await invoker.call("infrastructure", "workflow.start", {
+      channelId: updated.data.channelId,
+      videoId: updated.data.id,
+      pitchId: updated.data.pitchId,
+      ownerId: ctx.ownerId,
+      resumeFrom: "script",
+    }, ctx);
+    return updated;
+  }
+
+  await invoker.call("infrastructure", "build.finalize", {
+    channelId: updated.data.channelId,
+    videoId: updated.data.id,
+  }, ctx);
+  await invoker.call("infrastructure", "videoRepo.updateStatus", {
+    channelId: updated.data.channelId,
+    id: updated.data.id,
+    status: "awaiting_approval",
+  }, ctx);
+  return invoker.call<VideoDto>("infrastructure", "videoRepo.getById", { id: updated.data.id }, ctx);
+}
+
+// Reject a video (terminal)
+export async function rejectVideoUseCase(
+  invoker: Invoker,
+  input: { id: string; timestamp: number; reason?: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto>> {
+  return invoker.call<VideoDto>("infrastructure", "videoRepo.reject", input, ctx);
+}
+
+// Mark an approved video as published on YouTube and publish video.published
+export async function markPublishedUseCase(
+  invoker: Invoker,
+  input: { id: string; youtubeVideoId: string; timestamp: number },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto>> {
+  if (!input.youtubeVideoId || input.youtubeVideoId.trim().length === 0) {
+    return err("Validation", "youtubeVideoId is required");
+  }
+  const published = await invoker.call<VideoDto>("infrastructure", "videoRepo.markPublished", input, ctx);
+  if (!published.ok) return published;
+  await invoker.call("infrastructure", "events.publish", {
+    detailType: "video.published",
+    detail: {
+      channelId: published.data.channelId,
+      videoId: published.data.id,
+      youtubeVideoId: published.data.youtubeVideoId,
+      ownerId: ctx.ownerId,
+    },
+  }, ctx);
+  return published;
+}
+
 // Step 1: validate channel is active and bible approved
 export async function stepLoadContext(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
   const ch = await invoker.call<{ status: string; bibleStatus: string }>("infrastructure", "build.loadContext", input, ctx);

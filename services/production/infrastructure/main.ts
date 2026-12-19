@@ -18,11 +18,15 @@ import type { RawScene, VideoStatus } from "@vf/production/domain/video";
 
 // Infrastructure repository and build step operations
 import {
+  addReviewComment,
+  approveVideo,
   createQueuedVideo,
   getVideoById,
   listCostEntries,
   listVideos,
   markVideoFailed,
+  markVideoPublished,
+  rejectVideo,
   setExecutionArn,
   setQueuedForRetry,
   updateVideoStatus,
@@ -43,6 +47,7 @@ import {
   type BuildDeps,
 } from "@vf/production/infrastructure/build-ops";
 import { getFleetStatus } from "@vf/production/infrastructure/fleet-ops";
+import { uploadFromS3Stub } from "@vf/production/infrastructure/drive-ops";
 
 const sqs = new SQSClient({});
 const renderJobTable = process.env.RENDER_JOB_TABLE_NAME ?? "";
@@ -102,4 +107,13 @@ export const handler = createLayerHandler({
     return publishProductionEvent(deps.events, deps.busName, p.detailType, p.detail);
   },
   "fleet.status": () => getFleetStatus(deps.doc, sqs, renderJobTable, renderQueueUrl),
+  "videoRepo.approve": (payload, ctx) =>
+    approveVideo(deps.doc, deps.videoTable, payload as { id: string; timestamp: number }, ctx),
+  "videoRepo.addComment": (payload, ctx) =>
+    addReviewComment(deps.doc, deps.videoTable, payload as { id: string; text: string; scope: string; timestamp: number }, ctx),
+  "videoRepo.reject": (payload, ctx) =>
+    rejectVideo(deps.doc, deps.videoTable, payload as { id: string; timestamp: number; reason?: string }, ctx),
+  "videoRepo.markPublished": (payload, ctx) =>
+    markVideoPublished(deps.doc, deps.videoTable, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
+  "drive.uploadFromS3": (payload) => uploadFromS3Stub(payload as { channelId: string; videoId: string }),
 });

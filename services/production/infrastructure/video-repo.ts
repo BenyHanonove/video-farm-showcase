@@ -199,3 +199,136 @@ export async function listCostEntries(
   }
   return ok({ entries });
 }
+
+// Find raw video record by id for OCC review transitions
+async function findVideoRecord(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  id: string,
+  ctx: RequestContext,
+): Promise<VideoRecord | null> {
+  const res = await doc.send(new ScanCommand({ TableName: tableName }));
+  return ((res.Items ?? []) as VideoRecord[]).find((r) => r.id === id && r.owner === ctx.ownerId) ?? null;
+}
+
+// Approve an awaiting_approval video with OCC check
+export async function approveVideo(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  input: { id: string; timestamp: number },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto>> {
+  const existing = await findVideoRecord(doc, tableName, input.id, ctx);
+  if (!existing) return err("NotFound", `Video "${input.id}" not found`);
+  if (existing.status !== "awaiting_approval") {
+    return err("Conflict", `Video must be awaiting_approval to approve (status is "${existing.status}")`);
+  }
+  if (input.timestamp && existing.timestamp !== input.timestamp) {
+    return err("Conflict", "Stale timestamp");
+  }
+  const now = Date.now();
+  const res = await doc.send(
+    new UpdateCommand({
+      TableName: tableName,
+      Key: { channelId: existing.channelId, id: existing.id },
+      UpdateExpression: "SET #st = :st, #ts = :now, lastEditor = :ed",
+      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+      ExpressionAttributeValues: { ":st": "approved", ":now": now, ":ed": "api" satisfies LastEditor },
+      ReturnValues: "ALL_NEW",
+    }),
+  );
+  return ok(toVideoDto(res.Attributes as VideoRecord));
+}
+
+// Append a review comment and move to changes_requested with OCC check
+export async function addReviewComment(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  input: { id: string; text: string; scope: string; timestamp: number },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto>> {
+  const existing = await findVideoRecord(doc, tableName, input.id, ctx);
+  if (!existing) return err("NotFound", `Video "${input.id}" not found`);
+  if (input.timestamp && existing.timestamp !== input.timestamp) {
+    return err("Conflict", "Stale timestamp");
+  }
+  const now = Date.now();
+  const res = await doc.send(
+    new UpdateCommand({
+      TableName: tableName,
+      Key: { channelId: existing.channelId, id: existing.id },
+      UpdateExpression:
+        "SET #st = :st, reviewComments = list_append(if_not_exists(reviewComments, :empty), :c), #ts = :now, lastEditor = :ed",
+      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+      ExpressionAttributeValues: {
+        ":st": "changes_requested",
+        ":empty": [],
+        ":c": [{ at: now, text: input.text, scope: input.scope }],
+        ":now": now,
+        ":ed": "api" satisfies LastEditor,
+      },
+      ReturnValues: "ALL_NEW",
+    }),
+  );
+  return ok(toVideoDto(res.Attributes as VideoRecord));
+}
+
+// Reject a video (terminal) with OCC check
+export async function rejectVideo(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  input: { id: string; timestamp: number; reason?: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto>> {
+  const existing = await findVideoRecord(doc, tableName, input.id, ctx);
+  if (!existing) return err("NotFound", `Video "${input.id}" not found`);
+  if (input.timestamp && existing.timestamp !== input.timestamp) {
+    return err("Conflict", "Stale timestamp");
+  }
+  const now = Date.now();
+  const res = await doc.send(
+    new UpdateCommand({
+      TableName: tableName,
+      Key: { channelId: existing.channelId, id: existing.id },
+      UpdateExpression: "SET #st = :st, #ts = :now, lastEditor = :ed",
+      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+      ExpressionAttributeValues: { ":st": "rejected", ":now": now, ":ed": "api" satisfies LastEditor },
+      ReturnValues: "ALL_NEW",
+    }),
+  );
+  return ok(toVideoDto(res.Attributes as VideoRecord));
+}
+
+// Mark an approved video as published with its YouTube video ID
+export async function markVideoPublished(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  input: { id: string; youtubeVideoId: string; timestamp: number },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto>> {
+  const existing = await findVideoRecord(doc, tableName, input.id, ctx);
+  if (!existing) return err("NotFound", `Video "${input.id}" not found`);
+  if (existing.status !== "approved") {
+    return err("Conflict", `Video must be approved to mark published (status is "${existing.status}")`);
+  }
+  if (input.timestamp && existing.timestamp !== input.timestamp) {
+    return err("Conflict", "Stale timestamp");
+  }
+  const now = Date.now();
+  const res = await doc.send(
+    new UpdateCommand({
+      TableName: tableName,
+      Key: { channelId: existing.channelId, id: existing.id },
+      UpdateExpression: "SET #st = :st, youtubeVideoId = :yt, #ts = :now, lastEditor = :ed",
+      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+      ExpressionAttributeValues: {
+        ":st": "published",
+        ":yt": input.youtubeVideoId,
+        ":now": now,
+        ":ed": "api" satisfies LastEditor,
+      },
+      ReturnValues: "ALL_NEW",
+    }),
+  );
+  return ok(toVideoDto(res.Attributes as VideoRecord));
+}
