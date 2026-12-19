@@ -134,7 +134,14 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep):
   const res = await deps.doc.send(new GetCommand({ TableName: deps.modelTable, Key: { channelId, step } }));
   if (res.Item) {
     const r = res.Item as ModelStepConfig;
-    return { provider: r.provider, model: r.model, params: r.params ?? {} };
+    return {
+      provider: r.provider,
+      model: r.model,
+      params: r.params ?? {},
+      ...(typeof r.fallbackModel === "string" && r.fallbackModel.trim() !== ""
+        ? { fallbackModel: r.fallbackModel }
+        : {}),
+    };
   }
   const param = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/defaults/${step}` }));
   return parseStepConfig(param.Parameter?.Value, step, deps.stage);
@@ -277,6 +284,7 @@ export async function buildResearch(
   const providers = createProviders(setting.provider, process.env.OPENROUTER_API_KEY);
   const res = await providers.chat.complete({
     model: setting.model,
+    fallbackModel: setting.fallbackModel,
     messages: buildResearchPrompt({ title: pitch?.title ?? "Untitled", briefJson: JSON.stringify(pitch?.brief ?? {}), tone: "calm" }),
     json: true,
     params: setting.params,
@@ -305,6 +313,7 @@ export async function buildScript(
   const providers = createProviders(setting.provider, process.env.OPENROUTER_API_KEY);
   const res = await providers.chat.complete({
     model: setting.model,
+    fallbackModel: setting.fallbackModel,
     messages: buildScriptPrompt({ title: input.videoId, researchJson: "{}", minMinutes: 8, maxMinutes: 12, bannedTopics: [] }),
     json: true,
     params: setting.params,
@@ -340,6 +349,7 @@ export async function buildPlanScenesDraft(
   const providers = createProviders(setting.provider, process.env.OPENROUTER_API_KEY);
   await providers.chat.complete({
     model: setting.model,
+    fallbackModel: setting.fallbackModel,
     messages: buildScenesPrompt({ scriptJson: "{}", basePrompt: ch?.bible?.artStyle?.basePrompt ?? "" }),
     json: true,
     params: setting.params,
@@ -408,6 +418,7 @@ export async function buildGenerateAssets(
     if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, imgKey))) {
       const img = await imgProviders.image.generate({
         model: imageSetting.model,
+        fallbackModel: imageSetting.fallbackModel,
         prompt: scene.imagePrompt,
         size: "1280x720",
       });
@@ -434,6 +445,7 @@ export async function buildGenerateAssets(
     if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, audioKey))) {
       const audio = await voiceProviders.speech.synthesize({
         model: voiceSetting.model,
+        fallbackModel: voiceSetting.fallbackModel,
         voice: "onyx",
         text: scene.narration,
       });
@@ -480,10 +492,16 @@ export async function buildFinalize(
 
   await metaProviders.chat.complete({
     model: metaSetting.model,
+    fallbackModel: metaSetting.fallbackModel,
     messages: buildMetadataPrompt({ title: "Space Mystery", scriptSummary: "Summary", chapters: ["00:00 Intro"] }),
     json: true,
   });
-  const thumb = await thumbProviders.image.generate({ model: thumbSetting.model, prompt: "dramatic space thumbnail", size: "1280x720" });
+  const thumb = await thumbProviders.image.generate({
+    model: thumbSetting.model,
+    fallbackModel: thumbSetting.fallbackModel,
+    prompt: "dramatic space thumbnail",
+    size: "1280x720",
+  });
   const thumbKey = `videos/${input.channelId}/${input.videoId}/thumb.png`;
   const videoKey = `videos/${input.channelId}/${input.videoId}/render/final.mp4`;
   await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: thumb.data, ContentType: "image/png" }));

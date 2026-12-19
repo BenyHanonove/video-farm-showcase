@@ -43,6 +43,7 @@ export interface ChatRequest {
   messages: ChatMessage[];
   json?: boolean;
   params?: Record<string, unknown>;
+  fallbackModel?: string;
 }
 
 export interface ImageRequest {
@@ -50,6 +51,7 @@ export interface ImageRequest {
   prompt: string;
   size: string;
   params?: Record<string, unknown>;
+  fallbackModel?: string;
 }
 
 export interface SpeechRequest {
@@ -57,6 +59,7 @@ export interface SpeechRequest {
   voice: string;
   text: string;
   params?: Record<string, unknown>;
+  fallbackModel?: string;
 }
 
 export interface ChatProvider {
