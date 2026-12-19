@@ -11,15 +11,21 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3
 import { SFNClient, SendTaskFailureCommand, SendTaskHeartbeatCommand, SendTaskSuccessCommand } from "@aws-sdk/client-sfn";
 import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 
-// Shared logger and worker helpers
-import { logger } from "@vf/shared";
+// Shared logger, config loader, and worker helpers
+import { loadConfig, logger } from "@vf/shared";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpeg-args";
 import { runWorkerLoop, type RenderQueueMessage, type WorkerDeps } from "@vf/production/worker/worker-loop";
 
-const REGION = process.env.AWS_REGION || "eu-west-1";
-const QUEUE_URL = process.env.RENDER_QUEUE_URL ?? "";
-const BUCKET = process.env.ASSETS_BUCKET ?? "";
-const RENDER_JOB_TABLE = process.env.RENDER_JOB_TABLE_NAME ?? "";
+const workerConfig = loadConfig(process.env, {
+  AWS_REGION: { required: false, default: "eu-west-1" },
+  RENDER_QUEUE_URL: { required: true },
+  ASSETS_BUCKET: { required: true },
+  RENDER_JOB_TABLE_NAME: { required: true },
+});
+const REGION = workerConfig.AWS_REGION;
+const QUEUE_URL = workerConfig.RENDER_QUEUE_URL;
+const BUCKET = workerConfig.ASSETS_BUCKET;
+const RENDER_JOB_TABLE = workerConfig.RENDER_JOB_TABLE_NAME;
 
 const sqs = new SQSClient({ region: REGION });
 const s3 = new S3Client({ region: REGION });

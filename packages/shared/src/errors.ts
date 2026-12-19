@@ -30,3 +30,14 @@ export class DomainException extends Error {
     this.details = details;
   }
 }
+
+// Typed exception for missing or invalid runtime configuration
+export class ConfigError extends Error {
+  readonly keys: string[];
+
+  constructor(message: string, keys: string[] = []) {
+    super(message);
+    this.name = "ConfigError";
+    this.keys = keys;
+  }
+}

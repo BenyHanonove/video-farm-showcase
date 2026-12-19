@@ -13,7 +13,7 @@ import {
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
 // Shared helpers
-import { err, ok, type LayerResponse } from "@vf/shared";
+import { err, loadConfig, ok, type LayerResponse } from "@vf/shared";
 
 // Domain metric types
 import type { ChannelMetricRow, VideoMetricRow } from "@vf/insights/domain/metrics";
@@ -35,6 +35,9 @@ export async function createOAuthState(
   deps: InsightsDeps,
   channelId: string,
 ): Promise<LayerResponse<{ state: string; clientId: string; redirectUri: string }>> {
+  const { GOOGLE_OAUTH_CLIENT_ID } = loadConfig(process.env, {
+    GOOGLE_OAUTH_CLIENT_ID: { required: true },
+  });
   const state = randomBytes(24).toString("hex");
   const expiresAt = Math.floor(Date.now() / 1000) + 600;
   await deps.doc.send(
@@ -45,7 +48,7 @@ export async function createOAuthState(
   );
   return ok({
     state,
-    clientId: process.env.GOOGLE_OAUTH_CLIENT_ID ?? "unconfigured-client-id",
+    clientId: GOOGLE_OAUTH_CLIENT_ID,
     redirectUri: `${deps.apiBaseUrl}/youtube/oauth/callback`,
   });
 }

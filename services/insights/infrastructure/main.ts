@@ -3,6 +3,9 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 
+// Shared config loader
+import { loadConfig } from "@vf/shared";
+
 // Runtime layer handler wrapper
 import { createLayerHandler } from "@vf/runtime";
 
@@ -19,16 +22,26 @@ import {
   type InsightsDeps,
 } from "@vf/insights/infrastructure/insights-repo";
 
+// Validate required runtime environment at cold start
+const insightsConfig = loadConfig(process.env, {
+  YOUTUBE_LINK_TABLE_NAME: { required: true },
+  OAUTH_STATE_TABLE_NAME: { required: true },
+  CHANNEL_METRIC_TABLE_NAME: { required: true },
+  VIDEO_METRIC_TABLE_NAME: { required: true },
+  EVENT_BUS_NAME: { required: true },
+  INSIGHTS_API_URL: { required: true },
+});
+
 // Shared AWS clients reused across warm invocations
 const deps: InsightsDeps = {
   doc: DynamoDBDocumentClient.from(new DynamoDBClient({})),
   events: new EventBridgeClient({}),
-  youtubeLinkTable: process.env.YOUTUBE_LINK_TABLE_NAME ?? "",
-  oauthStateTable: process.env.OAUTH_STATE_TABLE_NAME ?? "",
-  channelMetricTable: process.env.CHANNEL_METRIC_TABLE_NAME ?? "",
-  videoMetricTable: process.env.VIDEO_METRIC_TABLE_NAME ?? "",
-  busName: process.env.EVENT_BUS_NAME ?? "",
-  apiBaseUrl: process.env.INSIGHTS_API_URL ?? "",
+  youtubeLinkTable: insightsConfig.YOUTUBE_LINK_TABLE_NAME,
+  oauthStateTable: insightsConfig.OAUTH_STATE_TABLE_NAME,
+  channelMetricTable: insightsConfig.CHANNEL_METRIC_TABLE_NAME,
+  videoMetricTable: insightsConfig.VIDEO_METRIC_TABLE_NAME,
+  busName: insightsConfig.EVENT_BUS_NAME,
+  apiBaseUrl: insightsConfig.INSIGHTS_API_URL,
   fixtureMode: process.env.YOUTUBE_FIXTURE === "1",
 };
 

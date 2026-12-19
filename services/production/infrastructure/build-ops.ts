@@ -6,7 +6,7 @@ import { SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared helpers, provider factory, and prompt templates
-import { err, ok, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
+import { ConfigError, err, ok, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
 import {
   buildMetadataPrompt,
   buildResearchPrompt,
@@ -34,6 +34,48 @@ export interface BuildDeps {
   stateMachineArn: string;
 }
 
+export type StepConfig = ModelStepConfig;
+
+// Parse and validate a step config JSON payload; mock fallback only outside live stage
+export function parseStepConfig(
+  raw: string | undefined,
+  step: string,
+  stage: Stage = process.env.STAGE === "live" ? "live" : "dev",
+): StepConfig {
+  if (raw === undefined || raw.trim() === "") {
+    if (stage !== "live") {
+      return { provider: "mock", model: "mock", params: {} };
+    }
+    throw new ConfigError(`Missing model step config for step "${step}" in live stage`, [step]);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new ConfigError(`Invalid JSON in model step config for step "${step}"`, [step]);
+  }
+
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new ConfigError(`Model step config for step "${step}" must be a JSON object`, [step]);
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.model !== "string" || record.model.trim() === "") {
+    throw new ConfigError(`Model step config for step "${step}" is missing required "model" field`, [step]);
+  }
+
+  const result: StepConfig = {
+    provider: record.provider as StepConfig["provider"],
+    model: record.model,
+    params: (record.params as Record<string, unknown> | undefined) ?? {},
+  };
+  if (typeof record.fallbackModel === "string") {
+    result.fallbackModel = record.fallbackModel;
+  }
+  return result;
+}
+
 // Resolve a model step from upstream ModelSetting or SSM default
 async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep): Promise<ModelStepConfig> {
   const res = await deps.doc.send(new GetCommand({ TableName: deps.modelTable, Key: { channelId, step } }));
@@ -42,8 +84,7 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep):
     return { provider: r.provider, model: r.model, params: r.params ?? {} };
   }
   const param = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/defaults/${step}` }));
-  if (!param.Parameter?.Value) return { provider: "mock", model: "mock", params: {} };
-  return JSON.parse(param.Parameter.Value) as ModelStepConfig;
+  return parseStepConfig(param.Parameter?.Value, step, deps.stage);
 }
 
 // Append a step cost entry and record step status on the Video item
