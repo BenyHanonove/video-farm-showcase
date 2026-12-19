@@ -4,3 +4,5 @@ export * from "@vf/shared/errors";
 export * from "@vf/shared/ids";
 export * from "@vf/shared/logger";
 export * from "@vf/shared/config";
+export * from "@vf/shared/load-config";
+export * from "@vf/shared/aws-arn";

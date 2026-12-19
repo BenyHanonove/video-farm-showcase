@@ -8,7 +8,7 @@ import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared stage type
-import type { Stage } from "@vf/shared";
+import { err, NotImplementedError, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper
 import { createLayerHandler } from "@vf/runtime";
@@ -24,6 +24,7 @@ import {
   getVideoById,
   listCostEntries,
   listVideos,
+  markQueuedFailed,
   markVideoFailed,
   markVideoPublished,
   rejectVideo,
@@ -32,12 +33,12 @@ import {
   updateVideoStatus,
 } from "@vf/production/infrastructure/video-repo";
 import {
+  buildEnqueueRender,
   buildFinalize,
   buildGenerateAssets,
   buildLoadContext,
   buildLoadManifestInputs,
   buildPlanScenesDraft,
-  buildRenderStub,
   buildResearch,
   buildSaveManifest,
   buildSaveScenes,
@@ -47,7 +48,7 @@ import {
   type BuildDeps,
 } from "@vf/production/infrastructure/build-ops";
 import { getFleetStatus } from "@vf/production/infrastructure/fleet-ops";
-import { uploadFromS3Stub } from "@vf/production/infrastructure/drive-ops";
+import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive-ops";
 
 const sqs = new SQSClient({});
 const renderJobTable = process.env.RENDER_JOB_TABLE_NAME ?? "";
@@ -68,6 +69,7 @@ const deps: BuildDeps = {
   assetsBucket: process.env.ASSETS_BUCKET ?? "",
   busName: process.env.EVENT_BUS_NAME ?? "",
   stateMachineArn: process.env.BUILD_STATE_MACHINE_ARN ?? "",
+  renderJobTable,
 };
 
 // Composition root for vf-[dev-]production-infrastructure
@@ -79,7 +81,13 @@ export const handler = createLayerHandler({
   "videoRepo.updateStatus": (payload) =>
     updateVideoStatus(deps.doc, deps.videoTable, payload as { channelId: string; id: string; status: VideoStatus }),
   "videoRepo.setQueuedForRetry": (payload) =>
-    setQueuedForRetry(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string }),
+    setQueuedForRetry(
+      deps.doc,
+      deps.videoTable,
+      payload as { channelId: string; id: string; executionArn: string; attempt?: number },
+    ),
+  "videoRepo.markQueuedFailed": (payload) =>
+    markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),
   "videoRepo.markFailed": (payload) =>
     markVideoFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; step: string; message: string }),
   "videoRepo.list": (payload, ctx) =>
@@ -88,7 +96,10 @@ export const handler = createLayerHandler({
     getVideoById(deps.doc, deps.s3, deps.videoTable, deps.assetsBucket, (payload as { id: string }).id, ctx),
   "videoRepo.listCostEntries": (payload, ctx) =>
     listCostEntries(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string }, ctx),
-  "workflow.start": (payload) => startWorkflow(deps, payload),
+  "workflow.start": (payload) => {
+    const p = payload as { videoId?: string; attempt?: number } & Record<string, unknown>;
+    return startWorkflow(deps, p, p.attempt ?? 1);
+  },
   "build.loadContext": (payload, ctx) => buildLoadContext(deps, payload as { channelId: string }, ctx),
   "build.research": (payload) => buildResearch(deps, payload as { channelId: string; videoId: string; pitchId: string }),
   "build.script": (payload) => buildScript(deps, payload as { channelId: string; videoId: string }),
@@ -101,7 +112,7 @@ export const handler = createLayerHandler({
   "build.loadManifestInputs": (payload) => buildLoadManifestInputs(deps, payload as { channelId: string; videoId: string }),
   "build.saveManifest": (payload) =>
     buildSaveManifest(deps, payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),
-  "build.renderStub": (payload) => buildRenderStub(deps, payload as { channelId: string; videoId: string }),
+  "build.enqueueRender": (payload) => buildEnqueueRender(deps, payload as { channelId: string; videoId: string }),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: unknown };
     return publishProductionEvent(deps.events, deps.busName, p.detailType, p.detail);
@@ -115,5 +126,14 @@ export const handler = createLayerHandler({
     rejectVideo(deps.doc, deps.videoTable, payload as { id: string; timestamp: number; reason?: string }, ctx),
   "videoRepo.markPublished": (payload, ctx) =>
     markVideoPublished(deps.doc, deps.videoTable, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
-  "drive.uploadFromS3": (payload) => uploadFromS3Stub(payload as { channelId: string; videoId: string }),
+  "drive.uploadFromS3": async (payload) => {
+    try {
+      return await uploadFromS3Fixture(payload as { channelId: string; videoId: string }, deps.stage);
+    } catch (error) {
+      if (error instanceof NotImplementedError) {
+        return err("NotImplemented", "Drive archive not implemented", { code: error.code });
+      }
+      throw error;
+    }
+  },
 });

@@ -1,5 +1,6 @@
 // External AWS DynamoDB, S3, and presigner clients
 import {
+  GetCommand,
   PutCommand,
   QueryCommand,
   ScanCommand,
@@ -27,7 +28,7 @@ export async function createQueuedVideo(
   tableName: string,
   input: { channelId: string; pitchId: string },
   ctx: RequestContext,
-): Promise<LayerResponse<{ created: boolean }>> {
+): Promise<LayerResponse<{ created: boolean; attempt?: number }>> {
   const now = Date.now();
   const record: VideoRecord = {
     owner: ctx.ownerId,
@@ -35,6 +36,7 @@ export async function createQueuedVideo(
     id: input.pitchId,
     pitchId: input.pitchId,
     status: "queued",
+    attempt: 1,
     steps: {},
     costEntries: [],
     reviewComments: [],
@@ -50,7 +52,46 @@ export async function createQueuedVideo(
         ConditionExpression: "attribute_not_exists(id)",
       }),
     );
-    return ok({ created: true });
+    return ok({ created: true, attempt: 1 });
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "ConditionalCheckFailedException")) {
+      throw error;
+    }
+  }
+
+  // Existing item: only restart if failed, and increment attempt so we never reuse an old execution name
+  const existingRes = await doc.send(
+    new GetCommand({
+      TableName: tableName,
+      Key: { channelId: input.channelId, id: input.pitchId },
+    }),
+  );
+  const existing = existingRes.Item as VideoRecord | undefined;
+  if (!existing || existing.status !== "failed") {
+    return ok({ created: false });
+  }
+
+  const nextAttempt = (existing.attempt ?? 1) + 1;
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { channelId: input.channelId, id: input.pitchId },
+        ConditionExpression: "#st = :failed AND #ts = :prevTs",
+        UpdateExpression:
+          "SET #st = :queued, attempt = :attempt, createdAt = :now, #ts = :now, lastEditor = :ed REMOVE executionArn, failure",
+        ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+        ExpressionAttributeValues: {
+          ":failed": "failed",
+          ":prevTs": existing.timestamp,
+          ":queued": "queued",
+          ":attempt": nextAttempt,
+          ":now": now,
+          ":ed": "workflow" satisfies LastEditor,
+        },
+      }),
+    );
+    return ok({ created: true, attempt: nextAttempt });
   } catch (error) {
     if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
       return ok({ created: false });
@@ -100,23 +141,57 @@ export async function updateVideoStatus(
 export async function setQueuedForRetry(
   doc: DynamoDBDocumentClient,
   tableName: string,
-  input: { channelId: string; id: string; executionArn: string },
+  input: { channelId: string; id: string; executionArn: string; attempt?: number },
 ): Promise<LayerResponse<{ ok: boolean }>> {
+  const attemptSet = input.attempt !== undefined ? ", attempt = :attempt" : "";
   await doc.send(
     new UpdateCommand({
       TableName: tableName,
       Key: { channelId: input.channelId, id: input.id },
-      UpdateExpression: "SET #st = :st, executionArn = :arn, #ts = :now, lastEditor = :ed REMOVE failure",
+      UpdateExpression: `SET #st = :st, executionArn = :arn, #ts = :now, lastEditor = :ed${attemptSet} REMOVE failure`,
       ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
       ExpressionAttributeValues: {
         ":st": "queued",
         ":arn": input.executionArn,
         ":now": Date.now(),
         ":ed": "api" satisfies LastEditor,
+        ...(input.attempt !== undefined ? { ":attempt": input.attempt } : {}),
       },
     }),
   );
   return ok({ ok: true });
+}
+
+// Transition queued -> failed conditional on status still being queued (start rollback / reconciler)
+export async function markQueuedFailed(
+  doc: DynamoDBDocumentClient,
+  tableName: string,
+  input: { channelId: string; id: string; reason: string },
+): Promise<LayerResponse<{ failed: boolean }>> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { channelId: input.channelId, id: input.id },
+        ConditionExpression: "#st = :queued",
+        UpdateExpression: "SET #st = :failed, failure = :fail, #ts = :now, lastEditor = :ed",
+        ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+        ExpressionAttributeValues: {
+          ":queued": "queued",
+          ":failed": "failed",
+          ":fail": { step: "start", message: input.reason },
+          ":now": Date.now(),
+          ":ed": "workflow" satisfies LastEditor,
+        },
+      }),
+    );
+    return ok({ failed: true });
+  } catch (error) {
+    if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
+      return ok({ failed: false });
+    }
+    throw error;
+  }
 }
 
 export async function markVideoFailed(

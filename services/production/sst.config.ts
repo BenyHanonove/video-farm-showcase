@@ -28,20 +28,26 @@ export default $config({
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
       args.logging = {
-        retention: isLive ? "1 month" : "1 week",
+        retention: "1 month",
       };
       const layer = name.replace(/^Production/, "").toLowerCase();
       args.name ??= isLive ? `vf-production-${layer}` : `vf-dev-production-${layer}`;
     });
 
     const aws = await import("@pulumi/aws");
+    const { buildStateMachineArn } = await import("@vf/shared");
     const { createProductionTables } = await import("@vf/production/infra/tables.infrastructure");
     const { createProductionLayers } = await import("@vf/production/infra/layers.infrastructure");
     const { createBuildWorkflow } = await import("@vf/production/infra/workflow.infrastructure");
-    const { createRenderFleetInfrastructure } = await import("@vf/production/infra/render.infrastructure");
+    const {
+      attachFleetReaperSchedule,
+      attachFleetScalerSchedule,
+      createRenderFleetInfrastructure,
+    } = await import("@vf/production/infra/render.infrastructure");
     const { createProductionApi } = await import("@vf/production/infra/api.infrastructure");
 
     const accountId = (await aws.getCallerIdentity({})).accountId;
+    const region = (await aws.getRegion({})).region;
     const param = async (name: string) => (await aws.ssm.getParameter({ name })).value;
 
     const userPoolId = await param(`/vf/${stage}/cognito/user-pool-id`);
@@ -55,22 +61,167 @@ export default $config({
     const modelTableArn = await param(`/vf/${stage}/channels/tables/model-setting/arn`);
     const pitchTableName = await param(`/vf/${stage}/pitches/tables/pitch/name`);
     const pitchTableArn = await param(`/vf/${stage}/pitches/tables/pitch/arn`);
+    const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
     const { videoTable } = createProductionTables(stage, isLive);
-    const { apiFn } = createProductionLayers(stage, videoTable, {
+    const stateMachineArn = buildStateMachineArn(
+      region,
       accountId,
-      channelTableName,
-      channelTableArn,
-      modelTableName,
-      modelTableArn,
-      pitchTableName,
-      pitchTableArn,
-      assetsBucket,
-      eventBusName,
-      eventBusArn,
+      isLive ? "vf-build-video" : "vf-dev-build-video",
+    );
+    const { renderJobTable, renderQueue, workerRole, launchTemplate, renderResources } =
+      createRenderFleetInfrastructure(
+        stage,
+        isLive,
+        assetsBucket,
+        stateMachineArn,
+        alertsTopicArn,
+      );
+    const { apiFn } = createProductionLayers(
+      stage,
+      videoTable,
+      {
+        channelTableName,
+        channelTableArn,
+        modelTableName,
+        modelTableArn,
+        pitchTableName,
+        pitchTableArn,
+        assetsBucket,
+        eventBusName,
+        eventBusArn,
+      },
+      renderResources,
+      alertsTopicArn,
+    );
+    const reconcilerFn = new sst.aws.Function("BuildReconciler", {
+      handler: "infrastructure/reconciler.handler",
+      timeout: "60 seconds",
+      memory: "256 MB",
+      environment: {
+        VIDEO_TABLE_NAME: videoTable.name,
+      },
+      permissions: [
+        {
+          actions: ["dynamodb:Scan", "dynamodb:UpdateItem"],
+          resources: [videoTable.arn],
+        },
+      ],
     });
-    const { stateMachine } = createBuildWorkflow(stage, apiFn);
-    const { renderJobTable, renderQueue } = createRenderFleetInfrastructure(stage, isLive, assetsBucket, stateMachine.arn);
+    const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn, renderQueue, alertsTopicArn);
+    const reaperFn = new sst.aws.Function("FleetReaper", {
+      handler: "infrastructure/fleet-reaper.handler",
+      timeout: "60 seconds",
+      memory: "256 MB",
+      environment: {
+        RENDER_QUEUE_URL: renderQueue.url,
+        RENDER_JOB_TABLE_NAME: renderJobTable.name,
+        STAGE: stage,
+      },
+      permissions: [
+        {
+          actions: ["ec2:DescribeInstances"],
+          resources: ["*"],
+        },
+        {
+          actions: ["ec2:TerminateInstances"],
+          resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "ec2:ResourceTag/vf:role",
+              values: ["render-worker"],
+            },
+          ],
+        },
+        {
+          actions: ["sqs:GetQueueAttributes"],
+          resources: [renderQueue.arn],
+        },
+        {
+          actions: ["dynamodb:Scan"],
+          resources: [renderJobTable.arn],
+        },
+      ],
+    });
+    attachFleetReaperSchedule(stage, reaperFn);
+    const scalerFn = new sst.aws.Function("FleetScaler", {
+      handler: "infrastructure/fleet-scaler.handler",
+      timeout: "60 seconds",
+      memory: "256 MB",
+      environment: {
+        RENDER_QUEUE_URL: renderQueue.url,
+        LAUNCH_TEMPLATE_ID: launchTemplate.id,
+        MAX_RENDER_INSTANCES: "2",
+        STAGE: stage,
+      },
+      permissions: [
+        {
+          actions: ["sqs:GetQueueAttributes"],
+          resources: [renderQueue.arn],
+        },
+        {
+          actions: ["ec2:DescribeInstances"],
+          resources: ["*"],
+        },
+        {
+          actions: ["ec2:RunInstances"],
+          resources: [
+            `arn:aws:ec2:${region}:${accountId}:instance/*`,
+            launchTemplate.arn,
+            `arn:aws:ec2:${region}:${accountId}:subnet/*`,
+            `arn:aws:ec2:${region}:${accountId}:network-interface/*`,
+            `arn:aws:ec2:${region}:${accountId}:security-group/*`,
+            `arn:aws:ec2:${region}:${accountId}:volume/*`,
+            `arn:aws:ec2:${region}::image/*`,
+          ],
+        },
+        {
+          actions: ["ec2:CreateTags"],
+          resources: [
+            `arn:aws:ec2:${region}:${accountId}:instance/*`,
+            `arn:aws:ec2:${region}:${accountId}:volume/*`,
+          ],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "ec2:CreateAction",
+              values: ["RunInstances"],
+            },
+          ],
+        },
+        {
+          actions: ["iam:PassRole"],
+          resources: [workerRole.arn],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "iam:PassedToService",
+              values: ["ec2.amazonaws.com"],
+            },
+          ],
+        },
+        {
+          actions: ["ssm:GetParameter"],
+          resources: [
+            `arn:aws:ssm:${region}:${accountId}:parameter/vf/${stage}/production/render-ami-id`,
+            `arn:aws:ssm:${region}:${accountId}:parameter/vf/${stage}/render/*`,
+          ],
+        },
+        {
+          actions: ["cloudwatch:PutMetricData"],
+          resources: ["*"],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "cloudwatch:namespace",
+              values: ["VideoFarm/Render"],
+            },
+          ],
+        },
+      ],
+    });
+    attachFleetScalerSchedule(stage, scalerFn);
     const { api } = createProductionApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {

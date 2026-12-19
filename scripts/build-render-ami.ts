@@ -1,4 +1,4 @@
-// One-time owner script to build the arm64 EC2 render AMI (Amazon Linux 2023 + FFmpeg + Node 24)
+// INSTRUCTION-ONLY SCRIPT: prints manual arm64 EC2 render AMI build instructions; does not launch EC2 or create an AMI.
 // Usage: AWS_PROFILE=benjamin AWS_REGION=eu-west-1 npx tsx scripts/build-render-ami.ts --stage dev
 import { fileURLToPath } from "node:url";
 

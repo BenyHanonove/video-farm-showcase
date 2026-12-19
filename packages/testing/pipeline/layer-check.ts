@@ -122,7 +122,7 @@ function isAllowedInternal(from: ServiceLayerInfo, target: ServiceLayerInfo): bo
 
   if (from.layer === "shared") return target.layer === "shared";
   if (from.layer === "runtime") return target.layer === "runtime" || target.layer === "shared";
-  if (from.layer === "providers") return target.layer === "providers" || target.layer === "shared";
+  if (from.layer === "providers") return target.layer === "providers" || target.layer === "shared" || target.layer === "runtime";
 
   if (from.layer === "domain") {
     return target.layer === "domain" || target.layer === "shared";

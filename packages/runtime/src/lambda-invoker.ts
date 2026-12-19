@@ -1,7 +1,7 @@
 // AWS Lambda SDK client (only imported inside packages/runtime)
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 
-// Shared layer contract and logger utilities
+// Shared layer contract, logger, and retry utilities
 import {
   err,
   logger,
@@ -12,10 +12,35 @@ import {
   type LayerTarget,
   type RequestContext,
 } from "@vf/shared";
+import { isTransientAwsError, withRetry } from "@vf/runtime/retry";
+
+// Operations that must not be automatically retried on transient errors
+export const NON_IDEMPOTENT_OPS: ReadonlySet<string> = new Set([
+  "workflow.start",
+  "videoRepo.createQueued",
+]);
+
+const DEFAULT_ATTEMPT_TIMEOUT_MS = 120_000;
+const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_BASE_DELAY_MS = 200;
+const DEFAULT_MAX_DELAY_MS = 4_000;
+
+export interface LambdaInvokerOptions {
+  attemptTimeoutMs?: number;
+  maxAttempts?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  nonIdempotentOps?: ReadonlySet<string>;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+}
 
 // Minimal Lambda send interface for testability
 export interface LambdaSendClient {
-  send(command: InvokeCommand): Promise<{
+  send(
+    command: InvokeCommand,
+    options?: { abortSignal?: AbortSignal },
+  ): Promise<{
     FunctionError?: string;
     Payload?: Uint8Array;
   }>;
@@ -35,24 +60,22 @@ function defaultArnsFromEnv(): TargetArnMap {
   };
 }
 
-// Identify transient AWS throttling errors eligible for one retry
-function isThrottlingError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return (
-    error.name === "TooManyRequestsException" ||
-    error.name === "ThrottlingException" ||
-    error.name === "ServiceException"
-  );
-}
-
-// Invokes downstream layer Lambdas via AWS SDK with single throttling retry
+// Invokes downstream layer Lambdas via AWS SDK with timeout and jittered transient retries
 export class LambdaInvoker implements Invoker {
   private readonly client: LambdaSendClient;
   private readonly arns: TargetArnMap;
+  private readonly options: LambdaInvokerOptions;
+  private readonly nonIdempotentOps: ReadonlySet<string>;
 
-  constructor(client: LambdaSendClient = defaultLambdaClient, arns: TargetArnMap = defaultArnsFromEnv()) {
+  constructor(
+    client: LambdaSendClient = defaultLambdaClient,
+    arns: TargetArnMap = defaultArnsFromEnv(),
+    options: LambdaInvokerOptions = {},
+  ) {
     this.client = client;
     this.arns = arns;
+    this.options = options;
+    this.nonIdempotentOps = options.nonIdempotentOps ?? NON_IDEMPOTENT_OPS;
   }
 
   // Call a target layer operation and return a typed LayerResponse
@@ -61,6 +84,7 @@ export class LambdaInvoker implements Invoker {
     op: string,
     payload: unknown,
     ctx: RequestContext,
+    attemptTimeoutMs: number = this.options.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
   ): Promise<LayerResponse<Res>> {
     const arn = this.arns[target];
     if (!arn) {
@@ -73,9 +97,24 @@ export class LambdaInvoker implements Invoker {
       Payload: Buffer.from(JSON.stringify(request)),
     });
 
+    const maxAttempts = this.nonIdempotentOps.has(op)
+      ? 1
+      : (this.options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
+
     let result: { FunctionError?: string; Payload?: Uint8Array };
     try {
-      result = await this.invokeWithSingleRetry(command);
+      result = await withRetry(
+        (_attempt, signal) => this.client.send(command, { abortSignal: signal }),
+        {
+          maxAttempts,
+          baseDelayMs: this.options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS,
+          maxDelayMs: this.options.maxDelayMs ?? DEFAULT_MAX_DELAY_MS,
+          attemptTimeoutMs,
+          isRetryable: isTransientAwsError,
+          sleep: this.options.sleep,
+          random: this.options.random,
+        },
+      );
     } catch (error) {
       logger.error(error, { target, op, requestId: ctx.requestId });
       return err("Upstream", `Failed to invoke ${target} layer`);
@@ -102,16 +141,6 @@ export class LambdaInvoker implements Invoker {
     } catch (error) {
       logger.error(error, { target, op, requestId: ctx.requestId });
       return err("Upstream", `Invalid JSON response from ${target} layer`);
-    }
-  }
-
-  // Retry once on transient Lambda throttling errors
-  private async invokeWithSingleRetry(command: InvokeCommand) {
-    try {
-      return await this.client.send(command);
-    } catch (error) {
-      if (!isThrottlingError(error)) throw error;
-      return await this.client.send(command);
     }
   }
 }

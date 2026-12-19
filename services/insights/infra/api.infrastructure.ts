@@ -1,8 +1,8 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and Cognito issuer helper
+import { buildCognitoIssuer, type Stage } from "@vf/shared";
 
 const PROTECTED_ROUTES = [
   "POST /channels/{channelId}/youtube/link",
@@ -20,6 +20,7 @@ export function createInsightsApi(
   userPoolId: string,
   clientId: string,
 ) {
+  const region = aws.getRegionOutput().region;
   const api = new aws.apigatewayv2.Api("InsightsHttpApi", {
     name: stage === "live" ? "vf-insights-api" : "vf-dev-insights-api",
     protocolType: "HTTP",
@@ -32,7 +33,7 @@ export function createInsightsApi(
     name: "cognito-jwt",
     jwtConfiguration: {
       audiences: [clientId],
-      issuer: `https://cognito-idp.eu-west-1.amazonaws.com/${userPoolId}`,
+      issuer: region.apply((r) => buildCognitoIssuer(r, userPoolId)),
     },
   });
 
@@ -65,6 +66,13 @@ export function createInsightsApi(
     apiId: api.id,
     name: "$default",
     autoDeploy: true,
+    routeSettings: [
+      {
+        routeKey: "GET /youtube/oauth/callback",
+        throttlingBurstLimit: 10,
+        throttlingRateLimit: 5,
+      },
+    ],
   });
 
   new aws.lambda.Permission("AllowApiGatewayInvokeInsightsApi", {

@@ -30,7 +30,7 @@ export default $config({
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
       args.logging = {
-        retention: isLive ? "1 month" : "1 week",
+        retention: "1 month",
       };
       const kebab = name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
       args.name ??= isLive ? `vf-core-${kebab}` : `vf-dev-core-${kebab}`;
@@ -38,6 +38,7 @@ export default $config({
 
     // Dynamic imports required by SST config loader
     const aws = await import("@pulumi/aws");
+    const { createAlarmsInfrastructure } = await import("@vf/core/infra/alarms.infrastructure");
     const { createAuthInfrastructure } = await import("@vf/core/infra/auth.infrastructure");
     const { createBudgetInfrastructure } = await import("@vf/core/infra/budget.infrastructure");
     const { createDefaultsInfrastructure } = await import("@vf/core/infra/defaults.infrastructure");
@@ -50,6 +51,7 @@ export default $config({
     const auth = createAuthInfrastructure(stage, isLive, accountId);
     const storage = createStorageInfrastructure(stage, isLive, accountId);
     const events = createEventsInfrastructure(stage);
+    const alarms = createAlarmsInfrastructure(stage);
     const budget = createBudgetInfrastructure(stage, isLive);
     createDefaultsInfrastructure(stage);
 
@@ -59,6 +61,7 @@ export default $config({
       assetsBucket: storage.bucket.bucket,
       eventBusName: events.bus.name,
       budgetAlertTopicArn: budget.alertTopic.arn,
+      alertsTopicArn: alarms.alertsTopic.arn,
     };
   },
 });

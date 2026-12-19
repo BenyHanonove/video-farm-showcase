@@ -1,168 +1,470 @@
 // Node built-ins for FFmpeg execution and temporary files
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createReadStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // External AWS SDK clients (no OpenRouter or Google credentials on worker)
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
 import { SFNClient, SendTaskFailureCommand, SendTaskHeartbeatCommand, SendTaskSuccessCommand } from "@aws-sdk/client-sfn";
 import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 
-// Shared logger and worker helpers
-import { logger } from "@vf/shared";
+// Shared logger, config loader, retry helpers, and worker helpers
+import { TimeoutError } from "@vf/runtime";
+import { loadConfig, logger } from "@vf/shared";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpeg-args";
-import { runWorkerLoop, type RenderQueueMessage, type WorkerDeps } from "@vf/production/worker/worker-loop";
+import {
+  runWorkerLoop,
+  type RawQueueMessage,
+  type RenderQueueMessage,
+  type WorkerDeps,
+} from "@vf/production/worker/worker-loop";
 
-const REGION = process.env.AWS_REGION || "eu-west-1";
-const QUEUE_URL = process.env.RENDER_QUEUE_URL ?? "";
-const BUCKET = process.env.ASSETS_BUCKET ?? "";
-const RENDER_JOB_TABLE = process.env.RENDER_JOB_TABLE_NAME ?? "";
+const IMDS_TOKEN_URL = "http://169.254.169.254/latest/api/token";
+const IMDS_SPOT_ACTION_URL = "http://169.254.169.254/latest/meta-data/spot/instance-action";
+const SPOT_POLL_INTERVAL_MS = 5_000;
+const KILL_GRACE_MS = 5_000;
+const FFMPEG_TIMEOUT_MS = 10 * 60_000;
+export const DEFAULT_RENDER_MAX_SECONDS = 5400;
 
-const sqs = new SQSClient({ region: REGION });
-const s3 = new S3Client({ region: REGION });
-const sfn = new SFNClient({ region: REGION });
-const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }));
+// Parse RENDER_MAX_SECONDS as a positive integer; fall back to default (5400s) when unset or invalid
+export function parseRenderMaxSeconds(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_RENDER_MAX_SECONDS;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0 || String(parsed) !== raw.trim()) {
+    return DEFAULT_RENDER_MAX_SECONDS;
+  }
+  return parsed;
+}
 
-let spotInterrupted = false;
-process.on("SIGTERM", () => {
-  spotInterrupted = true;
-});
+// Combine base shutdown signal with a hard per-render deadline that aborts with TimeoutError
+export function createRenderDeadlineSignal(
+  baseSignal: AbortSignal,
+  maxMs: number,
+): { signal: AbortSignal; dispose: () => void } {
+  const deadlineController = new AbortController();
+  const timer = setTimeout(() => {
+    deadlineController.abort(new TimeoutError(`Render exceeded hard deadline of ${maxMs}ms`));
+  }, Math.max(0, maxMs));
+  timer.unref?.();
+  return {
+    signal: AbortSignal.any([baseSignal, deadlineController.signal]),
+    dispose: () => clearTimeout(timer),
+  };
+}
 
-function runCommand(cmd: string, args: string[]): Promise<void> {
+export interface RunFfmpegOptions {
+  timeoutMs: number;
+  signal: AbortSignal;
+  cmd?: string;
+  killGraceMs?: number;
+}
+
+// Run FFmpeg (or another command in tests) with abort & timeout enforcement (SIGTERM, then SIGKILL after grace)
+export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void> {
+  const cmd = opts.cmd ?? "ffmpeg";
+  const killGraceMs = opts.killGraceMs ?? KILL_GRACE_MS;
+
+  if (opts.signal.aborted) {
+    const reason = opts.signal.reason;
+    return Promise.reject(reason instanceof Error ? reason : new Error("Operation aborted"));
+  }
+
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: "inherit" });
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = () => {
+      clearTimeout(timeoutTimer);
+      if (killTimer !== undefined) clearTimeout(killTimer);
+      opts.signal.removeEventListener("abort", onAbort);
+    };
+
+    const terminate = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Ignore if process already exited
+      }
+      killTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Ignore if process already exited
+        }
+      }, killGraceMs);
+      killTimer.unref?.();
+      clearTimeout(timeoutTimer);
+      opts.signal.removeEventListener("abort", onAbort);
+      reject(err);
+    };
+
+    const onAbort = () => {
+      const reason = opts.signal.reason;
+      terminate(reason instanceof Error ? reason : new Error("Operation aborted"));
+    };
+
+    opts.signal.addEventListener("abort", onAbort, { once: true });
+
+    const timeoutTimer = setTimeout(() => {
+      terminate(new TimeoutError(`${cmd} timed out after ${opts.timeoutMs}ms`));
+    }, Math.max(0, opts.timeoutMs));
+
     child.on("close", (code) => {
+      cleanup();
+      if (settled) return;
+      settled = true;
       if (code === 0) resolve();
       else reject(new Error(`${cmd} exited with code ${code}`));
     });
-    child.on("error", reject);
+
+    child.on("error", (err) => {
+      cleanup();
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
-async function renderManifest(msg: RenderQueueMessage): Promise<string> {
-  const workDir = mkdtempSync(join(tmpdir(), "vf-render-"));
-  try {
-    const raw = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: msg.manifestKey }));
-    const manifest = JSON.parse(await raw.Body!.transformToString()) as {
-      channelId: string;
-      videoId: string;
-      scenes: Array<{ no: number; imageKey: string; audioKey: string; durationSec: number; overlayText?: string }>;
-    };
+// Poll IMDSv2 for a 2-minute EC2 Spot interruption notice every 5s; returns a stop function
+export function watchSpotInterruption(
+  onInterrupt: () => void,
+  fetchFn: typeof fetch = fetch,
+): () => void {
+  let stopped = false;
 
-    const clipPaths: string[] = [];
-    for (const scene of manifest.scenes) {
-      const imgPath = join(workDir, `${scene.no}.png`);
-      const audPath = join(workDir, `${scene.no}.mp3`);
-      const clipPath = join(workDir, `${scene.no}.mp4`);
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+  };
 
-      const img = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.imageKey }));
-      const aud = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.audioKey }));
-      writeFileSync(imgPath, Buffer.from(await img.Body!.transformToByteArray()));
-      writeFileSync(audPath, Buffer.from(await aud.Body!.transformToByteArray()));
+  const poll = async () => {
+    if (stopped) return;
+    try {
+      const tokenRes = await fetchFn(IMDS_TOKEN_URL, {
+        method: "PUT",
+        headers: { "X-aws-ec2-metadata-token-ttl-seconds": "60" },
+      });
+      if (!tokenRes.ok || stopped) return;
+      const token = await tokenRes.text();
+      if (!token || stopped) return;
 
-      await runCommand(
-        "ffmpeg",
-        buildFfmpegArgs({
-          imagePath: imgPath,
-          audioPath: audPath,
-          outputPath: clipPath,
-          durationSec: scene.durationSec,
-          overlayText: scene.overlayText,
-        }),
-      );
-      clipPaths.push(clipPath);
+      const actionRes = await fetchFn(IMDS_SPOT_ACTION_URL, {
+        method: "GET",
+        headers: { "X-aws-ec2-metadata-token": token },
+      });
+      if (actionRes.ok && !stopped) {
+        stop();
+        onInterrupt();
+      }
+    } catch {
+      // IMDS is unreachable off-EC2 or transiently busy; keep polling
     }
+  };
 
-    const concatFile = join(workDir, "concat.txt");
-    writeFileSync(concatFile, clipPaths.map((p) => `file '${p}'`).join("\n"), "utf8");
-    const finalPath = join(workDir, "final.mp4");
-    await runCommand("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", finalPath]);
+  const timer = setInterval(() => {
+    void poll();
+  }, SPOT_POLL_INTERVAL_MS);
+  timer.unref?.();
 
-    const outputKey = `videos/${manifest.channelId}/${manifest.videoId}/render/final.mp4`;
-    await s3.send(
-      new PutObjectCommand({
-        Bucket: BUCKET,
-        Key: outputKey,
-        Body: readFileSync(finalPath),
-        ContentType: "video/mp4",
+  return stop;
+}
+
+// Conditionally claim a queued render job (or resume one owned by the same worker)
+export async function markJobRunning(
+  doc: Pick<DynamoDBDocumentClient, "send">,
+  tableName: string,
+  jobId: string,
+  workerId: string,
+): Promise<{ claimed: boolean }> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { id: jobId },
+        ConditionExpression: "#st = :queued OR (#st = :running AND workerId = :workerId)",
+        UpdateExpression: "SET #st = :running, workerId = :workerId, startedAt = :now",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: {
+          ":queued": "queued",
+          ":running": "running",
+          ":workerId": workerId,
+          ":now": Date.now(),
+        },
       }),
     );
-    return outputKey;
-  } finally {
-    rmSync(workDir, { recursive: true, force: true });
+    return { claimed: true };
+  } catch (err) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "ConditionalCheckFailedException"
+    ) {
+      return { claimed: false };
+    }
+    throw err;
   }
 }
 
-const deps: WorkerDeps = {
-  markRunning: async (jobId) => {
+// Release a running job claim back to queued so another worker can claim it after spot interruption
+export async function releaseJobClaim(
+  doc: Pick<DynamoDBDocumentClient, "send">,
+  tableName: string,
+  jobId: string,
+  workerId: string,
+): Promise<void> {
+  try {
     await doc.send(
       new UpdateCommand({
-        TableName: RENDER_JOB_TABLE,
+        TableName: tableName,
         Key: { id: jobId },
-        UpdateExpression: "SET #st = :st, startedAt = :now",
+        ConditionExpression: "#st = :running AND workerId = :workerId",
+        UpdateExpression: "SET #st = :queued REMOVE workerId",
         ExpressionAttributeNames: { "#st": "status" },
-        ExpressionAttributeValues: { ":st": "running", ":now": Date.now() },
+        ExpressionAttributeValues: {
+          ":queued": "queued",
+          ":running": "running",
+          ":workerId": workerId,
+        },
       }),
     );
-  },
-  renderJob: renderManifest,
-  markDone: async (jobId, outputKey) => {
-    await doc.send(
-      new UpdateCommand({
-        TableName: RENDER_JOB_TABLE,
-        Key: { id: jobId },
-        UpdateExpression: "SET #st = :st, outputKey = :out, finishedAt = :now",
-        ExpressionAttributeNames: { "#st": "status" },
-        ExpressionAttributeValues: { ":st": "done", ":out": outputKey, ":now": Date.now() },
-      }),
-    );
-  },
-  markFailed: async (jobId, message) => {
-    await doc.send(
-      new UpdateCommand({
-        TableName: RENDER_JOB_TABLE,
-        Key: { id: jobId },
-        UpdateExpression: "SET #st = :st, #err = :err, finishedAt = :now",
-        ExpressionAttributeNames: { "#st": "status", "#err": "error" },
-        ExpressionAttributeValues: { ":st": "failed", ":err": message, ":now": Date.now() },
-      }),
-    );
-  },
-  sendTaskSuccess: async (taskToken, outputKey) => {
-    await sfn.send(new SendTaskSuccessCommand({ taskToken, output: JSON.stringify({ outputKey }) }));
-  },
-  sendTaskFailure: async (taskToken, message) => {
-    await sfn.send(new SendTaskFailureCommand({ taskToken, error: "RenderError", cause: message }));
-  },
-  sendHeartbeat: async (taskToken) => {
-    await sfn.send(new SendTaskHeartbeatCommand({ taskToken }));
-  },
-  deleteMessage: async (receiptHandle) => {
-    await sqs.send(new DeleteMessageCommand({ QueueUrl: QUEUE_URL, ReceiptHandle: receiptHandle }));
-  },
-  requeueMessage: async (receiptHandle) => {
-    await sqs.send(new ChangeMessageVisibilityCommand({ QueueUrl: QUEUE_URL, ReceiptHandle: receiptHandle, VisibilityTimeout: 0 }));
-  },
-  isSpotInterrupted: () => spotInterrupted,
-};
+  } catch (err) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "ConditionalCheckFailedException"
+    ) {
+      return;
+    }
+    throw err;
+  }
+}
 
-// Poll SQS until idle, then exit so EC2 terminates itself
-runWorkerLoop(deps, async () => {
-  const res = await sqs.send(
-    new ReceiveMessageCommand({
-      QueueUrl: QUEUE_URL,
-      MaxNumberOfMessages: 1,
-      WaitTimeSeconds: 20,
-    }),
-  );
-  const msg = res.Messages?.[0];
-  if (!msg?.Body || !msg.ReceiptHandle) return null;
-  const parsed = JSON.parse(msg.Body) as { jobId: string; manifestKey: string; taskToken: string };
-  return { ...parsed, receiptHandle: msg.ReceiptHandle };
-}).catch((err: unknown) => {
-  logger.error(err);
-  process.exit(1);
-});
+// Escape single quotes for FFmpeg concat demuxer file lines
+function escapeConcatPath(p: string): string {
+  return p.replaceAll("'", "'\\''");
+}
+
+function startWorker(): void {
+  const workerConfig = loadConfig(process.env, {
+    AWS_REGION: { required: false, default: "eu-west-1" },
+    RENDER_QUEUE_URL: { required: true },
+    ASSETS_BUCKET: { required: true },
+    RENDER_JOB_TABLE_NAME: { required: true },
+    RENDER_MAX_SECONDS: { required: false, default: String(DEFAULT_RENDER_MAX_SECONDS) },
+  });
+  const REGION = workerConfig.AWS_REGION;
+  const QUEUE_URL = workerConfig.RENDER_QUEUE_URL;
+  const BUCKET = workerConfig.ASSETS_BUCKET;
+  const RENDER_JOB_TABLE = workerConfig.RENDER_JOB_TABLE_NAME;
+  const RENDER_MAX_MS = parseRenderMaxSeconds(workerConfig.RENDER_MAX_SECONDS) * 1000;
+
+  const sqs = new SQSClient({ region: REGION });
+  const s3 = new S3Client({ region: REGION });
+  const sfn = new SFNClient({ region: REGION });
+  const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }));
+
+  const shutdownController = new AbortController();
+  const activeWorkDirs = new Set<string>();
+  let spotInterrupted = false;
+
+  const cleanTempDirs = () => {
+    for (const dir of activeWorkDirs) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (err) {
+        logger.error(err, { stage: "cleanTempDir", dir });
+      }
+    }
+    activeWorkDirs.clear();
+  };
+
+  const triggerShutdown = (reason: string) => {
+    if (spotInterrupted) return;
+    spotInterrupted = true;
+    logger.warn("Shutdown triggered; aborting in-flight render to requeue", { reason });
+    shutdownController.abort(new Error(reason));
+  };
+
+  const stopSpotWatch = watchSpotInterruption(() => triggerShutdown("spot-interruption"));
+
+  process.on("SIGTERM", () => triggerShutdown("SIGTERM"));
+  process.on("SIGINT", () => triggerShutdown("SIGINT"));
+  process.on("unhandledRejection", (reason) => {
+    logger.error(reason, { stage: "unhandledRejection" });
+    triggerShutdown("unhandledRejection");
+  });
+
+  async function renderManifest(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string> {
+    const workDir = mkdtempSync(join(tmpdir(), "vf-render-"));
+    activeWorkDirs.add(workDir);
+    const { signal: effectiveSignal, dispose: disposeDeadline } = createRenderDeadlineSignal(
+      signal ?? shutdownController.signal,
+      RENDER_MAX_MS,
+    );
+    try {
+      const raw = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: msg.manifestKey }));
+      const manifest = JSON.parse(await raw.Body!.transformToString()) as {
+        channelId: string;
+        videoId: string;
+        scenes: Array<{ no: number; imageKey: string; audioKey: string; durationSec: number; overlayText?: string }>;
+      };
+
+      const clipPaths: string[] = [];
+      for (const scene of manifest.scenes) {
+        const imgPath = join(workDir, `${scene.no}.png`);
+        const audPath = join(workDir, `${scene.no}.mp3`);
+        const clipPath = join(workDir, `${scene.no}.mp4`);
+
+        const img = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.imageKey }));
+        const aud = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.audioKey }));
+        writeFileSync(imgPath, Buffer.from(await img.Body!.transformToByteArray()));
+        writeFileSync(audPath, Buffer.from(await aud.Body!.transformToByteArray()));
+
+        await runFfmpeg(
+          buildFfmpegArgs({
+            imagePath: imgPath,
+            audioPath: audPath,
+            outputPath: clipPath,
+            durationSec: scene.durationSec,
+            overlayText: scene.overlayText,
+          }),
+          { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal },
+        );
+        clipPaths.push(clipPath);
+      }
+
+      const concatFile = join(workDir, "concat.txt");
+      writeFileSync(
+        concatFile,
+        clipPaths.map((p) => `file '${escapeConcatPath(p)}'`).join("\n"),
+        "utf8",
+      );
+      const finalPath = join(workDir, "final.mp4");
+      await runFfmpeg(
+        ["-y", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", finalPath],
+        { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal },
+      );
+
+      const outputKey = `videos/${manifest.channelId}/${manifest.videoId}/render/final.mp4`;
+      const upload = new Upload({
+        client: s3,
+        params: {
+          Bucket: BUCKET,
+          Key: outputKey,
+          Body: createReadStream(finalPath),
+          ContentType: "video/mp4",
+        },
+      });
+      await upload.done();
+      return outputKey;
+    } finally {
+      disposeDeadline();
+      activeWorkDirs.delete(workDir);
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }
+
+  const workerId = process.env.WORKER_ID?.trim() || hostname();
+  const deps: WorkerDeps = {
+    markRunning: (jobId) => markJobRunning(doc, RENDER_JOB_TABLE, jobId, workerId),
+    releaseJob: (jobId) => releaseJobClaim(doc, RENDER_JOB_TABLE, jobId, workerId),
+    renderJob: renderManifest,
+    markDone: async (jobId, outputKey) => {
+      await doc.send(
+        new UpdateCommand({
+          TableName: RENDER_JOB_TABLE,
+          Key: { id: jobId },
+          UpdateExpression: "SET #st = :st, outputKey = :out, finishedAt = :now",
+          ExpressionAttributeNames: { "#st": "status" },
+          ExpressionAttributeValues: { ":st": "done", ":out": outputKey, ":now": Date.now() },
+        }),
+      );
+    },
+    markFailed: async (jobId, message) => {
+      await doc.send(
+        new UpdateCommand({
+          TableName: RENDER_JOB_TABLE,
+          Key: { id: jobId },
+          UpdateExpression: "SET #st = :st, #err = :err, finishedAt = :now",
+          ExpressionAttributeNames: { "#st": "status", "#err": "error" },
+          ExpressionAttributeValues: { ":st": "failed", ":err": message, ":now": Date.now() },
+        }),
+      );
+    },
+    sendTaskSuccess: async (taskToken, outputKey) => {
+      await sfn.send(new SendTaskSuccessCommand({ taskToken, output: JSON.stringify({ outputKey }) }));
+    },
+    sendTaskFailure: async (taskToken, message) => {
+      await sfn.send(new SendTaskFailureCommand({ taskToken, error: "RenderError", cause: message }));
+    },
+    sendHeartbeat: async (taskToken) => {
+      await sfn.send(new SendTaskHeartbeatCommand({ taskToken }));
+    },
+    changeMessageVisibility: async (receiptHandle, seconds) => {
+      await sqs.send(
+        new ChangeMessageVisibilityCommand({
+          QueueUrl: QUEUE_URL,
+          ReceiptHandle: receiptHandle,
+          VisibilityTimeout: seconds,
+        }),
+      );
+    },
+    deleteMessage: async (receiptHandle) => {
+      await sqs.send(new DeleteMessageCommand({ QueueUrl: QUEUE_URL, ReceiptHandle: receiptHandle }));
+    },
+    requeueMessage: async (receiptHandle) => {
+      await sqs.send(new ChangeMessageVisibilityCommand({ QueueUrl: QUEUE_URL, ReceiptHandle: receiptHandle, VisibilityTimeout: 0 }));
+    },
+    isSpotInterrupted: () => spotInterrupted,
+  };
+
+  // Poll SQS until idle or interrupted, clean up temp dirs, then exit 0 so EC2 terminates itself
+  runWorkerLoop(
+    deps,
+    async (): Promise<RawQueueMessage | null> => {
+      const res = await sqs.send(
+        new ReceiveMessageCommand({
+          QueueUrl: QUEUE_URL,
+          MaxNumberOfMessages: 1,
+          WaitTimeSeconds: 20,
+        }),
+      );
+      const msg = res.Messages?.[0];
+      if (!msg?.Body || !msg.ReceiptHandle) return null;
+      return {
+        body: msg.Body,
+        receiptHandle: msg.ReceiptHandle,
+        messageId: msg.MessageId,
+      };
+    },
+    { signal: shutdownController.signal },
+  )
+    .then(() => {
+      stopSpotWatch();
+      cleanTempDirs();
+      if (spotInterrupted) process.exit(0);
+    })
+    .catch((err: unknown) => {
+      stopSpotWatch();
+      cleanTempDirs();
+      logger.error(err);
+      process.exit(1);
+    });
+}
+
+const isMain =
+  Boolean(process.argv[1]) &&
+  fileURLToPath(import.meta.url) === process.argv[1];
+if (isMain) {
+  startWorker();
+}

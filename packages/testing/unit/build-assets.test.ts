@@ -1,0 +1,288 @@
+// Node built-in test runner and assertions
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+// AWS SDK commands for fake client dispatch
+import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { GetParameterCommand } from "@aws-sdk/client-ssm";
+
+// Production infrastructure under test
+import {
+  assetKey,
+  buildGenerateAssets,
+  recordStepCost,
+  type BuildDeps,
+} from "@vf/production/infrastructure/build-ops";
+import type { CostEntry, RawScene } from "@vf/production/domain/video";
+
+interface FakeStore {
+  s3Objects: Map<string, Buffer | string>;
+  costEntries: CostEntry[];
+  steps: Record<string, unknown>;
+}
+
+function createNotFoundError(key: string): Error {
+  const e = new Error(`NotFound: ${key}`);
+  e.name = "NotFound";
+  (e as Error & { $metadata?: { httpStatusCode: number } }).$metadata = { httpStatusCode: 404 };
+  return e;
+}
+
+function makeFakeDeps(
+  store: FakeStore,
+  options: {
+    imageGenerate?: (prompt: string) => Promise<{ data: Buffer; usage: { usd: number } }>;
+    speechSynthesize?: (text: string) => Promise<{ data: Buffer; usage: { usd: number } }>;
+  } = {},
+): BuildDeps {
+  const doc = {
+    async send(cmd: unknown) {
+      if (cmd instanceof GetCommand) {
+        const table = cmd.input.TableName;
+        if (table === "VF-Dev-Model") {
+          return { Item: { provider: "mock", model: "mock-model", params: {} } };
+        }
+        if (table === "VF-Dev-Video") {
+          return {
+            Item: {
+              channelId: cmd.input.Key?.channelId,
+              id: cmd.input.Key?.id,
+              costEntries: [...store.costEntries],
+              steps: { ...store.steps },
+            },
+          };
+        }
+        return { Item: undefined };
+      }
+      if (cmd instanceof UpdateCommand) {
+        const values = cmd.input.ExpressionAttributeValues ?? {};
+        const names = cmd.input.ExpressionAttributeNames ?? {};
+        if (Array.isArray(values[":entries"])) {
+          store.costEntries = [...(values[":entries"] as CostEntry[])];
+        }
+        const stepKey = names["#s"];
+        if (typeof stepKey === "string" && values[":state"] !== undefined) {
+          store.steps[stepKey] = values[":state"];
+        }
+        return {};
+      }
+      throw new Error(`Unexpected doc command: ${String(cmd)}`);
+    },
+  };
+
+  const s3 = {
+    async send(cmd: unknown) {
+      if (cmd instanceof GetObjectCommand) {
+        const key = cmd.input.Key ?? "";
+        const val = store.s3Objects.get(key);
+        if (val === undefined) throw createNotFoundError(key);
+        return {
+          Body: {
+            async transformToString() {
+              return typeof val === "string" ? val : val.toString("utf8");
+            },
+          },
+        };
+      }
+      if (cmd instanceof HeadObjectCommand) {
+        const key = cmd.input.Key ?? "";
+        if (!store.s3Objects.has(key)) throw createNotFoundError(key);
+        return {};
+      }
+      if (cmd instanceof PutObjectCommand) {
+        const key = cmd.input.Key ?? "";
+        store.s3Objects.set(key, (cmd.input.Body as Buffer | string) ?? "");
+        return {};
+      }
+      throw new Error(`Unexpected s3 command: ${String(cmd)}`);
+    },
+  };
+
+  const ssm = {
+    async send(cmd: unknown) {
+      if (cmd instanceof GetParameterCommand) {
+        return { Parameter: { Value: JSON.stringify({ provider: "mock", model: "mock-model" }) } };
+      }
+      throw new Error(`Unexpected ssm command: ${String(cmd)}`);
+    },
+  };
+
+  return {
+    doc: doc as unknown as BuildDeps["doc"],
+    s3: s3 as unknown as BuildDeps["s3"],
+    ssm: ssm as unknown as BuildDeps["ssm"],
+    sfn: {} as BuildDeps["sfn"],
+    events: {} as BuildDeps["events"],
+    stage: "dev",
+    videoTable: "VF-Dev-Video",
+    channelTable: "VF-Dev-Channel",
+    modelTable: "VF-Dev-Model",
+    pitchTable: "VF-Dev-Pitch",
+    assetsBucket: "vf-dev-assets",
+    busName: "vf-dev-bus",
+    stateMachineArn: "arn:aws:states:eu-west-1:123456789012:stateMachine:vf-dev-build-video",
+    providersFactory: () =>
+      ({
+        chat: {
+          async complete() {
+            throw new Error("chat not used in buildGenerateAssets");
+          },
+        },
+        image: {
+          async generate(req: { prompt: string }) {
+            if (options.imageGenerate) return options.imageGenerate(req.prompt);
+            return { data: Buffer.from(`png:${req.prompt}`), usage: { usd: 0.04 } };
+          },
+        },
+        speech: {
+          async synthesize(req: { text: string }) {
+            if (options.speechSynthesize) return options.speechSynthesize(req.text);
+            return { data: Buffer.from(`mp3:${req.text}`), usage: { usd: 0.02 } };
+          },
+        },
+      }) as ReturnType<NonNullable<BuildDeps["providersFactory"]>>,
+  };
+}
+
+function makeScenes(count: number): RawScene[] {
+  return Array.from({ length: count }, (_, i) => ({
+    no: i + 1,
+    narration: `Narration for scene ${i + 1}`,
+    overlayText: `SCENE ${i + 1}`,
+    imagePrompt: `Prompt for scene ${i + 1}`,
+    estSeconds: 8,
+  }));
+}
+
+describe("R6 idempotent asset generation and cost upsert", () => {
+  it("assetKey formats image and tts keys deterministically", () => {
+    assert.equal(assetKey("vid-1", "1", "image"), "videos/vid-1/assets/1.png");
+    assert.equal(assetKey("vid-1", "2", "tts"), "videos/vid-1/assets/2.mp3");
+  });
+
+  it("second run of buildGenerateAssets makes zero provider calls when all S3 objects exist", async () => {
+    const store: FakeStore = {
+      s3Objects: new Map([
+        ["videos/ch-1/vid-1/scenes.json", JSON.stringify(makeScenes(3))],
+      ]),
+      costEntries: [],
+      steps: {},
+    };
+    let imageCalls = 0;
+    let speechCalls = 0;
+    const deps = makeFakeDeps(store, {
+      async imageGenerate(prompt) {
+        imageCalls += 1;
+        return { data: Buffer.from(`png:${prompt}`), usage: { usd: 0.04 } };
+      },
+      async speechSynthesize(text) {
+        speechCalls += 1;
+        return { data: Buffer.from(`mp3:${text}`), usage: { usd: 0.02 } };
+      },
+    });
+
+    const first = await buildGenerateAssets(deps, { channelId: "ch-1", videoId: "vid-1" });
+    assert.equal(first.ok, true);
+    assert.equal(imageCalls, 3);
+    assert.equal(speechCalls, 3);
+    assert.equal(store.costEntries.length, 6);
+
+    // Reset counters and run a second time: all S3 objects exist, so zero provider calls
+    imageCalls = 0;
+    speechCalls = 0;
+    const second = await buildGenerateAssets(deps, { channelId: "ch-1", videoId: "vid-1" });
+    assert.equal(second.ok, true);
+    assert.equal(imageCalls, 0);
+    assert.equal(speechCalls, 0);
+    assert.equal(store.costEntries.length, 6);
+  });
+
+  it("a failure on scene 3 leaves scenes 1-2 costs recorded and a retry only generates scene 3+", async () => {
+    const store: FakeStore = {
+      s3Objects: new Map([
+        ["videos/ch-1/vid-2/scenes.json", JSON.stringify(makeScenes(4))],
+      ]),
+      costEntries: [],
+      steps: {},
+    };
+    let failScene3 = true;
+    const generatedImages: string[] = [];
+    const generatedAudio: string[] = [];
+
+    const deps = makeFakeDeps(store, {
+      async imageGenerate(prompt) {
+        if (failScene3 && prompt.includes("scene 3")) {
+          throw new Error("Simulated image provider failure on scene 3");
+        }
+        generatedImages.push(prompt);
+        return { data: Buffer.from(`png:${prompt}`), usage: { usd: 0.05 } };
+      },
+      async speechSynthesize(text) {
+        generatedAudio.push(text);
+        return { data: Buffer.from(`mp3:${text}`), usage: { usd: 0.01 } };
+      },
+    });
+
+    const first = await buildGenerateAssets(deps, { channelId: "ch-1", videoId: "vid-2" });
+    assert.equal(first.ok, false);
+
+    // Scenes 1, 2, and 4 succeeded (scene 3 image failed, scene 3 audio skipped or succeeded? Only assert 1 & 2 costs present)
+    const keysAfterFirst = store.costEntries.map((e) => e.key);
+    assert.ok(keysAfterFirst.includes(assetKey("vid-2", "1", "image")));
+    assert.ok(keysAfterFirst.includes(assetKey("vid-2", "1", "tts")));
+    assert.ok(keysAfterFirst.includes(assetKey("vid-2", "2", "image")));
+    assert.ok(keysAfterFirst.includes(assetKey("vid-2", "2", "tts")));
+    assert.equal(keysAfterFirst.includes(assetKey("vid-2", "3", "image")), false);
+
+    // Retry with scene 3 fixed
+    failScene3 = false;
+    generatedImages.length = 0;
+    generatedAudio.length = 0;
+
+    const retry = await buildGenerateAssets(deps, { channelId: "ch-1", videoId: "vid-2" });
+    assert.equal(retry.ok, true);
+    assert.deepEqual(generatedImages, ["Prompt for scene 3"]);
+    assert.deepEqual(generatedAudio, ["Narration for scene 3"]);
+
+    const keysAfterRetry = store.costEntries.map((e) => e.key);
+    assert.equal(new Set(keysAfterRetry).size, keysAfterRetry.length);
+    assert.ok(keysAfterRetry.includes(assetKey("vid-2", "3", "image")));
+    assert.equal(store.costEntries.length, 8);
+  });
+
+  it("recordStepCost with the same key twice yields one cost entry", async () => {
+    const store: FakeStore = {
+      s3Objects: new Map(),
+      costEntries: [],
+      steps: {},
+    };
+    const deps = makeFakeDeps(store);
+    const key = assetKey("vid-3", "1", "image");
+
+    await recordStepCost(deps, {
+      channelId: "ch-1",
+      videoId: "vid-3",
+      step: "image",
+      key,
+      usd: 0.04,
+      provider: "mock",
+      model: "img-v1",
+      units: 1,
+    });
+    await recordStepCost(deps, {
+      channelId: "ch-1",
+      videoId: "vid-3",
+      step: "image",
+      key,
+      usd: 0.06,
+      provider: "mock",
+      model: "img-v1",
+      units: 1,
+    });
+
+    assert.equal(store.costEntries.length, 1);
+    assert.equal(store.costEntries[0]?.key, key);
+    assert.equal(store.costEntries[0]?.usd, 0.06);
+  });
+});

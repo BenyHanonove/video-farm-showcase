@@ -4,12 +4,24 @@ import * as aws from "@pulumi/aws";
 // Shared stage type
 import type { Stage } from "@vf/shared";
 
+/** Resolved render fleet outputs consumed by production layers and workflow wiring. */
+export interface RenderResources {
+  queueUrl: aws.Output<string> | string;
+  queueArn: aws.Output<string> | string;
+  dlqArn: aws.Output<string> | string;
+  jobTableName: aws.Output<string> | string;
+  jobTableArn?: aws.Output<string> | string;
+  stateMachineArn: aws.Output<string> | string;
+}
+
 // Provision RenderJob table, SQS queue + DLQ, worker IAM profile, launch template, alarms, and SSM config
 export function createRenderFleetInfrastructure(
   stage: Stage,
   isLive: boolean,
   assetsBucket: string,
   stateMachineArn: aws.Output<string> | string,
+  alertsTopicArn?: aws.Output<string> | string,
+  maxRenderInstances = 2,
 ) {
   const renderJobTable = new aws.dynamodb.Table("RenderJobTable", {
     name: isLive ? "VF-RenderJob" : "VF-Dev-RenderJob",
@@ -69,7 +81,7 @@ export function createRenderFleetInfrastructure(
             },
             {
               Effect: "Allow",
-              Action: ["dynamodb:UpdateItem", "dynamodb:GetItem"],
+              Action: ["dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:GetItem"],
               Resource: jobTableArn,
             },
             {
@@ -82,12 +94,42 @@ export function createRenderFleetInfrastructure(
     ),
   });
 
-  new aws.iam.InstanceProfile("RenderWorkerProfile", {
+  const workerProfile = new aws.iam.InstanceProfile("RenderWorkerProfile", {
     name: `vf-${stage}-render-worker-profile`,
     role: workerRole.name,
   });
 
-  // CloudWatch alarm if any render job sits in queue > 2 hours
+  // SSM parameter holding the built worker AMI ID (initialized to "unconfigured" so safe launch refuses until built)
+  const renderAmiParamName = `/vf/${stage}/production/render-ami-id`;
+  new aws.ssm.Parameter(
+    `Ssm${renderAmiParamName.replace(/[^a-zA-Z0-9]/g, "")}`,
+    { name: renderAmiParamName, type: "String", value: "unconfigured", overwrite: true },
+    { ignoreChanges: ["value"] },
+  );
+
+  // EC2 LaunchTemplate without imageId so initial pre-AMI deploys succeed; launchRenderWorker supplies ImageId from SSM
+  const launchTemplate = new aws.ec2.LaunchTemplate("RenderWorkerLaunchTemplate", {
+    name: `vf-${stage}-render-worker`,
+    updateDefaultVersion: true,
+    instanceType: "c7g.xlarge",
+    iamInstanceProfile: { arn: workerProfile.arn },
+    instanceInitiatedShutdownBehavior: "terminate",
+    metadataOptions: {
+      httpEndpoint: "enabled",
+      httpTokens: "required",
+    },
+    tagSpecifications: [
+      {
+        resourceType: "instance",
+        tags: {
+          "vf:role": "render-worker",
+          "vf:stage": stage,
+        },
+      },
+    ],
+  });
+
+  // CloudWatch alarm if any render job sits in queue > 30 minutes
   new aws.cloudwatch.MetricAlarm("RenderQueueAgeAlarm", {
     name: `vf-${stage}-render-stuck`,
     comparisonOperator: "GreaterThanThreshold",
@@ -96,18 +138,77 @@ export function createRenderFleetInfrastructure(
     namespace: "AWS/SQS",
     period: 300,
     statistic: "Maximum",
-    threshold: 7200,
+    threshold: 1800,
     dimensions: { QueueName: renderQueue.name },
-    alarmDescription: "Render queue message older than 2 hours",
+    alarmDescription: "Render queue message older than 30 minutes",
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
+
+  // CloudWatch alarm if running render instances exceed configured MAX_RENDER_INSTANCES
+  new aws.cloudwatch.MetricAlarm("RenderInstancesHighAlarm", {
+    name: `vf-${stage}-render-instances-high`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "RunningRenderInstances",
+    namespace: "VideoFarm/Render",
+    period: 60,
+    statistic: "Maximum",
+    threshold: maxRenderInstances,
+    treatMissingData: "notBreaching",
+    dimensions: { Stage: stage },
+    alarmDescription: `Running render instances exceeded MAX_RENDER_INSTANCES (${maxRenderInstances})`,
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
+
+  // CloudWatch alarm if any render message lands in the DLQ
+  new aws.cloudwatch.MetricAlarm("RenderDlqAlarm", {
+    name: `vf-${stage}-render-dlq-visible`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "ApproximateNumberOfMessagesVisible",
+    namespace: "AWS/SQS",
+    period: 60,
+    statistic: "Maximum",
+    threshold: 0,
+    dimensions: { QueueName: dlq.name },
+    alarmDescription: "One or more render messages landed in the DLQ",
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
+
+  // Lambda consumer that marks dead-lettered render jobs failed and fails their SFN task token
+  const dlqHandler = new sst.aws.Function("RenderDlqHandler", {
+    handler: "infrastructure/dlq-handler.handler",
+    timeout: "30 seconds",
+    memory: "256 MB",
+    environment: {
+      RENDER_JOB_TABLE_NAME: renderJobTable.name,
+    },
+    permissions: [
+      {
+        actions: ["dynamodb:UpdateItem"],
+        resources: [renderJobTable.arn],
+      },
+      {
+        actions: ["states:SendTaskFailure"],
+        resources: [stateMachineArn],
+      },
+      {
+        actions: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"],
+        resources: [dlq.arn],
+      },
+    ],
+  });
+
+  new aws.lambda.EventSourceMapping("RenderDlqMapping", {
+    eventSourceArn: dlq.arn,
+    functionName: dlqHandler.arn,
+    batchSize: 1,
   });
 
   // Publish render fleet configuration parameters to SSM
   const ssmParams: Array<[string, string, boolean]> = [
-    [`/vf/${stage}/production/tables/render-job/name`, "", false],
-    [`/vf/${stage}/production/render-queue-url`, "", false],
-    [`/vf/${stage}/production/render-ami-id`, "unconfigured", true],
     [`/vf/${stage}/render/max-workers`, "1", true],
-    [`/vf/${stage}/render/batch-window-seconds`, "300", true],
+    [`/vf/${stage}/render/max-instances`, "2", true],
     [`/vf/${stage}/render/instance-type`, "c7g.xlarge", true],
     [`/vf/${stage}/render/use-spot`, isLive ? "true" : "false", true],
   ];
@@ -125,7 +226,7 @@ export function createRenderFleetInfrastructure(
     overwrite: true,
   });
 
-  for (const [name, value, ignore] of ssmParams.slice(2)) {
+  for (const [name, value, ignore] of ssmParams) {
     const id = `Ssm${name.replace(/[^a-zA-Z0-9]/g, "")}`;
     new aws.ssm.Parameter(
       id,
@@ -134,5 +235,67 @@ export function createRenderFleetInfrastructure(
     );
   }
 
-  return { renderJobTable, renderQueue, dlq, workerRole };
+  const renderResources: RenderResources = {
+    queueUrl: renderQueue.url,
+    queueArn: renderQueue.arn,
+    dlqArn: dlq.arn,
+    jobTableName: renderJobTable.name,
+    jobTableArn: renderJobTable.arn,
+    stateMachineArn,
+  };
+
+  return { renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate, renderResources };
+}
+
+// Structural reference for SST Function ARN so this module avoids ambient sst globals
+type FunctionArn = aws.lambda.Permission["function"];
+
+// Attach EventBridge 5-minute schedule rule invoking the fleet reaper Lambda
+export function attachFleetReaperSchedule(
+  stage: Stage,
+  reaperFn: { arn: FunctionArn },
+) {
+  const rule = new aws.cloudwatch.EventRule("FleetReaperRule", {
+    name: `vf-${stage}-fleet-reaper`,
+    scheduleExpression: "rate(5 minutes)",
+  });
+
+  new aws.cloudwatch.EventTarget("FleetReaperTarget", {
+    rule: rule.name,
+    arn: reaperFn.arn,
+  });
+
+  new aws.lambda.Permission("FleetReaperPermission", {
+    action: "lambda:InvokeFunction",
+    function: reaperFn.arn,
+    principal: "events.amazonaws.com",
+    sourceArn: rule.arn,
+  });
+
+  return { rule };
+}
+
+// Attach EventBridge 1-minute schedule rule invoking the fleet scaler Lambda
+export function attachFleetScalerSchedule(
+  stage: Stage,
+  scalerFn: { arn: FunctionArn },
+) {
+  const rule = new aws.cloudwatch.EventRule("FleetScalerRule", {
+    name: `vf-${stage}-fleet-scaler`,
+    scheduleExpression: "rate(1 minute)",
+  });
+
+  new aws.cloudwatch.EventTarget("FleetScalerTarget", {
+    rule: rule.name,
+    arn: scalerFn.arn,
+  });
+
+  new aws.lambda.Permission("FleetScalerPermission", {
+    action: "lambda:InvokeFunction",
+    function: scalerFn.arn,
+    principal: "events.amazonaws.com",
+    sourceArn: rule.arn,
+  });
+
+  return { rule };
 }

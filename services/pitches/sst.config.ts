@@ -28,7 +28,7 @@ export default $config({
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
       args.logging = {
-        retention: isLive ? "1 month" : "1 week",
+        retention: "1 month",
       };
       const layer = name.replace(/^Pitches/, "").toLowerCase();
       args.name ??= isLive ? `vf-pitches-${layer}` : `vf-dev-pitches-${layer}`;
@@ -51,18 +51,24 @@ export default $config({
     const channelTableArn = await param(`/vf/${stage}/channels/tables/channel/arn`);
     const modelTableName = await param(`/vf/${stage}/channels/tables/model-setting/name`);
     const modelTableArn = await param(`/vf/${stage}/channels/tables/model-setting/arn`);
+    const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
     const { pitchTable } = createPitchesTables(stage, isLive);
-    const { apiFn } = createPitchesLayers(stage, pitchTable, {
-      accountId,
-      channelTableName,
-      channelTableArn,
-      modelTableName,
-      modelTableArn,
-      assetsBucket,
-      eventBusName,
-      eventBusArn,
-    });
+    const { apiFn } = createPitchesLayers(
+      stage,
+      pitchTable,
+      {
+        accountId,
+        channelTableName,
+        channelTableArn,
+        modelTableName,
+        modelTableArn,
+        assetsBucket,
+        eventBusName,
+        eventBusArn,
+      },
+      alertsTopicArn,
+    );
     const { api } = createPitchesApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {

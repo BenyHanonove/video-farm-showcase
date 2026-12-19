@@ -1,8 +1,8 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and SSM ARN builder
+import { buildSsmParameterArn, type Stage } from "@vf/shared";
 
 export interface PitchesUpstreamConfig {
   accountId: string;
@@ -20,7 +20,13 @@ export function createPitchesLayers(
   stage: Stage,
   pitchTable: aws.dynamodb.Table,
   upstream: PitchesUpstreamConfig,
+  alertsTopicArn?: aws.Output<string> | string,
 ) {
+  const region = aws.getRegionOutput().region;
+  const defaultsParamArn = region.apply((r) =>
+    buildSsmParameterArn(r, upstream.accountId, `/vf/${stage}/defaults/*`),
+  );
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("PitchesDomain", {
     handler: "domain/main.handler",
@@ -61,7 +67,7 @@ export function createPitchesLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [`arn:aws:ssm:eu-west-1:${upstream.accountId}:parameter/vf/${stage}/defaults/*`],
+        resources: [defaultsParamArn],
       },
       {
         actions: ["events:PutEvents"],
@@ -103,6 +109,46 @@ export function createPitchesLayers(
       },
     ],
   });
+
+  // CloudWatch Errors and Throttles alarms per layer function
+  const alarmActions = alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {};
+  const layerFns = [
+    ["Domain", domainFn],
+    ["Infrastructure", infraFn],
+    ["Application", appFn],
+    ["Api", apiFn],
+  ] as const;
+  for (const [label, fn] of layerFns) {
+    const slug = label.toLowerCase();
+    new aws.cloudwatch.MetricAlarm(`Pitches${label}ErrorsAlarm`, {
+      name: `vf-${stage}-pitches-${slug}-errors`,
+      comparisonOperator: "GreaterThanThreshold",
+      evaluationPeriods: 1,
+      metricName: "Errors",
+      namespace: "AWS/Lambda",
+      period: 60,
+      statistic: "Sum",
+      threshold: 0,
+      treatMissingData: "notBreaching",
+      dimensions: { FunctionName: fn.name },
+      alarmDescription: `Pitches ${label} Lambda errors > 0`,
+      ...alarmActions,
+    });
+    new aws.cloudwatch.MetricAlarm(`Pitches${label}ThrottlesAlarm`, {
+      name: `vf-${stage}-pitches-${slug}-throttles`,
+      comparisonOperator: "GreaterThanThreshold",
+      evaluationPeriods: 1,
+      metricName: "Throttles",
+      namespace: "AWS/Lambda",
+      period: 60,
+      statistic: "Sum",
+      threshold: 0,
+      treatMissingData: "notBreaching",
+      dimensions: { FunctionName: fn.name },
+      alarmDescription: `Pitches ${label} Lambda throttles > 0`,
+      ...alarmActions,
+    });
+  }
 
   return { domainFn, infraFn, appFn, apiFn };
 }

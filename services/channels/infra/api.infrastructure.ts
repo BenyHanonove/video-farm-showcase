@@ -1,8 +1,8 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and Cognito issuer helper
+import { buildCognitoIssuer, type Stage } from "@vf/shared";
 
 // All JWT-protected routes for the channels service
 const PROTECTED_ROUTES = [
@@ -26,6 +26,7 @@ export function createChannelsApi(
   clientId: string,
   eventBusName: string,
 ) {
+  const region = aws.getRegionOutput().region;
   const api = new aws.apigatewayv2.Api("ChannelsHttpApi", {
     name: stage === "live" ? "vf-channels-api" : "vf-dev-channels-api",
     protocolType: "HTTP",
@@ -38,7 +39,7 @@ export function createChannelsApi(
     name: "cognito-jwt",
     jwtConfiguration: {
       audiences: [clientId],
-      issuer: `https://cognito-idp.eu-west-1.amazonaws.com/${userPoolId}`,
+      issuer: region.apply((r) => buildCognitoIssuer(r, userPoolId)),
     },
   });
 

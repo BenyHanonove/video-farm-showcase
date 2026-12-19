@@ -20,6 +20,7 @@ export interface CostEntry {
   model: string;
   usd: number;
   units: number;
+  key?: string;
 }
 
 export interface StepState {
@@ -53,6 +54,7 @@ export interface VideoRecord {
   pitchId: string;
   status: VideoStatus;
   executionArn?: string;
+  attempt?: number;
   steps: Record<string, StepState>;
   scriptKey?: string;
   scenesKey?: string;
@@ -76,6 +78,7 @@ export interface VideoDto {
   channelId: string;
   pitchId: string;
   status: VideoStatus;
+  attempt?: number;
   steps: Record<string, StepState>;
   scriptKey?: string;
   scenesKey?: string;
@@ -229,6 +232,7 @@ export function toVideoDto(
     channelId: record.channelId,
     pitchId: record.pitchId,
     status: record.status,
+    ...(record.attempt !== undefined ? { attempt: record.attempt } : {}),
     steps: record.steps ?? {},
     ...(record.scriptKey ? { scriptKey: record.scriptKey } : {}),
     ...(record.scenesKey ? { scenesKey: record.scenesKey } : {}),

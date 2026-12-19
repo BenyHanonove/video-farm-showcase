@@ -17,17 +17,26 @@ export async function startBuildUseCase(
   input: { channelId: string; pitchId: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ started: boolean; videoId: string }>> {
-  const created = await invoker.call<{ created: boolean }>("infrastructure", "videoRepo.createQueued", input, ctx);
+  const created = await invoker.call<{ created: boolean; attempt?: number }>("infrastructure", "videoRepo.createQueued", input, ctx);
   if (!created.ok) return created;
   if (!created.data.created) return ok({ started: false, videoId: input.pitchId });
 
+  const attempt = created.data.attempt ?? 1;
   const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
     channelId: input.channelId,
     videoId: input.pitchId,
     pitchId: input.pitchId,
     ownerId: ctx.ownerId,
+    attempt,
   }, ctx);
-  if (!started.ok) return started;
+  if (!started.ok) {
+    await invoker.call("infrastructure", "videoRepo.markQueuedFailed", {
+      channelId: input.channelId,
+      id: input.pitchId,
+      reason: started.error.message,
+    }, ctx);
+    return started;
+  }
 
   await invoker.call("infrastructure", "videoRepo.setExecutionArn", {
     channelId: input.channelId,
@@ -56,7 +65,17 @@ export async function getVideoUseCase(
   return invoker.call<VideoDto>("infrastructure", "videoRepo.getById", input, ctx);
 }
 
-// Retry a failed video build from its failed step
+const RESUMABLE_STEPS = new Set([
+  "research",
+  "script",
+  "planScenes",
+  "assets",
+  "finalize",
+  "manifest",
+  "render",
+]);
+
+// Retry a failed video build from its failed step when resumable, otherwise from LoadContext
 export async function retryVideoUseCase(
   invoker: Invoker,
   input: { id: string },
@@ -68,12 +87,16 @@ export async function retryVideoUseCase(
     return err("Conflict", `Only failed videos can be retried (status is "${video.data.status}")`);
   }
 
+  const nextAttempt = (video.data.attempt ?? 1) + 1;
+  const failedStep = video.data.failure?.step;
+  const resumeFrom = failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined;
   const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
     channelId: video.data.channelId,
     videoId: video.data.id,
     pitchId: video.data.pitchId,
     ownerId: ctx.ownerId,
-    resumeFrom: video.data.failure?.step,
+    attempt: nextAttempt,
+    ...(resumeFrom ? { resumeFrom } : {}),
   }, ctx);
   if (!started.ok) return started;
 
@@ -81,6 +104,7 @@ export async function retryVideoUseCase(
     channelId: video.data.channelId,
     id: video.data.id,
     executionArn: started.data.executionArn,
+    attempt: nextAttempt,
   }, ctx);
 
   return ok({ restarted: true });
@@ -105,12 +129,32 @@ export async function getFleetUseCase(
   return invoker.call("infrastructure", "fleet.status", {}, ctx);
 }
 
+// Marker identifying stub render output that must never be approved for publication
+export const STUB_MARKER = "VF_RENDER_STUB_MP4";
+
+function containsStubMarker(video: VideoDto & { renderArtifact?: unknown; manifest?: unknown }): boolean {
+  const candidates = [
+    video.manifestKey,
+    video.package?.videoKey,
+    video.package?.videoUrl,
+    video.renderArtifact,
+    video.manifest,
+    video.steps?.render,
+  ];
+  return candidates.some((candidate) => candidate !== undefined && JSON.stringify(candidate).includes(STUB_MARKER));
+}
+
 // Approve an awaiting_approval video and publish video.approved
 export async function approveVideoUseCase(
   invoker: Invoker,
   input: { id: string; timestamp: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<VideoDto>> {
+  const existing = await invoker.call<VideoDto>("infrastructure", "videoRepo.getById", { id: input.id }, ctx);
+  if (!existing.ok) return existing;
+  if (containsStubMarker(existing.data)) {
+    return err("Conflict", "video contains stub render output");
+  }
   const approved = await invoker.call<VideoDto>("infrastructure", "videoRepo.approve", input, ctx);
   if (!approved.ok) return approved;
   await invoker.call("infrastructure", "events.publish", {
@@ -136,12 +180,22 @@ export async function requestChangesUseCase(
   if (!updated.ok) return updated;
 
   if (input.scope === "rebuild") {
-    await invoker.call("infrastructure", "workflow.start", {
+    const nextAttempt = (updated.data.attempt ?? 1) + 1;
+    const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
       channelId: updated.data.channelId,
       videoId: updated.data.id,
       pitchId: updated.data.pitchId,
       ownerId: ctx.ownerId,
+      attempt: nextAttempt,
       resumeFrom: "script",
+    }, ctx);
+    if (!started.ok) return started;
+
+    await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
+      channelId: updated.data.channelId,
+      id: updated.data.id,
+      executionArn: started.data.executionArn,
+      attempt: nextAttempt,
     }, ctx);
     return updated;
   }
@@ -276,11 +330,16 @@ export async function stepBuildManifest(invoker: Invoker, input: BuildInput, ctx
   return ok(input);
 }
 
-// Step 8 (temporary T7 stub): write dummy final.mp4 so step 9 can be verified before T8
-export async function stepRenderStub(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
-  const res = await invoker.call("infrastructure", "build.renderStub", input, ctx);
+// Step 8a: create queued RenderJob item before Step Functions sends SQS waitForTaskToken message
+export async function stepEnqueueRender(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const res = await invoker.call<{ jobId: string; manifestKey: string }>(
+    "infrastructure",
+    "build.enqueueRender",
+    input,
+    ctx,
+  );
   if (!res.ok) return res;
-  return ok(input);
+  return ok(res.data);
 }
 
 // Step 9: mark awaiting_approval and publish video.package.ready
@@ -298,21 +357,47 @@ export async function stepMarkReady(invoker: Invoker, input: BuildInput, ctx: Re
   return ok(input);
 }
 
+const MAX_FAILURE_MESSAGE_LENGTH = 1000;
+
+// Extract only errorMessage from JSON Cause if possible, strip stack frames, and truncate
+function sanitizeFailureMessage(raw?: string): string {
+  if (!raw || raw.trim().length === 0) return "Build workflow failed";
+  let text = raw;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      text =
+        typeof record.errorMessage === "string" && record.errorMessage.trim().length > 0
+          ? record.errorMessage
+          : "Build workflow failed";
+    }
+  } catch {
+    // Non-JSON message; continue to strip stack frames and truncate
+  }
+  const withoutStack = text.replace(/\r?\n\s*at\s+[\s\S]*$/m, "").trim();
+  const message = withoutStack.length > 0 ? withoutStack : "Build workflow failed";
+  return message.slice(0, MAX_FAILURE_MESSAGE_LENGTH);
+}
+
 // Catch-all failure step: record failure and publish video.failed
 export async function stepMarkFailed(
   invoker: Invoker,
   input: BuildInput & { step?: string; message?: string },
   ctx: RequestContext,
 ) {
-  await invoker.call("infrastructure", "videoRepo.markFailed", {
+  const step = input.step ?? "unknown";
+  const message = sanitizeFailureMessage(input.message);
+  const res = await invoker.call("infrastructure", "videoRepo.markFailed", {
     channelId: input.channelId,
     id: input.videoId,
-    step: input.step ?? "unknown",
-    message: input.message ?? "Build workflow failed",
+    step,
+    message,
   }, ctx);
+  if (!res.ok) return res;
   await invoker.call("infrastructure", "events.publish", {
     detailType: "video.failed",
-    detail: { channelId: input.channelId, videoId: input.videoId, step: input.step ?? "unknown", message: input.message ?? "Build workflow failed" },
+    detail: { channelId: input.channelId, videoId: input.videoId, step, message },
   }, ctx);
   return ok({ failed: true });
 }

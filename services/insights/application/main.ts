@@ -28,7 +28,7 @@ export const handler = createLayerHandler({
   "insights.query.channelMetrics": (payload, ctx) =>
     getChannelMetricsUseCase(invoker, payload as { channelId: string; from?: string; to?: string }, ctx),
   "insights.query.videoMetrics": (payload, ctx) =>
-    getVideoMetricsUseCase(invoker, payload as { videoId: string; from?: string; to?: string }, ctx),
+    getVideoMetricsUseCase(invoker, payload as { videoId: string; channelId?: string; from?: string; to?: string }, ctx),
   "insights.query.summary": (payload, ctx) =>
-    getSummaryUseCase(invoker, (payload ?? {}) as { days?: number }, ctx),
+    getSummaryUseCase(invoker, (payload ?? {}) as { days?: number; channelIds?: string[] }, ctx),
 });

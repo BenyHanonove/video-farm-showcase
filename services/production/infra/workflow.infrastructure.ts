@@ -4,10 +4,276 @@ import * as aws from "@pulumi/aws";
 // Shared stage type
 import type { Stage } from "@vf/shared";
 
-// Provision Step Functions build-video state machine (steps 1-7 + renderStub + markReady + markFailed)
+// Configurable workflow timeout (6 hours) and per-task timeout (Lambda timeout + 30s)
+export const WORKFLOW_TIMEOUT_SECONDS = 6 * 60 * 60;
+export const DEFAULT_LAMBDA_TIMEOUT_SECONDS = 360;
+export const RENDER_TIMEOUT_SECONDS = 7200;
+export const RENDER_HEARTBEAT_SECONDS = 300;
+
+export interface RetryRule {
+  ErrorEquals: string[];
+  IntervalSeconds: number;
+  MaxAttempts: number;
+  BackoffRate: number;
+  JitterStrategy: "FULL";
+}
+
+export interface CatchRule {
+  ErrorEquals: string[];
+  ResultPath?: string | null;
+  Next: string;
+}
+
+export interface TaskStateDefinition {
+  Type: "Task";
+  Resource: string;
+  TimeoutSeconds: number;
+  HeartbeatSeconds?: number;
+  Parameters: Record<string, unknown>;
+  ResultSelector?: Record<string, string>;
+  ResultPath?: string | null;
+  Retry: RetryRule[];
+  Catch?: CatchRule[];
+  Next?: string;
+  End?: boolean;
+}
+
+export interface ChoiceCondition {
+  Variable: string;
+  IsPresent?: boolean;
+  StringEquals?: string;
+}
+
+export interface ChoiceRule {
+  Variable?: string;
+  StringEquals?: string;
+  IsPresent?: boolean;
+  And?: ChoiceCondition[];
+  Next: string;
+}
+
+export interface ChoiceStateDefinition {
+  Type: "Choice";
+  Choices: ChoiceRule[];
+  Default: string;
+}
+
+export interface FailStateDefinition {
+  Type: "Fail";
+  Error?: string;
+  Cause?: string;
+}
+
+export type StateDefinition = TaskStateDefinition | ChoiceStateDefinition | FailStateDefinition;
+
+export interface StateMachineDefinition {
+  TimeoutSeconds: number;
+  StartAt: string;
+  States: Record<string, StateDefinition>;
+}
+
+export interface StepArns {
+  apiArn: string;
+  renderQueueUrl: string;
+  stage: Stage;
+  lambdaTimeoutSeconds?: number;
+  workflowTimeoutSeconds?: number;
+}
+
+// Standard retry block for transient AWS Lambda invocation errors (never retry States.TaskFailed or States.ALL)
+export const LAMBDA_RETRY: RetryRule = {
+  ErrorEquals: [
+    "Lambda.ServiceException",
+    "Lambda.AWSLambdaException",
+    "Lambda.SdkClientException",
+    "Lambda.TooManyRequestsException",
+  ],
+  IntervalSeconds: 2,
+  MaxAttempts: 4,
+  BackoffRate: 2,
+  JitterStrategy: "FULL",
+};
+
+// Standard retry block for transient SQS sendMessage errors (never retry task timeout or States.ALL)
+export const SQS_RETRY: RetryRule = {
+  ErrorEquals: [
+    "SQS.AmazonSQSException",
+    "SQS.RequestThrottled",
+    "SQS.OverLimit",
+  ],
+  IntervalSeconds: 2,
+  MaxAttempts: 4,
+  BackoffRate: 2,
+  JitterStrategy: "FULL",
+};
+
+// Pure builder for the Step Functions ASL definition (unit-testable without Pulumi)
+export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinition {
+  const { apiArn, renderQueueUrl, stage } = arns;
+  const taskTimeoutSeconds = (arns.lambdaTimeoutSeconds ?? DEFAULT_LAMBDA_TIMEOUT_SECONDS) + 30;
+  const workflowTimeoutSeconds = arns.workflowTimeoutSeconds ?? WORKFLOW_TIMEOUT_SECONDS;
+
+  const makeTask = (op: string, next: string): TaskStateDefinition => ({
+    Type: "Task",
+    Resource: apiArn,
+    TimeoutSeconds: taskTimeoutSeconds,
+    Parameters: {
+      op,
+      "payload.$": "$",
+      ctx: {
+        "requestId.$": "$$.Execution.Name",
+        "ownerId.$": "$.ownerId",
+        stage,
+      },
+    },
+    ResultPath: null,
+    Retry: [LAMBDA_RETRY],
+    Catch: [
+      {
+        ErrorEquals: ["States.ALL"],
+        ResultPath: "$.error",
+        Next: "MarkFailed",
+      },
+    ],
+    Next: next,
+  });
+
+  const resumeChoice = (value: string, next: string): ChoiceRule => ({
+    And: [
+      { Variable: "$.resumeFrom", IsPresent: true },
+      { Variable: "$.resumeFrom", StringEquals: value },
+    ],
+    Next: next,
+  });
+
+  return {
+    TimeoutSeconds: workflowTimeoutSeconds,
+    StartAt: "ResumeRouter",
+    States: {
+      ResumeRouter: {
+        Type: "Choice",
+        Choices: [
+          resumeChoice("research", "Research"),
+          resumeChoice("script", "Script"),
+          resumeChoice("planScenes", "PlanScenes"),
+          resumeChoice("assets", "Assets"),
+          resumeChoice("finalize", "Finalize"),
+          resumeChoice("manifest", "BuildManifest"),
+          resumeChoice("render", "PrepareRender"),
+        ],
+        Default: "LoadContext",
+      },
+      LoadContext: makeTask("production.step.loadContext", "Research"),
+      Research: makeTask("production.step.research", "Script"),
+      Script: makeTask("production.step.script", "PlanScenes"),
+      PlanScenes: makeTask("production.step.planScenes", "Assets"),
+      Assets: makeTask("production.step.assets", "Finalize"),
+      Finalize: makeTask("production.step.finalize", "BuildManifest"),
+      BuildManifest: makeTask("production.step.buildManifest", "PrepareRender"),
+      PrepareRender: {
+        ...makeTask("production.step.enqueueRender", "Render"),
+        ResultSelector: {
+          "jobId.$": "$.data.jobId",
+          "manifestKey.$": "$.data.manifestKey",
+        },
+        ResultPath: "$.render",
+      },
+      Render: {
+        Type: "Task",
+        Resource: "arn:aws:states:::sqs:sendMessage.waitForTaskToken",
+        TimeoutSeconds: RENDER_TIMEOUT_SECONDS,
+        HeartbeatSeconds: RENDER_HEARTBEAT_SECONDS,
+        Parameters: {
+          QueueUrl: renderQueueUrl,
+          MessageBody: {
+            "taskToken.$": "$$.Task.Token",
+            "jobId.$": "$.render.jobId",
+            "videoId.$": "$.videoId",
+            "manifestKey.$": "$.render.manifestKey",
+          },
+        },
+        ResultPath: null,
+        Retry: [SQS_RETRY],
+        Catch: [
+          {
+            ErrorEquals: ["States.ALL"],
+            ResultPath: "$.error",
+            Next: "MarkFailed",
+          },
+        ],
+        Next: "MarkReady",
+      },
+      MarkReady: {
+        Type: "Task",
+        Resource: apiArn,
+        TimeoutSeconds: taskTimeoutSeconds,
+        Parameters: {
+          op: "production.step.markReady",
+          "payload.$": "$",
+          ctx: {
+            "requestId.$": "$$.Execution.Name",
+            "ownerId.$": "$.ownerId",
+            stage,
+          },
+        },
+        Retry: [LAMBDA_RETRY],
+        Catch: [
+          {
+            ErrorEquals: ["States.ALL"],
+            ResultPath: "$.error",
+            Next: "MarkFailed",
+          },
+        ],
+        End: true,
+      },
+      MarkFailed: {
+        Type: "Task",
+        Resource: apiArn,
+        TimeoutSeconds: taskTimeoutSeconds,
+        Parameters: {
+          op: "production.step.markFailed",
+          payload: {
+            "channelId.$": "$.channelId",
+            "videoId.$": "$.videoId",
+            "pitchId.$": "$.pitchId",
+            step: "build",
+            "message.$": "$.error.Cause",
+          },
+          ctx: {
+            "requestId.$": "$$.Execution.Name",
+            "ownerId.$": "$.ownerId",
+            stage,
+          },
+        },
+        Retry: [LAMBDA_RETRY],
+        Catch: [
+          {
+            ErrorEquals: ["States.ALL"],
+            ResultPath: "$.markFailedError",
+            Next: "MarkFailedTerminated",
+          },
+        ],
+        End: true,
+      },
+      MarkFailedTerminated: {
+        Type: "Fail",
+        Error: "MarkFailedError",
+        Cause: "Failed to mark video build as failed",
+      },
+    },
+  };
+}
+
+// Structural reference for the SST Function ARN (Output<string>) so this module type-checks outside SST globals
+type FunctionArn = aws.sfn.StateMachine["arn"];
+
+// Provision Step Functions build-video state machine (steps 1-7 + prepareRender + SQS waitForTaskToken Render + markReady + markFailed)
 export function createBuildWorkflow(
   stage: Stage,
-  apiFn: sst.aws.Function,
+  apiFn: { arn: FunctionArn },
+  reconcilerFn?: { arn: FunctionArn },
+  renderQueue?: { url: FunctionArn; arn: FunctionArn },
+  alertsTopicArn?: FunctionArn | string,
 ) {
   const role = new aws.iam.Role("BuildWorkflowRole", {
     name: stage === "live" ? "vf-production-sfn-role" : "vf-dev-production-sfn-role",
@@ -23,7 +289,7 @@ export function createBuildWorkflow(
     }),
   });
 
-  new aws.iam.RolePolicy("BuildWorkflowInvokeApi", {
+  const invokePolicy = new aws.iam.RolePolicy("BuildWorkflowInvokeApi", {
     role: role.id,
     policy: apiFn.arn.apply((arn) =>
       JSON.stringify({
@@ -39,93 +305,77 @@ export function createBuildWorkflow(
     ),
   });
 
-  const makeTask = (apiArn: string, op: string, next: string) => ({
-    Type: "Task",
-    Resource: apiArn,
-    Parameters: {
-      op,
-      "payload.$": "$",
-      ctx: {
-        "requestId.$": "$$.Execution.Name",
-        "ownerId.$": "$.ownerId",
-        stage,
-      },
-    },
-    ResultPath: null,
-    Retry: [
-      {
-        ErrorEquals: ["Lambda.TooManyRequestsException", "States.TaskFailed"],
-        IntervalSeconds: 2,
-        MaxAttempts: 2,
-        BackoffRate: 2,
-      },
-    ],
-    Catch: [
-      {
-        ErrorEquals: ["States.ALL"],
-        ResultPath: "$.error",
-        Next: "MarkFailed",
-      },
-    ],
-    Next: next,
+  const logGroup = new aws.cloudwatch.LogGroup("BuildWorkflowLogGroup", {
+    name: stage === "live" ? "/aws/vendedlogs/states/vf-build-video" : "/aws/vendedlogs/states/vf-dev-build-video",
+    retentionInDays: 30,
   });
 
-  const definition = apiFn.arn.apply((apiArn) =>
-    JSON.stringify({
-      StartAt: "LoadContext",
-      States: {
-        LoadContext: makeTask(apiArn, "production.step.loadContext", "Research"),
-        Research: makeTask(apiArn, "production.step.research", "Script"),
-        Script: makeTask(apiArn, "production.step.script", "PlanScenes"),
-        PlanScenes: makeTask(apiArn, "production.step.planScenes", "Assets"),
-        Assets: makeTask(apiArn, "production.step.assets", "Finalize"),
-        Finalize: makeTask(apiArn, "production.step.finalize", "BuildManifest"),
-        BuildManifest: makeTask(apiArn, "production.step.buildManifest", "RenderStub"),
-        RenderStub: makeTask(apiArn, "production.step.renderStub", "MarkReady"),
-        MarkReady: {
-          Type: "Task",
-          Resource: apiArn,
-          Parameters: {
-            op: "production.step.markReady",
-            "payload.$": "$",
-            ctx: {
-              "requestId.$": "$$.Execution.Name",
-              "ownerId.$": "$.ownerId",
-              stage,
-            },
-          },
-          End: true,
+  const loggingPolicy = new aws.iam.RolePolicy("BuildWorkflowLogging", {
+    role: role.id,
+    policy: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Action: [
+            "logs:CreateLogDelivery",
+            "logs:GetLogDelivery",
+            "logs:UpdateLogDelivery",
+            "logs:DeleteLogDelivery",
+            "logs:ListLogDeliveries",
+            "logs:PutResourcePolicy",
+            "logs:DescribeResourcePolicies",
+            "logs:DescribeLogGroups",
+          ],
+          Resource: "*",
         },
-        MarkFailed: {
-          Type: "Task",
-          Resource: apiArn,
-          Parameters: {
-            op: "production.step.markFailed",
-            payload: {
-              "channelId.$": "$.channelId",
-              "videoId.$": "$.videoId",
-              "pitchId.$": "$.pitchId",
-              step: "build",
-              "message.$": "$.error.Cause",
-            },
-            ctx: {
-              "requestId.$": "$$.Execution.Name",
-              "ownerId.$": "$.ownerId",
-              stage,
-            },
-          },
-          End: true,
-        },
-      },
+      ],
     }),
-  );
+  });
+
+  const sqsPolicy = renderQueue
+    ? new aws.iam.RolePolicy("BuildWorkflowSendRenderQueue", {
+        role: role.id,
+        policy: renderQueue.arn.apply((arn) =>
+          JSON.stringify({
+            Version: "2012-10-17",
+            Statement: [
+              {
+                Effect: "Allow",
+                Action: ["sqs:SendMessage"],
+                Resource: arn,
+              },
+            ],
+          }),
+        ),
+      })
+    : undefined;
+
+  const definition = renderQueue
+    ? apiFn.arn.apply((apiArn) =>
+        renderQueue.url.apply((renderQueueUrl) =>
+          JSON.stringify(buildStateMachineDefinition({ apiArn, renderQueueUrl, stage })),
+        ),
+      )
+    : apiFn.arn.apply((apiArn) =>
+        JSON.stringify(buildStateMachineDefinition({ apiArn, renderQueueUrl: "", stage })),
+      );
+
+  const dependsOn = sqsPolicy
+    ? [invokePolicy, loggingPolicy, sqsPolicy]
+    : [invokePolicy, loggingPolicy];
 
   const stateMachine = new aws.sfn.StateMachine("BuildVideoStateMachine", {
     name: stage === "live" ? "vf-build-video" : "vf-dev-build-video",
     roleArn: role.arn,
     definition,
     type: "STANDARD",
-  });
+    loggingConfiguration: {
+      level: "ERROR",
+      includeExecutionData: false,
+      logDestination: logGroup.arn.apply((arn) => `${arn}:*`),
+    },
+  }, { dependsOn });
 
   new aws.ssm.Parameter("SsmBuildStateMachineArn", {
     name: `/vf/${stage}/production/build-state-machine-arn`,
@@ -133,6 +383,57 @@ export function createBuildWorkflow(
     value: stateMachine.arn,
     overwrite: true,
   });
+
+  // CloudWatch alarms for failed and timed-out workflow executions
+  const alarmActions = alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {};
+  new aws.cloudwatch.MetricAlarm("BuildWorkflowExecutionsFailedAlarm", {
+    name: `vf-${stage}-build-workflow-failed`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "ExecutionsFailed",
+    namespace: "AWS/States",
+    period: 60,
+    statistic: "Sum",
+    threshold: 0,
+    treatMissingData: "notBreaching",
+    dimensions: { StateMachineArn: stateMachine.arn },
+    alarmDescription: "One or more build workflow executions failed",
+    ...alarmActions,
+  });
+
+  new aws.cloudwatch.MetricAlarm("BuildWorkflowExecutionsTimedOutAlarm", {
+    name: `vf-${stage}-build-workflow-timed-out`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "ExecutionsTimedOut",
+    namespace: "AWS/States",
+    period: 60,
+    statistic: "Sum",
+    threshold: 0,
+    treatMissingData: "notBreaching",
+    dimensions: { StateMachineArn: stateMachine.arn },
+    alarmDescription: "One or more build workflow executions timed out",
+    ...alarmActions,
+  });
+
+  if (reconcilerFn) {
+    const reconcilerRule = new aws.cloudwatch.EventRule("BuildReconcilerRule", {
+      name: stage === "live" ? "vf-build-reconciler" : "vf-dev-build-reconciler",
+      scheduleExpression: "rate(10 minutes)",
+    });
+
+    new aws.cloudwatch.EventTarget("BuildReconcilerTarget", {
+      rule: reconcilerRule.name,
+      arn: reconcilerFn.arn,
+    });
+
+    new aws.lambda.Permission("BuildReconcilerPermission", {
+      action: "lambda:InvokeFunction",
+      function: reconcilerFn.arn,
+      principal: "events.amazonaws.com",
+      sourceArn: reconcilerRule.arn,
+    });
+  }
 
   return { stateMachine };
 }
