@@ -1,0 +1,10 @@
+node_modules/
+.sst/
+dist/
+.env
+.env.*
+!.env.example
+.worktrees/
+logs/
+*.log
+.DS_Store
