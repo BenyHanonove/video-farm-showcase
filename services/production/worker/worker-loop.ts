@@ -1,4 +1,5 @@
-// Shared structured logger
+// Shared structured logger and retry primitives
+import { isTransientAwsError, withRetry } from "@vf/runtime";
 import { logger } from "@vf/shared";
 
 export interface RenderQueueMessage {
@@ -8,9 +9,19 @@ export interface RenderQueueMessage {
   taskToken: string;
 }
 
+export interface RawQueueMessage {
+  body: string;
+  receiptHandle: string;
+  messageId?: string;
+}
+
+export type ParseRenderMessageResult =
+  | RenderQueueMessage
+  | { invalid: true; reason: string };
+
 export interface WorkerDeps {
   markRunning(jobId: string): Promise<void>;
-  renderJob(msg: RenderQueueMessage): Promise<string>;
+  renderJob(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string>;
   markDone(jobId: string, outputKey: string): Promise<void>;
   markFailed(jobId: string, message: string): Promise<void>;
   sendTaskSuccess(taskToken: string, outputKey: string): Promise<void>;
@@ -21,10 +32,57 @@ export interface WorkerDeps {
   isSpotInterrupted(): boolean;
 }
 
+export interface WorkerLoopOptions {
+  signal?: AbortSignal;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  attemptTimeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+}
+
+const TERMINAL_TASK_TOKEN_ERRORS = new Set([
+  "TaskDoesNotExist",
+  "TaskTimedOut",
+  "InvalidToken",
+]);
+
+function isTerminalTaskTokenError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const name = (err as { name?: unknown }).name;
+  return typeof name === "string" && TERMINAL_TASK_TOKEN_ERRORS.has(name);
+}
+
+// Parse and validate an SQS render message body before processing
+export function parseRenderMessage(body: string): ParseRenderMessageResult {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(body);
+  } catch {
+    return { invalid: true, reason: "malformed JSON" };
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { invalid: true, reason: "message body must be a JSON object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const field of ["jobId", "manifestKey", "taskToken"] as const) {
+    if (typeof obj[field] !== "string" || obj[field].trim().length === 0) {
+      return { invalid: true, reason: `missing or invalid ${field}` };
+    }
+  }
+  return {
+    receiptHandle: typeof obj.receiptHandle === "string" ? obj.receiptHandle : "",
+    jobId: obj.jobId as string,
+    manifestKey: obj.manifestKey as string,
+    taskToken: obj.taskToken as string,
+  };
+}
+
 // Process a single SQS render job with 60s heartbeat and spot-interruption requeue
 export async function processRenderMessage(
   deps: WorkerDeps,
   msg: RenderQueueMessage,
+  opts?: { signal?: AbortSignal },
 ): Promise<void> {
   const timer = setInterval(() => {
     deps.sendHeartbeat(msg.taskToken).catch((err: unknown) => logger.error(err, { jobId: msg.jobId }));
@@ -32,21 +90,59 @@ export async function processRenderMessage(
 
   try {
     await deps.markRunning(msg.jobId);
-    const outputKey = await deps.renderJob(msg);
+    const outputKey = await deps.renderJob(msg, opts?.signal);
     await deps.markDone(msg.jobId, outputKey);
-    await deps.sendTaskSuccess(msg.taskToken, outputKey);
-    await deps.deleteMessage(msg.receiptHandle);
+    try {
+      await deps.sendTaskSuccess(msg.taskToken, outputKey);
+    } catch (err) {
+      if (isTerminalTaskTokenError(err)) {
+        logger.warn("sendTaskSuccess returned terminal task token error; treating as ok", {
+          jobId: msg.jobId,
+          errorName: (err as Error).name,
+        });
+      } else {
+        throw err;
+      }
+    }
+    try {
+      await deps.deleteMessage(msg.receiptHandle);
+    } catch (err) {
+      logger.error(err, { jobId: msg.jobId, stage: "deleteMessage" });
+    }
   } catch (error) {
-    // Requeue immediately on 2-minute spot interruption notice
-    if (deps.isSpotInterrupted()) {
-      await deps.requeueMessage(msg.receiptHandle);
+    // Requeue immediately on 2-minute spot interruption notice or shutdown abort
+    if (deps.isSpotInterrupted() || opts?.signal?.aborted) {
+      try {
+        await deps.requeueMessage(msg.receiptHandle);
+      } catch (err) {
+        logger.error(err, { jobId: msg.jobId, stage: "requeueMessage" });
+      }
       return;
     }
     const message = error instanceof Error ? error.message : String(error);
     logger.error(error, { jobId: msg.jobId });
-    await deps.markFailed(msg.jobId, message);
-    await deps.sendTaskFailure(msg.taskToken, message);
-    await deps.deleteMessage(msg.receiptHandle);
+    try {
+      await deps.markFailed(msg.jobId, message);
+    } catch (err) {
+      logger.error(err, { jobId: msg.jobId, stage: "markFailed" });
+    }
+    try {
+      await deps.sendTaskFailure(msg.taskToken, message);
+    } catch (err) {
+      if (isTerminalTaskTokenError(err)) {
+        logger.warn("sendTaskFailure returned terminal task token error; treating as ok", {
+          jobId: msg.jobId,
+          errorName: (err as Error).name,
+        });
+      } else {
+        logger.error(err, { jobId: msg.jobId, stage: "sendTaskFailure" });
+      }
+    }
+    try {
+      await deps.deleteMessage(msg.receiptHandle);
+    } catch (err) {
+      logger.error(err, { jobId: msg.jobId, stage: "deleteMessage" });
+    }
   } finally {
     clearInterval(timer);
   }
@@ -55,16 +151,59 @@ export async function processRenderMessage(
 // Long-poll SQS until 2 consecutive empty polls occur, then exit to self-terminate
 export async function runWorkerLoop(
   deps: WorkerDeps,
-  receiveMessage: () => Promise<RenderQueueMessage | null>,
+  receiveMessage: () => Promise<RenderQueueMessage | RawQueueMessage | null>,
+  opts?: WorkerLoopOptions,
 ): Promise<void> {
   let emptyPolls = 0;
-  while (emptyPolls < 2 && !deps.isSpotInterrupted()) {
-    const msg = await receiveMessage();
+  while (emptyPolls < 2 && !deps.isSpotInterrupted() && !opts?.signal?.aborted) {
+    let msg: RenderQueueMessage | RawQueueMessage | null;
+    try {
+      msg = await withRetry(
+        () => receiveMessage(),
+        {
+          maxAttempts: Number.MAX_SAFE_INTEGER,
+          baseDelayMs: opts?.baseDelayMs ?? 1_000,
+          maxDelayMs: opts?.maxDelayMs ?? 30_000,
+          attemptTimeoutMs: opts?.attemptTimeoutMs ?? 30_000,
+          isRetryable: (err) =>
+            isTransientAwsError(err) && !deps.isSpotInterrupted() && !opts?.signal?.aborted,
+          sleep: opts?.sleep,
+          random: opts?.random,
+        },
+      );
+    } catch (err) {
+      if (deps.isSpotInterrupted() || opts?.signal?.aborted) break;
+      logger.error(err, { stage: "receiveMessage" });
+      throw err;
+    }
+
     if (!msg) {
       emptyPolls += 1;
       continue;
     }
     emptyPolls = 0;
-    await processRenderMessage(deps, msg);
+
+    if ("body" in msg) {
+      const parsed = parseRenderMessage(msg.body);
+      if ("invalid" in parsed) {
+        logger.error(new Error(`Invalid render queue message: ${parsed.reason}`), {
+          messageId: msg.messageId,
+          reason: parsed.reason,
+        });
+        try {
+          await deps.deleteMessage(msg.receiptHandle);
+        } catch (err) {
+          logger.error(err, { stage: "deleteInvalidMessage", messageId: msg.messageId });
+        }
+        continue;
+      }
+      await processRenderMessage(
+        deps,
+        { ...parsed, receiptHandle: msg.receiptHandle },
+        { signal: opts?.signal },
+      );
+    } else {
+      await processRenderMessage(deps, msg, { signal: opts?.signal });
+    }
   }
 }

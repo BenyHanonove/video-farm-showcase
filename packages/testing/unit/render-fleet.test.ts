@@ -3,8 +3,17 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Worker and fleet helpers under test
+import { TimeoutError } from "@vf/runtime";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpeg-args";
-import { processRenderMessage, type WorkerDeps } from "@vf/production/worker/worker-loop";
+import {
+  parseRenderMessage,
+  processRenderMessage,
+  runWorkerLoop,
+  type RawQueueMessage,
+  type RenderQueueMessage,
+  type WorkerDeps,
+} from "@vf/production/worker/worker-loop";
+import { runFfmpeg } from "@vf/production/worker/main";
 import {
   decideFleetAction,
   launchWithSpotFallback,
@@ -144,5 +153,281 @@ describe("render worker message processing", () => {
       taskToken: "tok-1",
     });
     assert.deepEqual(events, ["failed", "taskFailure", "delete"]);
+  });
+
+  it("malformed JSON body is deleted and loop continues", async () => {
+    const events: string[] = [];
+    const deleted: string[] = [];
+    const validMsg = JSON.stringify({
+      jobId: "j-valid",
+      manifestKey: "videos/c1/v1/manifest.json",
+      taskToken: "tok-valid",
+    });
+    const queue: Array<RawQueueMessage | null> = [
+      { body: "{not json", receiptHandle: "rh-bad", messageId: "m-bad" },
+      { body: validMsg, receiptHandle: "rh-good", messageId: "m-good" },
+      null,
+      null,
+    ];
+    let idx = 0;
+    const deps: WorkerDeps = {
+      markRunning: async (jobId) => { events.push(`running:${jobId}`); },
+      renderJob: async () => "videos/c1/v1/render/final.mp4",
+      markDone: async (jobId) => { events.push(`done:${jobId}`); },
+      markFailed: async () => { events.push("failed"); },
+      sendTaskSuccess: async () => { events.push("taskSuccess"); },
+      sendTaskFailure: async () => { events.push("taskFailure"); },
+      sendHeartbeat: async () => {},
+      deleteMessage: async (rh) => { deleted.push(rh); },
+      requeueMessage: async () => { events.push("requeue"); },
+      isSpotInterrupted: () => false,
+    };
+
+    const parsed = parseRenderMessage("{not json");
+    assert.ok("invalid" in parsed && parsed.invalid === true);
+
+    await runWorkerLoop(deps, async () => queue[idx++] ?? null);
+    assert.deepEqual(deleted, ["rh-bad", "rh-good"]);
+    assert.deepEqual(events, ["running:j-valid", "done:j-valid", "taskSuccess"]);
+  });
+
+  it("message missing jobId is deleted and loop continues", async () => {
+    const events: string[] = [];
+    const deleted: string[] = [];
+    const missingJobId = JSON.stringify({
+      manifestKey: "videos/c1/v1/manifest.json",
+      taskToken: "tok-1",
+    });
+    const validMsg = JSON.stringify({
+      jobId: "j-2",
+      manifestKey: "videos/c1/v2/manifest.json",
+      taskToken: "tok-2",
+    });
+    const queue: Array<RawQueueMessage | null> = [
+      { body: missingJobId, receiptHandle: "rh-missing", messageId: "m-missing" },
+      { body: validMsg, receiptHandle: "rh-2", messageId: "m-2" },
+      null,
+      null,
+    ];
+    let idx = 0;
+    const deps: WorkerDeps = {
+      markRunning: async (jobId) => { events.push(`running:${jobId}`); },
+      renderJob: async () => "videos/c1/v2/render/final.mp4",
+      markDone: async (jobId) => { events.push(`done:${jobId}`); },
+      markFailed: async () => { events.push("failed"); },
+      sendTaskSuccess: async () => { events.push("taskSuccess"); },
+      sendTaskFailure: async () => { events.push("taskFailure"); },
+      sendHeartbeat: async () => {},
+      deleteMessage: async (rh) => { deleted.push(rh); },
+      requeueMessage: async () => { events.push("requeue"); },
+      isSpotInterrupted: () => false,
+    };
+
+    const parsed = parseRenderMessage(missingJobId);
+    assert.ok("invalid" in parsed && parsed.invalid === true);
+
+    await runWorkerLoop(deps, async () => queue[idx++] ?? null);
+    assert.deepEqual(deleted, ["rh-missing", "rh-2"]);
+    assert.deepEqual(events, ["running:j-2", "done:j-2", "taskSuccess"]);
+  });
+
+  it("markFailed throwing inside the failure handler does not reject processRenderMessage", async () => {
+    const events: string[] = [];
+    const deps: WorkerDeps = {
+      markRunning: async () => {},
+      renderJob: async () => { throw new Error("render boom"); },
+      markDone: async () => {},
+      markFailed: async () => {
+        events.push("failed");
+        throw new Error("ddb unavailable");
+      },
+      sendTaskSuccess: async () => {},
+      sendTaskFailure: async () => { events.push("taskFailure"); },
+      sendHeartbeat: async () => {},
+      deleteMessage: async () => { events.push("delete"); },
+      requeueMessage: async () => {},
+      isSpotInterrupted: () => false,
+    };
+
+    await assert.doesNotReject(() =>
+      processRenderMessage(deps, {
+        receiptHandle: "rh-1",
+        jobId: "j1",
+        manifestKey: "videos/c1/v1/manifest.json",
+        taskToken: "tok-1",
+      }),
+    );
+    assert.deepEqual(events, ["failed", "taskFailure", "delete"]);
+  });
+
+  it("sendTaskFailure throwing TaskTimedOut does not reject and message is still deleted", async () => {
+    const events: string[] = [];
+    const deps: WorkerDeps = {
+      markRunning: async () => {},
+      renderJob: async () => { throw new Error("render boom"); },
+      markDone: async () => {},
+      markFailed: async () => { events.push("failed"); },
+      sendTaskSuccess: async () => {},
+      sendTaskFailure: async () => {
+        events.push("taskFailure");
+        const err = new Error("task timed out");
+        err.name = "TaskTimedOut";
+        throw err;
+      },
+      sendHeartbeat: async () => {},
+      deleteMessage: async () => { events.push("delete"); },
+      requeueMessage: async () => {},
+      isSpotInterrupted: () => false,
+    };
+
+    await assert.doesNotReject(() =>
+      processRenderMessage(deps, {
+        receiptHandle: "rh-1",
+        jobId: "j1",
+        manifestKey: "videos/c1/v1/manifest.json",
+        taskToken: "tok-1",
+      }),
+    );
+    assert.deepEqual(events, ["failed", "taskFailure", "delete"]);
+  });
+
+  it("sendTaskSuccess throwing TaskTimedOut does not flip job to failed", async () => {
+    const events: string[] = [];
+    const deps: WorkerDeps = {
+      markRunning: async () => { events.push("running"); },
+      renderJob: async () => { events.push("render"); return "videos/c1/v1/render/final.mp4"; },
+      markDone: async () => { events.push("done"); },
+      markFailed: async () => { events.push("failed"); },
+      sendTaskSuccess: async () => {
+        events.push("taskSuccess");
+        const err = new Error("task timed out");
+        err.name = "TaskTimedOut";
+        throw err;
+      },
+      sendTaskFailure: async () => { events.push("taskFailure"); },
+      sendHeartbeat: async () => {},
+      deleteMessage: async () => { events.push("delete"); },
+      requeueMessage: async () => {},
+      isSpotInterrupted: () => false,
+    };
+
+    await assert.doesNotReject(() =>
+      processRenderMessage(deps, {
+        receiptHandle: "rh-1",
+        jobId: "j1",
+        manifestKey: "videos/c1/v1/manifest.json",
+        taskToken: "tok-1",
+      }),
+    );
+    assert.deepEqual(events, ["running", "render", "done", "taskSuccess", "delete"]);
+  });
+
+  it("receiveMessage throwing a transient error is retried with backoff, loop survives", async () => {
+    let calls = 0;
+    const processed: string[] = [];
+    const sleeps: number[] = [];
+    const deps: WorkerDeps = {
+      markRunning: async (jobId) => { processed.push(jobId); },
+      renderJob: async () => "videos/c1/v1/render/final.mp4",
+      markDone: async () => {},
+      markFailed: async () => {},
+      sendTaskSuccess: async () => {},
+      sendTaskFailure: async () => {},
+      sendHeartbeat: async () => {},
+      deleteMessage: async () => {},
+      requeueMessage: async () => {},
+      isSpotInterrupted: () => false,
+    };
+
+    const msg: RenderQueueMessage = {
+      receiptHandle: "rh-ok",
+      jobId: "j-after-retry",
+      manifestKey: "videos/c1/v1/manifest.json",
+      taskToken: "tok-ok",
+    };
+
+    await runWorkerLoop(
+      deps,
+      async () => {
+        calls += 1;
+        if (calls === 1) {
+          const err = new Error("throttled");
+          err.name = "ThrottlingException";
+          throw err;
+        }
+        if (calls === 2) return msg;
+        return null;
+      },
+      {
+        baseDelayMs: 10,
+        maxDelayMs: 30_000,
+        sleep: async (ms) => { sleeps.push(ms); },
+        random: () => 0.5,
+      },
+    );
+
+    assert.equal(calls, 4); // 1 fail + 1 msg + 2 empty polls
+    assert.deepEqual(processed, ["j-after-retry"]);
+    assert.equal(sleeps.length, 1);
+  });
+
+  it("SIGTERM/spot interrupt aborts in-flight render and requeues message (no delete)", async () => {
+    const events: string[] = [];
+    const controller = new AbortController();
+    let interrupted = false;
+
+    const deps: WorkerDeps = {
+      markRunning: async () => { events.push("running"); },
+      renderJob: async (_msg, signal) => {
+        events.push("render-start");
+        return new Promise<string>((_, reject) => {
+          signal?.addEventListener("abort", () => {
+            events.push("render-aborted");
+            reject(new Error("aborted"));
+          });
+          setTimeout(() => {
+            interrupted = true;
+            controller.abort(new Error("SIGTERM"));
+          }, 10);
+        });
+      },
+      markDone: async () => { events.push("done"); },
+      markFailed: async () => { events.push("failed"); },
+      sendTaskSuccess: async () => { events.push("taskSuccess"); },
+      sendTaskFailure: async () => { events.push("taskFailure"); },
+      sendHeartbeat: async () => {},
+      deleteMessage: async () => { events.push("delete"); },
+      requeueMessage: async () => { events.push("requeue"); },
+      isSpotInterrupted: () => interrupted,
+    };
+
+    await processRenderMessage(
+      deps,
+      {
+        receiptHandle: "rh-int",
+        jobId: "j-int",
+        manifestKey: "videos/c1/v1/manifest.json",
+        taskToken: "tok-int",
+      },
+      { signal: controller.signal },
+    );
+
+    assert.deepEqual(events, ["running", "render-start", "render-aborted", "requeue"]);
+  });
+
+  it("runFfmpeg kills child and rejects with TimeoutError after timeoutMs", async () => {
+    const controller = new AbortController();
+    const start = Date.now();
+    await assert.rejects(
+      () =>
+        runFfmpeg(["-e", "setTimeout(()=>{},60000)"], {
+          cmd: process.execPath,
+          timeoutMs: 150,
+          signal: controller.signal,
+        }),
+      (err: unknown) => err instanceof TimeoutError,
+    );
+    const elapsed = Date.now() - start;
+    assert.ok(elapsed < 5_000, `Expected quick termination after timeout, got ${elapsed}ms`);
   });
 });
