@@ -20,6 +20,7 @@ export interface CostEntry {
   model: string;
   usd: number;
   units: number;
+  key?: string;
 }
 
 export interface StepState {

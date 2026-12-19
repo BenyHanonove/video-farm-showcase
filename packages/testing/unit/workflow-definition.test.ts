@@ -86,6 +86,40 @@ describe("buildStateMachineDefinition", () => {
     assert.ok(targetState, `MarkFailed Catch target "${targetName}" must exist`);
     assert.equal(targetState.Type, "Fail", "MarkFailed Catch target must be a terminal Fail state");
   });
+
+  it("workflow definition ResumeRouter routes resumeFrom=assets to the assets state", () => {
+    assert.equal(def.StartAt, "ResumeRouter");
+    const router = def.States.ResumeRouter as {
+      Type: string;
+      Choices: Array<{
+        Variable?: string;
+        StringEquals?: string;
+        And?: Array<{ Variable: string; IsPresent?: boolean; StringEquals?: string }>;
+        Next: string;
+      }>;
+      Default: string;
+    };
+    assert.ok(router, "ResumeRouter state must exist");
+    assert.equal(router.Type, "Choice");
+    assert.equal(router.Default, "LoadContext");
+
+    const findTarget = (value: string) => {
+      const rule = router.Choices.find(
+        (c) =>
+          (c.Variable === "$.resumeFrom" && c.StringEquals === value) ||
+          c.And?.some((cond) => cond.Variable === "$.resumeFrom" && cond.StringEquals === value),
+      );
+      return rule?.Next;
+    };
+
+    assert.equal(findTarget("research"), "Research");
+    assert.equal(findTarget("script"), "Script");
+    assert.equal(findTarget("planScenes"), "PlanScenes");
+    assert.equal(findTarget("assets"), "Assets");
+    assert.equal(findTarget("finalize"), "Finalize");
+    assert.equal(findTarget("manifest"), "BuildManifest");
+    assert.equal(findTarget("render"), "RenderStub");
+  });
 });
 
 describe("stepMarkFailed", () => {

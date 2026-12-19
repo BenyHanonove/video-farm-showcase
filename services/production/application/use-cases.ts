@@ -65,7 +65,17 @@ export async function getVideoUseCase(
   return invoker.call<VideoDto>("infrastructure", "videoRepo.getById", input, ctx);
 }
 
-// Retry a failed video build from its failed step
+const RESUMABLE_STEPS = new Set([
+  "research",
+  "script",
+  "planScenes",
+  "assets",
+  "finalize",
+  "manifest",
+  "render",
+]);
+
+// Retry a failed video build from its failed step when resumable, otherwise from LoadContext
 export async function retryVideoUseCase(
   invoker: Invoker,
   input: { id: string },
@@ -78,13 +88,15 @@ export async function retryVideoUseCase(
   }
 
   const nextAttempt = (video.data.attempt ?? 1) + 1;
+  const failedStep = video.data.failure?.step;
+  const resumeFrom = failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined;
   const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
     channelId: video.data.channelId,
     videoId: video.data.id,
     pitchId: video.data.pitchId,
     ownerId: ctx.ownerId,
     attempt: nextAttempt,
-    resumeFrom: video.data.failure?.step,
+    ...(resumeFrom ? { resumeFrom } : {}),
   }, ctx);
   if (!started.ok) return started;
 

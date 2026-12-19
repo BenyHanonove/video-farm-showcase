@@ -34,13 +34,33 @@ export interface TaskStateDefinition {
   End?: boolean;
 }
 
+export interface ChoiceCondition {
+  Variable: string;
+  IsPresent?: boolean;
+  StringEquals?: string;
+}
+
+export interface ChoiceRule {
+  Variable?: string;
+  StringEquals?: string;
+  IsPresent?: boolean;
+  And?: ChoiceCondition[];
+  Next: string;
+}
+
+export interface ChoiceStateDefinition {
+  Type: "Choice";
+  Choices: ChoiceRule[];
+  Default: string;
+}
+
 export interface FailStateDefinition {
   Type: "Fail";
   Error?: string;
   Cause?: string;
 }
 
-export type StateDefinition = TaskStateDefinition | FailStateDefinition;
+export type StateDefinition = TaskStateDefinition | ChoiceStateDefinition | FailStateDefinition;
 
 export interface StateMachineDefinition {
   TimeoutSeconds: number;
@@ -100,10 +120,31 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
     Next: next,
   });
 
+  const resumeChoice = (value: string, next: string): ChoiceRule => ({
+    And: [
+      { Variable: "$.resumeFrom", IsPresent: true },
+      { Variable: "$.resumeFrom", StringEquals: value },
+    ],
+    Next: next,
+  });
+
   return {
     TimeoutSeconds: workflowTimeoutSeconds,
-    StartAt: "LoadContext",
+    StartAt: "ResumeRouter",
     States: {
+      ResumeRouter: {
+        Type: "Choice",
+        Choices: [
+          resumeChoice("research", "Research"),
+          resumeChoice("script", "Script"),
+          resumeChoice("planScenes", "PlanScenes"),
+          resumeChoice("assets", "Assets"),
+          resumeChoice("finalize", "Finalize"),
+          resumeChoice("manifest", "BuildManifest"),
+          resumeChoice("render", "RenderStub"),
+        ],
+        Default: "LoadContext",
+      },
       LoadContext: makeTask("production.step.loadContext", "Research"),
       Research: makeTask("production.step.research", "Script"),
       Script: makeTask("production.step.script", "PlanScenes"),
