@@ -6,12 +6,32 @@ import assert from "node:assert/strict";
 import { err, ok, type Invoker, type LayerTarget, type RequestContext } from "@vf/shared";
 
 // Application use cases under test
-import { createChannelUseCase, listChannelsUseCase } from "@vf/channels/application/use-cases";
+import {
+  approveBibleUseCase,
+  createChannelUseCase,
+  editBibleUseCase,
+  generateBibleUseCase,
+  listChannelsUseCase,
+  runGenerateBibleJob,
+  setModelUseCase,
+} from "@vf/channels/application/use-cases";
 
 const ctx: RequestContext = {
   requestId: "req-1",
   ownerId: "owner-1",
   stage: "dev",
+};
+
+const sampleChannel = {
+  id: "01J00000000000000000000001",
+  name: "Lost Probes",
+  language: "en",
+  nicheSeed: "space",
+  status: "draft",
+  bibleStatus: "ready",
+  youtubeLinked: false,
+  createdAt: 100,
+  timestamp: 200,
 };
 
 describe("channels application use cases", () => {
@@ -21,27 +41,9 @@ describe("channels application use cases", () => {
       async call(target, op) {
         calls.push({ target, op });
         if (op === "channel.validateCreate") {
-          return ok({
-            name: "Lost Probes",
-            nicheSeed: "space",
-            language: "en",
-            nameKey: "name#lost probes",
-          }) as never;
+          return ok({ name: "Lost Probes", nicheSeed: "space", language: "en", nameKey: "name#lost probes" }) as never;
         }
-        if (op === "channelRepo.put") {
-          return ok({
-            id: "01J00000000000000000000001",
-            name: "Lost Probes",
-            language: "en",
-            nicheSeed: "space",
-            status: "draft",
-            bibleStatus: "none",
-            youtubeLinked: false,
-            createdAt: 100,
-            timestamp: 100,
-          }) as never;
-        }
-        return err("Validation", "Unexpected op");
+        return ok(sampleChannel) as never;
       },
     };
 
@@ -65,6 +67,94 @@ describe("channels application use cases", () => {
     const res = await createChannelUseCase(fakeInvoker, { name: "", nicheSeed: "space" }, ctx);
     assert.equal(res.ok, false);
     assert.deepEqual(calls, ["channel.validateCreate"]);
+  });
+
+  it("marks channel generating and dispatches async bible job", async () => {
+    const calls: string[] = [];
+    const fakeInvoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        if (op === "channelRepo.setBibleGenerating") return ok({ ...sampleChannel, bibleStatus: "generating" }) as never;
+        if (op === "jobs.dispatch") return ok({ dispatched: true }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+
+    const res = await generateBibleUseCase(fakeInvoker, { id: sampleChannel.id, hint: "dramatic" }, ctx);
+    assert.equal(res.ok, true);
+    assert.deepEqual(calls, ["channelRepo.setBibleGenerating", "jobs.dispatch"]);
+  });
+
+  it("generates bible via ai.generateBible in async job and saves ready state", async () => {
+    const calls: string[] = [];
+    const fakeInvoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        if (op === "channelRepo.get") return ok({ ...sampleChannel, bibleStatus: "generating" }) as never;
+        if (op === "modelRepo.resolveStep") return ok({ provider: "mock", model: "mock", params: {}, source: "default" }) as never;
+        if (op === "ai.generateBible") return ok({ bible: { tone: "calm" } }) as never;
+        if (op === "channelRepo.saveBible") return ok({ ...sampleChannel, bibleStatus: "ready" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+
+    const res = await runGenerateBibleJob(fakeInvoker, { id: sampleChannel.id }, ctx);
+    assert.equal(res.ok, true);
+    assert.deepEqual(calls, [
+      "channelRepo.get",
+      "modelRepo.resolveStep",
+      "ai.generateBible",
+      "channelRepo.saveBible",
+    ]);
+  });
+
+  it("validates bible in domain before saving editBible", async () => {
+    const calls: string[] = [];
+    const fakeInvoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        if (op === "channel.validateBible") return ok({ tone: "calm" }) as never;
+        if (op === "channelRepo.saveBible") return ok(sampleChannel) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+
+    const res = await editBibleUseCase(fakeInvoker, { id: sampleChannel.id, bible: {}, timestamp: 200 }, ctx);
+    assert.equal(res.ok, true);
+    assert.deepEqual(calls, ["channel.validateBible", "channelRepo.saveBible"]);
+  });
+
+  it("approves bible and publishes channel.bible.approved event", async () => {
+    const calls: string[] = [];
+    const fakeInvoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        if (op === "channelRepo.approveBible") return ok({ ...sampleChannel, status: "active", bibleStatus: "approved" }) as never;
+        if (op === "events.publish") return ok({ published: true }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+
+    const res = await approveBibleUseCase(fakeInvoker, { id: sampleChannel.id, timestamp: 200 }, ctx);
+    assert.equal(res.ok, true);
+    assert.deepEqual(calls, ["channelRepo.approveBible", "events.publish"]);
+  });
+
+  it("validates model step and writes ModelSetting", async () => {
+    const calls: string[] = [];
+    const fakeInvoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        if (op === "channel.validateSetModel") return ok({ step: "bible", provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "modelRepo.isModelValid") return ok({ valid: true }) as never;
+        if (op === "modelRepo.put") return ok({ channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock", params: {}, timestamp: 1 }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+
+    const res = await setModelUseCase(fakeInvoker, { channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock" }, ctx);
+    assert.equal(res.ok, true);
+    assert.deepEqual(calls, ["channel.validateSetModel", "modelRepo.isModelValid", "modelRepo.put"]);
   });
 
   it("delegates listChannels to infrastructure channelRepo.list", async () => {

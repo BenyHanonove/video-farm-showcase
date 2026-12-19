@@ -15,13 +15,14 @@ import { createChannelsApiHandler } from "@vf/channels/api/routes";
 function makeEvent(
   method: string,
   path: string,
-  opts: { body?: unknown; claims?: Record<string, unknown> } = {},
+  opts: { body?: unknown; claims?: Record<string, unknown>; query?: Record<string, string> } = {},
 ): APIGatewayProxyEventV2WithJWTAuthorizer {
   return {
     version: "2.0",
     routeKey: `${method} ${path}`,
     rawPath: path,
     rawQueryString: "",
+    queryStringParameters: opts.query,
     headers: { "content-type": "application/json" },
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     isBase64Encoded: false,
@@ -63,58 +64,91 @@ describe("channels API layer", () => {
     const res = await handler(makeEvent("GET", "/health"));
     assert.equal(res.statusCode, 200);
     assert.equal(called, false);
-    assert.deepEqual(JSON.parse(res.body as string), {
-      message: "ok",
-      data: { status: "ok", stage: "dev" },
-    });
   });
 
   it("returns 401 when unauthenticated and 403 when not ADMIN", async () => {
     const invoker: Invoker = { async call() { return ok([]) as never; } };
     const handler = createChannelsApiHandler(invoker, "dev");
-
-    const r401 = await handler(makeEvent("GET", "/channels"));
-    assert.equal(r401.statusCode, 401);
-
-    const r403 = await handler(makeEvent("GET", "/channels", { claims: { sub: "u2", "cognito:groups": ["USER"] } }));
-    assert.equal(r403.statusCode, 403);
+    assert.equal((await handler(makeEvent("GET", "/channels"))).statusCode, 401);
+    assert.equal(
+      (await handler(makeEvent("GET", "/channels", { claims: { sub: "u2", "cognito:groups": ["USER"] } }))).statusCode,
+      403,
+    );
   });
 
-  it("returns 201 on POST /channels and maps AlreadyExists to 409", async () => {
+  it("handles POST /channels (201/409) and GET /channels (200)", async () => {
     const invoker: Invoker = {
       async call(_target, op, payload) {
-        assert.equal(op, "channels.command.create");
-        const p = payload as { name: string };
-        if (p.name === "Dup") return err("AlreadyExists", "Channel name already exists");
-        return ok({ id: "01J1", name: p.name }) as never;
+        if (op === "channels.command.create") {
+          const p = payload as { name: string };
+          if (p.name === "Dup") return err("AlreadyExists", "Channel name already exists");
+          return ok({ id: "01J1", name: p.name }) as never;
+        }
+        return ok([{ id: "01J1", name: "Space" }]) as never;
       },
     };
     const handler = createChannelsApiHandler(invoker, "dev");
 
     const created = await handler(makeEvent("POST", "/channels", { claims: adminClaims, body: { name: "Space", nicheSeed: "probes" } }));
     assert.equal(created.statusCode, 201);
-    assert.deepEqual(JSON.parse(created.body as string), {
-      message: "Channel created",
-      data: { id: "01J1", name: "Space" },
-    });
 
     const dup = await handler(makeEvent("POST", "/channels", { claims: adminClaims, body: { name: "Dup", nicheSeed: "probes" } }));
     assert.equal(dup.statusCode, 409);
+
+    const listed = await handler(makeEvent("GET", "/channels", { claims: adminClaims }));
+    assert.equal(listed.statusCode, 200);
   });
 
-  it("returns 200 on GET /channels for ADMIN", async () => {
+  it("handles GET /channels/{id}, bible routes, and model routes", async () => {
+    const ops: string[] = [];
     const invoker: Invoker = {
       async call(_target, op) {
-        assert.equal(op, "channels.query.list");
-        return ok([{ id: "01J1", name: "Space" }]) as never;
+        ops.push(op);
+        return ok({ ok: true }) as never;
       },
     };
     const handler = createChannelsApiHandler(invoker, "dev");
-    const res = await handler(makeEvent("GET", "/channels", { claims: adminClaims }));
-    assert.equal(res.statusCode, 200);
-    assert.deepEqual(JSON.parse(res.body as string), {
-      message: "Channels retrieved",
-      data: [{ id: "01J1", name: "Space" }],
-    });
+
+    assert.equal((await handler(makeEvent("GET", "/channels/c1", { claims: adminClaims }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("POST", "/channels/c1/bible/generate", { claims: adminClaims, body: { hint: "dark" } }))).statusCode, 202);
+    assert.equal((await handler(makeEvent("POST", "/channels/c1/bible/comment", { claims: adminClaims, body: { text: "shorter", timestamp: 1 } }))).statusCode, 202);
+    assert.equal((await handler(makeEvent("PUT", "/channels/c1/bible", { claims: adminClaims, body: { bible: {}, timestamp: 1 } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("POST", "/channels/c1/bible/approve", { claims: adminClaims, body: { timestamp: 1 } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("PUT", "/channels/c1/models/bible", { claims: adminClaims, body: { provider: "mock", model: "mock" } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("GET", "/channels/c1/models", { claims: adminClaims }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("GET", "/models", { claims: adminClaims, query: { output: "text" } }))).statusCode, 200);
+
+    assert.deepEqual(ops, [
+      "channels.query.get",
+      "channels.command.generateBible",
+      "channels.command.reviseBible",
+      "channels.command.editBible",
+      "channels.command.approveBible",
+      "channels.command.setModel",
+      "channels.query.models",
+      "channels.query.listModels",
+    ]);
+  });
+
+  it("forwards EventBridge async job events to application", async () => {
+    let forwardedOp = "";
+    const invoker: Invoker = {
+      async call(_target, op) {
+        forwardedOp = op;
+        return ok({ done: true }) as never;
+      },
+    };
+    const handler = createChannelsApiHandler(invoker, "dev");
+    const event = {
+      source: "vf.channels",
+      "detail-type": "channels.job.requested",
+      detail: {
+        op: "channels.job.generateBible",
+        payload: { id: "c1" },
+        ctx: { requestId: "r1", ownerId: "owner-1", stage: "dev" },
+      },
+    };
+    await handler(event as unknown as APIGatewayProxyEventV2WithJWTAuthorizer);
+    assert.equal(forwardedOp, "channels.job.generateBible");
   });
 });

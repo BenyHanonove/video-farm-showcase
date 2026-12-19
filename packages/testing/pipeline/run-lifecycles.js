@@ -32,12 +32,18 @@ async function main() {
     process.exit(0);
   }
 
-  const res = spawnSync("npx", ["tsx", "--test", ...files], {
-    stdio: "inherit",
-    shell: false,
-    env: { ...process.env, STAGE: stage },
-  });
-  process.exit(res.status ?? 1);
+  // Run lifecycle files sequentially so ephemeral SSM allowed-emails edits never race
+  for (const file of files) {
+    const res = spawnSync("npx", ["tsx", "--test", file], {
+      stdio: "inherit",
+      shell: false,
+      env: { ...process.env, STAGE: stage },
+    });
+    if ((res.status ?? 1) !== 0) {
+      process.exit(res.status ?? 1);
+    }
+  }
+  process.exit(0);
 }
 
 main();

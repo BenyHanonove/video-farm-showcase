@@ -1,6 +1,6 @@
 /// <reference path="./.sst/platform/config.d.ts" />
 
-// Channels microservice SST app (4-layer walking skeleton)
+// Channels microservice SST app (complete bible + model settings)
 export default $config({
   app(input) {
     return {
@@ -42,17 +42,21 @@ export default $config({
     const { createChannelsLayers } = await import("@vf/channels/infra/layers.infrastructure");
     const { createChannelsApi } = await import("@vf/channels/infra/api.infrastructure");
 
-    // Discover core Cognito identifiers exclusively through SSM
+    // Discover core Cognito and EventBridge identifiers exclusively through SSM
+    const accountId = (await aws.getCallerIdentity({})).accountId;
     const userPoolId = (await aws.ssm.getParameter({ name: `/vf/${stage}/cognito/user-pool-id` })).value;
     const clientId = (await aws.ssm.getParameter({ name: `/vf/${stage}/cognito/client-id` })).value;
+    const eventBusName = (await aws.ssm.getParameter({ name: `/vf/${stage}/events/bus-name` })).value;
+    const eventBusArn = (await aws.ssm.getParameter({ name: `/vf/${stage}/events/bus-arn` })).value;
 
-    const { channelTable } = createChannelsTables(stage, isLive);
-    const { apiFn } = createChannelsLayers(stage, channelTable);
-    const { api } = createChannelsApi(stage, apiFn, userPoolId, clientId);
+    const { channelTable, modelSettingTable } = createChannelsTables(stage, isLive);
+    const { apiFn } = createChannelsLayers(stage, accountId, channelTable, modelSettingTable, eventBusName, eventBusArn);
+    const { api } = createChannelsApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {
       apiUrl: api.apiEndpoint,
       channelTableName: channelTable.name,
+      modelSettingTableName: modelSettingTable.name,
     };
   },
 });
