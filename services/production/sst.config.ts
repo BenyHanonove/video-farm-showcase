@@ -38,6 +38,7 @@ export default $config({
     const { createProductionTables } = await import("@vf/production/infra/tables.infrastructure");
     const { createProductionLayers } = await import("@vf/production/infra/layers.infrastructure");
     const { createBuildWorkflow } = await import("@vf/production/infra/workflow.infrastructure");
+    const { createRenderFleetInfrastructure } = await import("@vf/production/infra/render.infrastructure");
     const { createProductionApi } = await import("@vf/production/infra/api.infrastructure");
 
     const accountId = (await aws.getCallerIdentity({})).accountId;
@@ -69,11 +70,14 @@ export default $config({
       eventBusArn,
     });
     const { stateMachine } = createBuildWorkflow(stage, apiFn);
+    const { renderJobTable, renderQueue } = createRenderFleetInfrastructure(stage, isLive, assetsBucket, stateMachine.arn);
     const { api } = createProductionApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {
       apiUrl: api.apiEndpoint,
       videoTableName: videoTable.name,
+      renderJobTableName: renderJobTable.name,
+      renderQueueUrl: renderQueue.url,
       stateMachineArn: stateMachine.arn,
     };
   },

@@ -4,6 +4,7 @@ import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { S3Client } from "@aws-sdk/client-s3";
 import { SFNClient } from "@aws-sdk/client-sfn";
+import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared stage type
@@ -41,6 +42,11 @@ import {
   startWorkflow,
   type BuildDeps,
 } from "@vf/production/infrastructure/build-ops";
+import { getFleetStatus } from "@vf/production/infrastructure/fleet-ops";
+
+const sqs = new SQSClient({});
+const renderJobTable = process.env.RENDER_JOB_TABLE_NAME ?? "";
+const renderQueueUrl = process.env.RENDER_QUEUE_URL ?? "";
 
 // Shared AWS clients reused across warm invocations
 const deps: BuildDeps = {
@@ -95,4 +101,5 @@ export const handler = createLayerHandler({
     const p = payload as { detailType: string; detail: unknown };
     return publishProductionEvent(deps.events, deps.busName, p.detailType, p.detail);
   },
+  "fleet.status": () => getFleetStatus(deps.doc, sqs, renderJobTable, renderQueueUrl),
 });

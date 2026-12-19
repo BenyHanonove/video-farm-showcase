@@ -9,6 +9,7 @@ const PROTECTED_ROUTES = [
   "GET /videos/{id}",
   "POST /videos/{id}/retry",
   "GET /costs",
+  "GET /render/fleet",
 ] as const;
 
 // Provision HTTP API v2, pitch.approved EventBridge rule, and publish api-url to SSM

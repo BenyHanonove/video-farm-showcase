@@ -91,6 +91,12 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
         return toHttpResponse(StatusCodes.OK, "Costs retrieved", res.data);
       }
 
+      if (method === "GET" && path === "/render/fleet") {
+        const res = await invoker.call("application", "production.query.fleet", {}, ctx);
+        if (!res.ok) return layerErrorToHttp(res);
+        return toHttpResponse(StatusCodes.OK, "Render fleet status retrieved", res.data);
+      }
+
       const retryMatch = path.match(/^\/videos\/([^/]+)\/retry$/);
       if (method === "POST" && retryMatch) {
         const res = await invoker.call("application", "production.command.retry", { id: retryMatch[1] }, ctx);

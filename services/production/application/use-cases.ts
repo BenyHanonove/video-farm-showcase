@@ -97,6 +97,14 @@ export async function getCostsUseCase(
   return invoker.call("domain", "cost.compute", { entries: entries.data.entries }, ctx);
 }
 
+// Read current render queue depth and running worker fleet status
+export async function getFleetUseCase(
+  invoker: Invoker,
+  ctx: RequestContext,
+): Promise<LayerResponse<unknown>> {
+  return invoker.call("infrastructure", "fleet.status", {}, ctx);
+}
+
 // Step 1: validate channel is active and bible approved
 export async function stepLoadContext(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
   const ch = await invoker.call<{ status: string; bibleStatus: string }>("infrastructure", "build.loadContext", input, ctx);

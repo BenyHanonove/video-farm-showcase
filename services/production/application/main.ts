@@ -4,6 +4,7 @@ import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 // Application use cases and workflow step handlers
 import {
   getCostsUseCase,
+  getFleetUseCase,
   getVideoUseCase,
   listVideosUseCase,
   retryVideoUseCase,
@@ -34,6 +35,7 @@ export const handler = createLayerHandler({
   "production.command.retry": (payload, ctx) => retryVideoUseCase(invoker, payload as { id: string }, ctx),
   "production.query.costs": (payload, ctx) =>
     getCostsUseCase(invoker, (payload ?? {}) as { channelId?: string; from?: string; to?: string }, ctx),
+  "production.query.fleet": (_payload, ctx) => getFleetUseCase(invoker, ctx),
   "production.step.loadContext": (payload, ctx) => stepLoadContext(invoker, payload as BuildInput, ctx),
   "production.step.research": (payload, ctx) => stepResearch(invoker, payload as BuildInput, ctx),
   "production.step.script": (payload, ctx) => stepScript(invoker, payload as BuildInput, ctx),

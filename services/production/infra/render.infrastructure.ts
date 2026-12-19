@@ -1,0 +1,138 @@
+// External Pulumi AWS provider
+import * as aws from "@pulumi/aws";
+
+// Shared stage type
+import type { Stage } from "@vf/shared";
+
+// Provision RenderJob table, SQS queue + DLQ, worker IAM profile, launch template, alarms, and SSM config
+export function createRenderFleetInfrastructure(
+  stage: Stage,
+  isLive: boolean,
+  assetsBucket: string,
+  stateMachineArn: aws.Output<string> | string,
+) {
+  const renderJobTable = new aws.dynamodb.Table("RenderJobTable", {
+    name: isLive ? "VF-RenderJob" : "VF-Dev-RenderJob",
+    billingMode: "PAY_PER_REQUEST",
+    hashKey: "id",
+    attributes: [{ name: "id", type: "S" }],
+    deletionProtectionEnabled: isLive,
+    pointInTimeRecovery: { enabled: isLive },
+  });
+
+  // SQS DLQ + render queue (3 receives before DLQ)
+  const dlq = new aws.sqs.Queue("RenderDlq", {
+    name: `vf-${stage}-render-dlq`,
+    messageRetentionSeconds: 1209600,
+  });
+
+  const renderQueue = new aws.sqs.Queue("RenderQueue", {
+    name: `vf-${stage}-render`,
+    visibilityTimeoutSeconds: 900,
+    receiveWaitTimeSeconds: 20,
+    redrivePolicy: dlq.arn.apply((arn) =>
+      JSON.stringify({ deadLetterTargetArn: arn, maxReceiveCount: 3 }),
+    ),
+  });
+
+  // Least-privilege IAM role for EC2 render workers (no OpenRouter/Google credentials)
+  const workerRole = new aws.iam.Role("RenderWorkerRole", {
+    name: `vf-${stage}-render-worker-role`,
+    assumeRolePolicy: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { Service: "ec2.amazonaws.com" },
+          Action: "sts:AssumeRole",
+        },
+      ],
+    }),
+  });
+
+  new aws.iam.RolePolicy("RenderWorkerPolicy", {
+    role: workerRole.id,
+    policy: $util.all([renderQueue.arn, renderJobTable.arn, stateMachineArn]).apply(
+      ([queueArn, jobTableArn, sfnArn]) =>
+        JSON.stringify({
+          Version: "2012-10-17",
+          Statement: [
+            {
+              Effect: "Allow",
+              Action: ["s3:GetObject", "s3:PutObject"],
+              Resource: `arn:aws:s3:::${assetsBucket}/videos/*`,
+            },
+            {
+              Effect: "Allow",
+              Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"],
+              Resource: queueArn,
+            },
+            {
+              Effect: "Allow",
+              Action: ["dynamodb:UpdateItem", "dynamodb:GetItem"],
+              Resource: jobTableArn,
+            },
+            {
+              Effect: "Allow",
+              Action: ["states:SendTaskSuccess", "states:SendTaskFailure", "states:SendTaskHeartbeat"],
+              Resource: sfnArn,
+            },
+          ],
+        }),
+    ),
+  });
+
+  new aws.iam.InstanceProfile("RenderWorkerProfile", {
+    name: `vf-${stage}-render-worker-profile`,
+    role: workerRole.name,
+  });
+
+  // CloudWatch alarm if any render job sits in queue > 2 hours
+  new aws.cloudwatch.MetricAlarm("RenderQueueAgeAlarm", {
+    name: `vf-${stage}-render-stuck`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "ApproximateAgeOfOldestMessage",
+    namespace: "AWS/SQS",
+    period: 300,
+    statistic: "Maximum",
+    threshold: 7200,
+    dimensions: { QueueName: renderQueue.name },
+    alarmDescription: "Render queue message older than 2 hours",
+  });
+
+  // Publish render fleet configuration parameters to SSM
+  const ssmParams: Array<[string, string, boolean]> = [
+    [`/vf/${stage}/production/tables/render-job/name`, "", false],
+    [`/vf/${stage}/production/render-queue-url`, "", false],
+    [`/vf/${stage}/production/render-ami-id`, "unconfigured", true],
+    [`/vf/${stage}/render/max-workers`, "1", true],
+    [`/vf/${stage}/render/batch-window-seconds`, "300", true],
+    [`/vf/${stage}/render/instance-type`, "c7g.xlarge", true],
+    [`/vf/${stage}/render/use-spot`, isLive ? "true" : "false", true],
+  ];
+
+  new aws.ssm.Parameter("SsmRenderJobTableName", {
+    name: `/vf/${stage}/production/tables/render-job/name`,
+    type: "String",
+    value: renderJobTable.name,
+    overwrite: true,
+  });
+  new aws.ssm.Parameter("SsmRenderQueueUrl", {
+    name: `/vf/${stage}/production/render-queue-url`,
+    type: "String",
+    value: renderQueue.url,
+    overwrite: true,
+  });
+
+  for (const [name, value, ignore] of ssmParams.slice(2)) {
+    const id = `Ssm${name.replace(/[^a-zA-Z0-9]/g, "")}`;
+    new aws.ssm.Parameter(
+      id,
+      { name, type: "String", value, overwrite: true },
+      ignore ? { ignoreChanges: ["value"] } : undefined,
+    );
+  }
+
+  return { renderJobTable, renderQueue, dlq, workerRole };
+}

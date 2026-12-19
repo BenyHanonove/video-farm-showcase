@@ -47,12 +47,21 @@ export function createProductionLayers(
       ASSETS_BUCKET: upstream.assetsBucket,
       EVENT_BUS_NAME: upstream.eventBusName,
       BUILD_STATE_MACHINE_ARN: stateMachineArn,
+      RENDER_JOB_TABLE_NAME: stage === "live" ? "VF-RenderJob" : "VF-Dev-RenderJob",
+      RENDER_QUEUE_URL: `https://sqs.eu-west-1.amazonaws.com/${upstream.accountId}/${stage === "live" ? "vf-live-render" : "vf-dev-render"}`,
       STAGE: stage,
     },
     permissions: [
       {
         actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:Scan"],
-        resources: [videoTable.arn],
+        resources: [
+          videoTable.arn,
+          `arn:aws:dynamodb:eu-west-1:${upstream.accountId}:table/${stage === "live" ? "VF-RenderJob" : "VF-Dev-RenderJob"}`,
+        ],
+      },
+      {
+        actions: ["sqs:SendMessage", "sqs:GetQueueAttributes"],
+        resources: [`arn:aws:sqs:eu-west-1:${upstream.accountId}:${stage === "live" ? "vf-live-render" : "vf-dev-render"}`],
       },
       {
         actions: ["dynamodb:GetItem", "dynamodb:Query"],
