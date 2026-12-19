@@ -1,0 +1,256 @@
+// Shared metadata types
+import type { LastEditor } from "@vf/shared";
+
+// Allowed Video lifecycle statuses
+export type VideoStatus =
+  | "queued"
+  | "preparing"
+  | "rendering"
+  | "archiving"
+  | "awaiting_approval"
+  | "approved"
+  | "published"
+  | "changes_requested"
+  | "rejected"
+  | "failed";
+
+export interface CostEntry {
+  step: string;
+  provider: string;
+  model: string;
+  usd: number;
+  units: number;
+}
+
+export interface StepState {
+  status: "running" | "done" | "failed";
+  startedAt: number;
+  finishedAt?: number;
+  attempts: number;
+  costUsd: number;
+}
+
+export interface VideoPackage {
+  title: string;
+  description: string;
+  tags: string[];
+  thumbKey: string;
+  thumbText: string;
+  videoKey: string;
+}
+
+export interface DriveArchive {
+  fileId: string;
+  folderId: string;
+  webViewLink: string;
+}
+
+// Full DynamoDB record including storage-only fields
+export interface VideoRecord {
+  owner: string;
+  channelId: string;
+  id: string;
+  pitchId: string;
+  status: VideoStatus;
+  executionArn?: string;
+  steps: Record<string, StepState>;
+  scriptKey?: string;
+  scenesKey?: string;
+  manifestKey?: string;
+  sceneCount?: number;
+  durationSec?: number;
+  costEntries: CostEntry[];
+  package?: VideoPackage;
+  drive?: DriveArchive;
+  reviewComments: Array<{ at: number; text: string; scope: string }>;
+  youtubeVideoId?: string;
+  failure?: { step: string; message: string };
+  createdAt: number;
+  timestamp: number;
+  lastEditor: LastEditor;
+}
+
+// Public read DTO with computed totalCostUsd and storage-only fields stripped
+export interface VideoDto {
+  id: string;
+  channelId: string;
+  pitchId: string;
+  status: VideoStatus;
+  steps: Record<string, StepState>;
+  scriptKey?: string;
+  scenesKey?: string;
+  manifestKey?: string;
+  sceneCount?: number;
+  durationSec?: number;
+  costEntries: CostEntry[];
+  totalCostUsd: number;
+  package?: VideoPackage & { videoUrl?: string; thumbUrl?: string };
+  drive?: DriveArchive;
+  reviewComments: Array<{ at: number; text: string; scope: string }>;
+  youtubeVideoId?: string;
+  failure?: { step: string; message: string };
+  createdAt: number;
+  timestamp: number;
+}
+
+// Pure Video status transition table
+const ALLOWED_TRANSITIONS: Record<VideoStatus, readonly VideoStatus[]> = {
+  queued: ["preparing", "failed"],
+  preparing: ["rendering", "failed"],
+  rendering: ["archiving", "awaiting_approval", "failed"],
+  archiving: ["awaiting_approval", "failed"],
+  awaiting_approval: ["approved", "changes_requested", "rejected"],
+  changes_requested: ["preparing", "awaiting_approval", "failed"],
+  approved: ["published"],
+  published: [],
+  rejected: [],
+  failed: ["queued"],
+};
+
+export function canTransitionVideo(from: VideoStatus, to: VideoStatus): boolean {
+  return ALLOWED_TRANSITIONS[from].includes(to);
+}
+
+// Validate script hook length, word range, and banned topics
+export function validateScript(input: {
+  hook: string;
+  body: string;
+  bannedTopics: string[];
+  minWords: number;
+  maxWords: number;
+}): { valid: boolean; errors: string[]; wordCount: number } {
+  const errors: string[] = [];
+  if (input.hook.trim().length < 20) {
+    errors.push("Hook is too short (minimum 20 characters).");
+  }
+  const combined = `${input.hook} ${input.body}`.trim();
+  const wordCount = combined ? combined.split(/\s+/).length : 0;
+  if (wordCount < input.minWords || wordCount > input.maxWords) {
+    errors.push(`Word count ${wordCount} outside target range ${input.minWords}..${input.maxWords}.`);
+  }
+  const lower = combined.toLowerCase();
+  for (const banned of input.bannedTopics) {
+    if (banned.trim() && lower.includes(banned.toLowerCase().trim())) {
+      errors.push(`Script mentions banned topic "${banned}".`);
+    }
+  }
+  return { valid: errors.length === 0, errors, wordCount };
+}
+
+export interface RawScene {
+  no: number;
+  narration: string;
+  overlayText: string;
+  imagePrompt: string;
+  estSeconds: number;
+}
+
+// Assemble final scene image prompts from bible basePrompt, motifs, and negativePrompt
+export function planScenes(input: {
+  rawScenes: RawScene[];
+  basePrompt: string;
+  motifSnippets: string[];
+  negativePrompt: string;
+}): RawScene[] {
+  const motifs = input.motifSnippets.filter(Boolean).join(", ");
+  return input.rawScenes.slice(0, 110).map((scene, idx) => ({
+    ...scene,
+    no: idx + 1,
+    estSeconds: Math.max(6, Math.min(14, Math.round(scene.estSeconds))),
+    imagePrompt: [
+      input.basePrompt,
+      motifs,
+      scene.imagePrompt,
+      input.negativePrompt ? `negative: ${input.negativePrompt}` : "",
+    ]
+      .filter(Boolean)
+      .join(", "),
+  }));
+}
+
+export interface ManifestSceneInput {
+  no: number;
+  imageKey: string;
+  audioKey: string;
+  durationSec: number;
+  overlayText: string;
+}
+
+// Build deterministic 1920x1080 30fps render manifest with summed audio durations
+export function buildManifest(input: {
+  videoId: string;
+  channelId: string;
+  scenes: ManifestSceneInput[];
+}) {
+  let cursor = 0;
+  const scenes = input.scenes.map((s) => {
+    const startSec = Number(cursor.toFixed(3));
+    cursor += s.durationSec;
+    return { ...s, startSec };
+  });
+  return {
+    videoId: input.videoId,
+    channelId: input.channelId,
+    totalDurationSec: Number(cursor.toFixed(3)),
+    output: { width: 1920, height: 1080, fps: 30, videoCodec: "h264", audioCodec: "aac" },
+    scenes,
+  };
+}
+
+// Compute total cost and breakdowns by step and by model on read
+export function computeCostSummary(entries: CostEntry[]): {
+  totalUsd: number;
+  byStep: Record<string, number>;
+  byModel: Record<string, number>;
+} {
+  let total = 0;
+  const byStep: Record<string, number> = {};
+  const byModel: Record<string, number> = {};
+  for (const e of entries) {
+    total += e.usd;
+    byStep[e.step] = Number(((byStep[e.step] ?? 0) + e.usd).toFixed(6));
+    byModel[e.model] = Number(((byModel[e.model] ?? 0) + e.usd).toFixed(6));
+  }
+  return {
+    totalUsd: Number(total.toFixed(6)),
+    byStep,
+    byModel,
+  };
+}
+
+// Project VideoRecord into public VideoDto with computed totalCostUsd
+export function toVideoDto(
+  record: VideoRecord,
+  urls?: { videoUrl?: string; thumbUrl?: string },
+): VideoDto {
+  const { totalUsd } = computeCostSummary(record.costEntries ?? []);
+  return {
+    id: record.id,
+    channelId: record.channelId,
+    pitchId: record.pitchId,
+    status: record.status,
+    steps: record.steps ?? {},
+    ...(record.scriptKey ? { scriptKey: record.scriptKey } : {}),
+    ...(record.scenesKey ? { scenesKey: record.scenesKey } : {}),
+    ...(record.manifestKey ? { manifestKey: record.manifestKey } : {}),
+    ...(record.sceneCount !== undefined ? { sceneCount: record.sceneCount } : {}),
+    ...(record.durationSec !== undefined ? { durationSec: record.durationSec } : {}),
+    costEntries: record.costEntries ?? [],
+    totalCostUsd: totalUsd,
+    ...(record.package
+      ? {
+          package: {
+            ...record.package,
+            ...(urls?.videoUrl ? { videoUrl: urls.videoUrl } : {}),
+            ...(urls?.thumbUrl ? { thumbUrl: urls.thumbUrl } : {}),
+          },
+        }
+      : {}),
+    ...(record.drive ? { drive: record.drive } : {}),
+    reviewComments: record.reviewComments ?? [],
+    ...(record.youtubeVideoId ? { youtubeVideoId: record.youtubeVideoId } : {}),
+    ...(record.failure ? { failure: record.failure } : {}),
+    createdAt: record.createdAt,
+    timestamp: record.timestamp,
+  };
+}

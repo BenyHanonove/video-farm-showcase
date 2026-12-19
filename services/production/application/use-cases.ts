@@ -1,0 +1,225 @@
+// Shared invoker port and response helpers
+import { err, ok, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
+
+// Domain types
+import type { CostEntry, RawScene, VideoDto } from "@vf/production/domain/video";
+
+export interface BuildInput {
+  channelId: string;
+  videoId: string;
+  pitchId: string;
+  resumeFrom?: string;
+}
+
+// Idempotently create a queued Video item and start the build state machine once
+export async function startBuildUseCase(
+  invoker: Invoker,
+  input: { channelId: string; pitchId: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<{ started: boolean; videoId: string }>> {
+  const created = await invoker.call<{ created: boolean }>("infrastructure", "videoRepo.createQueued", input, ctx);
+  if (!created.ok) return created;
+  if (!created.data.created) return ok({ started: false, videoId: input.pitchId });
+
+  const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
+    channelId: input.channelId,
+    videoId: input.pitchId,
+    pitchId: input.pitchId,
+    ownerId: ctx.ownerId,
+  }, ctx);
+  if (!started.ok) return started;
+
+  await invoker.call("infrastructure", "videoRepo.setExecutionArn", {
+    channelId: input.channelId,
+    id: input.pitchId,
+    executionArn: started.data.executionArn,
+  }, ctx);
+
+  return ok({ started: true, videoId: input.pitchId });
+}
+
+// List videos with computed totals
+export async function listVideosUseCase(
+  invoker: Invoker,
+  input: { channelId?: string; status?: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto[]>> {
+  return invoker.call<VideoDto[]>("infrastructure", "videoRepo.list", input, ctx);
+}
+
+// Get single video with presigned package URLs
+export async function getVideoUseCase(
+  invoker: Invoker,
+  input: { id: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoDto>> {
+  return invoker.call<VideoDto>("infrastructure", "videoRepo.getById", input, ctx);
+}
+
+// Retry a failed video build from its failed step
+export async function retryVideoUseCase(
+  invoker: Invoker,
+  input: { id: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<{ restarted: boolean }>> {
+  const video = await invoker.call<VideoDto>("infrastructure", "videoRepo.getById", input, ctx);
+  if (!video.ok) return video;
+  if (video.data.status !== "failed") {
+    return err("Conflict", `Only failed videos can be retried (status is "${video.data.status}")`);
+  }
+
+  const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
+    channelId: video.data.channelId,
+    videoId: video.data.id,
+    pitchId: video.data.pitchId,
+    ownerId: ctx.ownerId,
+    resumeFrom: video.data.failure?.step,
+  }, ctx);
+  if (!started.ok) return started;
+
+  await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
+    channelId: video.data.channelId,
+    id: video.data.id,
+    executionArn: started.data.executionArn,
+  }, ctx);
+
+  return ok({ restarted: true });
+}
+
+// Compute aggregated cost summary across matching videos
+export async function getCostsUseCase(
+  invoker: Invoker,
+  input: { channelId?: string; from?: string; to?: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<unknown>> {
+  const entries = await invoker.call<{ entries: CostEntry[] }>("infrastructure", "videoRepo.listCostEntries", input, ctx);
+  if (!entries.ok) return entries;
+  return invoker.call("domain", "cost.compute", { entries: entries.data.entries }, ctx);
+}
+
+// Step 1: validate channel is active and bible approved
+export async function stepLoadContext(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const ch = await invoker.call<{ status: string; bibleStatus: string }>("infrastructure", "build.loadContext", input, ctx);
+  if (!ch.ok) return ch;
+  if (ch.data.status !== "active" || ch.data.bibleStatus !== "approved") {
+    return err("Policy", "Channel must be active with an approved bible");
+  }
+  await invoker.call("infrastructure", "videoRepo.updateStatus", {
+    channelId: input.channelId,
+    id: input.videoId,
+    status: "preparing",
+  }, ctx);
+  return ok(input);
+}
+
+// Step 2: research notes
+export async function stepResearch(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const res = await invoker.call("infrastructure", "build.research", input, ctx);
+  if (!res.ok) return res;
+  return ok(input);
+}
+
+// Step 3: script generation + domain validation
+export async function stepScript(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const res = await invoker.call<{ hook: string; body: string; bannedTopics: string[] }>("infrastructure", "build.script", input, ctx);
+  if (!res.ok) return res;
+  await invoker.call("domain", "video.validateScript", {
+    hook: res.data.hook,
+    body: res.data.body,
+    bannedTopics: res.data.bannedTopics,
+    minWords: 10,
+    maxWords: 5000,
+  }, ctx);
+  return ok(input);
+}
+
+// Step 4: plan scenes + domain prompt assembly
+export async function stepPlanScenes(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const raw = await invoker.call<{ rawScenes: RawScene[]; basePrompt: string; motifSnippets: string[]; negativePrompt: string }>(
+    "infrastructure",
+    "build.planScenesDraft",
+    input,
+    ctx,
+  );
+  if (!raw.ok) return raw;
+  const planned = await invoker.call<RawScene[]>("domain", "video.planScenes", raw.data, ctx);
+  if (!planned.ok) return planned;
+  const saved = await invoker.call("infrastructure", "build.saveScenes", { ...input, scenes: planned.data }, ctx);
+  if (!saved.ok) return saved;
+  return ok(input);
+}
+
+// Step 5: generate scene images and narration audio
+export async function stepAssets(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const res = await invoker.call("infrastructure", "build.generateAssets", input, ctx);
+  if (!res.ok) return res;
+  return ok(input);
+}
+
+// Step 6: finalize metadata + thumbnail
+export async function stepFinalize(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const res = await invoker.call("infrastructure", "build.finalize", input, ctx);
+  if (!res.ok) return res;
+  return ok(input);
+}
+
+// Step 7: build render manifest with summed audio durations
+export async function stepBuildManifest(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const info = await invoker.call<{ scenes: Array<{ no: number; imageKey: string; audioKey: string; durationSec: number; overlayText: string }> }>(
+    "infrastructure",
+    "build.loadManifestInputs",
+    input,
+    ctx,
+  );
+  if (!info.ok) return info;
+  const manifest = await invoker.call("domain", "video.buildManifest", {
+    videoId: input.videoId,
+    channelId: input.channelId,
+    scenes: info.data.scenes,
+  }, ctx);
+  if (!manifest.ok) return manifest;
+  const saved = await invoker.call("infrastructure", "build.saveManifest", { ...input, manifest: manifest.data }, ctx);
+  if (!saved.ok) return saved;
+  return ok(input);
+}
+
+// Step 8 (temporary T7 stub): write dummy final.mp4 so step 9 can be verified before T8
+export async function stepRenderStub(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const res = await invoker.call("infrastructure", "build.renderStub", input, ctx);
+  if (!res.ok) return res;
+  return ok(input);
+}
+
+// Step 9: mark awaiting_approval and publish video.package.ready
+export async function stepMarkReady(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const res = await invoker.call("infrastructure", "videoRepo.updateStatus", {
+    channelId: input.channelId,
+    id: input.videoId,
+    status: "awaiting_approval",
+  }, ctx);
+  if (!res.ok) return res;
+  await invoker.call("infrastructure", "events.publish", {
+    detailType: "video.package.ready",
+    detail: { channelId: input.channelId, videoId: input.videoId },
+  }, ctx);
+  return ok(input);
+}
+
+// Catch-all failure step: record failure and publish video.failed
+export async function stepMarkFailed(
+  invoker: Invoker,
+  input: BuildInput & { step?: string; message?: string },
+  ctx: RequestContext,
+) {
+  await invoker.call("infrastructure", "videoRepo.markFailed", {
+    channelId: input.channelId,
+    id: input.videoId,
+    step: input.step ?? "unknown",
+    message: input.message ?? "Build workflow failed",
+  }, ctx);
+  await invoker.call("infrastructure", "events.publish", {
+    detailType: "video.failed",
+    detail: { channelId: input.channelId, videoId: input.videoId, step: input.step ?? "unknown", message: input.message ?? "Build workflow failed" },
+  }, ctx);
+  return ok({ failed: true });
+}

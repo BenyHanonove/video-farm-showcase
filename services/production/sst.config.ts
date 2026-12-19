@@ -1,0 +1,80 @@
+/// <reference path="./.sst/platform/config.d.ts" />
+
+// Production microservice SST app (build workflow without EC2 render fleet yet)
+export default $config({
+  app(input) {
+    return {
+      name: "vf-production",
+      removal: input?.stage === "live" ? "retain" : "remove",
+      protect: input?.stage === "live",
+      home: "aws",
+      providers: {
+        aws: {
+          region: "eu-west-1",
+          ...(process.env.CI ? {} : { profile: "benjamin" }),
+        },
+      },
+    };
+  },
+  async run() {
+    if ($app.stage !== "live" && $app.stage !== "dev") {
+      throw new Error(`Only "dev" or "live", got "${$app.stage}".`);
+    }
+
+    const stage = $app.stage;
+    const isLive = stage === "live";
+
+    $transform(sst.aws.Function, (args: sst.aws.FunctionArgs, _opts: unknown, name: string) => {
+      args.runtime ??= "nodejs24.x";
+      args.architecture ??= "arm64";
+      args.logging = {
+        retention: isLive ? "1 month" : "1 week",
+      };
+      const layer = name.replace(/^Production/, "").toLowerCase();
+      args.name ??= isLive ? `vf-production-${layer}` : `vf-dev-production-${layer}`;
+    });
+
+    const aws = await import("@pulumi/aws");
+    const { createProductionTables } = await import("@vf/production/infra/tables.infrastructure");
+    const { createProductionLayers } = await import("@vf/production/infra/layers.infrastructure");
+    const { createBuildWorkflow } = await import("@vf/production/infra/workflow.infrastructure");
+    const { createProductionApi } = await import("@vf/production/infra/api.infrastructure");
+
+    const accountId = (await aws.getCallerIdentity({})).accountId;
+    const param = async (name: string) => (await aws.ssm.getParameter({ name })).value;
+
+    const userPoolId = await param(`/vf/${stage}/cognito/user-pool-id`);
+    const clientId = await param(`/vf/${stage}/cognito/client-id`);
+    const eventBusName = await param(`/vf/${stage}/events/bus-name`);
+    const eventBusArn = await param(`/vf/${stage}/events/bus-arn`);
+    const assetsBucket = await param(`/vf/${stage}/assets/bucket`);
+    const channelTableName = await param(`/vf/${stage}/channels/tables/channel/name`);
+    const channelTableArn = await param(`/vf/${stage}/channels/tables/channel/arn`);
+    const modelTableName = await param(`/vf/${stage}/channels/tables/model-setting/name`);
+    const modelTableArn = await param(`/vf/${stage}/channels/tables/model-setting/arn`);
+    const pitchTableName = await param(`/vf/${stage}/pitches/tables/pitch/name`);
+    const pitchTableArn = await param(`/vf/${stage}/pitches/tables/pitch/arn`);
+
+    const { videoTable } = createProductionTables(stage, isLive);
+    const { apiFn } = createProductionLayers(stage, videoTable, {
+      accountId,
+      channelTableName,
+      channelTableArn,
+      modelTableName,
+      modelTableArn,
+      pitchTableName,
+      pitchTableArn,
+      assetsBucket,
+      eventBusName,
+      eventBusArn,
+    });
+    const { stateMachine } = createBuildWorkflow(stage, apiFn);
+    const { api } = createProductionApi(stage, apiFn, userPoolId, clientId, eventBusName);
+
+    return {
+      apiUrl: api.apiEndpoint,
+      videoTableName: videoTable.name,
+      stateMachineArn: stateMachine.arn,
+    };
+  },
+});

@@ -228,6 +228,7 @@ export async function approvePitchUseCase(
       channelId: approved.data.channelId,
       pitchId: approved.data.id,
       revision: approved.data.revision,
+      ownerId: ctx.ownerId,
     },
   }, ctx);
 
