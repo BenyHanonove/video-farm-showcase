@@ -24,6 +24,7 @@ import {
   getVideoById,
   listCostEntries,
   listVideos,
+  markQueuedFailed,
   markVideoFailed,
   markVideoPublished,
   rejectVideo,
@@ -79,7 +80,13 @@ export const handler = createLayerHandler({
   "videoRepo.updateStatus": (payload) =>
     updateVideoStatus(deps.doc, deps.videoTable, payload as { channelId: string; id: string; status: VideoStatus }),
   "videoRepo.setQueuedForRetry": (payload) =>
-    setQueuedForRetry(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string }),
+    setQueuedForRetry(
+      deps.doc,
+      deps.videoTable,
+      payload as { channelId: string; id: string; executionArn: string; attempt?: number },
+    ),
+  "videoRepo.markQueuedFailed": (payload) =>
+    markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),
   "videoRepo.markFailed": (payload) =>
     markVideoFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; step: string; message: string }),
   "videoRepo.list": (payload, ctx) =>
@@ -88,7 +95,10 @@ export const handler = createLayerHandler({
     getVideoById(deps.doc, deps.s3, deps.videoTable, deps.assetsBucket, (payload as { id: string }).id, ctx),
   "videoRepo.listCostEntries": (payload, ctx) =>
     listCostEntries(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string }, ctx),
-  "workflow.start": (payload) => startWorkflow(deps, payload),
+  "workflow.start": (payload) => {
+    const p = payload as { videoId?: string; attempt?: number } & Record<string, unknown>;
+    return startWorkflow(deps, p, p.attempt ?? 1);
+  },
   "build.loadContext": (payload, ctx) => buildLoadContext(deps, payload as { channelId: string }, ctx),
   "build.research": (payload) => buildResearch(deps, payload as { channelId: string; videoId: string; pitchId: string }),
   "build.script": (payload) => buildScript(deps, payload as { channelId: string; videoId: string }),

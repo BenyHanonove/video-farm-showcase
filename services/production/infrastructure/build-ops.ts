@@ -134,18 +134,30 @@ async function getJson<T>(s3: S3Client, bucket: string, key: string): Promise<T>
   return JSON.parse(text) as T;
 }
 
-// Start the build Step Functions execution
+// Start the build Step Functions execution with a deterministic name (${videoId}-${attempt})
 export async function startWorkflow(
   deps: BuildDeps,
-  input: unknown,
+  input: { videoId?: string; attempt?: number } & Record<string, unknown>,
+  attempt: number = input.attempt ?? 1,
 ): Promise<LayerResponse<{ executionArn: string }>> {
-  const res = await deps.sfn.send(
-    new StartExecutionCommand({
-      stateMachineArn: deps.stateMachineArn,
-      input: JSON.stringify(input),
-    }),
-  );
-  return ok({ executionArn: res.executionArn ?? "" });
+  const videoId = input.videoId ?? "";
+  const name = `${videoId}-${attempt}`;
+  try {
+    const res = await deps.sfn.send(
+      new StartExecutionCommand({
+        stateMachineArn: deps.stateMachineArn,
+        name,
+        input: JSON.stringify(input),
+      }),
+    );
+    return ok({ executionArn: res.executionArn ?? "" });
+  } catch (error) {
+    if (error instanceof Error && error.name === "ExecutionAlreadyExists") {
+      const executionArn = `${deps.stateMachineArn.replace(":stateMachine:", ":execution:")}:${name}`;
+      return ok({ executionArn });
+    }
+    throw error;
+  }
 }
 
 // Step 1: load upstream channel status and bibleStatus

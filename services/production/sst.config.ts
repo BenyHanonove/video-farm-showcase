@@ -70,7 +70,21 @@ export default $config({
       eventBusName,
       eventBusArn,
     });
-    const { stateMachine } = createBuildWorkflow(stage, apiFn);
+    const reconcilerFn = new sst.aws.Function("BuildReconciler", {
+      handler: "infrastructure/reconciler.handler",
+      timeout: "60 seconds",
+      memory: "256 MB",
+      environment: {
+        VIDEO_TABLE_NAME: videoTable.name,
+      },
+      permissions: [
+        {
+          actions: ["dynamodb:Scan", "dynamodb:UpdateItem"],
+          resources: [videoTable.arn],
+        },
+      ],
+    });
+    const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn);
     const { renderJobTable, renderQueue } = createRenderFleetInfrastructure(
       stage,
       isLive,

@@ -180,6 +180,7 @@ type FunctionArn = aws.sfn.StateMachine["arn"];
 export function createBuildWorkflow(
   stage: Stage,
   apiFn: { arn: FunctionArn },
+  reconcilerFn?: { arn: FunctionArn },
 ) {
   const role = new aws.iam.Role("BuildWorkflowRole", {
     name: stage === "live" ? "vf-production-sfn-role" : "vf-dev-production-sfn-role",
@@ -261,6 +262,25 @@ export function createBuildWorkflow(
     value: stateMachine.arn,
     overwrite: true,
   });
+
+  if (reconcilerFn) {
+    const reconcilerRule = new aws.cloudwatch.EventRule("BuildReconcilerRule", {
+      name: stage === "live" ? "vf-build-reconciler" : "vf-dev-build-reconciler",
+      scheduleExpression: "rate(10 minutes)",
+    });
+
+    new aws.cloudwatch.EventTarget("BuildReconcilerTarget", {
+      rule: reconcilerRule.name,
+      arn: reconcilerFn.arn,
+    });
+
+    new aws.lambda.Permission("BuildReconcilerPermission", {
+      action: "lambda:InvokeFunction",
+      function: reconcilerFn.arn,
+      principal: "events.amazonaws.com",
+      sourceArn: reconcilerRule.arn,
+    });
+  }
 
   return { stateMachine };
 }

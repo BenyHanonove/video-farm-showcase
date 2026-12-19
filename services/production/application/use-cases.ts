@@ -26,8 +26,16 @@ export async function startBuildUseCase(
     videoId: input.pitchId,
     pitchId: input.pitchId,
     ownerId: ctx.ownerId,
+    attempt: 1,
   }, ctx);
-  if (!started.ok) return started;
+  if (!started.ok) {
+    await invoker.call("infrastructure", "videoRepo.markQueuedFailed", {
+      channelId: input.channelId,
+      id: input.pitchId,
+      reason: started.error.message,
+    }, ctx);
+    return started;
+  }
 
   await invoker.call("infrastructure", "videoRepo.setExecutionArn", {
     channelId: input.channelId,
@@ -68,11 +76,13 @@ export async function retryVideoUseCase(
     return err("Conflict", `Only failed videos can be retried (status is "${video.data.status}")`);
   }
 
+  const nextAttempt = (video.data.attempt ?? 1) + 1;
   const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
     channelId: video.data.channelId,
     videoId: video.data.id,
     pitchId: video.data.pitchId,
     ownerId: ctx.ownerId,
+    attempt: nextAttempt,
     resumeFrom: video.data.failure?.step,
   }, ctx);
   if (!started.ok) return started;
@@ -81,6 +91,7 @@ export async function retryVideoUseCase(
     channelId: video.data.channelId,
     id: video.data.id,
     executionArn: started.data.executionArn,
+    attempt: nextAttempt,
   }, ctx);
 
   return ok({ restarted: true });
