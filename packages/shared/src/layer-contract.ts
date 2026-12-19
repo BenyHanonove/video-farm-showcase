@@ -51,11 +51,11 @@ export function ok<R>(data: R): LayerResponse<R> {
   return { ok: true, data };
 }
 
-export function err<R = never>(
+export function err(
   type: DomainErrorType,
   message: string,
   details?: unknown,
-): LayerResponse<R> {
+): { ok: false; error: LayerError } {
   return details !== undefined
     ? { ok: false, error: { type, message, details } }
     : { ok: false, error: { type, message } };

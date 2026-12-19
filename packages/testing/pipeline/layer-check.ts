@@ -1,0 +1,323 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, posix, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+export type Layer = "domain" | "application" | "infrastructure" | "api" | "main";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_ROOT = join(__dirname, "..", "..", "..");
+
+const SKIP_DIRS = new Set(["node_modules", ".sst", "dist", ".git", ".worktrees"]);
+
+function normalizeRel(relPath: string): string {
+  return relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+export function isExempt(relPath: string): boolean {
+  const p = normalizeRel(relPath);
+  if (!p.endsWith(".ts") || p.endsWith(".d.ts")) return true;
+  if (p.startsWith("packages/testing/")) return true;
+  if (p.startsWith("scripts/")) return true;
+  if (/^services\/core\/auth-guard\//.test(p)) return true;
+  if (/^services\/[^/]+\/infra\//.test(p)) return true;
+  if (/^services\/[^/]+\/worker\//.test(p)) return true;
+  if (/^services\/[^/]+\/sst\.config\.ts$/.test(p)) return true;
+  return false;
+}
+
+interface ServiceLayerInfo {
+  service: string | null;
+  layer: Layer | "shared" | "runtime" | "providers";
+}
+
+export function classifyFile(relPath: string): ServiceLayerInfo | null {
+  const p = normalizeRel(relPath);
+  if (p.startsWith("packages/shared/")) return { service: null, layer: "shared" };
+  if (p.startsWith("packages/runtime/")) return { service: null, layer: "runtime" };
+  if (p.startsWith("packages/providers/")) return { service: null, layer: "providers" };
+
+  const svcMatch = p.match(/^services\/([^/]+)\/(domain|application|infrastructure|api)\/(.+)$/);
+  if (!svcMatch) return null;
+  const service = svcMatch[1]!;
+  const folder = svcMatch[2] as "domain" | "application" | "infrastructure" | "api";
+  const rest = svcMatch[3]!;
+  if (rest === "main.ts" || rest.endsWith("/main.ts")) {
+    return { service, layer: "main" };
+  }
+  return { service, layer: folder };
+}
+
+function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boolean {
+  if (layer === "main") return true;
+  if (layer === "domain") return false;
+  if (layer === "application") return false;
+  if (layer === "shared") return pkg === "ulid";
+  if (layer === "runtime") {
+    return (
+      pkg === "@aws-sdk/client-lambda" ||
+      pkg === "aws-lambda" ||
+      pkg === "http-status-codes"
+    );
+  }
+  if (layer === "providers") {
+    return pkg.startsWith("node:");
+  }
+  if (layer === "infrastructure") {
+    return (
+      pkg.startsWith("@aws-sdk/") ||
+      pkg === "ulid" ||
+      pkg === "uuid" ||
+      pkg.startsWith("node:")
+    );
+  }
+  if (layer === "api") {
+    return (
+      pkg === "aws-lambda" ||
+      pkg === "class-validator" ||
+      pkg === "class-transformer" ||
+      pkg === "reflect-metadata" ||
+      pkg === "http-status-codes"
+    );
+  }
+  return false;
+}
+
+function resolvePackageImport(specifier: string): ServiceLayerInfo | null {
+  if (specifier === "@vf/shared" || specifier.startsWith("@vf/shared/")) {
+    return { service: null, layer: "shared" };
+  }
+  if (specifier === "@vf/runtime" || specifier.startsWith("@vf/runtime/")) {
+    return { service: null, layer: "runtime" };
+  }
+  if (specifier === "@vf/providers" || specifier.startsWith("@vf/providers/")) {
+    return { service: null, layer: "providers" };
+  }
+  return null;
+}
+
+function isAllowedInternal(from: ServiceLayerInfo, target: ServiceLayerInfo): boolean {
+  if (from.layer === "main") return true;
+
+  // Cross-service imports are never allowed
+  if (from.service && target.service && from.service !== target.service) {
+    return false;
+  }
+
+  if (from.layer === "shared") return target.layer === "shared";
+  if (from.layer === "runtime") return target.layer === "runtime" || target.layer === "shared";
+  if (from.layer === "providers") return target.layer === "providers" || target.layer === "shared";
+
+  if (from.layer === "domain") {
+    return target.layer === "domain" || target.layer === "shared";
+  }
+  if (from.layer === "application") {
+    return target.layer === "application" || target.layer === "domain" || target.layer === "shared";
+  }
+  if (from.layer === "infrastructure") {
+    return (
+      target.layer === "infrastructure" ||
+      target.layer === "application" ||
+      target.layer === "domain" ||
+      target.layer === "providers" ||
+      target.layer === "shared"
+    );
+  }
+  if (from.layer === "api") {
+    return (
+      target.layer === "api" ||
+      target.layer === "application" ||
+      target.layer === "domain" ||
+      target.layer === "shared" ||
+      target.layer === "runtime"
+    );
+  }
+  return false;
+}
+
+export function violationOf(fromRel: string, specifier: string): string | null {
+  const from = normalizeRel(fromRel);
+  const fromInfo = classifyFile(from);
+  if (!fromInfo) return `${from} -> <UNCLASSIFIED>`;
+  if (fromInfo.layer === "main") return null;
+
+  if (specifier.startsWith("./") || specifier.startsWith("../")) {
+    const dir = posix.dirname(from);
+    const targetRel = normalizeRel(posix.join(dir, specifier));
+    const targetInfo = classifyFile(targetRel);
+    if (!targetInfo || !isAllowedInternal(fromInfo, targetInfo)) {
+      return `${from} -> ${specifier}`;
+    }
+    return null;
+  }
+
+  const pkgTarget = resolvePackageImport(specifier);
+  if (pkgTarget) {
+    if (!isAllowedInternal(fromInfo, pkgTarget)) {
+      return `${from} -> ${specifier}`;
+    }
+    return null;
+  }
+
+  if (!isAllowedExternal(fromInfo.layer, specifier)) {
+    return `${from} -> ${specifier}`;
+  }
+  return null;
+}
+
+function extractSpecifiers(filePath: string): string[] {
+  const content = readFileSync(filePath, "utf8");
+  const sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true);
+  const specs: string[] = [];
+
+  function visit(node: ts.Node): void {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      specs.push(node.moduleSpecifier.text);
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      specs.push(node.moduleSpecifier.text);
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments.length > 0 &&
+      node.arguments[0] !== undefined &&
+      ts.isStringLiteral(node.arguments[0])
+    ) {
+      specs.push(node.arguments[0].text);
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sf);
+  return specs;
+}
+
+function walkTs(dir: string, out: string[] = []): string[] {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir)) {
+    if (SKIP_DIRS.has(entry)) continue;
+    const full = join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) walkTs(full, out);
+    else if (entry.endsWith(".ts") && !entry.endsWith(".d.ts")) out.push(full);
+  }
+  return out;
+}
+
+export function checkLayers(rootDir: string = DEFAULT_ROOT): string[] {
+  const files = [...walkTs(join(rootDir, "packages")), ...walkTs(join(rootDir, "services"))];
+  const violations = new Set<string>();
+
+  for (const file of files) {
+    const rel = normalizeRel(relative(rootDir, file));
+    if (isExempt(rel)) continue;
+    const fromInfo = classifyFile(rel);
+    if (!fromInfo) {
+      violations.add(`${rel} -> <UNCLASSIFIED>`);
+      continue;
+    }
+    for (const spec of extractSpecifiers(file)) {
+      const v = violationOf(rel, spec);
+      if (v) violations.add(v);
+    }
+  }
+
+  return Array.from(violations).sort();
+}
+
+function detectLayerFromFnName(fnName: string, configText: string): Layer | null {
+  const lower = `${fnName} ${configText}`.toLowerCase();
+  if (lower.includes("domain")) return "domain";
+  if (lower.includes("infrastructure") || lower.includes("infra/")) return "infrastructure";
+  if (lower.includes("application") || lower.includes("app")) return "application";
+  if (lower.includes("api")) return "api";
+  return null;
+}
+
+function getPropertyExpr(obj: ts.ObjectLiteralExpression, propName: string): ts.Expression | undefined {
+  for (const prop of obj.properties) {
+    if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === propName) {
+      return prop.initializer;
+    }
+  }
+  return undefined;
+}
+
+export function checkIacIam(rootDir: string = DEFAULT_ROOT): string[] {
+  const servicesDir = join(rootDir, "services");
+  if (!existsSync(servicesDir)) return [];
+
+  const iacFiles = walkTs(servicesDir).filter((f) => {
+    const rel = normalizeRel(relative(rootDir, f));
+    return /^services\/[^/]+\/(sst\.config\.ts|infra\/.+\.ts)$/.test(rel);
+  });
+
+  const violations: string[] = [];
+
+  for (const file of iacFiles) {
+    const rel = normalizeRel(relative(rootDir, file));
+    const content = readFileSync(file, "utf8");
+    const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+
+    function visit(node: ts.Node): void {
+      if (
+        ts.isNewExpression(node) &&
+        node.expression.getText(sf).endsWith("Function") &&
+        node.arguments &&
+        node.arguments.length >= 2
+      ) {
+        const nameArg = node.arguments[0]!;
+        const cfgArg = node.arguments[1]!;
+        const fnName = ts.isStringLiteral(nameArg) ? nameArg.text : nameArg.getText(sf);
+
+        if (ts.isObjectLiteralExpression(cfgArg)) {
+          const handlerExpr = getPropertyExpr(cfgArg, "handler");
+          const layer = detectLayerFromFnName(fnName, handlerExpr?.getText(sf) ?? "");
+          const permsExpr = getPropertyExpr(cfgArg, "permissions");
+          const linkExpr = getPropertyExpr(cfgArg, "link");
+          const permsText = permsExpr?.getText(sf) ?? "";
+          const linkText = linkExpr?.getText(sf) ?? "";
+
+          if (layer === "domain") {
+            if (permsExpr || linkExpr) {
+              violations.push(`[IAC-IAM] ${rel}: ${fnName} (domain) must have no permissions or links`);
+            }
+          } else if (layer === "infrastructure") {
+            if (permsText.includes("lambda:InvokeFunction") || /\b(api|application|domain)Fn\b/i.test(linkText)) {
+              violations.push(`[IAC-IAM] ${rel}: ${fnName} (infrastructure) must not invoke other layers`);
+            }
+          } else if (layer === "application") {
+            if (/\bapiFn\b/i.test(`${permsText} ${linkText}`) || /dynamodb:|s3:|sqs:|states:|ec2:|events:|secretsmanager:/i.test(permsText)) {
+              violations.push(`[IAC-IAM] ${rel}: ${fnName} (application) may only invoke infrastructure/domain`);
+            }
+          } else if (layer === "api") {
+            if (/\b(infra|infrastructure|domain)Fn\b/i.test(`${permsText} ${linkText}`) || /dynamodb:|s3:|sqs:|states:|ec2:|events:|secretsmanager:/i.test(permsText)) {
+              violations.push(`[IAC-IAM] ${rel}: ${fnName} (api) may only invoke application`);
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+
+    visit(sf);
+  }
+
+  return violations;
+}
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
+if (isMain && process.argv[1]?.includes("layer-check")) {
+  const importViolations = checkLayers(DEFAULT_ROOT);
+  const iamViolations = checkIacIam(DEFAULT_ROOT);
+  const all = [...importViolations, ...iamViolations];
+  if (all.length > 0) {
+    console.error(`Found ${all.length} layer/IAM violation(s):`);
+    for (const v of all) console.error(`  - ${v}`);
+    process.exit(1);
+  }
+  console.log("Layer check passed (0 violations).");
+}

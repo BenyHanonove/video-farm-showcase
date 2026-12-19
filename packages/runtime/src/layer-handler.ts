@@ -11,7 +11,7 @@ export type OpHandler<P = unknown, R = unknown> = (
   ctx: RequestContext,
 ) => Promise<LayerResponse<R>>;
 
-export type LayerRegistry = Record<string, OpHandler<never, unknown> | ((payload: unknown, ctx: RequestContext) => Promise<LayerResponse<unknown>>)>;
+export type LayerRegistry = Record<string, OpHandler<unknown, unknown>>;
 
 function isLayerRequest(input: unknown): input is LayerRequest<unknown> {
   if (typeof input !== "object" || input === null) return false;
