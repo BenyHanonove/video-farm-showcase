@@ -1,0 +1,44 @@
+import {
+  err,
+  logger,
+  type LayerRequest,
+  type LayerResponse,
+  type RequestContext,
+} from "@vf/shared";
+
+export type OpHandler<P = unknown, R = unknown> = (
+  payload: P,
+  ctx: RequestContext,
+) => Promise<LayerResponse<R>>;
+
+export type LayerRegistry = Record<string, OpHandler<never, unknown> | ((payload: unknown, ctx: RequestContext) => Promise<LayerResponse<unknown>>)>;
+
+function isLayerRequest(input: unknown): input is LayerRequest<unknown> {
+  if (typeof input !== "object" || input === null) return false;
+  const candidate = input as Record<string, unknown>;
+  if (typeof candidate.op !== "string" || candidate.op.length === 0) return false;
+  if (typeof candidate.ctx !== "object" || candidate.ctx === null) return false;
+  const ctx = candidate.ctx as Record<string, unknown>;
+  return typeof ctx.requestId === "string" && typeof ctx.ownerId === "string";
+}
+
+export function createLayerHandler(registry: LayerRegistry) {
+  return async (event: unknown): Promise<LayerResponse<unknown>> => {
+    if (!isLayerRequest(event)) {
+      return err("Validation", "Invalid layer request payload");
+    }
+
+    const fn = registry[event.op];
+    if (!fn) {
+      return err("Validation", `Unknown operation: ${event.op}`);
+    }
+
+    try {
+      return await fn(event.payload, event.ctx);
+    } catch (error) {
+      // Unexpected errors throw across Lambda boundary so caller maps FunctionError to Upstream
+      logger.error(error, { op: event.op, requestId: event.ctx.requestId });
+      throw error;
+    }
+  };
+}

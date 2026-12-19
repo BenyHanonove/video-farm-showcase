@@ -1,0 +1,212 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
+import {
+  createLayerHandler,
+  LambdaInvoker,
+  createLayerClients,
+  parseClaims,
+  RolesGuard,
+  toHttpResponse,
+  layerErrorToHttp,
+} from "@vf/runtime";
+import { ok, err, type RequestContext } from "@vf/shared";
+
+const ctx: RequestContext = {
+  requestId: "req-1",
+  ownerId: "user-1",
+  stage: "dev",
+};
+
+function makeJwtEvent(claims?: Record<string, unknown>): APIGatewayProxyEventV2WithJWTAuthorizer {
+  return {
+    version: "2.0",
+    routeKey: "GET /channels",
+    rawPath: "/channels",
+    rawQueryString: "",
+    headers: {},
+    isBase64Encoded: false,
+    requestContext: {
+      accountId: "123456789012",
+      apiId: "api-1",
+      domainName: "example.com",
+      domainPrefix: "api",
+      http: {
+        method: "GET",
+        path: "/channels",
+        protocol: "HTTP/1.1",
+        sourceIp: "127.0.0.1",
+        userAgent: "test",
+      },
+      requestId: "req-1",
+      routeKey: "GET /channels",
+      stage: "$default",
+      time: "19/Dec/2026:12:00:00 +0000",
+      timeEpoch: 1797681600000,
+      authorizer: claims
+        ? {
+            jwt: {
+              claims: claims as Record<string, string | number | boolean | string[]>,
+              scopes: [],
+            },
+          }
+        : (undefined as unknown as APIGatewayProxyEventV2WithJWTAuthorizer["requestContext"]["authorizer"]),
+    },
+  };
+}
+
+describe("createLayerHandler", () => {
+  it("dispatches valid op and returns LayerResponse", async () => {
+    const handler = createLayerHandler({
+      "channels.query.ping": async (payload: unknown) => ok({ echo: payload }),
+    });
+    const res = await handler({ op: "channels.query.ping", payload: { hi: 1 }, ctx });
+    assert.deepEqual(res, { ok: true, data: { echo: { hi: 1 } } });
+  });
+
+  it("returns Validation error for unknown op", async () => {
+    const handler = createLayerHandler({});
+    const res = await handler({ op: "unknown.op", payload: {}, ctx });
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.error.type, "Validation");
+    }
+  });
+
+  it("returns Validation error for malformed request", async () => {
+    const handler = createLayerHandler({});
+    const res = await handler({ invalid: true });
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.error.type, "Validation");
+    }
+  });
+
+  it("logs and rethrows unexpected errors", async () => {
+    const handler = createLayerHandler({
+      "channels.boom": async () => {
+        throw new Error("unexpected");
+      },
+    });
+    const origWrite = process.stderr.write.bind(process.stderr);
+    let logged = "";
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      logged += chunk.toString();
+      return true;
+    }) as typeof process.stderr.write;
+
+    try {
+      await assert.rejects(() => handler({ op: "channels.boom", payload: {}, ctx }), /unexpected/);
+      assert.match(logged, /unexpected/);
+    } finally {
+      process.stderr.write = origWrite;
+    }
+  });
+});
+
+describe("LambdaInvoker", () => {
+  it("invokes target ARN and parses LayerResponse", async () => {
+    const invoker = new LambdaInvoker(
+      {
+        send: async () => ({
+          Payload: new TextEncoder().encode(JSON.stringify(ok({ id: "c1" }))),
+        }),
+      },
+      { infrastructure: "arn:aws:lambda:eu-west-1:123:function:infra" },
+    );
+    const clients = createLayerClients(invoker, ctx);
+    const res = await clients.infra.call<{ id: string }>("channelRepo.get", { id: "c1" });
+    assert.deepEqual(res, { ok: true, data: { id: "c1" } });
+  });
+
+  it("retries once on throttling", async () => {
+    let attempts = 0;
+    const invoker = new LambdaInvoker(
+      {
+        send: async () => {
+          attempts += 1;
+          if (attempts === 1) {
+            const e = new Error("Rate exceeded");
+            e.name = "TooManyRequestsException";
+            throw e;
+          }
+          return {
+            Payload: new TextEncoder().encode(JSON.stringify(ok({ retried: true }))),
+          };
+        },
+      },
+      { domain: "arn:aws:lambda:eu-west-1:123:function:domain" },
+    );
+    const res = await invoker.call<{ retried: boolean }>("domain", "cost.compute", {}, ctx);
+    assert.equal(attempts, 2);
+    assert.deepEqual(res, { ok: true, data: { retried: true } });
+  });
+
+  it("maps FunctionError to Upstream error", async () => {
+    const invoker = new LambdaInvoker(
+      {
+        send: async () => ({
+          FunctionError: "Unhandled",
+          Payload: new TextEncoder().encode(JSON.stringify({ errorMessage: "crash" })),
+        }),
+      },
+      { infrastructure: "arn:aws:lambda:eu-west-1:123:function:infra" },
+    );
+    const origWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    try {
+      const res = await invoker.call("infrastructure", "channelRepo.put", {}, ctx);
+      assert.equal(res.ok, false);
+      if (!res.ok) assert.equal(res.error.type, "Upstream");
+    } finally {
+      process.stderr.write = origWrite;
+    }
+  });
+
+  it("returns Upstream when target ARN is not configured", async () => {
+    const invoker = new LambdaInvoker({ send: async () => ({}) }, {});
+    const res = await invoker.call("application", "channels.query.list", {}, ctx);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.type, "Upstream");
+  });
+});
+
+describe("parseClaims and RolesGuard", () => {
+  it("parses claims with array or string cognito:groups", () => {
+    const c1 = parseClaims(makeJwtEvent({ sub: "sub-1", email: "a@b.com", "cognito:groups": ["ADMIN"] }));
+    assert.deepEqual(c1, { ownerId: "sub-1", email: "a@b.com", groups: ["ADMIN"] });
+
+    const c2 = parseClaims(makeJwtEvent({ sub: "sub-2", "cognito:groups": "[ADMIN]" }));
+    assert.deepEqual(c2, { ownerId: "sub-2", email: undefined, groups: ["ADMIN"] });
+
+    assert.equal(parseClaims(makeJwtEvent(undefined)), null);
+  });
+
+  it("enforces 401 and 403 in RolesGuard", () => {
+    const guard = RolesGuard(["ADMIN"]);
+
+    const unauth = guard(makeJwtEvent(undefined));
+    assert.equal(unauth.ok, false);
+    if (!unauth.ok) assert.equal(unauth.response.statusCode, 401);
+
+    const forbidden = guard(makeJwtEvent({ sub: "sub-3", "cognito:groups": ["USER"] }));
+    assert.equal(forbidden.ok, false);
+    if (!forbidden.ok) assert.equal(forbidden.response.statusCode, 403);
+
+    const allowed = guard(makeJwtEvent({ sub: "sub-1", "cognito:groups": ["ADMIN"] }));
+    assert.equal(allowed.ok, true);
+    if (allowed.ok) assert.equal(allowed.claims.ownerId, "sub-1");
+  });
+});
+
+describe("http-response helpers", () => {
+  it("formats { message, data } responses and maps DomainErrorType", () => {
+    const res = toHttpResponse(201, "Created", { id: "1" });
+    assert.equal(res.statusCode, 201);
+    assert.deepEqual(JSON.parse(res.body as string), { message: "Created", data: { id: "1" } });
+
+    const errRes = layerErrorToHttp(err("Conflict", "Stale timestamp"));
+    assert.equal(errRes.statusCode, 409);
+    assert.deepEqual(JSON.parse(errRes.body as string), { message: "Stale timestamp", data: null });
+  });
+});
