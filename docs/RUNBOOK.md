@@ -50,7 +50,7 @@ aws ssm put-parameter --profile benjamin --region eu-west-1 --type String --over
    npx tsx packages/testing/cli/vf.ts call GET /render/fleet --stage <dev|live> --service production
    ```
    (For the authoritative running instance list, use `aws ec2 describe-instances` below rather than relying on the legacy `FLEET` DynamoDB item.)
-2. If alarm `vf-<stage>-render-stuck` fires (message age > 2 hours) or `vf-<stage>-render-dlq-visible` fires:
+2. If alarm `vf-<stage>-render-stuck` fires (message age > 30 minutes) or `vf-<stage>-render-dlq-visible` fires:
    - Check `vf-<stage>-render-dlq` in SQS for poison messages (max 3 receives; `RenderDlqHandler` marks the job failed and fails the Step Functions task token).
    - List running/pending render workers tagged `vf:role=render-worker` and `vf:stage=<stage>`:
      ```bash

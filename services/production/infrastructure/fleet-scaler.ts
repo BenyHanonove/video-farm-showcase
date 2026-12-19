@@ -1,4 +1,5 @@
 // External AWS SDK clients
+import { CloudWatchClient, PutMetricDataCommand } from "@aws-sdk/client-cloudwatch";
 import { EC2Client } from "@aws-sdk/client-ec2";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
@@ -24,6 +25,7 @@ export interface FleetScalerDeps {
   getMaxWorkers(): Promise<number>;
   getMaxRenderInstances(): Promise<number>;
   launchWorker(input: { jobId: string }): Promise<{ instanceId: string }>;
+  emitMetric?(count: number): Promise<void>;
 }
 
 // Parse a non-negative integer SSM setting; return fallback when unset, 0 (fail-safe) when malformed
@@ -41,19 +43,29 @@ export async function runFleetScaler(
   deps: FleetScalerDeps,
   nowMs: number,
 ): Promise<{ action: FleetScalingAction; launched: number }> {
-  const queue = await deps.getQueueCounts();
+  const [queue, instances] = await Promise.all([
+    deps.getQueueCounts(),
+    deps.listWorkerInstances(),
+  ]);
+  const runningCount = instances.filter((i) => i.tags["vf:role"] === "render-worker").length;
+  if (deps.emitMetric) {
+    try {
+      await deps.emitMetric(runningCount);
+    } catch (err) {
+      logger.error(err, { stage: "fleetScalerEmitMetric", runningCount });
+    }
+  }
+
   const queueDepth = queue.visible + queue.inFlight;
   if (queueDepth <= 0) {
     return { action: "noop", launched: 0 };
   }
 
-  const [instances, maxWorkers, maxRenderInstances] = await Promise.all([
-    deps.listWorkerInstances(),
+  const [maxWorkers, maxRenderInstances] = await Promise.all([
     deps.getMaxWorkers(),
     deps.getMaxRenderInstances(),
   ]);
 
-  const runningCount = instances.filter((i) => i.tags["vf:role"] === "render-worker").length;
   const effectiveMax = Math.max(0, Math.min(maxWorkers, maxRenderInstances));
   if (effectiveMax === 0 || runningCount >= effectiveMax) {
     return { action: "noop", launched: 0 };
@@ -97,6 +109,7 @@ function getDefaultDeps(): FleetScalerDeps {
   });
   const stage: Stage = config.STAGE === "live" ? "live" : "dev";
   const envCap = parseNonNegativeInt(config.MAX_RENDER_INSTANCES, DEFAULT_MAX_RENDER_INSTANCES);
+  const cloudwatch = new CloudWatchClient({});
   const ec2 = new EC2Client({});
   const sqs = new SQSClient({});
   const ssm = new SSMClient({});
@@ -104,6 +117,21 @@ function getDefaultDeps(): FleetScalerDeps {
   cachedDeps = {
     getQueueCounts: () => getRenderQueueCounts(sqs, config.RENDER_QUEUE_URL),
     listWorkerInstances: () => listRenderWorkerInstances(ec2, { stage }),
+    emitMetric: async (count: number) => {
+      await cloudwatch.send(
+        new PutMetricDataCommand({
+          Namespace: "VideoFarm/Render",
+          MetricData: [
+            {
+              MetricName: "RunningRenderInstances",
+              Value: count,
+              Unit: "Count",
+              Dimensions: [{ Name: "Stage", Value: stage }],
+            },
+          ],
+        }),
+      );
+    },
     getMaxWorkers: async () =>
       parseNonNegativeInt(await readOptionalParam(ssm, `/vf/${stage}/render/max-workers`), 1),
     getMaxRenderInstances: async () => {

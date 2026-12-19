@@ -80,7 +80,7 @@ export function createInsightsApiHandler(invoker: Invoker, stage: Stage) {
       const vidMetricsMatch = path.match(/^\/videos\/([^/]+)\/metrics$/);
       if (method === "GET" && vidMetricsMatch) {
         const q = event.queryStringParameters ?? {};
-        const res = await invoker.call("application", "insights.query.videoMetrics", { videoId: vidMetricsMatch[1], from: q.from, to: q.to }, ctx);
+        const res = await invoker.call("application", "insights.query.videoMetrics", { videoId: vidMetricsMatch[1], channelId: q.channelId, from: q.from, to: q.to }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
         return toHttpResponse(StatusCodes.OK, "Video metrics retrieved", res.data);
       }
@@ -88,7 +88,15 @@ export function createInsightsApiHandler(invoker: Invoker, stage: Stage) {
       if (method === "GET" && path === "/insights/summary") {
         const q = event.queryStringParameters ?? {};
         const days = q.days ? Number(q.days) : 28;
-        const res = await invoker.call("application", "insights.query.summary", { days }, ctx);
+        const channelIds = q.channelIds
+          ? q.channelIds.split(",").map((id) => id.trim()).filter(Boolean)
+          : undefined;
+        const res = await invoker.call(
+          "application",
+          "insights.query.summary",
+          { days, ...(channelIds ? { channelIds } : {}) },
+          ctx,
+        );
         if (!res.ok) return layerErrorToHttp(res);
         return toHttpResponse(StatusCodes.OK, "Insights summary retrieved", res.data);
       }

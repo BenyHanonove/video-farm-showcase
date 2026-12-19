@@ -1,11 +1,17 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared config loader and stage type
+import { loadConfig, type Stage } from "@vf/shared";
 
-// Provision shared vf-alerts SNS topic, optional ALERT_EMAIL subscription, and SSM param
+// Provision shared vf-alerts SNS topic, ALERT_EMAIL subscription (required on live), and SSM param
 export function createAlarmsInfrastructure(stage: Stage) {
+  // Require ALERT_EMAIL on live so alert topics never deploy with zero subscribers
+  const { ALERT_EMAIL } = loadConfig(process.env, {
+    ALERT_EMAIL: { required: stage === "live" },
+  });
+  const alertEmail = ALERT_EMAIL.trim();
+
   const alertsTopic = new aws.sns.Topic("AlertsTopic", {
     name: `vf-${stage}-alerts`,
   });
@@ -30,7 +36,6 @@ export function createAlarmsInfrastructure(stage: Stage) {
   });
 
   // Subscribe ALERT_EMAIL when configured via environment variable (never hardcoded)
-  const alertEmail = process.env.ALERT_EMAIL?.trim();
   if (alertEmail) {
     new aws.sns.TopicSubscription("AlertsEmailSubscription", {
       topic: alertsTopic.arn,

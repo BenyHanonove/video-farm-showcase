@@ -14,6 +14,7 @@ export function createInsightsLayers(
     videoMetricTable: aws.dynamodb.Table;
   },
   upstream: {
+    channelTableName: string;
     channelTableArn: string;
     videoTableArn: string;
     eventBusName: string;
@@ -38,6 +39,7 @@ export function createInsightsLayers(
       OAUTH_STATE_TABLE_NAME: tables.oauthStateTable.name,
       CHANNEL_METRIC_TABLE_NAME: tables.channelMetricTable.name,
       VIDEO_METRIC_TABLE_NAME: tables.videoMetricTable.name,
+      CHANNEL_TABLE_NAME: upstream.channelTableName,
       EVENT_BUS_NAME: upstream.eventBusName,
       YOUTUBE_FIXTURE: stage === "dev" ? "1" : "0",
     },

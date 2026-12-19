@@ -132,6 +132,10 @@ describe("buildStateMachineDefinition", () => {
     const prepare = def.States.PrepareRender as TaskStateDefinition;
     assert.ok(prepare && prepare.Type === "Task", "PrepareRender must be a Task state");
     assert.equal(prepare.Parameters.op, "production.step.enqueueRender");
+    assert.deepEqual(prepare.ResultSelector, {
+      "jobId.$": "$.data.jobId",
+      "manifestKey.$": "$.data.manifestKey",
+    });
     assert.equal(prepare.ResultPath, "$.render");
     assert.equal(prepare.Next, "Render");
 

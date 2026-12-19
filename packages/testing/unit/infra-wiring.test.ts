@@ -5,8 +5,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Pure ARN/URL wiring helpers under test
+// Pure ARN/URL wiring helpers and core infra under test
 import {
+  ConfigError,
   buildCognitoIssuer,
   buildDynamoTableArn,
   buildQueueArn,
@@ -14,6 +15,8 @@ import {
   buildSsmParameterArn,
   buildStateMachineArn,
 } from "@vf/shared";
+import { createAlarmsInfrastructure } from "@vf/core/infra/alarms.infrastructure";
+import { createBudgetInfrastructure } from "@vf/core/infra/budget.infrastructure";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..", "..", "..");
@@ -118,5 +121,23 @@ describe("infra hardcoded region and coupling guards", () => {
     const src = readFileSync(join(REPO_ROOT, "services/production/sst.config.ts"), "utf8");
     assert.match(src, /\brenderResources\b/);
     assert.match(src, /createProductionLayers\([\s\S]*renderResources/);
+  });
+
+  it("requires ALERT_EMAIL when stage is live in alarms and budget infrastructure", () => {
+    const prev = process.env.ALERT_EMAIL;
+    delete process.env.ALERT_EMAIL;
+    try {
+      assert.throws(
+        () => createAlarmsInfrastructure("live"),
+        (err: unknown) => err instanceof ConfigError && err.keys.includes("ALERT_EMAIL"),
+      );
+      assert.throws(
+        () => createBudgetInfrastructure("live", true),
+        (err: unknown) => err instanceof ConfigError && err.keys.includes("ALERT_EMAIL"),
+      );
+    } finally {
+      if (prev === undefined) delete process.env.ALERT_EMAIL;
+      else process.env.ALERT_EMAIL = prev;
+    }
   });
 });

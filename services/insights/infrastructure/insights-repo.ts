@@ -28,7 +28,7 @@ export interface InsightsDeps {
   videoMetricTable: string;
   channelTable?: string;
   busName: string;
-  apiBaseUrl: string;
+  apiBaseUrl?: string;
   fixtureMode: boolean;
 }
 
@@ -96,23 +96,24 @@ function applyDateRange(
   };
 }
 
-// Load a channel record to verify ownership
+// Load a channel record to verify ownership using Channel table composite key (owner, id)
 export async function getChannel(
   deps: InsightsDeps,
   channelId: string,
+  ownerId: string,
 ): Promise<LayerResponse<{ channelId: string; ownerId: string } | null>> {
   if (!deps.channelTable) {
-    return err("NotFound", "Channel table is not configured");
+    return err("Upstream", "Channel table is not configured");
   }
   const res = await deps.doc.send(
     new GetCommand({
       TableName: deps.channelTable,
-      Key: { channelId },
+      Key: { owner: ownerId, id: channelId },
     }),
   );
-  const item = res.Item as { channelId?: string; id?: string; ownerId?: string } | undefined;
-  if (!item?.ownerId) return ok(null);
-  return ok({ channelId: item.channelId ?? item.id ?? channelId, ownerId: item.ownerId });
+  const item = res.Item as { id?: string; owner?: string } | undefined;
+  if (!item?.owner) return ok(null);
+  return ok({ channelId: item.id ?? channelId, ownerId: item.owner });
 }
 
 // Create a single-use OAuth state item with 10-minute TTL
@@ -120,9 +121,16 @@ export async function createOAuthState(
   deps: InsightsDeps,
   channelId: string,
 ): Promise<LayerResponse<{ state: string; clientId: string; redirectUri: string }>> {
-  const { GOOGLE_OAUTH_CLIENT_ID } = loadConfig(process.env, {
-    GOOGLE_OAUTH_CLIENT_ID: { required: true },
-  });
+  const { GOOGLE_OAUTH_CLIENT_ID, INSIGHTS_API_URL } = loadConfig(
+    {
+      ...process.env,
+      ...(deps.apiBaseUrl !== undefined ? { INSIGHTS_API_URL: deps.apiBaseUrl } : {}),
+    },
+    {
+      GOOGLE_OAUTH_CLIENT_ID: { required: true },
+      INSIGHTS_API_URL: { required: true },
+    },
+  );
   const state = randomBytes(24).toString("hex");
   const expiresAt = Math.floor(Date.now() / 1000) + 600;
   await deps.doc.send(
@@ -134,7 +142,7 @@ export async function createOAuthState(
   return ok({
     state,
     clientId: GOOGLE_OAUTH_CLIENT_ID,
-    redirectUri: `${deps.apiBaseUrl}/youtube/oauth/callback`,
+    redirectUri: `${INSIGHTS_API_URL}/youtube/oauth/callback`,
   });
 }
 

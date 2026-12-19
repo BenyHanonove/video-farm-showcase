@@ -31,7 +31,6 @@ const insightsConfig = loadConfig(process.env, {
   CHANNEL_METRIC_TABLE_NAME: { required: true },
   VIDEO_METRIC_TABLE_NAME: { required: true },
   EVENT_BUS_NAME: { required: true },
-  INSIGHTS_API_URL: { required: true },
 });
 
 // Shared AWS clients reused across warm invocations
@@ -44,13 +43,14 @@ const deps: InsightsDeps = {
   videoMetricTable: insightsConfig.VIDEO_METRIC_TABLE_NAME,
   channelTable: process.env.CHANNEL_TABLE_NAME,
   busName: insightsConfig.EVENT_BUS_NAME,
-  apiBaseUrl: insightsConfig.INSIGHTS_API_URL,
+  apiBaseUrl: process.env.INSIGHTS_API_URL,
   fixtureMode: process.env.YOUTUBE_FIXTURE === "1",
 };
 
 // Composition root for vf-[dev-]insights-infrastructure
 export const handler = createLayerHandler({
-  "channel.get": (payload) => getChannel(deps, (payload as { channelId: string }).channelId),
+  "channel.get": (payload, ctx) =>
+    getChannel(deps, (payload as { channelId: string }).channelId, ctx.ownerId),
   "oauth.createState": (payload) => createOAuthState(deps, (payload as { channelId: string }).channelId),
   "oauth.consumeState": (payload) => consumeOAuthState(deps, (payload as { state: string }).state),
   "youtube.unlink": (payload) => unlinkYoutube(deps, (payload as { channelId: string }).channelId),

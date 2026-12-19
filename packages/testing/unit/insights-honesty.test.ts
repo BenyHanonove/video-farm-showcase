@@ -20,12 +20,15 @@ import {
 import {
   completeLinkUseCase,
   getChannelMetricsUseCase,
+  getSummaryUseCase,
+  getVideoMetricsUseCase,
   startLinkUseCase,
   syncNowUseCase,
   unlinkUseCase,
 } from "@vf/insights/application/use-cases";
 import {
   consumeOAuthState,
+  getChannel,
   syncChannelMetrics,
   type InsightsDeps,
 } from "@vf/insights/infrastructure/insights-repo";
@@ -206,10 +209,12 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     }
   });
 
-  it("startLink/unlink/sync/metrics return Forbidden for another owner's channelId", async () => {
+  it("startLink/unlink/sync/metrics return Forbidden for another owner's channelId and pass ownerId", async () => {
+    const channelGetPayloads: unknown[] = [];
     const invoker: Invoker = {
-      async call(_target, op) {
+      async call(_target, op, payload) {
         if (op === "channel.get") {
+          channelGetPayloads.push(payload);
           return ok({ channelId: "ch-other", ownerId: "owner-2" }) as never;
         }
         throw new Error(`Should not call ${op} when ownership check fails`);
@@ -221,10 +226,120 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     const unlinkRes = await unlinkUseCase(invoker, { channelId: "ch-other" }, ctx);
     const syncRes = await syncNowUseCase(invoker, { channelId: "ch-other" }, ctx);
     const metricsRes = await getChannelMetricsUseCase(invoker, { channelId: "ch-other" }, ctx);
+    const vidMetricsRes = await getVideoMetricsUseCase(
+      invoker,
+      { videoId: "v-1", channelId: "ch-other" },
+      ctx,
+    );
 
-    for (const r of [startRes, unlinkRes, syncRes, metricsRes]) {
+    for (const r of [startRes, unlinkRes, syncRes, metricsRes, vidMetricsRes]) {
       assert.equal(r.ok, false);
       if (!r.ok) assert.equal(r.error.type, "Forbidden");
     }
+    assert.equal(channelGetPayloads.length, 5);
+    assert.deepEqual(channelGetPayloads[0], { channelId: "ch-other", ownerId: "owner-1" });
+  });
+
+  it("getChannel returns Upstream when channelTable is unset and queries { owner, id }", async () => {
+    const unconfiguredDeps = {
+      ...makeDeps({ fixtureMode: true, send: async () => ({}) }),
+      channelTable: undefined,
+    };
+    const missingRes = await getChannel(unconfiguredDeps, "ch-1", "owner-1");
+    assert.equal(missingRes.ok, false);
+    if (!missingRes.ok) {
+      assert.equal(missingRes.error.type, "Upstream");
+    }
+
+    const keys: Array<Record<string, unknown> | undefined> = [];
+    const deps = makeDeps({
+      fixtureMode: true,
+      send: async (cmd) => {
+        if (cmd instanceof GetCommand) {
+          keys.push(cmd.input.Key as Record<string, unknown> | undefined);
+          return { Item: { owner: "owner-1", id: "ch-1" } };
+        }
+        return {};
+      },
+    });
+    const res = await getChannel(deps, "ch-1", "owner-1");
+    assert.deepEqual(keys, [{ owner: "owner-1", id: "ch-1" }]);
+    assert.deepEqual(res, ok({ channelId: "ch-1", ownerId: "owner-1" }));
+  });
+
+  it("getVideoMetricsUseCase checks ownership from derived channelId and filters spoofed channelId", async () => {
+    const foreignRow = {
+      channelVideo: "ch-other#v-1",
+      date: "2026-12-10",
+      views: 100,
+      averageViewDurationSec: 60,
+      averageViewPercentage: 50,
+      likes: 10,
+      comments: 2,
+      impressions: 500,
+      impressionsCtr: 0.02,
+      estimatedRevenueUsd: 1,
+    };
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "metrics.listVideo") {
+          return ok([foreignRow]) as never;
+        }
+        if (op === "channel.get") {
+          const p = payload as { channelId: string };
+          if (p.channelId === "ch-own") return ok({ channelId: "ch-own", ownerId: "owner-1" }) as never;
+          return ok({ channelId: p.channelId, ownerId: "owner-2" }) as never;
+        }
+        throw new Error(`Unexpected op ${op}`);
+      },
+    };
+    const ctx = makeCtx("dev", "owner-1");
+
+    const derivedRes = await getVideoMetricsUseCase(invoker, { videoId: "v-1" }, ctx);
+    assert.equal(derivedRes.ok, false);
+    if (!derivedRes.ok) assert.equal(derivedRes.error.type, "Forbidden");
+
+    const spoofedRes = await getVideoMetricsUseCase(invoker, { videoId: "v-1", channelId: "ch-own" }, ctx);
+    assert.deepEqual(spoofedRes, ok([]));
+  });
+
+  it("getSummaryUseCase translates days and channelIds into { channelIds, from, to }", async () => {
+    const listAllPayloads: unknown[] = [];
+    let summarizePayload: unknown;
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "channel.get") {
+          const p = payload as { channelId: string };
+          return ok({ channelId: p.channelId, ownerId: "owner-1" }) as never;
+        }
+        if (op === "metrics.listAll") {
+          listAllPayloads.push(payload);
+          return ok({ channelRows: [], videoRows: [] }) as never;
+        }
+        if (op === "insights.summarize") {
+          summarizePayload = payload;
+          return ok({ channels: {}, leaderboard: [] }) as never;
+        }
+        throw new Error(`Unexpected op ${op}`);
+      },
+    };
+    const ctx = makeCtx("dev", "owner-1");
+
+    const emptyRes = await getSummaryUseCase(invoker, { days: 7 }, ctx);
+    assert.equal(emptyRes.ok, true);
+    assert.equal(listAllPayloads.length, 0);
+    assert.deepEqual(summarizePayload, { channelRows: [], videoRows: [] });
+
+    const res = await getSummaryUseCase(invoker, { days: 7, channelIds: ["ch-1"] }, ctx);
+    assert.equal(res.ok, true);
+    assert.equal(listAllPayloads.length, 1);
+    const p = listAllPayloads[0] as { channelIds: string[]; from: string; to: string };
+    assert.deepEqual(p.channelIds, ["ch-1"]);
+    assert.match(p.from, /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(p.to, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(
+      (Date.parse(p.to) - Date.parse(p.from)) / (24 * 60 * 60 * 1000),
+      7,
+    );
   });
 });

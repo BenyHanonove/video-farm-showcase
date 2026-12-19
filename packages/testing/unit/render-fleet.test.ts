@@ -512,6 +512,38 @@ describe("render worker message processing", () => {
     assert.deepEqual(events, ["running", "render", "done", "taskSuccess", "delete"]);
   });
 
+  it("sendTaskSuccess throwing non-terminal error returns cleanly without markFailed or sendTaskFailure", async () => {
+    const events: string[] = [];
+    const deps: WorkerDeps = {
+      markRunning: async () => { events.push("running"); return { claimed: true }; },
+      renderJob: async () => { events.push("render"); return "videos/c1/v1/render/final.mp4"; },
+      markDone: async () => { events.push("done"); },
+      markFailed: async () => { events.push("failed"); },
+      sendTaskSuccess: async () => {
+        events.push("taskSuccess");
+        const err = new Error("transient network error");
+        err.name = "ServiceUnavailable";
+        throw err;
+      },
+      sendTaskFailure: async () => { events.push("taskFailure"); },
+      sendHeartbeat: async () => {},
+      changeMessageVisibility: async () => {},
+      deleteMessage: async () => { events.push("delete"); },
+      requeueMessage: async () => { events.push("requeue"); },
+      isSpotInterrupted: () => false,
+    };
+
+    await assert.doesNotReject(() =>
+      processRenderMessage(deps, {
+        receiptHandle: "rh-1",
+        jobId: "j1",
+        manifestKey: "videos/c1/v1/manifest.json",
+        taskToken: "tok-1",
+      }),
+    );
+    assert.deepEqual(events, ["running", "render", "done", "taskSuccess"]);
+  });
+
   it("receiveMessage throwing a transient error is retried with backoff, loop survives", async () => {
     let calls = 0;
     const processed: string[] = [];
@@ -1138,6 +1170,38 @@ describe("fleet scaler", () => {
     assert.equal(launched.length, 2);
     assert.equal(launched[0], `scale-${Math.floor(nowMs / 60_000)}-0`);
     assert.equal(launched[1], `scale-${Math.floor(nowMs / 60_000)}-1`);
+  });
+
+  it("scaler emits RunningRenderInstances count for both empty and active queues", async () => {
+    const emitted: number[] = [];
+    await runFleetScaler(
+      {
+        getQueueCounts: async () => ({ visible: 0, inFlight: 0 }),
+        listWorkerInstances: async () => [
+          { instanceId: "i-1", launchedAtMs: nowMs - 10_000, tags: { "vf:role": "render-worker" } },
+        ],
+        getMaxWorkers: async () => 2,
+        getMaxRenderInstances: async () => 2,
+        launchWorker: async () => ({ instanceId: "i-unused" }),
+        emitMetric: async (count) => { emitted.push(count); },
+      },
+      nowMs,
+    );
+    await runFleetScaler(
+      {
+        getQueueCounts: async () => ({ visible: 2, inFlight: 1 }),
+        listWorkerInstances: async () => [
+          { instanceId: "i-1", launchedAtMs: nowMs - 10_000, tags: { "vf:role": "render-worker" } },
+          { instanceId: "i-2", launchedAtMs: nowMs - 10_000, tags: { "vf:role": "render-worker" } },
+        ],
+        getMaxWorkers: async () => 2,
+        getMaxRenderInstances: async () => 2,
+        launchWorker: async () => ({ instanceId: "i-unused" }),
+        emitMetric: async (count) => { emitted.push(count); },
+      },
+      nowMs,
+    );
+    assert.deepEqual(emitted, [1, 2]);
   });
 });
 

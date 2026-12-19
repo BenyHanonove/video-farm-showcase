@@ -180,12 +180,22 @@ export async function requestChangesUseCase(
   if (!updated.ok) return updated;
 
   if (input.scope === "rebuild") {
-    await invoker.call("infrastructure", "workflow.start", {
+    const nextAttempt = (updated.data.attempt ?? 1) + 1;
+    const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
       channelId: updated.data.channelId,
       videoId: updated.data.id,
       pitchId: updated.data.pitchId,
       ownerId: ctx.ownerId,
+      attempt: nextAttempt,
       resumeFrom: "script",
+    }, ctx);
+    if (!started.ok) return started;
+
+    await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
+      channelId: updated.data.channelId,
+      id: updated.data.id,
+      executionArn: started.data.executionArn,
+      attempt: nextAttempt,
     }, ctx);
     return updated;
   }

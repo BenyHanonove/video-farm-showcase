@@ -203,4 +203,38 @@ describe("createOAuthState config validation", () => {
       else process.env.GOOGLE_OAUTH_CLIENT_ID = prev;
     }
   });
+
+  it("throws ConfigError before writing state when INSIGHTS_API_URL is missing", async () => {
+    const prevClientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+    const prevApiUrl = process.env.INSIGHTS_API_URL;
+    process.env.GOOGLE_OAUTH_CLIENT_ID = "client-id-123";
+    delete process.env.INSIGHTS_API_URL;
+    let sendCalled = false;
+    const deps = {
+      doc: {
+        send: async () => {
+          sendCalled = true;
+          return {};
+        },
+      },
+      oauthStateTable: "oauth-state-table",
+    } as unknown as InsightsDeps;
+
+    try {
+      await assert.rejects(
+        () => createOAuthState(deps, "ch-1"),
+        (err: unknown) => {
+          assert.ok(err instanceof ConfigError);
+          assert.match(err.message, /INSIGHTS_API_URL/);
+          return true;
+        },
+      );
+      assert.equal(sendCalled, false);
+    } finally {
+      if (prevClientId === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+      else process.env.GOOGLE_OAUTH_CLIENT_ID = prevClientId;
+      if (prevApiUrl === undefined) delete process.env.INSIGHTS_API_URL;
+      else process.env.INSIGHTS_API_URL = prevApiUrl;
+    }
+  });
 });

@@ -30,6 +30,7 @@ export interface TaskStateDefinition {
   TimeoutSeconds: number;
   HeartbeatSeconds?: number;
   Parameters: Record<string, unknown>;
+  ResultSelector?: Record<string, string>;
   ResultPath?: string | null;
   Retry: RetryRule[];
   Catch?: CatchRule[];
@@ -171,6 +172,10 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
       BuildManifest: makeTask("production.step.buildManifest", "PrepareRender"),
       PrepareRender: {
         ...makeTask("production.step.enqueueRender", "Render"),
+        ResultSelector: {
+          "jobId.$": "$.data.jobId",
+          "manifestKey.$": "$.data.manifestKey",
+        },
         ResultPath: "$.render",
       },
       Render: {

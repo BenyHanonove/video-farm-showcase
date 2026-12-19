@@ -208,6 +208,17 @@ export default $config({
             `arn:aws:ssm:${region}:${accountId}:parameter/vf/${stage}/render/*`,
           ],
         },
+        {
+          actions: ["cloudwatch:PutMetricData"],
+          resources: ["*"],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "cloudwatch:namespace",
+              values: ["VideoFarm/Render"],
+            },
+          ],
+        },
       ],
     });
     attachFleetScalerSchedule(stage, scalerFn);

@@ -13,7 +13,7 @@ async function assertChannelOwner(
   const ch = await invoker.call<{ channelId: string; ownerId: string } | null>(
     "infrastructure",
     "channel.get",
-    { channelId },
+    { channelId, ownerId: ctx.ownerId },
     ctx,
   );
   if (!ch.ok) return ch;
@@ -111,21 +111,62 @@ export async function getChannelMetricsUseCase(
 
 export async function getVideoMetricsUseCase(
   invoker: Invoker,
-  input: { videoId: string; from?: string; to?: string },
+  input: { videoId: string; channelId?: string; from?: string; to?: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<VideoMetricRow[]>> {
-  return invoker.call("infrastructure", "metrics.listVideo", input, ctx);
+  if (input.channelId) {
+    const owned = await assertChannelOwner(invoker, input.channelId, ctx);
+    if (!owned.ok) return owned;
+  }
+  const rows = await invoker.call<VideoMetricRow[]>("infrastructure", "metrics.listVideo", input, ctx);
+  if (!rows.ok) return rows;
+  if (input.channelId) {
+    const prefix = `${input.channelId}#`;
+    return ok(rows.data.filter((row) => row.channelVideo.startsWith(prefix)));
+  }
+  const channelIds = new Set<string>();
+  for (const row of rows.data) {
+    const [channelId = ""] = row.channelVideo.split("#");
+    if (!channelId) {
+      return err("Forbidden", "Channel does not belong to caller");
+    }
+    channelIds.add(channelId);
+  }
+  for (const channelId of channelIds) {
+    const owned = await assertChannelOwner(invoker, channelId, ctx);
+    if (!owned.ok) return owned;
+  }
+  return rows;
 }
 
 export async function getSummaryUseCase(
   invoker: Invoker,
-  input: { days?: number },
+  input: { days?: number; channelIds?: string[] },
   ctx: RequestContext,
 ): Promise<LayerResponse<unknown>> {
+  const rawDays = input.days ?? 28;
+  if (!Number.isFinite(rawDays) || rawDays <= 0) {
+    return err("Validation", "days must be a positive number");
+  }
+  const channelIds = input.channelIds ?? [];
+  if (channelIds.length === 0) {
+    return invoker.call("domain", "insights.summarize", { channelRows: [], videoRows: [] }, ctx);
+  }
+  for (const channelId of channelIds) {
+    const owned = await assertChannelOwner(invoker, channelId, ctx);
+    if (!owned.ok) return owned;
+  }
+  const days = Math.floor(rawDays);
+  const now = new Date();
+  const to = now.toISOString().slice(0, 10);
+  const fromDate = new Date(now);
+  fromDate.setUTCDate(fromDate.getUTCDate() - days);
+  const from = fromDate.toISOString().slice(0, 10);
+
   const rows = await invoker.call<{ channelRows: ChannelMetricRow[]; videoRows: VideoMetricRow[] }>(
     "infrastructure",
     "metrics.listAll",
-    input,
+    { channelIds, from, to },
     ctx,
   );
   if (!rows.ok) return rows;

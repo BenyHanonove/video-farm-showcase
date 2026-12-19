@@ -116,7 +116,8 @@ export async function processRenderMessage(
           errorName: (err as Error).name,
         });
       } else {
-        throw err;
+        logger.error(err, { jobId: msg.jobId, stage: "sendTaskSuccess" });
+        return;
       }
     }
     try {
