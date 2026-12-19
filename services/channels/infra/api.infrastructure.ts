@@ -1,0 +1,78 @@
+// External Pulumi AWS provider
+import * as aws from "@pulumi/aws";
+
+// Shared stage type
+import type { Stage } from "@vf/shared";
+
+// Provision HTTP API v2 with Cognito JWT authorizer and publish api-url to SSM
+export function createChannelsApi(
+  stage: Stage,
+  apiFn: sst.aws.Function,
+  userPoolId: string,
+  clientId: string,
+) {
+  const api = new aws.apigatewayv2.Api("ChannelsHttpApi", {
+    name: stage === "live" ? "vf-channels-api" : "vf-dev-channels-api",
+    protocolType: "HTTP",
+  });
+
+  const authorizer = new aws.apigatewayv2.Authorizer("ChannelsJwtAuthorizer", {
+    apiId: api.id,
+    authorizerType: "JWT",
+    identitySources: ["$request.header.Authorization"],
+    name: "cognito-jwt",
+    jwtConfiguration: {
+      audiences: [clientId],
+      issuer: `https://cognito-idp.eu-west-1.amazonaws.com/${userPoolId}`,
+    },
+  });
+
+  const integration = new aws.apigatewayv2.Integration("ChannelsApiIntegration", {
+    apiId: api.id,
+    integrationType: "AWS_PROXY",
+    integrationUri: apiFn.arn,
+    payloadFormatVersion: "2.0",
+  });
+
+  // Public health check route
+  new aws.apigatewayv2.Route("RouteHealth", {
+    apiId: api.id,
+    routeKey: "GET /health",
+    target: $interpolate`integrations/${integration.id}`,
+  });
+
+  // JWT-protected channel routes
+  for (const routeKey of ["POST /channels", "GET /channels"]) {
+    const id = routeKey.replace(/[^a-zA-Z0-9]/g, "");
+    new aws.apigatewayv2.Route(`Route${id}`, {
+      apiId: api.id,
+      routeKey,
+      authorizationType: "JWT",
+      authorizerId: authorizer.id,
+      target: $interpolate`integrations/${integration.id}`,
+    });
+  }
+
+  new aws.apigatewayv2.Stage("ChannelsApiStage", {
+    apiId: api.id,
+    name: "$default",
+    autoDeploy: true,
+  });
+
+  new aws.lambda.Permission("AllowApiGatewayInvokeChannelsApi", {
+    action: "lambda:InvokeFunction",
+    function: apiFn.name,
+    principal: "apigateway.amazonaws.com",
+    sourceArn: $interpolate`${api.executionArn}/*/*`,
+  });
+
+  // Publish base URL to SSM for CLI, smoke checks, and lifecycles
+  new aws.ssm.Parameter("SsmChannelsApiUrl", {
+    name: `/vf/${stage}/channels/api-url`,
+    type: "String",
+    value: api.apiEndpoint,
+    overwrite: true,
+  });
+
+  return { api };
+}

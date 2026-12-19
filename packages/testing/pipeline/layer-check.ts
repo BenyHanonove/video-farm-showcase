@@ -90,7 +90,7 @@ function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boole
   return false;
 }
 
-// Resolve workspace @vf/* import aliases into layer descriptors
+// Resolve workspace @vf/* and service @vf/<svc>/<layer>/* aliases into layer descriptors
 function resolvePackageImport(specifier: string): ServiceLayerInfo | null {
   if (specifier === "@vf/shared" || specifier.startsWith("@vf/shared/")) {
     return { service: null, layer: "shared" };
@@ -100,6 +100,13 @@ function resolvePackageImport(specifier: string): ServiceLayerInfo | null {
   }
   if (specifier === "@vf/providers" || specifier.startsWith("@vf/providers/")) {
     return { service: null, layer: "providers" };
+  }
+  const svcMatch = specifier.match(/^@vf\/([^/]+)\/(domain|application|infrastructure|api)\//);
+  if (svcMatch) {
+    return {
+      service: svcMatch[1]!,
+      layer: svcMatch[2] as "domain" | "application" | "infrastructure" | "api",
+    };
   }
   return null;
 }

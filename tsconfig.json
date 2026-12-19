@@ -9,6 +9,7 @@
       "@vf/runtime/*": ["packages/runtime/src/*.ts"],
       "@vf/testing/*": ["packages/testing/*.ts"],
       "@vf/core/*": ["services/core/*.ts"],
+      "@vf/channels/*": ["services/channels/*.ts"],
       "@vf/scripts/*": ["scripts/*.ts"]
     }
   },
