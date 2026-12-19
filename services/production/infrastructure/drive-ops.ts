@@ -1,5 +1,5 @@
-// Shared response helper
-import { ok, type LayerResponse } from "@vf/shared";
+// Shared response helper and error types
+import { NotImplementedError, ok, type LayerResponse, type Stage } from "@vf/shared";
 
 // Default 8 MB chunk size for Google Drive resumable uploads
 export const DRIVE_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -25,14 +25,21 @@ export function buildDriveUploadChunks(
   return ranges;
 }
 
-// Archive final video metadata placeholder when Drive OAuth secret is not linked in dev
-export async function uploadFromS3Stub(input: {
-  channelId: string;
-  videoId: string;
-}): Promise<LayerResponse<{ fileId: string; folderId: string; webViewLink: string }>> {
+// Archive final video metadata placeholder in dev fixture mode; fails loudly in live
+export async function uploadFromS3Fixture(
+  input: {
+    channelId: string;
+    videoId: string;
+  },
+  stage: Stage = process.env.STAGE === "live" ? "live" : "dev",
+): Promise<LayerResponse<{ fileId: string; folderId: string; webViewLink: string; source: "fixture" }>> {
+  if (stage === "live") {
+    throw new NotImplementedError("Drive archive not implemented");
+  }
   return ok({
     folderId: `mock-folder-${input.channelId}`,
     fileId: `mock-file-${input.videoId}`,
     webViewLink: `https://drive.google.com/file/d/mock-file-${input.videoId}/view`,
+    source: "fixture",
   });
 }

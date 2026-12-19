@@ -43,12 +43,13 @@ export function createInsightsLayers(
     },
     permissions: [
       {
-        actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:Scan"],
+        actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"],
         resources: [
           tables.youtubeLinkTable.arn,
           tables.oauthStateTable.arn,
           tables.channelMetricTable.arn,
           tables.videoMetricTable.arn,
+          $interpolate`${tables.videoMetricTable.arn}/index/*`,
         ],
       },
       {

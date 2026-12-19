@@ -23,7 +23,8 @@ export type DomainErrorType =
   | "Conflict"
   | "Validation"
   | "Policy"
-  | "Upstream";
+  | "Upstream"
+  | "NotImplemented";
 
 export interface LayerError {
   type: DomainErrorType;

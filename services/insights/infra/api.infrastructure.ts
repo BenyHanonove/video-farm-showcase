@@ -65,6 +65,13 @@ export function createInsightsApi(
     apiId: api.id,
     name: "$default",
     autoDeploy: true,
+    routeSettings: [
+      {
+        routeKey: "GET /youtube/oauth/callback",
+        throttlingBurstLimit: 10,
+        throttlingRateLimit: 5,
+      },
+    ],
   });
 
   new aws.lambda.Permission("AllowApiGatewayInvokeInsightsApi", {

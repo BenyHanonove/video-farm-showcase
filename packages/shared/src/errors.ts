@@ -16,6 +16,7 @@ export const ERROR_HTTP_STATUS: Record<DomainErrorType, number> = {
   Conflict: 409,
   Policy: 422,
   Upstream: 502,
+  NotImplemented: 501,
 };
 
 // Typed exception for structured domain failures
@@ -28,6 +29,16 @@ export class DomainException extends Error {
     this.name = "DomainException";
     this.type = type;
     this.details = details;
+  }
+}
+
+// Typed exception for unimplemented integrations or operations (HTTP 501)
+export class NotImplementedError extends DomainException {
+  readonly code = "NOT_IMPLEMENTED" as const;
+
+  constructor(message = "Not implemented", details?: unknown) {
+    super("NotImplemented", message, details);
+    this.name = "NotImplementedError";
   }
 }
 

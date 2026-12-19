@@ -8,7 +8,7 @@ import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared stage type
-import type { Stage } from "@vf/shared";
+import { err, NotImplementedError, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper
 import { createLayerHandler } from "@vf/runtime";
@@ -48,7 +48,7 @@ import {
   type BuildDeps,
 } from "@vf/production/infrastructure/build-ops";
 import { getFleetStatus } from "@vf/production/infrastructure/fleet-ops";
-import { uploadFromS3Stub } from "@vf/production/infrastructure/drive-ops";
+import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive-ops";
 
 const sqs = new SQSClient({});
 const renderJobTable = process.env.RENDER_JOB_TABLE_NAME ?? "";
@@ -126,5 +126,14 @@ export const handler = createLayerHandler({
     rejectVideo(deps.doc, deps.videoTable, payload as { id: string; timestamp: number; reason?: string }, ctx),
   "videoRepo.markPublished": (payload, ctx) =>
     markVideoPublished(deps.doc, deps.videoTable, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
-  "drive.uploadFromS3": (payload) => uploadFromS3Stub(payload as { channelId: string; videoId: string }),
+  "drive.uploadFromS3": async (payload) => {
+    try {
+      return await uploadFromS3Fixture(payload as { channelId: string; videoId: string }, deps.stage);
+    } catch (error) {
+      if (error instanceof NotImplementedError) {
+        return err("NotImplemented", "Drive archive not implemented", { code: error.code });
+      }
+      throw error;
+    }
+  },
 });

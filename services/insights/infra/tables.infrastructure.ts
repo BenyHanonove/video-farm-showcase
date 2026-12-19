@@ -46,6 +46,22 @@ export function createInsightsTables(stage: Stage, isLive: boolean) {
     attributes: [
       { name: "channelVideo", type: "S" },
       { name: "date", type: "S" },
+      { name: "channelId", type: "S" },
+      { name: "videoId", type: "S" },
+    ],
+    globalSecondaryIndexes: [
+      {
+        name: "byVideoDate",
+        hashKey: "videoId",
+        rangeKey: "date",
+        projectionType: "ALL",
+      },
+      {
+        name: "byChannelDate",
+        hashKey: "channelId",
+        rangeKey: "date",
+        projectionType: "ALL",
+      },
     ],
     deletionProtectionEnabled: isLive,
     pointInTimeRecovery: { enabled: isLive },
