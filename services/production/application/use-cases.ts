@@ -329,12 +329,13 @@ export async function stepMarkFailed(
 ) {
   const step = input.step ?? "unknown";
   const message = sanitizeFailureMessage(input.message);
-  await invoker.call("infrastructure", "videoRepo.markFailed", {
+  const res = await invoker.call("infrastructure", "videoRepo.markFailed", {
     channelId: input.channelId,
     id: input.videoId,
     step,
     message,
   }, ctx);
+  if (!res.ok) return res;
   await invoker.call("infrastructure", "events.publish", {
     detailType: "video.failed",
     detail: { channelId: input.channelId, videoId: input.videoId, step, message },

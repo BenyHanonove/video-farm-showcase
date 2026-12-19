@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Shared layer contracts and helpers
-import { ok, type Invoker, type RequestContext } from "@vf/shared";
+import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 
 // Workflow builder and application step under test
 import {
@@ -152,5 +152,37 @@ describe("stepMarkFailed", () => {
     const rawMark = recorded.find((c) => c.op === "videoRepo.markFailed");
     assert.ok(rawMark);
     assert.equal(rawMark.payload.message, "Error: boom");
+  });
+
+  it("stepMarkFailed propagates a failed LayerResponse from videoRepo.markFailed", async () => {
+    const calls: string[] = [];
+    const invoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        if (op === "videoRepo.markFailed") {
+          return err("Upstream", "DynamoDB write failed");
+        }
+        return ok({ ok: true }) as never;
+      },
+    };
+
+    const res = await stepMarkFailed(
+      invoker,
+      {
+        channelId: "ch-1",
+        videoId: "vid-1",
+        pitchId: "pit-1",
+        step: "build",
+        message: "Original failure",
+      },
+      ctx,
+    );
+
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.error.type, "Upstream");
+      assert.equal(res.error.message, "DynamoDB write failed");
+    }
+    assert.deepEqual(calls, ["videoRepo.markFailed"]);
   });
 });

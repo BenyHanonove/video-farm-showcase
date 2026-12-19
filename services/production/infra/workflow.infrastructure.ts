@@ -195,7 +195,7 @@ export function createBuildWorkflow(
     }),
   });
 
-  new aws.iam.RolePolicy("BuildWorkflowInvokeApi", {
+  const invokePolicy = new aws.iam.RolePolicy("BuildWorkflowInvokeApi", {
     role: role.id,
     policy: apiFn.arn.apply((arn) =>
       JSON.stringify({
@@ -216,7 +216,7 @@ export function createBuildWorkflow(
     retentionInDays: 30,
   });
 
-  new aws.iam.RolePolicy("BuildWorkflowLogging", {
+  const loggingPolicy = new aws.iam.RolePolicy("BuildWorkflowLogging", {
     role: role.id,
     policy: JSON.stringify({
       Version: "2012-10-17",
@@ -253,7 +253,7 @@ export function createBuildWorkflow(
       includeExecutionData: false,
       logDestination: logGroup.arn.apply((arn) => `${arn}:*`),
     },
-  });
+  }, { dependsOn: [invokePolicy, loggingPolicy] });
 
   new aws.ssm.Parameter("SsmBuildStateMachineArn", {
     name: `/vf/${stage}/production/build-state-machine-arn`,
