@@ -17,6 +17,7 @@
     "test:unit": "node packages/testing/pipeline/run-unit-tests.js",
     "test:e2e": "node packages/testing/pipeline/run-lifecycles.js",
     "test:smoke": "tsx packages/testing/pipeline/smoke-live.ts",
+    "test:models": "tsx packages/testing/pipeline/test-models.ts",
     "deploy:stage": "node packages/testing/pipeline/deploy-stage.js",
     "pipeline": "node packages/testing/pipeline/deploy.js",
     "clean:dev": "tsx packages/testing/pipeline/clean-dev.ts",

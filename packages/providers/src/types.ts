@@ -1,0 +1,78 @@
+// Shared fetch signature for injectable HTTP fixtures in unit tests
+export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+// Supported chat roles
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+// Recorded usage and cost facts returned by every provider call
+export interface ProviderUsage {
+  usd?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  chars?: number;
+  images?: number;
+}
+
+export interface ProviderResult<T> {
+  data: T;
+  usage: ProviderUsage;
+}
+
+// Modality filters supported by GET /models
+export type OutputModality = "text" | "image" | "speech";
+
+export interface OpenRouterModel {
+  id: string;
+  name: string;
+  pricing?: {
+    prompt?: string;
+    completion?: string;
+    image?: string;
+  };
+  architecture?: {
+    output_modalities?: string[];
+  };
+}
+
+// Provider adapter interfaces (no AWS imports anywhere in packages/providers)
+export interface ChatRequest {
+  model: string;
+  messages: ChatMessage[];
+  json?: boolean;
+  params?: Record<string, unknown>;
+}
+
+export interface ImageRequest {
+  model: string;
+  prompt: string;
+  size: string;
+  params?: Record<string, unknown>;
+}
+
+export interface SpeechRequest {
+  model: string;
+  voice: string;
+  text: string;
+  params?: Record<string, unknown>;
+}
+
+export interface ChatProvider {
+  complete(req: ChatRequest): Promise<ProviderResult<string>>;
+}
+
+export interface ImageProvider {
+  generate(req: ImageRequest): Promise<ProviderResult<Uint8Array>>;
+}
+
+export interface SpeechProvider {
+  synthesize(req: SpeechRequest): Promise<ProviderResult<Uint8Array>>;
+}
+
+export interface ProviderBundle {
+  chat: ChatProvider;
+  image: ImageProvider;
+  speech: SpeechProvider;
+}
