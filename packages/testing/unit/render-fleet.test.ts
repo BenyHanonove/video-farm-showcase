@@ -20,6 +20,11 @@ import {
   launchRenderWorker,
   launchWithSpotFallback,
 } from "@vf/production/infrastructure/fleet-ops";
+import {
+  DEFAULT_IDLE_MAX_AGE_MS,
+  DEFAULT_MAX_AGE_MS,
+  runFleetReaper,
+} from "@vf/production/infrastructure/fleet-reaper";
 import { ConfigError } from "@vf/shared";
 
 describe("render worker FFmpeg args", () => {
@@ -806,5 +811,154 @@ describe("render worker message processing", () => {
       releaseJobClaim(fakeDoc as never, "VF-Dev-RenderJob", "j-spot", "worker-A"),
     );
     assert.equal(state.workerId, "worker-B");
+  });
+});
+
+describe("fleet reaper", () => {
+  const nowMs = Date.parse("2026-12-19T18:00:00.000Z");
+
+  it("reaper terminates instances older than maxAgeMs", async () => {
+    const terminated: string[][] = [];
+    const res = await runFleetReaper(
+      {
+        listWorkerInstances: async () => [
+          {
+            instanceId: "i-old",
+            launchedAtMs: nowMs - DEFAULT_MAX_AGE_MS - 60_000,
+            tags: { "vf:role": "render-worker" },
+          },
+        ],
+        getQueueCounts: async () => ({ visible: 3, inFlight: 1 }),
+        hasInFlightJob: async () => true,
+        terminateInstances: async (ids) => {
+          terminated.push(ids);
+        },
+      },
+      nowMs,
+      DEFAULT_MAX_AGE_MS,
+    );
+    assert.deepEqual(res, { terminated: ["i-old"] });
+    assert.deepEqual(terminated, [["i-old"]]);
+  });
+
+  it("reaper leaves young instances", async () => {
+    const terminated: string[][] = [];
+    const res = await runFleetReaper(
+      {
+        listWorkerInstances: async () => [
+          {
+            instanceId: "i-young",
+            launchedAtMs: nowMs - 5 * 60_000,
+            tags: { "vf:role": "render-worker" },
+          },
+        ],
+        getQueueCounts: async () => ({ visible: 0, inFlight: 0 }),
+        hasInFlightJob: async () => false,
+        terminateInstances: async (ids) => {
+          terminated.push(ids);
+        },
+      },
+      nowMs,
+      DEFAULT_MAX_AGE_MS,
+    );
+    assert.deepEqual(res, { terminated: [] });
+    assert.deepEqual(terminated, []);
+  });
+
+  it("reaper ignores untagged instances", async () => {
+    const terminated: string[][] = [];
+    const res = await runFleetReaper(
+      {
+        listWorkerInstances: async () => [
+          {
+            instanceId: "i-untagged",
+            launchedAtMs: nowMs - DEFAULT_MAX_AGE_MS * 2,
+            tags: {} as Record<string, string>,
+          },
+          {
+            instanceId: "i-other-role",
+            launchedAtMs: nowMs - DEFAULT_MAX_AGE_MS * 2,
+            tags: { "vf:role": "bastion" },
+          },
+        ],
+        getQueueCounts: async () => ({ visible: 0, inFlight: 0 }),
+        hasInFlightJob: async () => false,
+        terminateInstances: async (ids) => {
+          terminated.push(ids);
+        },
+      },
+      nowMs,
+      DEFAULT_MAX_AGE_MS,
+    );
+    assert.deepEqual(res, { terminated: [] });
+    assert.deepEqual(terminated, []);
+  });
+
+  it("reaper terminates instance running > 15 min when queue is empty and no in-flight job", async () => {
+    const terminated: string[][] = [];
+    const res = await runFleetReaper(
+      {
+        listWorkerInstances: async () => [
+          {
+            instanceId: "i-idle",
+            launchedAtMs: nowMs - DEFAULT_IDLE_MAX_AGE_MS - 1_000,
+            tags: { "vf:role": "render-worker" },
+          },
+        ],
+        getQueueCounts: async () => ({ visible: 0, inFlight: 0 }),
+        hasInFlightJob: async () => false,
+        terminateInstances: async (ids) => {
+          terminated.push(ids);
+        },
+      },
+      nowMs,
+      DEFAULT_MAX_AGE_MS,
+    );
+    assert.deepEqual(res, { terminated: ["i-idle"] });
+    assert.deepEqual(terminated, [["i-idle"]]);
+  });
+
+  it("reaper leaves instance running > 15 min when queue has work or job is in-flight", async () => {
+    const terminated: string[][] = [];
+    const busyQueueRes = await runFleetReaper(
+      {
+        listWorkerInstances: async () => [
+          {
+            instanceId: "i-busy-q",
+            launchedAtMs: nowMs - 30 * 60_000,
+            tags: { "vf:role": "render-worker" },
+          },
+        ],
+        getQueueCounts: async () => ({ visible: 0, inFlight: 1 }),
+        hasInFlightJob: async () => false,
+        terminateInstances: async (ids) => {
+          terminated.push(ids);
+        },
+      },
+      nowMs,
+      DEFAULT_MAX_AGE_MS,
+    );
+    assert.deepEqual(busyQueueRes, { terminated: [] });
+
+    const busyJobRes = await runFleetReaper(
+      {
+        listWorkerInstances: async () => [
+          {
+            instanceId: "i-busy-ddb",
+            launchedAtMs: nowMs - 30 * 60_000,
+            tags: { "vf:role": "render-worker" },
+          },
+        ],
+        getQueueCounts: async () => ({ visible: 0, inFlight: 0 }),
+        hasInFlightJob: async () => true,
+        terminateInstances: async (ids) => {
+          terminated.push(ids);
+        },
+      },
+      nowMs,
+      DEFAULT_MAX_AGE_MS,
+    );
+    assert.deepEqual(busyJobRes, { terminated: [] });
+    assert.deepEqual(terminated, []);
   });
 });

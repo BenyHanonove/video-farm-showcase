@@ -38,10 +38,11 @@ export default $config({
     const { createProductionTables } = await import("@vf/production/infra/tables.infrastructure");
     const { createProductionLayers } = await import("@vf/production/infra/layers.infrastructure");
     const { createBuildWorkflow } = await import("@vf/production/infra/workflow.infrastructure");
-    const { createRenderFleetInfrastructure } = await import("@vf/production/infra/render.infrastructure");
+    const { attachFleetReaperSchedule, createRenderFleetInfrastructure } = await import("@vf/production/infra/render.infrastructure");
     const { createProductionApi } = await import("@vf/production/infra/api.infrastructure");
 
     const accountId = (await aws.getCallerIdentity({})).accountId;
+    const region = (await aws.getRegion({})).region;
     const param = async (name: string) => (await aws.ssm.getParameter({ name })).value;
 
     const userPoolId = await param(`/vf/${stage}/cognito/user-pool-id`);
@@ -92,6 +93,42 @@ export default $config({
       stateMachine.arn,
       alertsTopicArn,
     );
+    const reaperFn = new sst.aws.Function("FleetReaper", {
+      handler: "infrastructure/fleet-reaper.handler",
+      timeout: "60 seconds",
+      memory: "256 MB",
+      environment: {
+        RENDER_QUEUE_URL: renderQueue.url,
+        RENDER_JOB_TABLE_NAME: renderJobTable.name,
+        STAGE: stage,
+      },
+      permissions: [
+        {
+          actions: ["ec2:DescribeInstances"],
+          resources: ["*"],
+        },
+        {
+          actions: ["ec2:TerminateInstances"],
+          resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "ec2:ResourceTag/vf:role",
+              values: ["render-worker"],
+            },
+          ],
+        },
+        {
+          actions: ["sqs:GetQueueAttributes"],
+          resources: [renderQueue.arn],
+        },
+        {
+          actions: ["dynamodb:Scan"],
+          resources: [renderJobTable.arn],
+        },
+      ],
+    });
+    attachFleetReaperSchedule(stage, reaperFn);
     const { api } = createProductionApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {

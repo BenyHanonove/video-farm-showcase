@@ -219,3 +219,31 @@ export function createRenderFleetInfrastructure(
 
   return { renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate };
 }
+
+// Structural reference for SST Function ARN so this module avoids ambient sst globals
+type FunctionArn = aws.lambda.Permission["function"];
+
+// Attach EventBridge 5-minute schedule rule invoking the fleet reaper Lambda
+export function attachFleetReaperSchedule(
+  stage: Stage,
+  reaperFn: { arn: FunctionArn },
+) {
+  const rule = new aws.cloudwatch.EventRule("FleetReaperRule", {
+    name: `vf-${stage}-fleet-reaper`,
+    scheduleExpression: "rate(5 minutes)",
+  });
+
+  new aws.cloudwatch.EventTarget("FleetReaperTarget", {
+    rule: rule.name,
+    arn: reaperFn.arn,
+  });
+
+  new aws.lambda.Permission("FleetReaperPermission", {
+    action: "lambda:InvokeFunction",
+    function: reaperFn.arn,
+    principal: "events.amazonaws.com",
+    sourceArn: rule.arn,
+  });
+
+  return { rule };
+}

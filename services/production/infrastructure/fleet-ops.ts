@@ -1,6 +1,6 @@
 // External AWS DynamoDB, SQS, and EC2 clients
 import { GetCommand, PutCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-import { RunInstancesCommand, type EC2Client } from "@aws-sdk/client-ec2";
+import { DescribeInstancesCommand, RunInstancesCommand, type EC2Client } from "@aws-sdk/client-ec2";
 import { GetQueueAttributesCommand, SendMessageCommand, type SQSClient } from "@aws-sdk/client-sqs";
 
 // Shared ID generator, typed errors, stage type, and response helpers
@@ -151,6 +151,74 @@ export async function launchRenderWorker(
   });
 
   return { instanceId };
+}
+
+export interface RenderWorkerInstance {
+  instanceId: string;
+  launchedAtMs: number;
+  tags: Record<string, string>;
+}
+
+// List pending/running EC2 render workers filtered by vf:role=render-worker (and optional vf:stage)
+export async function listRenderWorkerInstances(
+  ec2: Pick<EC2Client, "send">,
+  opts?: { stage?: Stage },
+): Promise<RenderWorkerInstance[]> {
+  const filters = [
+    { Name: "tag:vf:role", Values: ["render-worker"] },
+    { Name: "instance-state-name", Values: ["pending", "running"] },
+    ...(opts?.stage ? [{ Name: "tag:vf:stage", Values: [opts.stage] }] : []),
+  ];
+
+  const instances: RenderWorkerInstance[] = [];
+  let nextToken: string | undefined;
+  do {
+    const res = await ec2.send(
+      new DescribeInstancesCommand({
+        Filters: filters,
+        ...(nextToken ? { NextToken: nextToken } : {}),
+      }),
+    );
+    for (const reservation of res.Reservations ?? []) {
+      for (const inst of reservation.Instances ?? []) {
+        if (!inst.InstanceId) continue;
+        const tags: Record<string, string> = {};
+        for (const t of inst.Tags ?? []) {
+          if (t.Key && t.Value !== undefined) tags[t.Key] = t.Value;
+        }
+        const tagTs = tags["vf:launchedAt"] ? Date.parse(tags["vf:launchedAt"]) : Number.NaN;
+        const launchedAtMs = Number.isFinite(tagTs)
+          ? tagTs
+          : (inst.LaunchTime?.getTime() ?? Number.NaN);
+        instances.push({
+          instanceId: inst.InstanceId,
+          launchedAtMs,
+          tags,
+        });
+      }
+    }
+    nextToken = res.NextToken;
+  } while (nextToken);
+
+  return instances;
+}
+
+// Read live queue depth counts from SQS (visible + in-flight)
+export async function getRenderQueueCounts(
+  sqs: Pick<SQSClient, "send">,
+  queueUrl: string,
+): Promise<{ visible: number; inFlight: number }> {
+  if (!queueUrl) return { visible: 0, inFlight: 0 };
+  const attrs = await sqs.send(
+    new GetQueueAttributesCommand({
+      QueueUrl: queueUrl,
+      AttributeNames: ["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"],
+    }),
+  );
+  return {
+    visible: Number(attrs.Attributes?.ApproximateNumberOfMessages ?? 0),
+    inFlight: Number(attrs.Attributes?.ApproximateNumberOfMessagesNotVisible ?? 0),
+  };
 }
 
 // Read live queue depth and FLEET lock status for GET /render/fleet
