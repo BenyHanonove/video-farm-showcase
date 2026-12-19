@@ -29,6 +29,33 @@ const IMDS_SPOT_ACTION_URL = "http://169.254.169.254/latest/meta-data/spot/insta
 const SPOT_POLL_INTERVAL_MS = 5_000;
 const KILL_GRACE_MS = 5_000;
 const FFMPEG_TIMEOUT_MS = 10 * 60_000;
+export const DEFAULT_RENDER_MAX_SECONDS = 5400;
+
+// Parse RENDER_MAX_SECONDS as a positive integer; fall back to default (5400s) when unset or invalid
+export function parseRenderMaxSeconds(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_RENDER_MAX_SECONDS;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0 || String(parsed) !== raw.trim()) {
+    return DEFAULT_RENDER_MAX_SECONDS;
+  }
+  return parsed;
+}
+
+// Combine base shutdown signal with a hard per-render deadline that aborts with TimeoutError
+export function createRenderDeadlineSignal(
+  baseSignal: AbortSignal,
+  maxMs: number,
+): { signal: AbortSignal; dispose: () => void } {
+  const deadlineController = new AbortController();
+  const timer = setTimeout(() => {
+    deadlineController.abort(new TimeoutError(`Render exceeded hard deadline of ${maxMs}ms`));
+  }, Math.max(0, maxMs));
+  timer.unref?.();
+  return {
+    signal: AbortSignal.any([baseSignal, deadlineController.signal]),
+    dispose: () => clearTimeout(timer),
+  };
+}
 
 export interface RunFfmpegOptions {
   timeoutMs: number;
@@ -233,11 +260,13 @@ function startWorker(): void {
     RENDER_QUEUE_URL: { required: true },
     ASSETS_BUCKET: { required: true },
     RENDER_JOB_TABLE_NAME: { required: true },
+    RENDER_MAX_SECONDS: { required: false, default: String(DEFAULT_RENDER_MAX_SECONDS) },
   });
   const REGION = workerConfig.AWS_REGION;
   const QUEUE_URL = workerConfig.RENDER_QUEUE_URL;
   const BUCKET = workerConfig.ASSETS_BUCKET;
   const RENDER_JOB_TABLE = workerConfig.RENDER_JOB_TABLE_NAME;
+  const RENDER_MAX_MS = parseRenderMaxSeconds(workerConfig.RENDER_MAX_SECONDS) * 1000;
 
   const sqs = new SQSClient({ region: REGION });
   const s3 = new S3Client({ region: REGION });
@@ -278,7 +307,10 @@ function startWorker(): void {
   async function renderManifest(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string> {
     const workDir = mkdtempSync(join(tmpdir(), "vf-render-"));
     activeWorkDirs.add(workDir);
-    const effectiveSignal = signal ?? shutdownController.signal;
+    const { signal: effectiveSignal, dispose: disposeDeadline } = createRenderDeadlineSignal(
+      signal ?? shutdownController.signal,
+      RENDER_MAX_MS,
+    );
     try {
       const raw = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: msg.manifestKey }));
       const manifest = JSON.parse(await raw.Body!.transformToString()) as {
@@ -336,6 +368,7 @@ function startWorker(): void {
       await upload.done();
       return outputKey;
     } finally {
+      disposeDeadline();
       activeWorkDirs.delete(workDir);
       rmSync(workDir, { recursive: true, force: true });
     }

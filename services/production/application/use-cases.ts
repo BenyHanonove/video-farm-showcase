@@ -300,11 +300,16 @@ export async function stepBuildManifest(invoker: Invoker, input: BuildInput, ctx
   return ok(input);
 }
 
-// Step 8 (temporary T7 stub): write dummy final.mp4 so step 9 can be verified before T8
-export async function stepRenderStub(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
-  const res = await invoker.call("infrastructure", "build.renderStub", input, ctx);
+// Step 8a: create queued RenderJob item before Step Functions sends SQS waitForTaskToken message
+export async function stepEnqueueRender(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const res = await invoker.call<{ jobId: string; manifestKey: string }>(
+    "infrastructure",
+    "build.enqueueRender",
+    input,
+    ctx,
+  );
   if (!res.ok) return res;
-  return ok(input);
+  return ok(res.data);
 }
 
 // Step 9: mark awaiting_approval and publish video.package.ready

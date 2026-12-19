@@ -33,12 +33,12 @@ import {
   updateVideoStatus,
 } from "@vf/production/infrastructure/video-repo";
 import {
+  buildEnqueueRender,
   buildFinalize,
   buildGenerateAssets,
   buildLoadContext,
   buildLoadManifestInputs,
   buildPlanScenesDraft,
-  buildRenderStub,
   buildResearch,
   buildSaveManifest,
   buildSaveScenes,
@@ -69,6 +69,7 @@ const deps: BuildDeps = {
   assetsBucket: process.env.ASSETS_BUCKET ?? "",
   busName: process.env.EVENT_BUS_NAME ?? "",
   stateMachineArn: process.env.BUILD_STATE_MACHINE_ARN ?? "",
+  renderJobTable,
 };
 
 // Composition root for vf-[dev-]production-infrastructure
@@ -111,7 +112,7 @@ export const handler = createLayerHandler({
   "build.loadManifestInputs": (payload) => buildLoadManifestInputs(deps, payload as { channelId: string; videoId: string }),
   "build.saveManifest": (payload) =>
     buildSaveManifest(deps, payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),
-  "build.renderStub": (payload) => buildRenderStub(deps, payload as { channelId: string; videoId: string }),
+  "build.enqueueRender": (payload) => buildEnqueueRender(deps, payload as { channelId: string; videoId: string }),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: unknown };
     return publishProductionEvent(deps.events, deps.busName, p.detailType, p.detail);

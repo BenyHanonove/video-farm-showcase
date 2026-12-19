@@ -1,12 +1,12 @@
 // External AWS SDK clients
-import { GetCommand, UpdateCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, PutCommand, UpdateCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared helpers, provider factory, and prompt templates
-import { ConfigError, err, ok, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
+import { ConfigError, err, newId, ok, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
 import {
   buildMetadataPrompt,
   buildResearchPrompt,
@@ -32,6 +32,7 @@ export interface BuildDeps {
   assetsBucket: string;
   busName: string;
   stateMachineArn: string;
+  renderJobTable?: string;
   providersFactory?: typeof createProviders;
 }
 
@@ -574,21 +575,33 @@ export async function buildSaveManifest(
   return ok({ manifestKey: key });
 }
 
-// Step 8 stub (replaced by EC2 render worker in T8)
-export async function buildRenderStub(
-  deps: BuildDeps,
+// Step 8a: create queued RenderJob item before Step Functions dispatches SQS waitForTaskToken message
+export async function buildEnqueueRender(
+  deps: Pick<BuildDeps, "doc" | "renderJobTable">,
   input: { channelId: string; videoId: string },
-): Promise<LayerResponse<{ videoKey: string }>> {
-  const videoKey = `videos/${input.channelId}/${input.videoId}/render/final.mp4`;
-  await deps.s3.send(
-    new PutObjectCommand({
-      Bucket: deps.assetsBucket,
-      Key: videoKey,
-      Body: Buffer.from("VF_RENDER_STUB_MP4"),
-      ContentType: "video/mp4",
+): Promise<LayerResponse<{ jobId: string; manifestKey: string }>> {
+  if (!deps.renderJobTable) {
+    return err("Upstream", "RENDER_JOB_TABLE_NAME is not configured");
+  }
+  const jobId = newId();
+  const manifestKey = `videos/${input.channelId}/${input.videoId}/manifest.json`;
+  const outputKey = `videos/${input.channelId}/${input.videoId}/render/final.mp4`;
+  await deps.doc.send(
+    new PutCommand({
+      TableName: deps.renderJobTable,
+      Item: {
+        id: jobId,
+        videoId: input.videoId,
+        channelId: input.channelId,
+        status: "queued",
+        attempts: 0,
+        manifestKey,
+        outputKey,
+        enqueuedAt: Date.now(),
+      },
     }),
   );
-  return ok({ videoKey });
+  return ok({ jobId, manifestKey });
 }
 
 // Publish production event to EventBridge

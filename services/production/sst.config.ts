@@ -89,14 +89,17 @@ export default $config({
         },
       ],
     });
-    const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn);
+    const stateMachineArn = `arn:aws:states:${region}:${accountId}:stateMachine:${
+      isLive ? "vf-build-video" : "vf-dev-build-video"
+    }`;
     const { renderJobTable, renderQueue, workerRole, launchTemplate } = createRenderFleetInfrastructure(
       stage,
       isLive,
       assetsBucket,
-      stateMachine.arn,
+      stateMachineArn,
       alertsTopicArn,
     );
+    const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn, renderQueue);
     const reaperFn = new sst.aws.Function("FleetReaper", {
       handler: "infrastructure/fleet-reaper.handler",
       timeout: "60 seconds",

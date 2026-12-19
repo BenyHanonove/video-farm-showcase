@@ -7,6 +7,8 @@ import type { Stage } from "@vf/shared";
 // Configurable workflow timeout (6 hours) and per-task timeout (Lambda timeout + 30s)
 export const WORKFLOW_TIMEOUT_SECONDS = 6 * 60 * 60;
 export const DEFAULT_LAMBDA_TIMEOUT_SECONDS = 360;
+export const RENDER_TIMEOUT_SECONDS = 7200;
+export const RENDER_HEARTBEAT_SECONDS = 300;
 
 export interface RetryRule {
   ErrorEquals: string[];
@@ -26,6 +28,7 @@ export interface TaskStateDefinition {
   Type: "Task";
   Resource: string;
   TimeoutSeconds: number;
+  HeartbeatSeconds?: number;
   Parameters: Record<string, unknown>;
   ResultPath?: string | null;
   Retry: RetryRule[];
@@ -70,6 +73,7 @@ export interface StateMachineDefinition {
 
 export interface StepArns {
   apiArn: string;
+  renderQueueUrl: string;
   stage: Stage;
   lambdaTimeoutSeconds?: number;
   workflowTimeoutSeconds?: number;
@@ -89,9 +93,22 @@ export const LAMBDA_RETRY: RetryRule = {
   JitterStrategy: "FULL",
 };
 
+// Standard retry block for transient SQS sendMessage errors (never retry task timeout or States.ALL)
+export const SQS_RETRY: RetryRule = {
+  ErrorEquals: [
+    "SQS.AmazonSQSException",
+    "SQS.RequestThrottled",
+    "SQS.OverLimit",
+  ],
+  IntervalSeconds: 2,
+  MaxAttempts: 4,
+  BackoffRate: 2,
+  JitterStrategy: "FULL",
+};
+
 // Pure builder for the Step Functions ASL definition (unit-testable without Pulumi)
 export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinition {
-  const { apiArn, stage } = arns;
+  const { apiArn, renderQueueUrl, stage } = arns;
   const taskTimeoutSeconds = (arns.lambdaTimeoutSeconds ?? DEFAULT_LAMBDA_TIMEOUT_SECONDS) + 30;
   const workflowTimeoutSeconds = arns.workflowTimeoutSeconds ?? WORKFLOW_TIMEOUT_SECONDS;
 
@@ -141,7 +158,7 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
           resumeChoice("assets", "Assets"),
           resumeChoice("finalize", "Finalize"),
           resumeChoice("manifest", "BuildManifest"),
-          resumeChoice("render", "RenderStub"),
+          resumeChoice("render", "PrepareRender"),
         ],
         Default: "LoadContext",
       },
@@ -151,8 +168,36 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
       PlanScenes: makeTask("production.step.planScenes", "Assets"),
       Assets: makeTask("production.step.assets", "Finalize"),
       Finalize: makeTask("production.step.finalize", "BuildManifest"),
-      BuildManifest: makeTask("production.step.buildManifest", "RenderStub"),
-      RenderStub: makeTask("production.step.renderStub", "MarkReady"),
+      BuildManifest: makeTask("production.step.buildManifest", "PrepareRender"),
+      PrepareRender: {
+        ...makeTask("production.step.enqueueRender", "Render"),
+        ResultPath: "$.render",
+      },
+      Render: {
+        Type: "Task",
+        Resource: "arn:aws:states:::sqs:sendMessage.waitForTaskToken",
+        TimeoutSeconds: RENDER_TIMEOUT_SECONDS,
+        HeartbeatSeconds: RENDER_HEARTBEAT_SECONDS,
+        Parameters: {
+          QueueUrl: renderQueueUrl,
+          MessageBody: {
+            "taskToken.$": "$$.Task.Token",
+            "jobId.$": "$.render.jobId",
+            "videoId.$": "$.videoId",
+            "manifestKey.$": "$.render.manifestKey",
+          },
+        },
+        ResultPath: null,
+        Retry: [SQS_RETRY],
+        Catch: [
+          {
+            ErrorEquals: ["States.ALL"],
+            ResultPath: "$.error",
+            Next: "MarkFailed",
+          },
+        ],
+        Next: "MarkReady",
+      },
       MarkReady: {
         Type: "Task",
         Resource: apiArn,
@@ -217,11 +262,12 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
 // Structural reference for the SST Function ARN (Output<string>) so this module type-checks outside SST globals
 type FunctionArn = aws.sfn.StateMachine["arn"];
 
-// Provision Step Functions build-video state machine (steps 1-7 + renderStub + markReady + markFailed)
+// Provision Step Functions build-video state machine (steps 1-7 + prepareRender + SQS waitForTaskToken Render + markReady + markFailed)
 export function createBuildWorkflow(
   stage: Stage,
   apiFn: { arn: FunctionArn },
   reconcilerFn?: { arn: FunctionArn },
+  renderQueue?: { url: FunctionArn; arn: FunctionArn },
 ) {
   const role = new aws.iam.Role("BuildWorkflowRole", {
     name: stage === "live" ? "vf-production-sfn-role" : "vf-dev-production-sfn-role",
@@ -281,9 +327,37 @@ export function createBuildWorkflow(
     }),
   });
 
-  const definition = apiFn.arn.apply((apiArn) =>
-    JSON.stringify(buildStateMachineDefinition({ apiArn, stage })),
-  );
+  const sqsPolicy = renderQueue
+    ? new aws.iam.RolePolicy("BuildWorkflowSendRenderQueue", {
+        role: role.id,
+        policy: renderQueue.arn.apply((arn) =>
+          JSON.stringify({
+            Version: "2012-10-17",
+            Statement: [
+              {
+                Effect: "Allow",
+                Action: ["sqs:SendMessage"],
+                Resource: arn,
+              },
+            ],
+          }),
+        ),
+      })
+    : undefined;
+
+  const definition = renderQueue
+    ? apiFn.arn.apply((apiArn) =>
+        renderQueue.url.apply((renderQueueUrl) =>
+          JSON.stringify(buildStateMachineDefinition({ apiArn, renderQueueUrl, stage })),
+        ),
+      )
+    : apiFn.arn.apply((apiArn) =>
+        JSON.stringify(buildStateMachineDefinition({ apiArn, renderQueueUrl: "", stage })),
+      );
+
+  const dependsOn = sqsPolicy
+    ? [invokePolicy, loggingPolicy, sqsPolicy]
+    : [invokePolicy, loggingPolicy];
 
   const stateMachine = new aws.sfn.StateMachine("BuildVideoStateMachine", {
     name: stage === "live" ? "vf-build-video" : "vf-dev-build-video",
@@ -295,7 +369,7 @@ export function createBuildWorkflow(
       includeExecutionData: false,
       logDestination: logGroup.arn.apply((arn) => `${arn}:*`),
     },
-  }, { dependsOn: [invokePolicy, loggingPolicy] });
+  }, { dependsOn });
 
   new aws.ssm.Parameter("SsmBuildStateMachineArn", {
     name: `/vf/${stage}/production/build-state-machine-arn`,

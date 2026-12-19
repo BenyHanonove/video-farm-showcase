@@ -13,6 +13,7 @@ import {
   type TaskStateDefinition,
 } from "@vf/production/infra/workflow.infrastructure";
 import { stepMarkFailed } from "@vf/production/application/use-cases";
+import { buildEnqueueRender } from "@vf/production/infrastructure/build-ops";
 
 const ctx: RequestContext = {
   requestId: "req-wf-1",
@@ -29,6 +30,7 @@ function taskStates(states: Record<string, StateDefinition>): Array<[string, Tas
 describe("buildStateMachineDefinition", () => {
   const def = buildStateMachineDefinition({
     apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
+    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
     stage: "dev",
   });
 
@@ -118,7 +120,41 @@ describe("buildStateMachineDefinition", () => {
     assert.equal(findTarget("assets"), "Assets");
     assert.equal(findTarget("finalize"), "Finalize");
     assert.equal(findTarget("manifest"), "BuildManifest");
-    assert.equal(findTarget("render"), "RenderStub");
+    assert.equal(findTarget("render"), "PrepareRender");
+  });
+
+  it("Render state uses waitForTaskToken with TimeoutSeconds and HeartbeatSeconds and Catch to MarkFailed", () => {
+    assert.equal(def.States.RenderStub, undefined, "RenderStub must be replaced");
+
+    const buildManifest = def.States.BuildManifest as TaskStateDefinition;
+    assert.equal(buildManifest.Next, "PrepareRender");
+
+    const prepare = def.States.PrepareRender as TaskStateDefinition;
+    assert.ok(prepare && prepare.Type === "Task", "PrepareRender must be a Task state");
+    assert.equal(prepare.Parameters.op, "production.step.enqueueRender");
+    assert.equal(prepare.ResultPath, "$.render");
+    assert.equal(prepare.Next, "Render");
+
+    const render = def.States.Render as TaskStateDefinition & { HeartbeatSeconds?: number };
+    assert.ok(render && render.Type === "Task", "Render must be a Task state");
+    assert.equal(render.Resource, "arn:aws:states:::sqs:sendMessage.waitForTaskToken");
+    assert.equal(render.TimeoutSeconds, 7200);
+    assert.equal(render.HeartbeatSeconds, 300);
+    assert.equal(render.Next, "MarkReady");
+    assert.equal(
+      render.Parameters.QueueUrl,
+      "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    );
+    const body = render.Parameters.MessageBody as Record<string, unknown>;
+    assert.ok(body, "Render MessageBody must be defined");
+    assert.equal(body["taskToken.$"], "$$.Task.Token");
+    assert.equal(body["jobId.$"], "$.render.jobId");
+    assert.equal(body["videoId.$"], "$.videoId");
+    assert.equal(body["manifestKey.$"], "$.render.manifestKey");
+    assert.ok(
+      render.Catch?.some((c) => c.ErrorEquals.includes("States.ALL") && c.Next === "MarkFailed"),
+      "Render must catch States.ALL to MarkFailed",
+    );
   });
 });
 
@@ -218,5 +254,32 @@ describe("stepMarkFailed", () => {
       assert.equal(res.error.message, "DynamoDB write failed");
     }
     assert.deepEqual(calls, ["videoRepo.markFailed"]);
+  });
+});
+
+describe("buildEnqueueRender", () => {
+  it("writes a queued RenderJob row without sending to SQS and returns jobId and manifestKey", async () => {
+    const items: Array<Record<string, unknown>> = [];
+    const fakeDoc = {
+      send: async (cmd: { input?: { Item?: Record<string, unknown> } }) => {
+        if (cmd.input?.Item) items.push(cmd.input.Item);
+        return {};
+      },
+    };
+    const res = await buildEnqueueRender(
+      { doc: fakeDoc as never, renderJobTable: "VF-Dev-RenderJob" },
+      { channelId: "ch-1", videoId: "vid-1" },
+    );
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    assert.ok(res.data.jobId.length > 0);
+    assert.equal(res.data.manifestKey, "videos/ch-1/vid-1/manifest.json");
+    assert.equal(items.length, 1);
+    assert.equal(items[0]?.id, res.data.jobId);
+    assert.equal(items[0]?.status, "queued");
+    assert.equal(items[0]?.channelId, "ch-1");
+    assert.equal(items[0]?.videoId, "vid-1");
+    assert.equal(items[0]?.manifestKey, "videos/ch-1/vid-1/manifest.json");
+    assert.equal(items[0]?.outputKey, "videos/ch-1/vid-1/render/final.mp4");
   });
 });

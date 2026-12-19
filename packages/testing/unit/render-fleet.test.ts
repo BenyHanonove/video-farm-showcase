@@ -13,7 +13,13 @@ import {
   type RenderQueueMessage,
   type WorkerDeps,
 } from "@vf/production/worker/worker-loop";
-import { markJobRunning, releaseJobClaim, runFfmpeg } from "@vf/production/worker/main";
+import {
+  DEFAULT_RENDER_MAX_SECONDS,
+  createRenderDeadlineSignal,
+  markJobRunning,
+  releaseJobClaim,
+  runFfmpeg,
+} from "@vf/production/worker/main";
 import { handleDlqMessage } from "@vf/production/infrastructure/dlq-handler";
 import {
   decideFleetAction,
@@ -1111,5 +1117,22 @@ describe("fleet scaler", () => {
     assert.equal(launched.length, 2);
     assert.equal(launched[0], `scale-${Math.floor(nowMs / 60_000)}-0`);
     assert.equal(launched[1], `scale-${Math.floor(nowMs / 60_000)}-1`);
+  });
+});
+
+describe("render hard deadline", () => {
+  it("DEFAULT_RENDER_MAX_SECONDS is 5400 and createRenderDeadlineSignal aborts with TimeoutError", async () => {
+    assert.equal(DEFAULT_RENDER_MAX_SECONDS, 5400);
+    const base = new AbortController();
+    const { signal, dispose } = createRenderDeadlineSignal(base.signal, 30);
+    try {
+      await new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      assert.equal(signal.aborted, true);
+      assert.ok(signal.reason instanceof TimeoutError);
+    } finally {
+      dispose();
+    }
   });
 });

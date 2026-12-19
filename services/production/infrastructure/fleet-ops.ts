@@ -1,10 +1,10 @@
 // External AWS DynamoDB, SQS, and EC2 clients
-import { GetCommand, PutCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DescribeInstancesCommand, RunInstancesCommand, type EC2Client } from "@aws-sdk/client-ec2";
-import { GetQueueAttributesCommand, SendMessageCommand, type SQSClient } from "@aws-sdk/client-sqs";
+import { GetQueueAttributesCommand, type SQSClient } from "@aws-sdk/client-sqs";
 
-// Shared ID generator, typed errors, stage type, and response helpers
-import { ConfigError, newId, ok, type LayerResponse, type Stage } from "@vf/shared";
+// Shared typed errors, stage type, and response helpers
+import { ConfigError, ok, type LayerResponse, type Stage } from "@vf/shared";
 
 export type FleetScalingAction = "schedule_start" | "scale_up" | "noop";
 
@@ -60,45 +60,6 @@ export async function launchWithSpotFallback(
     if (!isSpotCapacityError(error)) throw error;
     return launchFn(false);
   }
-}
-
-// Write RenderJob(queued) and send job message to SQS
-export async function enqueueRenderJob(
-  doc: DynamoDBDocumentClient,
-  sqs: SQSClient,
-  renderJobTable: string,
-  queueUrl: string,
-  input: { channelId: string; videoId: string; manifestKey: string; taskToken: string },
-): Promise<LayerResponse<{ jobId: string }>> {
-  const jobId = newId();
-  await doc.send(
-    new PutCommand({
-      TableName: renderJobTable,
-      Item: {
-        id: jobId,
-        videoId: input.videoId,
-        channelId: input.channelId,
-        status: "queued",
-        attempts: 0,
-        manifestKey: input.manifestKey,
-        outputKey: `videos/${input.channelId}/${input.videoId}/render/final.mp4`,
-        taskToken: input.taskToken,
-        enqueuedAt: Date.now(),
-      },
-    }),
-  );
-  await sqs.send(
-    new SendMessageCommand({
-      QueueUrl: queueUrl,
-      DelaySeconds: 0,
-      MessageBody: JSON.stringify({
-        jobId,
-        manifestKey: input.manifestKey,
-        taskToken: input.taskToken,
-      }),
-    }),
-  );
-  return ok({ jobId });
 }
 
 // Launch one EC2 render worker from the configured launch template with idempotent ClientToken and tags
