@@ -1,8 +1,8 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and Cognito issuer helper
+import { buildCognitoIssuer, type Stage } from "@vf/shared";
 
 const PROTECTED_ROUTES = [
   "POST /channels/{channelId}/pitches/generate",
@@ -22,6 +22,7 @@ export function createPitchesApi(
   clientId: string,
   eventBusName: string,
 ) {
+  const region = aws.getRegionOutput().region;
   const api = new aws.apigatewayv2.Api("PitchesHttpApi", {
     name: stage === "live" ? "vf-pitches-api" : "vf-dev-pitches-api",
     protocolType: "HTTP",
@@ -34,7 +35,7 @@ export function createPitchesApi(
     name: "cognito-jwt",
     jwtConfiguration: {
       audiences: [clientId],
-      issuer: `https://cognito-idp.eu-west-1.amazonaws.com/${userPoolId}`,
+      issuer: region.apply((r) => buildCognitoIssuer(r, userPoolId)),
     },
   });
 

@@ -1,8 +1,8 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and SSM ARN builder
+import { buildSsmParameterArn, type Stage } from "@vf/shared";
 
 // Provision the 4 layer Lambdas with strict nested timeouts and least-privilege IAM
 export function createChannelsLayers(
@@ -14,6 +14,11 @@ export function createChannelsLayers(
   eventBusArn: string,
   alertsTopicArn?: aws.Output<string> | string,
 ) {
+  const region = aws.getRegionOutput().region;
+  const defaultsParamArn = region.apply((r) =>
+    buildSsmParameterArn(r, accountId, `/vf/${stage}/defaults/*`),
+  );
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ChannelsDomain", {
     handler: "domain/main.handler",
@@ -44,7 +49,7 @@ export function createChannelsLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [`arn:aws:ssm:eu-west-1:${accountId}:parameter/vf/${stage}/defaults/*`],
+        resources: [defaultsParamArn],
       },
       {
         actions: ["events:PutEvents"],

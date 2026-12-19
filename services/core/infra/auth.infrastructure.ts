@@ -1,12 +1,16 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and SSM ARN builder
+import { buildSsmParameterArn, type Stage } from "@vf/shared";
 
 // Provision single-user Cognito pool, ADMIN group, client, auth-guard trigger, and SSM params
 export function createAuthInfrastructure(stage: Stage, isLive: boolean, accountId: string) {
   const allowedEmailsParamName = `/vf/${stage}/auth/allowed-emails`;
+  const region = aws.getRegionOutput().region;
+  const allowedEmailsParamArn = region.apply((r) =>
+    buildSsmParameterArn(r, accountId, allowedEmailsParamName),
+  );
 
   // Trigger Lambda enforcing no self-signup and allowed-email sign-in
   const authGuard = new sst.aws.Function("AuthGuard", {
@@ -19,7 +23,7 @@ export function createAuthInfrastructure(stage: Stage, isLive: boolean, accountI
     permissions: [
       {
         actions: ["ssm:GetParameter"],
-        resources: [`arn:aws:ssm:eu-west-1:${accountId}:parameter${allowedEmailsParamName}`],
+        resources: [allowedEmailsParamArn],
       },
     ],
   });

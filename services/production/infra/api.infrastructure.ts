@@ -1,8 +1,8 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and Cognito issuer helper
+import { buildCognitoIssuer, type Stage } from "@vf/shared";
 
 const PROTECTED_ROUTES = [
   "GET /videos",
@@ -24,6 +24,7 @@ export function createProductionApi(
   clientId: string,
   eventBusName: string,
 ) {
+  const region = aws.getRegionOutput().region;
   const api = new aws.apigatewayv2.Api("ProductionHttpApi", {
     name: stage === "live" ? "vf-production-api" : "vf-dev-production-api",
     protocolType: "HTTP",
@@ -36,7 +37,7 @@ export function createProductionApi(
     name: "cognito-jwt",
     jwtConfiguration: {
       audiences: [clientId],
-      issuer: `https://cognito-idp.eu-west-1.amazonaws.com/${userPoolId}`,
+      issuer: region.apply((r) => buildCognitoIssuer(r, userPoolId)),
     },
   });
 

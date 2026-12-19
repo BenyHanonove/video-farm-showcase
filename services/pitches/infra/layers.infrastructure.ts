@@ -1,8 +1,8 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and SSM ARN builder
+import { buildSsmParameterArn, type Stage } from "@vf/shared";
 
 export interface PitchesUpstreamConfig {
   accountId: string;
@@ -22,6 +22,11 @@ export function createPitchesLayers(
   upstream: PitchesUpstreamConfig,
   alertsTopicArn?: aws.Output<string> | string,
 ) {
+  const region = aws.getRegionOutput().region;
+  const defaultsParamArn = region.apply((r) =>
+    buildSsmParameterArn(r, upstream.accountId, `/vf/${stage}/defaults/*`),
+  );
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("PitchesDomain", {
     handler: "domain/main.handler",
@@ -62,7 +67,7 @@ export function createPitchesLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [`arn:aws:ssm:eu-west-1:${upstream.accountId}:parameter/vf/${stage}/defaults/*`],
+        resources: [defaultsParamArn],
       },
       {
         actions: ["events:PutEvents"],

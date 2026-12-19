@@ -1,0 +1,122 @@
+// Node built-in test runner, assertions, and filesystem helpers
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Pure ARN/URL wiring helpers under test
+import {
+  buildCognitoIssuer,
+  buildDynamoTableArn,
+  buildQueueArn,
+  buildQueueUrl,
+  buildSsmParameterArn,
+  buildStateMachineArn,
+} from "@vf/shared";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = join(__dirname, "..", "..", "..");
+
+function collectInfraFiles(rootDir: string): string[] {
+  const servicesDir = join(rootDir, "services");
+  const files: string[] = [];
+  for (const svc of readdirSync(servicesDir)) {
+    const infraDir = join(servicesDir, svc, "infra");
+    if (!existsSync(infraDir)) continue;
+    for (const entry of readdirSync(infraDir)) {
+      const full = join(infraDir, entry);
+      if (statSync(full).isFile()) {
+        files.push(full);
+      }
+    }
+  }
+  return files.sort();
+}
+
+describe("infra ARN and URL builders", () => {
+  it("buildQueueArn uses passed region, account, and queue name without hardcoded region", () => {
+    const arn = buildQueueArn("us-east-1", "111122223333", "vf-dev-render");
+    assert.equal(arn, "arn:aws:sqs:us-east-1:111122223333:vf-dev-render");
+    assert.equal(arn.includes("eu-west-1"), false);
+  });
+
+  it("buildQueueUrl uses passed region, account, and queue name", () => {
+    const url = buildQueueUrl("ap-southeast-2", "111122223333", "vf-live-render");
+    assert.equal(url, "https://sqs.ap-southeast-2.amazonaws.com/111122223333/vf-live-render");
+    assert.equal(url.includes("eu-west-1"), false);
+  });
+
+  it("buildStateMachineArn uses passed region, account, and state machine name", () => {
+    const arn = buildStateMachineArn("us-west-2", "111122223333", "vf-dev-build-video");
+    assert.equal(arn, "arn:aws:states:us-west-2:111122223333:stateMachine:vf-dev-build-video");
+  });
+
+  it("buildDynamoTableArn uses passed region, account, and table name", () => {
+    const arn = buildDynamoTableArn("us-east-2", "111122223333", "VF-Dev-RenderJob");
+    assert.equal(arn, "arn:aws:dynamodb:us-east-2:111122223333:table/VF-Dev-RenderJob");
+  });
+
+  it("buildSsmParameterArn normalizes leading slash and uses passed region and account", () => {
+    assert.equal(
+      buildSsmParameterArn("us-east-1", "111122223333", "/vf/dev/defaults/*"),
+      "arn:aws:ssm:us-east-1:111122223333:parameter/vf/dev/defaults/*",
+    );
+    assert.equal(
+      buildSsmParameterArn("us-east-1", "111122223333", "vf/dev/auth/allowed-emails"),
+      "arn:aws:ssm:us-east-1:111122223333:parameter/vf/dev/auth/allowed-emails",
+    );
+  });
+
+  it("buildCognitoIssuer uses passed region and userPoolId", () => {
+    const issuer = buildCognitoIssuer("eu-central-1", "eu-central-1_abc123");
+    assert.equal(issuer, "https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_abc123");
+  });
+});
+
+describe("infra hardcoded region and coupling guards", () => {
+  it('no file under services/*/infra contains the string "eu-west-1"', () => {
+    const files = collectInfraFiles(REPO_ROOT);
+    assert.ok(files.length > 0, "expected infra files under services/*/infra");
+    const offenders = files
+      .filter((f) => readFileSync(f, "utf8").includes("eu-west-1"))
+      .map((f) => f.slice(REPO_ROOT.length + 1));
+    assert.deepEqual(offenders, [], `Found hardcoded eu-west-1 in: ${offenders.join(", ")}`);
+  });
+
+  it("render.infrastructure.ts exports RenderResources and returns renderResources without dead ssmParams entries", () => {
+    const src = readFileSync(
+      join(REPO_ROOT, "services/production/infra/render.infrastructure.ts"),
+      "utf8",
+    );
+    assert.match(src, /export interface RenderResources/);
+    assert.match(src, /renderResources\b/);
+    for (const key of ["queueUrl", "queueArn", "dlqArn", "jobTableName", "stateMachineArn"]) {
+      assert.match(src, new RegExp(`\\b${key}\\b`), `renderResources missing ${key}`);
+    }
+    assert.equal(src.includes("ssmParams.slice("), false, "dead sliced ssmParams entries must be removed");
+    assert.equal(src.includes("if (name === renderAmiParamName) continue;"), false, "dead render-ami-id loop skip must be removed");
+  });
+
+  it("layers.infrastructure.ts consumes renderResources and uses Pulumi region/caller outputs", () => {
+    const src = readFileSync(
+      join(REPO_ROOT, "services/production/infra/layers.infrastructure.ts"),
+      "utf8",
+    );
+    assert.match(src, /aws\.getRegionOutput\(/);
+    assert.match(src, /aws\.getCallerIdentityOutput\(/);
+    assert.match(src, /renderResources\.queueUrl/);
+    assert.match(src, /renderResources\.queueArn/);
+    assert.match(src, /renderResources\.jobTableName/);
+    assert.match(src, /renderResources\.stateMachineArn/);
+    assert.equal(src.includes("https://sqs."), false, "must not string-build SQS queue URL");
+    assert.equal(src.includes("arn:aws:states:"), false, "must not string-build SFN ARN");
+    assert.equal(src.includes("arn:aws:sqs:"), false, "must not string-build SQS ARN");
+  });
+
+  it("services/production/sst.config.ts wires renderResources from render fleet into production layers", () => {
+    const src = readFileSync(join(REPO_ROOT, "services/production/sst.config.ts"), "utf8");
+    assert.match(src, /\brenderResources\b/);
+    assert.match(src, /createProductionLayers\([\s\S]*renderResources/);
+  });
+});

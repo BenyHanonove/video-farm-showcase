@@ -4,6 +4,16 @@ import * as aws from "@pulumi/aws";
 // Shared stage type
 import type { Stage } from "@vf/shared";
 
+/** Resolved render fleet outputs consumed by production layers and workflow wiring. */
+export interface RenderResources {
+  queueUrl: aws.Output<string> | string;
+  queueArn: aws.Output<string> | string;
+  dlqArn: aws.Output<string> | string;
+  jobTableName: aws.Output<string> | string;
+  jobTableArn?: aws.Output<string> | string;
+  stateMachineArn: aws.Output<string> | string;
+}
+
 // Provision RenderJob table, SQS queue + DLQ, worker IAM profile, launch template, alarms, and SSM config
 export function createRenderFleetInfrastructure(
   stage: Stage,
@@ -197,9 +207,6 @@ export function createRenderFleetInfrastructure(
 
   // Publish render fleet configuration parameters to SSM
   const ssmParams: Array<[string, string, boolean]> = [
-    [`/vf/${stage}/production/tables/render-job/name`, "", false],
-    [`/vf/${stage}/production/render-queue-url`, "", false],
-    [`/vf/${stage}/production/render-ami-id`, "unconfigured", true],
     [`/vf/${stage}/render/max-workers`, "1", true],
     [`/vf/${stage}/render/max-instances`, "2", true],
     [`/vf/${stage}/render/instance-type`, "c7g.xlarge", true],
@@ -219,8 +226,7 @@ export function createRenderFleetInfrastructure(
     overwrite: true,
   });
 
-  for (const [name, value, ignore] of ssmParams.slice(2)) {
-    if (name === renderAmiParamName) continue;
+  for (const [name, value, ignore] of ssmParams) {
     const id = `Ssm${name.replace(/[^a-zA-Z0-9]/g, "")}`;
     new aws.ssm.Parameter(
       id,
@@ -229,7 +235,16 @@ export function createRenderFleetInfrastructure(
     );
   }
 
-  return { renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate };
+  const renderResources: RenderResources = {
+    queueUrl: renderQueue.url,
+    queueArn: renderQueue.arn,
+    dlqArn: dlq.arn,
+    jobTableName: renderJobTable.name,
+    jobTableArn: renderJobTable.arn,
+    stateMachineArn,
+  };
+
+  return { renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate, renderResources };
 }
 
 // Structural reference for SST Function ARN so this module avoids ambient sst globals

@@ -35,6 +35,7 @@ export default $config({
     });
 
     const aws = await import("@pulumi/aws");
+    const { buildStateMachineArn } = await import("@vf/shared");
     const { createProductionTables } = await import("@vf/production/infra/tables.infrastructure");
     const { createProductionLayers } = await import("@vf/production/infra/layers.infrastructure");
     const { createBuildWorkflow } = await import("@vf/production/infra/workflow.infrastructure");
@@ -63,11 +64,23 @@ export default $config({
     const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
     const { videoTable } = createProductionTables(stage, isLive);
+    const stateMachineArn = buildStateMachineArn(
+      region,
+      accountId,
+      isLive ? "vf-build-video" : "vf-dev-build-video",
+    );
+    const { renderJobTable, renderQueue, workerRole, launchTemplate, renderResources } =
+      createRenderFleetInfrastructure(
+        stage,
+        isLive,
+        assetsBucket,
+        stateMachineArn,
+        alertsTopicArn,
+      );
     const { apiFn } = createProductionLayers(
       stage,
       videoTable,
       {
-        accountId,
         channelTableName,
         channelTableArn,
         modelTableName,
@@ -78,6 +91,7 @@ export default $config({
         eventBusName,
         eventBusArn,
       },
+      renderResources,
       alertsTopicArn,
     );
     const reconcilerFn = new sst.aws.Function("BuildReconciler", {
@@ -94,16 +108,6 @@ export default $config({
         },
       ],
     });
-    const stateMachineArn = `arn:aws:states:${region}:${accountId}:stateMachine:${
-      isLive ? "vf-build-video" : "vf-dev-build-video"
-    }`;
-    const { renderJobTable, renderQueue, workerRole, launchTemplate } = createRenderFleetInfrastructure(
-      stage,
-      isLive,
-      assetsBucket,
-      stateMachineArn,
-      alertsTopicArn,
-    );
     const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn, renderQueue, alertsTopicArn);
     const reaperFn = new sst.aws.Function("FleetReaper", {
       handler: "infrastructure/fleet-reaper.handler",
