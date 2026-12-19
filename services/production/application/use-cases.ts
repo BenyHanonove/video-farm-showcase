@@ -17,16 +17,17 @@ export async function startBuildUseCase(
   input: { channelId: string; pitchId: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ started: boolean; videoId: string }>> {
-  const created = await invoker.call<{ created: boolean }>("infrastructure", "videoRepo.createQueued", input, ctx);
+  const created = await invoker.call<{ created: boolean; attempt?: number }>("infrastructure", "videoRepo.createQueued", input, ctx);
   if (!created.ok) return created;
   if (!created.data.created) return ok({ started: false, videoId: input.pitchId });
 
+  const attempt = created.data.attempt ?? 1;
   const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
     channelId: input.channelId,
     videoId: input.pitchId,
     pitchId: input.pitchId,
     ownerId: ctx.ownerId,
-    attempt: 1,
+    attempt,
   }, ctx);
   if (!started.ok) {
     await invoker.call("infrastructure", "videoRepo.markQueuedFailed", {

@@ -63,21 +63,30 @@ function getDefaultDeps(): ReconcilerDeps {
 
   cachedDeps = {
     async listQueuedWithoutExecution() {
-      const res = await doc.send(
-        new ScanCommand({
-          TableName: config.VIDEO_TABLE_NAME,
-          FilterExpression: "#st = :queued AND attribute_not_exists(executionArn)",
-          ExpressionAttributeNames: { "#st": "status" },
-          ExpressionAttributeValues: { ":queued": "queued" },
-        }),
-      );
-      return ((res.Items ?? []) as VideoRecord[]).map((r) => ({
-        channelId: r.channelId,
-        id: r.id,
-        status: r.status,
-        executionArn: r.executionArn,
-        createdAt: r.createdAt,
-      }));
+      const items: StrandedVideoRef[] = [];
+      let lastKey: Record<string, unknown> | undefined;
+      do {
+        const res = await doc.send(
+          new ScanCommand({
+            TableName: config.VIDEO_TABLE_NAME,
+            FilterExpression: "#st = :queued AND attribute_not_exists(executionArn)",
+            ExpressionAttributeNames: { "#st": "status" },
+            ExpressionAttributeValues: { ":queued": "queued" },
+            ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
+          }),
+        );
+        for (const r of (res.Items ?? []) as VideoRecord[]) {
+          items.push({
+            channelId: r.channelId,
+            id: r.id,
+            status: r.status,
+            executionArn: r.executionArn,
+            createdAt: r.createdAt,
+          });
+        }
+        lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+      } while (lastKey);
+      return items;
     },
     async markQueuedFailed(input) {
       await markQueuedFailed(doc, config.VIDEO_TABLE_NAME, input);

@@ -1,5 +1,6 @@
 // External AWS DynamoDB, S3, and presigner clients
 import {
+  GetCommand,
   PutCommand,
   QueryCommand,
   ScanCommand,
@@ -27,7 +28,7 @@ export async function createQueuedVideo(
   tableName: string,
   input: { channelId: string; pitchId: string },
   ctx: RequestContext,
-): Promise<LayerResponse<{ created: boolean }>> {
+): Promise<LayerResponse<{ created: boolean; attempt?: number }>> {
   const now = Date.now();
   const record: VideoRecord = {
     owner: ctx.ownerId,
@@ -48,12 +49,49 @@ export async function createQueuedVideo(
       new PutCommand({
         TableName: tableName,
         Item: record,
-        ConditionExpression: "attribute_not_exists(id) OR #st = :failed",
-        ExpressionAttributeNames: { "#st": "status" },
-        ExpressionAttributeValues: { ":failed": "failed" },
+        ConditionExpression: "attribute_not_exists(id)",
       }),
     );
-    return ok({ created: true });
+    return ok({ created: true, attempt: 1 });
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "ConditionalCheckFailedException")) {
+      throw error;
+    }
+  }
+
+  // Existing item: only restart if failed, and increment attempt so we never reuse an old execution name
+  const existingRes = await doc.send(
+    new GetCommand({
+      TableName: tableName,
+      Key: { channelId: input.channelId, id: input.pitchId },
+    }),
+  );
+  const existing = existingRes.Item as VideoRecord | undefined;
+  if (!existing || existing.status !== "failed") {
+    return ok({ created: false });
+  }
+
+  const nextAttempt = (existing.attempt ?? 1) + 1;
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { channelId: input.channelId, id: input.pitchId },
+        ConditionExpression: "#st = :failed AND #ts = :prevTs",
+        UpdateExpression:
+          "SET #st = :queued, attempt = :attempt, createdAt = :now, #ts = :now, lastEditor = :ed REMOVE executionArn, failure",
+        ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+        ExpressionAttributeValues: {
+          ":failed": "failed",
+          ":prevTs": existing.timestamp,
+          ":queued": "queued",
+          ":attempt": nextAttempt,
+          ":now": now,
+          ":ed": "workflow" satisfies LastEditor,
+        },
+      }),
+    );
+    return ok({ created: true, attempt: nextAttempt });
   } catch (error) {
     if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
       return ok({ created: false });

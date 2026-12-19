@@ -9,6 +9,7 @@ import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import { retryVideoUseCase, startBuildUseCase } from "@vf/production/application/use-cases";
 import { startWorkflow, type BuildDeps } from "@vf/production/infrastructure/build-ops";
 import { reconcileStrandedVideos } from "@vf/production/infrastructure/reconciler";
+import { createQueuedVideo } from "@vf/production/infrastructure/video-repo";
 
 const ctx: RequestContext = {
   requestId: "req-r7",
@@ -223,5 +224,95 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
     assert.equal(firstFailed.channelId, "c1");
     assert.equal(firstFailed.id, "old-stranded");
     assert.ok(firstFailed.reason.length > 0);
+  });
+
+  it("re-calling startBuild on a failed video with an existing executionArn increments attempt instead of reusing the failed execution", async () => {
+    const existingArn = `${STATE_MACHINE_ARN.replace(":stateMachine:", ":execution:")}:p-restart-1`;
+    const newArn = `${STATE_MACHINE_ARN.replace(":stateMachine:", ":execution:")}:p-restart-2`;
+    const seenNames = new Set<string>(["p-restart-1"]);
+    const capturedNames: string[] = [];
+    let recordedArn: string | undefined;
+
+    const deps = makeFakeBuildDeps(async (cmd) => {
+      const name = (cmd as { input: { name?: string } }).input.name!;
+      capturedNames.push(name);
+      if (seenNames.has(name)) {
+        const e = new Error("Execution Already Exists");
+        e.name = "ExecutionAlreadyExists";
+        throw e;
+      }
+      seenNames.add(name);
+      return { executionArn: `${STATE_MACHINE_ARN.replace(":stateMachine:", ":execution:")}:${name}` };
+    });
+
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "videoRepo.createQueued") {
+          // Simulates createQueuedVideo reading the failed record (attempt: 1, executionArn: existingArn)
+          // and returning attempt: 2
+          return ok({ created: true, attempt: 2 }) as never;
+        }
+        if (op === "workflow.start") {
+          const p = payload as { videoId: string; attempt?: number } & Record<string, unknown>;
+          return startWorkflow(deps, p, p.attempt ?? 1) as never;
+        }
+        if (op === "videoRepo.setExecutionArn") {
+          recordedArn = (payload as { executionArn: string }).executionArn;
+          return ok({ ok: true }) as never;
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+
+    const res = await startBuildUseCase(invoker, { channelId: "c1", pitchId: "p-restart" }, ctx);
+    assert.equal(res.ok, true);
+    assert.deepEqual(capturedNames, ["p-restart-2"]);
+    assert.equal(recordedArn, newArn);
+    assert.notEqual(recordedArn, existingArn);
+  });
+
+  it("createQueuedVideo preserves and increments attempt when restarting a failed video with an executionArn", async () => {
+    const existingItem = {
+      owner: "owner-1",
+      channelId: "c1",
+      id: "p-restart",
+      pitchId: "p-restart",
+      status: "failed",
+      attempt: 1,
+      executionArn: `${STATE_MACHINE_ARN.replace(":stateMachine:", ":execution:")}:p-restart-1`,
+      timestamp: 1000,
+    };
+    const commands: Array<{ name: string; input: Record<string, unknown> }> = [];
+    const doc = {
+      async send(cmd: { constructor: { name: string }; input: Record<string, unknown> }) {
+        commands.push({ name: cmd.constructor.name, input: cmd.input });
+        if (cmd.constructor.name === "PutCommand") {
+          const e = new Error("Conditional check failed");
+          e.name = "ConditionalCheckFailedException";
+          throw e;
+        }
+        if (cmd.constructor.name === "GetCommand") {
+          return { Item: existingItem };
+        }
+        if (cmd.constructor.name === "UpdateCommand") {
+          return {};
+        }
+        throw new Error(`unexpected ${cmd.constructor.name}`);
+      },
+    } as unknown as BuildDeps["doc"];
+
+    const res = await createQueuedVideo(doc, "VF-Dev-Video", { channelId: "c1", pitchId: "p-restart" }, ctx);
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.data.created, true);
+      assert.equal(res.data.attempt, 2);
+    }
+    const updateCmd = commands.find((c) => c.name === "UpdateCommand");
+    assert.ok(updateCmd, "expected UpdateCommand to restart failed record");
+    assert.equal(
+      (updateCmd.input.ExpressionAttributeValues as Record<string, unknown>)[":attempt"],
+      2,
+    );
+    assert.match(String(updateCmd.input.UpdateExpression), /REMOVE executionArn, failure/);
   });
 });
