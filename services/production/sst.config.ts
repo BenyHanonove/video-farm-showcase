@@ -55,6 +55,7 @@ export default $config({
     const modelTableArn = await param(`/vf/${stage}/channels/tables/model-setting/arn`);
     const pitchTableName = await param(`/vf/${stage}/pitches/tables/pitch/name`);
     const pitchTableArn = await param(`/vf/${stage}/pitches/tables/pitch/arn`);
+    const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
     const { videoTable } = createProductionTables(stage, isLive);
     const { apiFn } = createProductionLayers(stage, videoTable, {
@@ -70,7 +71,13 @@ export default $config({
       eventBusArn,
     });
     const { stateMachine } = createBuildWorkflow(stage, apiFn);
-    const { renderJobTable, renderQueue } = createRenderFleetInfrastructure(stage, isLive, assetsBucket, stateMachine.arn);
+    const { renderJobTable, renderQueue } = createRenderFleetInfrastructure(
+      stage,
+      isLive,
+      assetsBucket,
+      stateMachine.arn,
+      alertsTopicArn,
+    );
     const { api } = createProductionApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {

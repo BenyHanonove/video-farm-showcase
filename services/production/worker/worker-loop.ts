@@ -20,13 +20,14 @@ export type ParseRenderMessageResult =
   | { invalid: true; reason: string };
 
 export interface WorkerDeps {
-  markRunning(jobId: string): Promise<void>;
+  markRunning(jobId: string): Promise<{ claimed: boolean }>;
   renderJob(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string>;
   markDone(jobId: string, outputKey: string): Promise<void>;
   markFailed(jobId: string, message: string): Promise<void>;
   sendTaskSuccess(taskToken: string, outputKey: string): Promise<void>;
   sendTaskFailure(taskToken: string, message: string): Promise<void>;
   sendHeartbeat(taskToken: string): Promise<void>;
+  changeMessageVisibility(receiptHandle: string, seconds: number): Promise<void>;
   deleteMessage(receiptHandle: string): Promise<void>;
   requeueMessage(receiptHandle: string): Promise<void>;
   isSpotInterrupted(): boolean;
@@ -47,7 +48,9 @@ const TERMINAL_TASK_TOKEN_ERRORS = new Set([
   "InvalidToken",
 ]);
 
-function isTerminalTaskTokenError(err: unknown): boolean {
+const VISIBILITY_TIMEOUT_SECONDS = 900;
+
+export function isTerminalTaskTokenError(err: unknown): boolean {
   if (typeof err !== "object" || err === null) return false;
   const name = (err as { name?: unknown }).name;
   return typeof name === "string" && TERMINAL_TASK_TOKEN_ERRORS.has(name);
@@ -85,11 +88,22 @@ export async function processRenderMessage(
   opts?: { signal?: AbortSignal },
 ): Promise<void> {
   const timer = setInterval(() => {
-    deps.sendHeartbeat(msg.taskToken).catch((err: unknown) => logger.error(err, { jobId: msg.jobId }));
+    deps
+      .sendHeartbeat(msg.taskToken)
+      .catch((err: unknown) => logger.error(err, { jobId: msg.jobId, stage: "sendHeartbeat" }));
+    deps
+      .changeMessageVisibility(msg.receiptHandle, VISIBILITY_TIMEOUT_SECONDS)
+      .catch((err: unknown) => logger.error(err, { jobId: msg.jobId, stage: "changeMessageVisibility" }));
   }, 60_000);
 
   try {
-    await deps.markRunning(msg.jobId);
+    const claim = await deps.markRunning(msg.jobId);
+    if (!claim.claimed) {
+      logger.warn("Render job already claimed by another worker; skipping without deleting", {
+        jobId: msg.jobId,
+      });
+      return;
+    }
     const outputKey = await deps.renderJob(msg, opts?.signal);
     await deps.markDone(msg.jobId, outputKey);
     try {

@@ -1,7 +1,7 @@
 // Node built-ins for FFmpeg execution and temporary files
 import { spawn } from "node:child_process";
 import { createReadStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -152,6 +152,42 @@ export function watchSpotInterruption(
   return stop;
 }
 
+// Conditionally claim a queued render job (or resume one owned by the same worker)
+export async function markJobRunning(
+  doc: Pick<DynamoDBDocumentClient, "send">,
+  tableName: string,
+  jobId: string,
+  workerId: string,
+): Promise<{ claimed: boolean }> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { id: jobId },
+        ConditionExpression: "#st = :queued OR (#st = :running AND workerId = :workerId)",
+        UpdateExpression: "SET #st = :running, workerId = :workerId, startedAt = :now",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: {
+          ":queued": "queued",
+          ":running": "running",
+          ":workerId": workerId,
+          ":now": Date.now(),
+        },
+      }),
+    );
+    return { claimed: true };
+  } catch (err) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      (err as { name?: unknown }).name === "ConditionalCheckFailedException"
+    ) {
+      return { claimed: false };
+    }
+    throw err;
+  }
+}
+
 // Escape single quotes for FFmpeg concat demuxer file lines
 function escapeConcatPath(p: string): string {
   return p.replaceAll("'", "'\\''");
@@ -271,18 +307,9 @@ function startWorker(): void {
     }
   }
 
+  const workerId = process.env.WORKER_ID?.trim() || hostname();
   const deps: WorkerDeps = {
-    markRunning: async (jobId) => {
-      await doc.send(
-        new UpdateCommand({
-          TableName: RENDER_JOB_TABLE,
-          Key: { id: jobId },
-          UpdateExpression: "SET #st = :st, startedAt = :now",
-          ExpressionAttributeNames: { "#st": "status" },
-          ExpressionAttributeValues: { ":st": "running", ":now": Date.now() },
-        }),
-      );
-    },
+    markRunning: (jobId) => markJobRunning(doc, RENDER_JOB_TABLE, jobId, workerId),
     renderJob: renderManifest,
     markDone: async (jobId, outputKey) => {
       await doc.send(
@@ -314,6 +341,15 @@ function startWorker(): void {
     },
     sendHeartbeat: async (taskToken) => {
       await sfn.send(new SendTaskHeartbeatCommand({ taskToken }));
+    },
+    changeMessageVisibility: async (receiptHandle, seconds) => {
+      await sqs.send(
+        new ChangeMessageVisibilityCommand({
+          QueueUrl: QUEUE_URL,
+          ReceiptHandle: receiptHandle,
+          VisibilityTimeout: seconds,
+        }),
+      );
     },
     deleteMessage: async (receiptHandle) => {
       await sqs.send(new DeleteMessageCommand({ QueueUrl: QUEUE_URL, ReceiptHandle: receiptHandle }));

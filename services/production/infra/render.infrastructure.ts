@@ -10,6 +10,7 @@ export function createRenderFleetInfrastructure(
   isLive: boolean,
   assetsBucket: string,
   stateMachineArn: aws.Output<string> | string,
+  alertsTopicArn?: aws.Output<string> | string,
 ) {
   const renderJobTable = new aws.dynamodb.Table("RenderJobTable", {
     name: isLive ? "VF-RenderJob" : "VF-Dev-RenderJob",
@@ -69,7 +70,7 @@ export function createRenderFleetInfrastructure(
             },
             {
               Effect: "Allow",
-              Action: ["dynamodb:UpdateItem", "dynamodb:GetItem"],
+              Action: ["dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:GetItem"],
               Resource: jobTableArn,
             },
             {
@@ -99,6 +100,52 @@ export function createRenderFleetInfrastructure(
     threshold: 7200,
     dimensions: { QueueName: renderQueue.name },
     alarmDescription: "Render queue message older than 2 hours",
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
+
+  // CloudWatch alarm if any render message lands in the DLQ
+  new aws.cloudwatch.MetricAlarm("RenderDlqAlarm", {
+    name: `vf-${stage}-render-dlq-visible`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "ApproximateNumberOfMessagesVisible",
+    namespace: "AWS/SQS",
+    period: 60,
+    statistic: "Maximum",
+    threshold: 0,
+    dimensions: { QueueName: dlq.name },
+    alarmDescription: "One or more render messages landed in the DLQ",
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
+
+  // Lambda consumer that marks dead-lettered render jobs failed and fails their SFN task token
+  const dlqHandler = new sst.aws.Function("RenderDlqHandler", {
+    handler: "infrastructure/dlq-handler.handler",
+    timeout: "30 seconds",
+    memory: "256 MB",
+    environment: {
+      RENDER_JOB_TABLE_NAME: renderJobTable.name,
+    },
+    permissions: [
+      {
+        actions: ["dynamodb:UpdateItem"],
+        resources: [renderJobTable.arn],
+      },
+      {
+        actions: ["states:SendTaskFailure"],
+        resources: [stateMachineArn],
+      },
+      {
+        actions: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"],
+        resources: [dlq.arn],
+      },
+    ],
+  });
+
+  new aws.lambda.EventSourceMapping("RenderDlqMapping", {
+    eventSourceArn: dlq.arn,
+    functionName: dlqHandler.arn,
+    batchSize: 1,
   });
 
   // Publish render fleet configuration parameters to SSM
