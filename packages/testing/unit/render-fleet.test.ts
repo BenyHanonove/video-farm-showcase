@@ -17,8 +17,10 @@ import { markJobRunning, releaseJobClaim, runFfmpeg } from "@vf/production/worke
 import { handleDlqMessage } from "@vf/production/infrastructure/dlq-handler";
 import {
   decideFleetAction,
+  launchRenderWorker,
   launchWithSpotFallback,
 } from "@vf/production/infrastructure/fleet-ops";
+import { ConfigError } from "@vf/shared";
 
 describe("render worker FFmpeg args", () => {
   it("builds 1920x1080 30fps H.264/AAC command args with overlay text", () => {
@@ -83,6 +85,149 @@ describe("render fleet scaling decisions", () => {
     });
     assert.equal(instanceId, "i-ondemand123");
     assert.deepEqual(modes, [true, false]);
+  });
+
+  it("launchWithSpotFallback falls back on InsufficientInstanceCapacity and not on UnauthorizedOperation", async () => {
+    for (const code of [
+      "InsufficientInstanceCapacity",
+      "MaxSpotInstanceCountExceeded",
+      "SpotMaxPriceTooLow",
+      "Server.SpotInstanceCapacity",
+    ]) {
+      const modes: boolean[] = [];
+      const id = await launchWithSpotFallback(true, async (useSpot) => {
+        modes.push(useSpot);
+        if (useSpot) {
+          const err = new Error(code);
+          err.name = code;
+          throw err;
+        }
+        return `i-od-${code}`;
+      });
+      assert.equal(id, `i-od-${code}`);
+      assert.deepEqual(modes, [true, false], `expected fallback for ${code}`);
+    }
+
+    const authModes: boolean[] = [];
+    await assert.rejects(
+      () =>
+        launchWithSpotFallback(true, async (useSpot) => {
+          authModes.push(useSpot);
+          const err = new Error("You are not authorized to perform this operation.");
+          err.name = "UnauthorizedOperation";
+          throw err;
+        }),
+      (err: unknown) => err instanceof Error && err.name === "UnauthorizedOperation",
+    );
+    assert.deepEqual(authModes, [true]);
+  });
+
+  it("launchRenderWorker passes ClientToken derived from jobId", async () => {
+    const sent: Array<{ input?: Record<string, unknown> }> = [];
+    const fakeEc2 = {
+      send: async (cmd: { input?: Record<string, unknown> }) => {
+        sent.push(cmd);
+        return { Instances: [{ InstanceId: "i-abc123" }] };
+      },
+    };
+    const res = await launchRenderWorker(
+      {
+        ec2: fakeEc2 as never,
+        launchTemplateId: "lt-012345",
+        useSpot: false,
+        renderAmiId: "ami-0123456789abcdef0",
+        now: () => new Date("2026-12-19T12:00:00.000Z"),
+      },
+      { jobId: "job-42" },
+    );
+    assert.deepEqual(res, { instanceId: "i-abc123" });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.input?.ClientToken, "render-job-42");
+  });
+
+  it("launchRenderWorker sets terminate-on-shutdown and tags", async () => {
+    const sent: Array<{ input?: Record<string, unknown> }> = [];
+    const fakeEc2 = {
+      send: async (cmd: { input?: Record<string, unknown> }) => {
+        sent.push(cmd);
+        return { Instances: [{ InstanceId: "i-tagged" }] };
+      },
+    };
+    await launchRenderWorker(
+      {
+        ec2: fakeEc2 as never,
+        launchTemplateId: "lt-012345",
+        useSpot: true,
+        renderAmiId: "ami-0123456789abcdef0",
+        stage: "dev",
+        now: () => new Date("2026-12-19T12:34:56.000Z"),
+      },
+      { jobId: "job-tags" },
+    );
+    const input = sent[0]?.input as {
+      InstanceInitiatedShutdownBehavior?: string;
+      TagSpecifications?: Array<{
+        ResourceType?: string;
+        Tags?: Array<{ Key: string; Value: string }>;
+      }>;
+    };
+    assert.equal(input.InstanceInitiatedShutdownBehavior, "terminate");
+    const instanceSpec = input.TagSpecifications?.find((s) => s.ResourceType === "instance");
+    assert.ok(instanceSpec, "expected instance TagSpecifications");
+    const tags = new Map((instanceSpec.Tags ?? []).map((t) => [t.Key, t.Value]));
+    assert.equal(tags.get("vf:role"), "render-worker");
+    assert.equal(tags.get("vf:launchedAt"), "2026-12-19T12:34:56.000Z");
+    assert.equal(tags.get("vf:stage"), "dev");
+  });
+
+  it('launchRenderWorker refuses to launch if render-ami-id is "unconfigured"', async () => {
+    let called = false;
+    const fakeEc2 = {
+      send: async () => {
+        called = true;
+        return { Instances: [{ InstanceId: "i-should-not-launch" }] };
+      },
+    };
+    await assert.rejects(
+      () =>
+        launchRenderWorker(
+          {
+            ec2: fakeEc2 as never,
+            launchTemplateId: "lt-012345",
+            useSpot: false,
+            renderAmiId: "unconfigured",
+          },
+          { jobId: "job-unconf" },
+        ),
+      (err: unknown) => err instanceof ConfigError,
+    );
+    assert.equal(called, false);
+  });
+
+  it("launchRenderWorker uses distinct ClientToken on on-demand fallback after spot capacity error", async () => {
+    const tokens: string[] = [];
+    const fakeEc2 = {
+      send: async (cmd: { input?: Record<string, unknown> }) => {
+        tokens.push(String(cmd.input?.ClientToken ?? ""));
+        if (cmd.input?.InstanceMarketOptions) {
+          const err = new Error("No spot capacity");
+          err.name = "MaxSpotInstanceCountExceeded";
+          throw err;
+        }
+        return { Instances: [{ InstanceId: "i-fallback-1" }] };
+      },
+    };
+    const res = await launchRenderWorker(
+      {
+        ec2: fakeEc2 as never,
+        launchTemplateId: "lt-012345",
+        useSpot: true,
+        renderAmiId: "ami-0123456789abcdef0",
+      },
+      { jobId: "job-spot" },
+    );
+    assert.deepEqual(res, { instanceId: "i-fallback-1" });
+    assert.deepEqual(tokens, ["render-job-spot", "render-job-spot-od"]);
   });
 });
 

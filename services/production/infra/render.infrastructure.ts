@@ -83,10 +83,45 @@ export function createRenderFleetInfrastructure(
     ),
   });
 
-  new aws.iam.InstanceProfile("RenderWorkerProfile", {
+  const workerProfile = new aws.iam.InstanceProfile("RenderWorkerProfile", {
     name: `vf-${stage}-render-worker-profile`,
     role: workerRole.name,
   });
+
+  // SSM parameter holding the built worker AMI ID (initialized to "unconfigured" so safe launch refuses until built)
+  const renderAmiParamName = `/vf/${stage}/production/render-ami-id`;
+  const renderAmiParam = new aws.ssm.Parameter(
+    `Ssm${renderAmiParamName.replace(/[^a-zA-Z0-9]/g, "")}`,
+    { name: renderAmiParamName, type: "String", value: "unconfigured", overwrite: true },
+    { ignoreChanges: ["value"] },
+  );
+
+  // EC2 LaunchTemplate referencing the SSM AMI parameter (no hardcoded region or account ID)
+  const launchTemplate = new aws.ec2.LaunchTemplate(
+    "RenderWorkerLaunchTemplate",
+    {
+      name: `vf-${stage}-render-worker`,
+      updateDefaultVersion: true,
+      imageId: `resolve:ssm:${renderAmiParamName}`,
+      instanceType: "c7g.xlarge",
+      iamInstanceProfile: { arn: workerProfile.arn },
+      instanceInitiatedShutdownBehavior: "terminate",
+      metadataOptions: {
+        httpEndpoint: "enabled",
+        httpTokens: "required",
+      },
+      tagSpecifications: [
+        {
+          resourceType: "instance",
+          tags: {
+            "vf:role": "render-worker",
+            "vf:stage": stage,
+          },
+        },
+      ],
+    },
+    { dependsOn: [renderAmiParam] },
+  );
 
   // CloudWatch alarm if any render job sits in queue > 2 hours
   new aws.cloudwatch.MetricAlarm("RenderQueueAgeAlarm", {
@@ -173,6 +208,7 @@ export function createRenderFleetInfrastructure(
   });
 
   for (const [name, value, ignore] of ssmParams.slice(2)) {
+    if (name === renderAmiParamName) continue;
     const id = `Ssm${name.replace(/[^a-zA-Z0-9]/g, "")}`;
     new aws.ssm.Parameter(
       id,
@@ -181,5 +217,5 @@ export function createRenderFleetInfrastructure(
     );
   }
 
-  return { renderJobTable, renderQueue, dlq, workerRole };
+  return { renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate };
 }

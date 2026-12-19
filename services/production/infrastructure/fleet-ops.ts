@@ -3,10 +3,34 @@ import { GetCommand, PutCommand, type DynamoDBDocumentClient } from "@aws-sdk/li
 import { RunInstancesCommand, type EC2Client } from "@aws-sdk/client-ec2";
 import { GetQueueAttributesCommand, SendMessageCommand, type SQSClient } from "@aws-sdk/client-sqs";
 
-// Shared ID generator and response helpers
-import { newId, ok, type LayerResponse } from "@vf/shared";
+// Shared ID generator, typed errors, stage type, and response helpers
+import { ConfigError, newId, ok, type LayerResponse, type Stage } from "@vf/shared";
 
 export type FleetScalingAction = "schedule_start" | "scale_up" | "noop";
+
+// Real EC2 error codes indicating Spot capacity/price rejection eligible for on-demand fallback
+export const SPOT_CAPACITY_ERROR_CODES = new Set([
+  "InsufficientInstanceCapacity",
+  "MaxSpotInstanceCountExceeded",
+  "SpotMaxPriceTooLow",
+  "Server.SpotInstanceCapacity",
+]);
+
+export interface LaunchRenderWorkerDeps {
+  ec2: Pick<EC2Client, "send">;
+  launchTemplateId: string;
+  useSpot: boolean;
+  renderAmiId: string;
+  stage?: Stage;
+  now?: () => Date;
+}
+
+function isSpotCapacityError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (SPOT_CAPACITY_ERROR_CODES.has(error.name)) return true;
+  const code = (error as { Code?: unknown }).Code;
+  return typeof code === "string" && SPOT_CAPACITY_ERROR_CODES.has(code);
+}
 
 // Pure scaling decision matching 05-api-and-pipelines.md
 export function decideFleetAction(input: {
@@ -33,10 +57,7 @@ export async function launchWithSpotFallback(
   try {
     return await launchFn(true);
   } catch (error) {
-    const isCapacity =
-      error instanceof Error &&
-      (error.name === "InsufficientInstanceCapacity" || error.name === "SpotMaxPriceTooLow");
-    if (!isCapacity) throw error;
+    if (!isSpotCapacityError(error)) throw error;
     return launchFn(false);
   }
 }
@@ -80,18 +101,40 @@ export async function enqueueRenderJob(
   return ok({ jobId });
 }
 
-// Launch one EC2 render worker from the configured launch template
+// Launch one EC2 render worker from the configured launch template with idempotent ClientToken and tags
 export async function launchRenderWorker(
-  ec2: EC2Client,
-  launchTemplateId: string,
-  useSpot: boolean,
-): Promise<string> {
-  return launchWithSpotFallback(useSpot, async (spot) => {
-    const res = await ec2.send(
+  deps: LaunchRenderWorkerDeps,
+  input: { jobId: string },
+): Promise<{ instanceId: string }> {
+  const amiId = deps.renderAmiId.trim();
+  if (!amiId || amiId === "unconfigured") {
+    throw new ConfigError('Render worker AMI is not configured (render-ami-id is "unconfigured")', [
+      "render-ami-id",
+    ]);
+  }
+  const launchedAt = (deps.now ?? (() => new Date()))().toISOString();
+  const baseToken = `render-${input.jobId}`;
+  const tags = [
+    { Key: "vf:role", Value: "render-worker" },
+    { Key: "vf:launchedAt", Value: launchedAt },
+    ...(deps.stage ? [{ Key: "vf:stage", Value: deps.stage }] : []),
+  ];
+
+  const instanceId = await launchWithSpotFallback(deps.useSpot, async (spot) => {
+    const clientToken = deps.useSpot && !spot ? `${baseToken}-od` : baseToken;
+    const res = await deps.ec2.send(
       new RunInstancesCommand({
-        LaunchTemplate: { LaunchTemplateId: launchTemplateId },
+        LaunchTemplate: { LaunchTemplateId: deps.launchTemplateId },
         MinCount: 1,
         MaxCount: 1,
+        ClientToken: clientToken,
+        InstanceInitiatedShutdownBehavior: "terminate",
+        TagSpecifications: [
+          {
+            ResourceType: "instance",
+            Tags: tags,
+          },
+        ],
         ...(spot
           ? {
               InstanceMarketOptions: {
@@ -106,6 +149,8 @@ export async function launchRenderWorker(
     if (!id) throw new Error("EC2 RunInstances did not return an instanceId");
     return id;
   });
+
+  return { instanceId };
 }
 
 // Read live queue depth and FLEET lock status for GET /render/fleet
