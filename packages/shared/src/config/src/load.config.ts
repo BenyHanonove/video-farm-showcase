@@ -1,5 +1,5 @@
 // Typed configuration error
-import { ConfigError } from "@vf/shared/app.error";
+import { ConfigError } from "@vf/shared/errors/index";
 
 // Field specification for a single environment variable
 export interface ConfigFieldSpec {

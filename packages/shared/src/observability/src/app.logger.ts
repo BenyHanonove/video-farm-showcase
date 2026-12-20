@@ -1,6 +1,6 @@
 // Shared JSON, logging value types, and canonical env keys
-import { EnvKey } from "@vf/shared/env.config";
-import type { LogMeta, LoggableValue } from "@vf/shared/json.types";
+import { EnvKey } from "@vf/shared/config/index";
+import type { LogMeta, LoggableValue } from "@vf/shared/json/index";
 
 // Log severity and structured payload types
 type LogLevel = "debug" | "info" | "warn" | "error";

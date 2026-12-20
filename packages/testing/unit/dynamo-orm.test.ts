@@ -14,7 +14,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 
 // Subjects under test
-import { defineDynamoTable } from "@vf/shared/dynamo.schema";
+import { defineDynamoTable } from "@vf/shared/contracts/index";
 import {
   DynamoReadModel,
   DynamoWriteModel,

@@ -3,8 +3,8 @@ import type { z } from "zod";
 import { GetCommand, QueryCommand, type QueryCommandInput } from "@aws-sdk/lib-dynamodb";
 
 // Shared layer contract and typed DynamoDB table schema
-import { ok, type LayerResponse } from "@vf/shared/layer.contract";
-import type { DynamoTableSchema } from "@vf/shared/dynamo.schema";
+import { ok, type LayerResponse } from "@vf/shared/contracts/index";
+import type { DynamoTableSchema } from "@vf/shared/contracts/index";
 
 // Internal DynamoDB types and validation helpers
 import type { DynamoReadClient } from "@vf/runtime/db/src/types/dynamo.types";
