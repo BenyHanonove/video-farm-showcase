@@ -24,9 +24,9 @@ import { completeLinkCommand } from "@vf/insights/application/commands/link/link
 import { startLinkCommand } from "@vf/insights/application/commands/link/link.start";
 import { syncNowCommand } from "@vf/insights/application/commands/youtube/youtube.sync";
 import { unlinkCommand } from "@vf/insights/application/commands/youtube/youtube.unlink";
-import { getChannelMetricsQuery } from "@vf/insights/application/queries/channelMetrics.get";
-import { getSummaryQuery } from "@vf/insights/application/queries/summary.get";
-import { getVideoMetricsQuery } from "@vf/insights/application/queries/videoMetrics.get";
+import { getChannelMetricsQuery } from "@vf/insights/application/queries/channel/channelMetrics.get";
+import { getSummaryQuery } from "@vf/insights/application/queries/summary/summary.get";
+import { getVideoMetricsQuery } from "@vf/insights/application/queries/video/videoMetrics.get";
 import {
   getChannel,
   type InsightsReadDeps,

@@ -8,10 +8,10 @@ import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 // Application commands and queries under test
 import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
 import { startBuildCommand } from "@vf/production/application/commands/build/build.start";
-import { getCostsQuery } from "@vf/production/application/queries/costs.get";
-import { getFleetQuery } from "@vf/production/application/queries/fleet.get";
-import { getVideoQuery } from "@vf/production/application/queries/video.get";
-import { listVideosQuery } from "@vf/production/application/queries/videos.list";
+import { getCostsQuery } from "@vf/production/application/queries/costs/costs.get";
+import { getFleetQuery } from "@vf/production/application/queries/fleet/fleet.get";
+import { getVideoQuery } from "@vf/production/application/queries/video/video.get";
+import { listVideosQuery } from "@vf/production/application/queries/video/videos.list";
 
 const ctx: RequestContext = {
   requestId: "req-1",
