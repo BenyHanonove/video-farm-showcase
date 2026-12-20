@@ -1,5 +1,5 @@
 // INSTRUCTION-ONLY SCRIPT: prints manual Google Drive OAuth setup instructions; does not perform OAuth or write secrets.
-// Usage: AWS_PROFILE=benjamin AWS_REGION=eu-west-1 npx tsx scripts/link-drive.ts --stage dev
+// Usage: AWS_PROFILE=benjamin AWS_REGION=eu-west-1 npx tsx scripts/linkDrive.script.ts --stage dev
 import { fileURLToPath } from "node:url";
 
 // Shared structured logger
@@ -27,7 +27,7 @@ async function main(): Promise<void> {
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
-if (isMain && process.argv[1]?.includes("link-drive")) {
+if (isMain && process.argv[1]?.includes("linkDrive.script")) {
   void (async () => {
     try {
       await main();

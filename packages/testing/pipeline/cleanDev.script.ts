@@ -157,7 +157,7 @@ export async function cleanDev(stage: string): Promise<void> {
 
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
-if (isMain && process.argv[1]?.includes("clean-dev")) {
+if (isMain && process.argv[1]?.includes("cleanDev.script")) {
   void (async () => {
     try {
       await cleanDev(parseStageArg(process.argv.slice(2)));

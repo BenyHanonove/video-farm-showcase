@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 // Subject under test
-import { checkLayers, checkIacIam, checkCqrs } from "@vf/testing/pipeline/layer-check";
+import { checkLayers, checkIacIam, checkCqrs } from "@vf/testing/pipeline/layerCheck.script";
 
 // Execute callback inside an isolated temporary repo directory
 function withTempRepo(fn: (dir: string) => void): void {

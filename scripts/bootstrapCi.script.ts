@@ -245,7 +245,7 @@ async function main(): Promise<void> {
 
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
-if (isMain && process.argv[1]?.includes("bootstrap-ci")) {
+if (isMain && process.argv[1]?.includes("bootstrapCi.script")) {
   void (async () => {
     try {
       await main();

@@ -1,5 +1,5 @@
 // INSTRUCTION-ONLY SCRIPT: prints manual arm64 EC2 render AMI build instructions; does not launch EC2 or create an AMI.
-// Usage: AWS_PROFILE=benjamin AWS_REGION=eu-west-1 npx tsx scripts/build-render-ami.ts --stage dev
+// Usage: AWS_PROFILE=benjamin AWS_REGION=eu-west-1 npx tsx scripts/buildRenderAmi.script.ts --stage dev
 import { fileURLToPath } from "node:url";
 
 // Shared logger
@@ -27,7 +27,7 @@ async function main(): Promise<void> {
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
-if (isMain && process.argv[1]?.includes("build-render-ami")) {
+if (isMain && process.argv[1]?.includes("buildRenderAmi.script")) {
   void (async () => {
     try {
       await main();

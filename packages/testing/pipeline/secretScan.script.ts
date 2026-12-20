@@ -8,7 +8,7 @@ export const DEFAULT_ROOT = join(__dirname, "..", "..", "..");
 
 // Directories and self-referencing files excluded from scanning
 const SKIP_DIRS = new Set(["node_modules", ".sst", "dist", ".git", ".worktrees"]);
-const SKIP_FILES = new Set(["package-lock.json", "packages/testing/pipeline/secret-scan.ts", "packages/testing/unit/secret-scan.test.ts"]);
+const SKIP_FILES = new Set(["package-lock.json", "packages/testing/pipeline/secretScan.script.ts", "packages/testing/unit/secret-scan.test.ts"]);
 
 // Regex patterns for common credential leaks
 const SECRET_PATTERNS: Array<{ name: string; regex: RegExp }> = [
@@ -53,7 +53,7 @@ export function scanSecrets(rootDir: string = DEFAULT_ROOT): string[] {
 
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
-if (isMain && process.argv[1]?.includes("secret-scan")) {
+if (isMain && process.argv[1]?.includes("secretScan.script")) {
   const findings = scanSecrets(DEFAULT_ROOT);
   if (findings.length > 0) {
     console.error(`Secret scan FAILED (${findings.length} finding(s)):`);

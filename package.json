@@ -11,18 +11,18 @@
   "scripts": {
     "type-check": "tsc --noEmit",
     "lint": "eslint .",
-    "layer-check": "tsx packages/testing/pipeline/layer-check.ts",
-    "secret-scan": "tsx packages/testing/pipeline/secret-scan.ts",
+    "layer-check": "tsx packages/testing/pipeline/layerCheck.script.ts",
+    "secret-scan": "tsx packages/testing/pipeline/secretScan.script.ts",
     "test": "npm run test:unit",
     "test:unit": "node packages/testing/pipeline/run-unit-tests.js",
     "test:e2e": "node packages/testing/pipeline/run-lifecycles.js",
-    "test:smoke": "tsx packages/testing/pipeline/smoke-live.ts",
-    "test:models": "tsx packages/testing/pipeline/test-models.ts",
+    "test:smoke": "tsx packages/testing/pipeline/smokeLive.script.ts",
+    "test:models": "tsx packages/testing/pipeline/testModels.script.ts",
     "deploy:stage": "node packages/testing/pipeline/deploy-stage.js",
     "pipeline": "node packages/testing/pipeline/deploy.js",
-    "clean:dev": "tsx packages/testing/pipeline/clean-dev.ts",
-    "seed:dev": "tsx packages/testing/pipeline/seed-dev.ts",
-    "vf": "tsx packages/testing/cli/vf.ts"
+    "clean:dev": "tsx packages/testing/pipeline/cleanDev.script.ts",
+    "seed:dev": "tsx packages/testing/pipeline/seedDev.script.ts",
+    "vf": "tsx packages/testing/cli/vf.cli.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.25.0",

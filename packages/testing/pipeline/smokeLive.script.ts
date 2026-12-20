@@ -67,7 +67,7 @@ export async function runLiveSmoke(stage: string): Promise<void> {
 
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
-if (isMain && process.argv[1]?.includes("smoke-live")) {
+if (isMain && process.argv[1]?.includes("smokeLive.script")) {
   const idx = process.argv.indexOf("--stage");
   const stage = idx >= 0 && process.argv[idx + 1] ? process.argv[idx + 1]! : "live";
   void (async () => {

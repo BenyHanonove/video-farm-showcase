@@ -24,7 +24,7 @@ export async function handleAuthGuard(
   event: AuthGuardEvent,
   getAllowedEmails: () => Promise<string[]> = fetchAllowedEmailsFromSsm,
 ): Promise<AuthGuardEvent> {
-  // Allow admin-created accounts from scripts/create-admin.ts
+  // Allow admin-created accounts from scripts/createAdmin.script.ts
   if (event.triggerSource === "PreSignUp_AdminCreateUser") {
     return event;
   }

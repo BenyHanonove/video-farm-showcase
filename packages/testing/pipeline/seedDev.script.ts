@@ -12,7 +12,7 @@ export async function seedDev(): Promise<void> {
 
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
-if (isMain && process.argv[1]?.includes("seed-dev")) {
+if (isMain && process.argv[1]?.includes("seedDev.script")) {
   void (async () => {
     try {
       await seedDev();

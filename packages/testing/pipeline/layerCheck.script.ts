@@ -503,7 +503,7 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
 
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
-if (isMain && process.argv[1]?.includes("layer-check")) {
+if (isMain && process.argv[1]?.includes("layerCheck.script")) {
   const importViolations = checkLayers(DEFAULT_ROOT);
   const iamViolations = checkIacIam(DEFAULT_ROOT);
   const cqrsViolations = checkCqrs(DEFAULT_ROOT);

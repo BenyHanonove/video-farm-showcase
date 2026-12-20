@@ -15,7 +15,7 @@ import {
 import { logger } from "@vf/shared";
 
 // Run once per stage by the owner. Password is typed hidden into the terminal.
-// AWS_PROFILE=benjamin AWS_REGION=eu-west-1 USER_POOL_ID=<id> npx tsx scripts/create-admin.ts
+// AWS_PROFILE=benjamin AWS_REGION=eu-west-1 USER_POOL_ID=<id> npx tsx scripts/createAdmin.script.ts
 const userPoolId = process.env.USER_POOL_ID;
 if (!userPoolId) {
   process.stderr.write("Set USER_POOL_ID (from SSM /vf/<stage>/cognito/user-pool-id).\n");
