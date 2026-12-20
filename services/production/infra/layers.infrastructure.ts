@@ -4,6 +4,7 @@ import type { Output } from "@pulumi/pulumi";
 
 // Shared stage type and ARN builders
 import { buildDynamoTableArn, buildSsmParameterArn, type Stage } from "@vf/shared";
+import { openRouterKeyParam } from "@vf/runtime";
 
 // Render fleet output contract
 import type { RenderResources } from "@vf/production/infra/render.infrastructure";
@@ -38,6 +39,10 @@ export function createProductionLayers(
   const defaultsParamArn = $util
     .all([region, accountId])
     .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/defaults/*`));
+
+  const openRouterKeyArn = $util
+    .all([region, accountId])
+    .apply(([r, a]) => buildSsmParameterArn(r, a, openRouterKeyParam(stage)));
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ProductionDomain", {
@@ -91,7 +96,7 @@ export function createProductionLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn],
+        resources: [defaultsParamArn, openRouterKeyArn],
       },
       {
         actions: ["states:StartExecution"],

@@ -11,7 +11,7 @@ import { SSMClient } from "@aws-sdk/client-ssm";
 import { EnvKey, err, NotImplementedError, requireStage, type JsonObject, type JsonValue } from "@vf/shared";
 
 // Runtime layer handler wrapper
-import { createLayerHandler } from "@vf/runtime";
+import { createCachedReader, createLayerHandler, createSsmSecureReader, resolveProviderKey } from "@vf/runtime";
 
 // Domain video types
 import type { RawScene, VideoStatus } from "@vf/production/domain/video.domain";
@@ -56,14 +56,19 @@ const sqs = new SQSClient({});
 const renderJobTable = process.env[EnvKey.RenderJobTableName] ?? "";
 const renderQueueUrl = process.env[EnvKey.RenderQueueUrl] ?? "";
 
+const ssm = new SSMClient({});
+const stage = requireStage(process.env[EnvKey.Stage]);
+const readSecret = createCachedReader(createSsmSecureReader(ssm));
+
 // Shared AWS clients reused across warm invocations
 const deps: BuildDeps = {
   doc: DynamoDBDocumentClient.from(new DynamoDBClient({})),
   s3: new S3Client({}),
-  ssm: new SSMClient({}),
+  ssm,
   sfn: new SFNClient({}),
   events: new EventBridgeClient({}),
-  stage: requireStage(process.env[EnvKey.Stage]),
+  stage,
+  resolveKey: (provider) => resolveProviderKey(provider, stage, readSecret),
   videoTable: process.env[EnvKey.VideoTableName] ?? "",
   channelTable: process.env[EnvKey.ChannelTableName] ?? "",
   modelTable: process.env[EnvKey.ModelTableName] ?? "",

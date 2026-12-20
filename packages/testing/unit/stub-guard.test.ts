@@ -61,6 +61,7 @@ function makeBuildDeps(overrides: Partial<BuildDeps> & { chatResponse: string })
     sfn: { send: async () => ({}) } as object as BuildDeps["sfn"],
     events: { send: async () => ({}) } as object as BuildDeps["events"],
     stage: "dev",
+    resolveKey: async () => undefined,
     videoTable: "videos",
     channelTable: "channels",
     modelTable: "models",

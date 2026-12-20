@@ -124,6 +124,7 @@ function makeFakeDeps(
     sfn: {} as BuildDeps["sfn"],
     events: {} as BuildDeps["events"],
     stage: "dev",
+    resolveKey: async () => undefined,
     videoTable: "VF-Dev-Video",
     channelTable: "VF-Dev-Channel",
     modelTable: "VF-Dev-Model",

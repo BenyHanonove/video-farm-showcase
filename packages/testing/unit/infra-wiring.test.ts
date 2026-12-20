@@ -335,3 +335,11 @@ describe("production S3 wiring (H5 T1)", () => {
     assert.ok(read("services/production/infra/render.infrastructure.ts").includes("/work/*"));
   });
 });
+
+describe("production OpenRouter key access (H5 T2)", () => {
+  it("production infrastructure Lambda reads only the OpenRouter key parameter", () => {
+    const src = readFileSync(join(REPO_ROOT, "services/production/infra/layers.infrastructure.ts"), "utf8");
+    assert.ok(src.includes("openRouterKeyParam(stage)"));
+    assert.ok(src.includes("defaultsParamArn, openRouterKeyArn"));
+  });
+});

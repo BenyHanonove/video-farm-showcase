@@ -21,6 +21,7 @@ import {
   type LayerResponse,
   type ModelStep,
   type ModelStepConfig,
+  type ProviderName,
   type RequestContext,
   type Stage,
 } from "@vf/shared";
@@ -31,6 +32,7 @@ import {
   buildScenesPrompt,
   buildScriptPrompt,
   createProviders,
+  type ProviderBundle,
 } from "@vf/providers";
 
 // Domain video types and table schemas
@@ -109,6 +111,7 @@ export interface BuildDeps {
   busName: string;
   stateMachineArn: string;
   renderJobTable?: string;
+  resolveKey: (provider: ProviderName) => Promise<string | undefined>;
   providersFactory?: typeof createProviders;
 }
 
@@ -199,8 +202,15 @@ export function parseStepConfig(
     throw new ConfigError(`Model step config for step "${step}" is missing required "model" field`, [step]);
   }
 
+  const provider = record.provider;
+  if (provider !== "openrouter" && provider !== "mock") {
+    throw new ConfigError(`Model step config for step "${step}" has an unknown provider`, [step]);
+  }
+  if (provider === "mock" && stage === "live") {
+    throw new ConfigError(`Mock provider is not allowed in live stage for step "${step}"`, [step]);
+  }
   const result: StepConfig = {
-    provider: record.provider as StepConfig["provider"],
+    provider,
     model: record.model,
     params: (record.params as JsonObject | undefined) ?? {},
   };
@@ -216,6 +226,9 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep):
   const res = await modelRead.get({ channelId, step });
   if (res.ok && res.data) {
     const r = res.data;
+    if (r.provider === "mock" && deps.stage === "live") {
+      throw new ConfigError(`Mock provider is not allowed in live stage for step "${step}"`, [step]);
+    }
     return {
       provider: r.provider,
       model: r.model,
@@ -227,6 +240,29 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep):
   }
   const param = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/defaults/${step}` }));
   return parseStepConfig(param.Parameter?.Value, step, deps.stage);
+}
+
+// Resolve a step's model config and provider bundle; configuration problems become Upstream errors without leaking parameter names
+async function prepareStep(
+  deps: BuildDeps,
+  channelId: string,
+  step: ModelStep,
+): Promise<LayerResponse<{ setting: ModelStepConfig; providers: ProviderBundle }>> {
+  let setting: ModelStepConfig;
+  try {
+    setting = await resolveStep(deps, channelId, step);
+  } catch (error) {
+    if (error instanceof ConfigError) return err("Upstream", error.message);
+    throw error;
+  }
+  try {
+    const apiKey = setting.provider === "mock" ? undefined : await deps.resolveKey(setting.provider);
+    const factory = deps.providersFactory ?? createProviders;
+    return ok({ setting, providers: factory(setting.provider, apiKey) });
+  } catch (error) {
+    if (error instanceof ConfigError) return err("Upstream", "OpenRouter API key is not configured for this stage");
+    throw error;
+  }
 }
 
 // Idempotently upsert a step/asset cost entry keyed by `key` and record step status on the Video item
@@ -362,11 +398,12 @@ export async function buildResearch(
   deps: BuildDeps,
   input: { channelId: string; videoId: string; pitchId: string },
 ): Promise<LayerResponse<{ researchKey: string }>> {
-  const setting = await resolveStep(deps, input.channelId, "research");
+  const prep = await prepareStep(deps, input.channelId, "research");
+  if (!prep.ok) return prep;
+  const { setting, providers } = prep.data;
   const pitchRead = new DynamoReadModel(deps.doc, deps.pitchTable, PitchReadTableSchema);
   const pitchRes = await pitchRead.get({ channelId: input.channelId, id: input.pitchId });
   const pitch = pitchRes.ok ? pitchRes.data : null;
-  const providers = createProviders(setting.provider, process.env[EnvKey.OpenRouterApiKey]);
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
@@ -480,9 +517,9 @@ export async function buildScript(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
 ): Promise<LayerResponse<{ hook: string; body: string; bannedTopics: string[] }>> {
-  const setting = await resolveStep(deps, input.channelId, "script");
-  const factory = deps.providersFactory ?? createProviders;
-  const providers = factory(setting.provider, process.env[EnvKey.OpenRouterApiKey]);
+  const prep = await prepareStep(deps, input.channelId, "script");
+  if (!prep.ok) return prep;
+  const { setting, providers } = prep.data;
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
@@ -515,12 +552,12 @@ export async function buildPlanScenesDraft(
   input: { channelId: string; videoId: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ rawScenes: RawScene[]; basePrompt: string; motifSnippets: string[]; negativePrompt: string }>> {
-  const setting = await resolveStep(deps, input.channelId, "scenes");
+  const prep = await prepareStep(deps, input.channelId, "scenes");
+  if (!prep.ok) return prep;
+  const { setting, providers } = prep.data;
   const channelRead = new DynamoReadModel(deps.doc, deps.channelTable, ChannelReadTableSchema);
   const chRes = await channelRead.get({ owner: ctx.ownerId, id: input.channelId });
   const ch = chRes.ok ? chRes.data : null;
-  const factory = deps.providersFactory ?? createProviders;
-  const providers = factory(setting.provider, process.env[EnvKey.OpenRouterApiKey]);
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
@@ -577,11 +614,12 @@ export async function buildGenerateAssets(
 ): Promise<LayerResponse<{ count: number }>> {
   const scenesKey = workKey(input.channelId, input.videoId, "scenes.json");
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, scenesKey);
-  const imageSetting = await resolveStep(deps, input.channelId, "image");
-  const voiceSetting = await resolveStep(deps, input.channelId, "voice");
-  const factory = deps.providersFactory ?? createProviders;
-  const imgProviders = factory(imageSetting.provider, process.env[EnvKey.OpenRouterApiKey]);
-  const voiceProviders = factory(voiceSetting.provider, process.env[EnvKey.OpenRouterApiKey]);
+  const imagePrep = await prepareStep(deps, input.channelId, "image");
+  if (!imagePrep.ok) return imagePrep;
+  const voicePrep = await prepareStep(deps, input.channelId, "voice");
+  if (!voicePrep.ok) return voicePrep;
+  const { setting: imageSetting, providers: imgProviders } = imagePrep.data;
+  const { setting: voiceSetting, providers: voiceProviders } = voicePrep.data;
 
   const errors = await runWithConcurrency(scenes, ASSET_GENERATION_CONCURRENCY, async (scene) => {
     const imgKey = sceneAssetKey(input.channelId, input.videoId, scene, "image");
@@ -657,11 +695,12 @@ export async function buildFinalize(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
 ): Promise<LayerResponse<{ thumbKey: string }>> {
-  const metaSetting = await resolveStep(deps, input.channelId, "metadata");
-  const thumbSetting = await resolveStep(deps, input.channelId, "thumbnail");
-  const factory = deps.providersFactory ?? createProviders;
-  const metaProviders = factory(metaSetting.provider, process.env[EnvKey.OpenRouterApiKey]);
-  const thumbProviders = factory(thumbSetting.provider, process.env[EnvKey.OpenRouterApiKey]);
+  const metaPrep = await prepareStep(deps, input.channelId, "metadata");
+  if (!metaPrep.ok) return metaPrep;
+  const thumbPrep = await prepareStep(deps, input.channelId, "thumbnail");
+  if (!thumbPrep.ok) return thumbPrep;
+  const { setting: metaSetting, providers: metaProviders } = metaPrep.data;
+  const { setting: thumbSetting, providers: thumbProviders } = thumbPrep.data;
 
   const metaRes = await metaProviders.chat.complete({
     model: metaSetting.model,
