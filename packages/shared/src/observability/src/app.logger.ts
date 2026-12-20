@@ -86,38 +86,38 @@ function serializeError(err: Error | string): {
 export const logger = {
   debug(message: string, meta?: LogMeta): void {
     writeLine(process.stdout, {
+      ...meta,
       level: "debug",
       timestamp: new Date().toISOString(),
       message,
-      ...meta,
     });
   },
 
   info(message: string, meta?: LogMeta): void {
     writeLine(process.stdout, {
+      ...meta,
       level: "info",
       timestamp: new Date().toISOString(),
       message,
-      ...meta,
     });
   },
 
   warn(message: string, meta?: LogMeta): void {
     writeLine(process.stderr, {
+      ...meta,
       level: "warn",
       timestamp: new Date().toISOString(),
       message,
-      ...meta,
     });
   },
 
   error(err: Error | string, meta?: LogMeta): void {
     const info = serializeError(err);
     writeLine(process.stderr, {
+      ...meta,
       level: "error",
       timestamp: new Date().toISOString(),
       ...info,
-      ...meta,
     });
   },
 };

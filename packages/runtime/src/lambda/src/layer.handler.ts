@@ -28,7 +28,7 @@ export function createLayerHandler(registry: LayerRegistry) {
       return err("Validation", "Invalid layer request payload");
     }
 
-    const fn = registry[event.op];
+    const fn = Object.hasOwn(registry, event.op) ? registry[event.op] : undefined;
     if (!fn) {
       return err("Validation", `Unknown operation: ${event.op}`);
     }

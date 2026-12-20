@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 // Runtime invoker and shared contract types
 import { LambdaInvoker, NON_IDEMPOTENT_OPS } from "@vf/runtime";
-import { ok, type RequestContext } from "@vf/shared";
+import { EnvKey, ok, type RequestContext } from "@vf/shared";
 
 const ctx: RequestContext = {
   requestId: "req-retry-1",
@@ -131,5 +131,55 @@ describe("LambdaInvoker retry & timeout", () => {
     } finally {
       process.stderr.write = origWrite;
     }
+  });
+
+  it("FunctionError body is logged without trace unless LOG_STACKS=1", async () => {
+    const payload = new TextEncoder().encode(
+      JSON.stringify({ errorType: "Error", errorMessage: "x", trace: ["at secret"] }),
+    );
+    const invoker = new LambdaInvoker(
+      {
+        send: async () => ({
+          FunctionError: "Unhandled",
+          Payload: payload,
+        }),
+      },
+      arns,
+    );
+
+    const origLogStacks = process.env[EnvKey.LogStacks];
+    const origWrite = process.stderr.write.bind(process.stderr);
+    let stderrUnset = "";
+    let stderrEnabled = "";
+
+    try {
+      delete process.env[EnvKey.LogStacks];
+      process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+        stderrUnset += chunk.toString();
+        return true;
+      }) as typeof process.stderr.write;
+      const res1 = await invoker.call("infrastructure", "channelRepo.get", {}, ctx);
+      assert.equal(res1.ok, false);
+
+      process.env[EnvKey.LogStacks] = "1";
+      process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+        stderrEnabled += chunk.toString();
+        return true;
+      }) as typeof process.stderr.write;
+      const res2 = await invoker.call("infrastructure", "channelRepo.get", {}, ctx);
+      assert.equal(res2.ok, false);
+    } finally {
+      process.stderr.write = origWrite;
+      if (origLogStacks === undefined) {
+        delete process.env[EnvKey.LogStacks];
+      } else {
+        process.env[EnvKey.LogStacks] = origLogStacks;
+      }
+    }
+
+    assert.match(stderrUnset, /errorType/);
+    assert.doesNotMatch(stderrUnset, /at secret/);
+    assert.match(stderrEnabled, /errorType/);
+    assert.match(stderrEnabled, /at secret/);
   });
 });

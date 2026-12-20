@@ -7,11 +7,13 @@ import {
   err,
   logger,
   type Invoker,
+  type JsonObject,
   type JsonValue,
   type LayerClient,
   type LayerRequest,
   type LayerResponse,
   type LayerTarget,
+  type LogMeta,
   type RequestContext,
 } from "@vf/shared";
 import { isTransientAwsError, withRetry } from "@vf/runtime/retry/index";
@@ -103,12 +105,27 @@ export class LambdaInvoker implements Invoker {
     // Map unhandled Lambda crashes to Upstream without leaking stack traces
     if (result.FunctionError) {
       const bodyText = result.Payload ? new TextDecoder().decode(result.Payload) : "";
-      logger.error(new Error(`Lambda FunctionError: ${result.FunctionError}`), {
+      let errorType: string | undefined;
+      let errorMessage: string | undefined;
+      try {
+        const parsed = JSON.parse(bodyText) as JsonValue;
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          const obj = parsed as JsonObject;
+          if (typeof obj.errorType === "string") errorType = obj.errorType;
+          if (typeof obj.errorMessage === "string") errorMessage = obj.errorMessage;
+        }
+      } catch {
+        // Non-JSON FunctionError payload; omit raw body unless LOG_STACKS=1
+      }
+      const meta: LogMeta = {
         target,
         op,
         requestId: ctx.requestId,
-        bodyText,
-      });
+        ...(errorType !== undefined ? { errorType } : {}),
+        ...(errorMessage !== undefined ? { errorMessage } : {}),
+        ...(process.env[EnvKey.LogStacks] === "1" ? { bodyText } : {}),
+      };
+      logger.error(new Error(`Lambda FunctionError: ${result.FunctionError}`), meta);
       return err("Upstream", `Upstream ${target} layer error`);
     }
 

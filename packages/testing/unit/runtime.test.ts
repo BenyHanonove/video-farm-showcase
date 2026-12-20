@@ -82,6 +82,17 @@ describe("createLayerHandler", () => {
     }
   });
 
+  it("rejects inherited op names", async () => {
+    const handler = createLayerHandler({ ping: async () => ok(1) });
+    for (const op of ["constructor", "toString", "hasOwnProperty", "valueOf", "__proto__"]) {
+      const res = await handler({ op, payload: {}, ctx });
+      assert.equal(res.ok, false, `expected Validation error for inherited op "${op}"`);
+      if (!res.ok) {
+        assert.equal(res.error.type, "Validation");
+      }
+    }
+  });
+
   it("returns Validation error for malformed request", async () => {
     const handler = createLayerHandler({});
     const res = await handler({ invalid: true });
