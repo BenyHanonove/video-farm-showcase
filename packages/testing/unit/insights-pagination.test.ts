@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 // External AWS SDK commands
 import { QueryCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoReadClient } from "@vf/runtime";
-import type { JsonObject } from "@vf/shared/json-types";
+import type { JsonObject } from "@vf/shared/json.types";
 
 // Units under test
 import {

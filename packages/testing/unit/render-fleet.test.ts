@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 // Worker and fleet helpers under test
 import { TimeoutError } from "@vf/runtime";
-import type { JsonObject, JsonValue } from "@vf/shared/json-types";
+import type { JsonObject, JsonValue } from "@vf/shared/json.types";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpeg-args";
 import {
   parseRenderMessage,

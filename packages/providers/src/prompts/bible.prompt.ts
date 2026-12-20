@@ -1,5 +1,5 @@
 // Chat message type
-import type { ChatMessage } from "@vf/providers/types";
+import type { ChatMessage } from "@vf/providers/providers.types";
 
 // Build prompt to generate an initial channel bible as strict JSON
 export function buildBiblePrompt(input: {

@@ -15,7 +15,7 @@ import {
   type BuildDeps,
 } from "@vf/production/infrastructure/build-ops";
 import type { CostEntry, RawScene } from "@vf/production/domain/video";
-import type { JsonValue } from "@vf/shared/json-types";
+import type { JsonValue } from "@vf/shared/json.types";
 
 interface FakeStore {
   s3Objects: Map<string, Buffer | string>;

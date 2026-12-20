@@ -2,13 +2,13 @@
 import type { ProviderName } from "@vf/shared";
 
 // Concrete provider adapters and bundle interface
-import { MockChatProvider, MockImageProvider, MockSpeechProvider } from "@vf/providers/mock";
+import { MockChatProvider, MockImageProvider, MockSpeechProvider } from "@vf/providers/mock.provider";
 import {
   OpenRouterChatProvider,
   OpenRouterImageProvider,
   OpenRouterSpeechProvider,
-} from "@vf/providers/openrouter";
-import type { FetchLike, ProviderBundle } from "@vf/providers/types";
+} from "@vf/providers/openrouter.provider";
+import type { FetchLike, ProviderBundle } from "@vf/providers/providers.types";
 
 // Select provider adapters strictly by the registry provider field (never by stage)
 export function createProviders(

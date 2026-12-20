@@ -1,5 +1,5 @@
 // Shared strict JSON types (no unknown/any)
-import type { JsonValue } from "@vf/shared/json-types";
+import type { JsonValue } from "@vf/shared/json.types";
 
 // Provider interfaces for deterministic mock implementations
 import type {
@@ -10,7 +10,7 @@ import type {
   ProviderResult,
   SpeechProvider,
   SpeechRequest,
-} from "@vf/providers/types";
+} from "@vf/providers/providers.types";
 
 // Minimal valid 1x1 transparent PNG fixture
 const TINY_PNG = new Uint8Array(

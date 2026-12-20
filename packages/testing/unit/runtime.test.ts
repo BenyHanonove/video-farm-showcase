@@ -16,7 +16,7 @@ import {
   layerErrorToHttp,
 } from "@vf/runtime";
 import { ok, err, type RequestContext } from "@vf/shared";
-import type { JsonValue } from "@vf/shared/json-types";
+import type { JsonValue } from "@vf/shared/json.types";
 
 // Shared test request context
 const ctx: RequestContext = {

@@ -11,7 +11,7 @@ import {
   isValidUlid,
   logger,
 } from "@vf/shared";
-import { parseJsonValue, toError, type JsonValue } from "@vf/shared/json-types";
+import { parseJsonValue, toError, type JsonValue } from "@vf/shared/json.types";
 
 describe("packages/shared", () => {
   it("builds ok and err LayerResponse shapes", () => {

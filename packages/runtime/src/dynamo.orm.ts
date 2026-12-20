@@ -12,10 +12,10 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 
 // Shared layer contract, DTO helpers, JSON types, and typed DynamoDB table schema
-import { zodIssuesToJson } from "@vf/shared/dto";
-import type { JsonValue } from "@vf/shared/json-types";
-import { err, ok, type LayerResponse } from "@vf/shared/layer-contract";
-import type { DynamoTableSchema } from "@vf/shared/dynamo-schema";
+import { zodIssuesToJson } from "@vf/shared/base.dto";
+import type { JsonValue } from "@vf/shared/json.types";
+import { err, ok, type LayerResponse } from "@vf/shared/layer.contract";
+import type { DynamoTableSchema } from "@vf/shared/dynamo.schema";
 
 type DynamoAttributeRecord = Record<string, object | string | number | boolean | null>;
 

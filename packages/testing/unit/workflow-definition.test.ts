@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared layer contracts and helpers
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
-import type { JsonObject } from "@vf/shared/json-types";
+import type { JsonObject } from "@vf/shared/json.types";
 
 // Workflow builder and application step under test
 import {

@@ -1,6 +1,6 @@
 // Shared layer contract and JSON value types
-import type { JsonValue } from "@vf/shared/json-types";
-import type { DomainErrorType } from "@vf/shared/layer-contract";
+import type { JsonValue } from "@vf/shared/json.types";
+import type { DomainErrorType } from "@vf/shared/layer.contract";
 
 // Standard HTTP API response wrapper
 export interface ApiResponse<T> {

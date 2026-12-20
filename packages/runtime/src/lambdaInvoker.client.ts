@@ -13,7 +13,7 @@ import {
   type LayerTarget,
   type RequestContext,
 } from "@vf/shared";
-import { isTransientAwsError, withRetry } from "@vf/runtime/retry";
+import { isTransientAwsError, withRetry } from "@vf/runtime/retry.helper";
 
 // Operations that must not be automatically retried on transient errors
 export const NON_IDEMPOTENT_OPS: ReadonlySet<string> = new Set([

@@ -2,7 +2,7 @@
 import type { ProviderName } from "@vf/shared";
 
 // Provider model and fetch types
-import type { FetchLike, OpenRouterModel, OutputModality } from "@vf/providers/types";
+import type { FetchLike, OpenRouterModel, OutputModality } from "@vf/providers/providers.types";
 
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
 const DEFAULT_TTL_MS = 3_600_000;

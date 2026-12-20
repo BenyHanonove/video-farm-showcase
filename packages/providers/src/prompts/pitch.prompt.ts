@@ -1,5 +1,5 @@
 // Chat message type
-import type { ChatMessage } from "@vf/providers/types";
+import type { ChatMessage } from "@vf/providers/providers.types";
 
 // Build prompt to generate candidate video pitches avoiding existing topics
 export function buildPitchPrompt(input: {

@@ -1,6 +1,6 @@
 // Shared typed errors, strict JSON types, and retry/timeout primitives (no AWS imports)
 import { DomainException, type JsonObject } from "@vf/shared";
-import { TimeoutError, withRetry } from "@vf/runtime/retry";
+import { TimeoutError, withRetry } from "@vf/runtime/retry.helper";
 
 // Provider interfaces and injectable fetch type
 import type {
@@ -12,7 +12,7 @@ import type {
   ProviderResult,
   SpeechProvider,
   SpeechRequest,
-} from "@vf/providers/types";
+} from "@vf/providers/providers.types";
 
 const OPENROUTER_BASE = "https://openrouter.ai/api/v1";
 const MAX_RESPONSE_BYTES = 25 * 1024 * 1024;

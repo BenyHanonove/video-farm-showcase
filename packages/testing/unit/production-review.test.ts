@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared layer contracts
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
-import type { JsonObject } from "@vf/shared/json-types";
+import type { JsonObject } from "@vf/shared/json.types";
 
 // Drive chunk helper, review loop commands, and read/write repos under test
 import { buildDriveUploadChunks } from "@vf/production/infrastructure/drive-ops";

@@ -1,5 +1,5 @@
 // Shared JSON and logging value types
-import type { LogMeta, LoggableValue } from "@vf/shared/json-types";
+import type { LogMeta, LoggableValue } from "@vf/shared/json.types";
 
 // Log severity and structured payload types
 type LogLevel = "debug" | "info" | "warn" | "error";

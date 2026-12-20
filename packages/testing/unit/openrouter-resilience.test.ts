@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared errors and providers under test
 import { DomainException } from "@vf/shared";
-import type { JsonValue } from "@vf/shared/json-types";
+import type { JsonValue } from "@vf/shared/json.types";
 import {
   OpenRouterChatProvider,
   OpenRouterImageProvider,
