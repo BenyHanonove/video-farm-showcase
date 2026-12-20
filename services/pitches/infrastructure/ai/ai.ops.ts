@@ -188,7 +188,7 @@ export async function publishPitchEvent(
   detailType: string,
   detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
-  await events.send(
+  const res = await events.send(
     new PutEventsCommand({
       Entries: [
         {
@@ -200,5 +200,8 @@ export async function publishPitchEvent(
       ],
     }),
   );
+  if ((res.FailedEntryCount ?? 0) > 0) {
+    return err("Upstream", `Failed to publish pitch event "${detailType}"`);
+  }
   return ok({ published: true });
 }

@@ -116,6 +116,64 @@ describe("pitches application commands and queries", () => {
     assert.deepEqual(calls, ["pitchRepo.approve", "events.publish"]);
   });
 
+  it("handles concurrent or retried approve idempotently and surfaces publish failures", async () => {
+    // Two sequential approves: second repo call returns Conflict, getById returns approved -> re-publishes and returns ok
+    let approveCalls = 0;
+    let publishCalls = 0;
+    const retryInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "pitchRepo.approve") {
+          approveCalls += 1;
+          if (approveCalls === 1) return ok({ id: "p1", channelId: "c1", revision: 2, status: "approved" }) as never;
+          return err("Conflict", "Pitch is no longer in the expected state");
+        }
+        if (op === "pitchRepo.getById") {
+          return ok({ id: "p1", channelId: "c1", revision: 2, status: "approved" }) as never;
+        }
+        if (op === "events.publish") {
+          publishCalls += 1;
+          return ok({ published: true }) as never;
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const first = await approvePitchCommand(retryInvoker, { id: "p1", timestamp: 100 }, ctx);
+    const second = await approvePitchCommand(retryInvoker, { id: "p1", timestamp: 100 }, ctx);
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    assert.equal(publishCalls, 2);
+
+    // Publish failure surfaces Upstream error so caller can retry
+    const failPublishInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "pitchRepo.approve") return ok({ id: "p1", channelId: "c1", revision: 2, status: "approved" }) as never;
+        if (op === "events.publish") return err("Upstream", "EventBridge failed");
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const failedPub = await approvePitchCommand(failPublishInvoker, { id: "p1", timestamp: 100 }, ctx);
+    assert.equal(failedPub.ok, false);
+    if (!failedPub.ok) assert.equal(failedPub.error.type, "Upstream");
+
+    // Conflict where pitch is rejected stays Conflict and never publishes
+    let publishedOnRejected = false;
+    const rejectedInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "pitchRepo.approve") return err("Conflict", "Pitch is no longer in the expected state");
+        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", revision: 2, status: "rejected" }) as never;
+        if (op === "events.publish") {
+          publishedOnRejected = true;
+          return ok({ published: true }) as never;
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const conflictRes = await approvePitchCommand(rejectedInvoker, { id: "p1", timestamp: 100 }, ctx);
+    assert.equal(conflictRes.ok, false);
+    if (!conflictRes.ok) assert.equal(conflictRes.error.type, "Conflict");
+    assert.equal(publishedOnRejected, false);
+  });
+
   it("handles reject and batch decisions independently", async () => {
     const invoker: Invoker = {
       async call(_target, op, payload) {
