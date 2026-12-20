@@ -1,37 +1,16 @@
-// Node built-ins for script entry detection
-import { fileURLToPath } from "node:url";
-
-// External AWS CloudFormation and IAM SDK clients
-import {
-  CloudFormationClient,
-  CreateStackCommand,
-  DescribeStacksCommand,
-  UpdateStackCommand,
-  waitUntilStackCreateComplete,
-  waitUntilStackUpdateComplete,
-} from "@aws-sdk/client-cloudformation";
-import { IAMClient, ListOpenIDConnectProvidersCommand } from "@aws-sdk/client-iam";
-
-// Shared structured logger
-import { EnvKey, logger } from "@vf/shared";
+// Shared JSON object type
 import type { JsonObject } from "@vf/shared/json/index";
 
-const STACK_NAME = "vf-ci-bootstrap";
-const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
-const OIDC_URL = "https://token.actions.githubusercontent.com";
-
-export interface BootstrapTemplateInput {
-  repo: string;
-  accountId: string;
-  createOidcProvider: boolean;
-}
-
-export interface CloudFormationTemplate {
-  AWSTemplateFormatVersion: string;
-  Description: string;
-  Resources: Record<string, JsonObject>;
-  Outputs: Record<string, JsonObject>;
-}
+// Internal bootstrap constants and types
+import {
+  OIDC_THUMBPRINT,
+  OIDC_URL,
+  REGION,
+} from "@vf/scripts/bootstrapCi/src/consts/bootstrapCi.consts";
+import type {
+  BootstrapTemplateInput,
+  CloudFormationTemplate,
+} from "@vf/scripts/bootstrapCi/src/types/bootstrapCi.types";
 
 // Build scoped IAM policy statements for GitHub Actions deploy roles
 function buildDeployStatements(accountId: string, stage: "dev" | "live"): JsonObject[] {
@@ -123,7 +102,9 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
         Action: "sts:AssumeRoleWithWebIdentity",
         Condition: {
           StringEquals: { "token.actions.githubusercontent.com:aud": "sts.amazonaws.com" },
-          StringLike: { "token.actions.githubusercontent.com:sub": `repo:${input.repo}:environment:${environment}` },
+          StringLike: {
+            "token.actions.githubusercontent.com:sub": `repo:${input.repo}:environment:${environment}`,
+          },
         },
       },
     ],
@@ -170,7 +151,7 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
       Properties: {
         Url: OIDC_URL,
         ClientIdList: ["sts.amazonaws.com"],
-        ThumbprintList: ["6938fd4d98bab03faadb97b34396831e3780aea1"],
+        ThumbprintList: [OIDC_THUMBPRINT],
       },
     };
   }
@@ -184,74 +165,4 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
       LiveRoleArn: { Value: { "Fn::GetAtt": ["LiveDeployRole", "Arn"] } },
     },
   };
-}
-
-// Check whether the GitHub OIDC provider already exists in this AWS account
-async function oidcProviderExists(iam: IAMClient): Promise<boolean> {
-  const res = await iam.send(new ListOpenIDConnectProvidersCommand({}));
-  return (res.OpenIDConnectProviderList ?? []).some((p) =>
-    p.Arn?.endsWith("oidc-provider/token.actions.githubusercontent.com"),
-  );
-}
-
-// Deploy or update the vf-ci-bootstrap CloudFormation stack
-async function main(): Promise<void> {
-  const repo = process.env[EnvKey.GithubRepo];
-  const accountId = process.env[EnvKey.AwsAccountId];
-  if (!repo || !accountId) {
-    process.stderr.write("Set GITHUB_REPO=<owner/repo> and AWS_ACCOUNT_ID=<12-digit id>.\n");
-    process.exit(1);
-  }
-
-  const iam = new IAMClient({ region: REGION });
-  const cfn = new CloudFormationClient({ region: REGION });
-  const createOidcProvider = !(await oidcProviderExists(iam));
-  const templateBody = JSON.stringify(buildBootstrapTemplate({ repo, accountId, createOidcProvider }));
-
-  let exists = true;
-  try {
-    await cfn.send(new DescribeStacksCommand({ StackName: STACK_NAME }));
-  } catch {
-    exists = false;
-  }
-
-  if (exists) {
-    await cfn.send(
-      new UpdateStackCommand({
-        StackName: STACK_NAME,
-        TemplateBody: templateBody,
-        Capabilities: ["CAPABILITY_NAMED_IAM"],
-      }),
-    );
-    await waitUntilStackUpdateComplete({ client: cfn, maxWaitTime: 300 }, { StackName: STACK_NAME });
-  } else {
-    await cfn.send(
-      new CreateStackCommand({
-        StackName: STACK_NAME,
-        TemplateBody: templateBody,
-        Capabilities: ["CAPABILITY_NAMED_IAM"],
-      }),
-    );
-    await waitUntilStackCreateComplete({ client: cfn, maxWaitTime: 300 }, { StackName: STACK_NAME });
-  }
-
-  const described = await cfn.send(new DescribeStacksCommand({ StackName: STACK_NAME }));
-  const outputs = described.Stacks?.[0]?.Outputs ?? [];
-  for (const out of outputs) {
-    const varName = out.OutputKey === "DevRoleArn" ? "AWS_ROLE_DEV" : "AWS_ROLE_LIVE";
-    process.stdout.write(`${varName}=${out.OutputValue}\n`);
-  }
-}
-
-// CLI entry point
-const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
-if (isMain && process.argv[1]?.includes("bootstrapCi.script")) {
-  void (async () => {
-    try {
-      await main();
-    } catch (err: unknown) {
-      logger.error(err instanceof Error ? err : new Error(String(err)));
-      process.exit(1);
-    }
-  })();
 }
