@@ -9,7 +9,8 @@ import { parseInputDto, validateOutputDto } from "@vf/shared";
 import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Channels DTO contracts
-import { ApproveBibleRequestSchema, ChannelDtoSchema } from "@vf/channels/domain/channels.contract";
+import { ApproveBibleRequestSchema } from "@vf/channels/domain/bible/bible.schema";
+import { ChannelDtoSchema } from "@vf/channels/domain/channel/channel.schema";
 
 // POST /channels/:id/bible/approve — approve channel bible
 export const approveBiblePostRoute: RouteDefinition = {

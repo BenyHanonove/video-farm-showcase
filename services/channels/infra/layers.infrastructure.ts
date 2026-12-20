@@ -21,7 +21,7 @@ export function createChannelsLayers(
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ChannelsDomain", {
-    handler: "domain/domain.handler.handler",
+    handler: "domain/index.handler",
     timeout: "10 seconds",
     memory: "256 MB",
   });

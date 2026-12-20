@@ -2,7 +2,7 @@
 import type { Invoker, LayerResponse, RequestContext } from "@vf/shared";
 
 // Domain types shared between layers
-import type { ChannelDto, CreateChannelInput, ValidatedCreateChannel } from "@vf/channels/domain/channel.domain";
+import type { ChannelDto, CreateChannelInput, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
 
 // Validate create input in domain, then persist in infrastructure
 export async function createChannelCommand(

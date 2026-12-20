@@ -2,7 +2,8 @@
 import type { Invoker, JsonValue, LayerResponse, RequestContext } from "@vf/shared";
 
 // Domain types
-import type { ChannelBible, ChannelDto } from "@vf/channels/domain/channel.domain";
+import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
+import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
 // Directly edit channel bible with domain validation and optimistic concurrency
 export async function editBibleCommand(

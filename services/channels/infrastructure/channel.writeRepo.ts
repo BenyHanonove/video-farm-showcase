@@ -12,15 +12,11 @@ import {
 } from "@vf/runtime";
 
 // Domain types, revision helper, DTO projection, and table schema
-import {
-  appendBibleRevision,
-  toChannelDto,
-  type ChannelBible,
-  type ChannelDto,
-  type ChannelRecord,
-  type ValidatedCreateChannel,
-} from "@vf/channels/domain/channel.domain";
-import { ChannelTableSchema } from "@vf/channels/domain/channels.contract";
+import { appendBibleRevision } from "@vf/channels/domain/bible/bible.rules";
+import { toChannelDto } from "@vf/channels/domain/channel/channel.rules";
+import { type ChannelBible } from "@vf/channels/domain/bible/bible.types";
+import { type ChannelDto, type ChannelRecord, type ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
+import { ChannelTableSchema } from "@vf/channels/domain/channel/channel.schema";
 import { getChannelRecord } from "@vf/channels/infrastructure/channel.readRepo";
 
 // Create a channel and its per-owner name uniqueness guard item atomically

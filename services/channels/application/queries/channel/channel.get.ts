@@ -2,7 +2,7 @@
 import type { Invoker, LayerResponse, RequestContext } from "@vf/shared";
 
 // Domain DTO type
-import type { ChannelDto } from "@vf/channels/domain/channel.domain";
+import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
 // Get a single channel by id (read-only)
 export async function getChannelQuery(

@@ -2,7 +2,7 @@
 import { publishEvent, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain DTO type
-import type { ChannelDto } from "@vf/channels/domain/channel.domain";
+import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
 // Approve a ready bible, activate channel, and publish channel.bible.approved
 export async function approveBibleCommand(

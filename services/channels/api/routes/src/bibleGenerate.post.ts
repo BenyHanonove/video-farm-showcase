@@ -9,7 +9,8 @@ import { parseInputDto, validateOutputDto } from "@vf/shared";
 import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Channels DTO contracts
-import { ChannelDtoSchema, GenerateBibleRequestSchema } from "@vf/channels/domain/channels.contract";
+import { ChannelDtoSchema } from "@vf/channels/domain/channel/channel.schema";
+import { GenerateBibleRequestSchema } from "@vf/channels/domain/bible/bible.schema";
 
 // POST /channels/:id/bible/generate — start async bible generation
 export const generateBiblePostRoute: RouteDefinition = {

@@ -2,7 +2,7 @@
 import { dispatchAsyncJob, requireNonEmpty, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain DTO type
-import type { ChannelDto } from "@vf/channels/domain/channel.domain";
+import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
 // Transition channel to bibleStatus=generating and enqueue async revision job
 export async function reviseBibleCommand(

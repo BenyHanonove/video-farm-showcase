@@ -2,7 +2,7 @@
 import type { Invoker, JsonValue, LayerRegistry } from "@vf/shared";
 
 // Domain input types
-import type { CreateChannelInput } from "@vf/channels/domain/channel.domain";
+import type { CreateChannelInput } from "@vf/channels/domain/channel/channel.types";
 
 // Command handlers
 import { approveBibleCommand } from "@vf/channels/application/commands/bible/bible.approve";

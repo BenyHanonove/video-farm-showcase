@@ -9,7 +9,7 @@ import { parseInputDto, validateOutputDto } from "@vf/shared";
 import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Channels DTO contracts
-import { ModelSettingDtoSchema, SetModelRequestSchema } from "@vf/channels/domain/channels.contract";
+import { ModelSettingDtoSchema, SetModelRequestSchema } from "@vf/channels/domain/model/model.schema";
 
 // PUT /channels/:id/models/:step — save model setting for a pipeline step
 export const setChannelModelPutRoute: RouteDefinition = {

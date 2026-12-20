@@ -2,7 +2,8 @@
 import type { Invoker, LayerResponse, ModelStepConfig, RequestContext } from "@vf/shared";
 
 // Domain types
-import type { ChannelBible, ChannelDto } from "@vf/channels/domain/channel.domain";
+import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
+import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
 // Background job: generate bible with configured model and save as ready
 export async function runGenerateBibleJob(

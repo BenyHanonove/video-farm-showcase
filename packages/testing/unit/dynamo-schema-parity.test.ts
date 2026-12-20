@@ -11,10 +11,8 @@ import ts from "typescript";
 import type { GsiDefinition } from "@vf/shared";
 
 // All 9 declarative DynamoDB table schemas across the 4 services
-import {
-  ChannelTableSchema,
-  ModelSettingTableSchema,
-} from "@vf/channels/domain/channels.contract";
+import { ChannelTableSchema } from "@vf/channels/domain/channel/channel.schema";
+import { ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
 import { PitchTableSchema } from "@vf/pitches/domain/pitches.contract";
 import {
   RenderJobTableSchema,
