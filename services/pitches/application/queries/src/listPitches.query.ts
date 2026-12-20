@@ -21,12 +21,3 @@ export async function listPitchesQuery(
     ctx,
   );
 }
-
-// Get a single pitch by id (read-only)
-export async function getPitchQuery(
-  invoker: Invoker,
-  input: { id: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<PitchDto>> {
-  return invoker.call<PitchDto>("infrastructure", "pitchRepo.getById", input, ctx);
-}

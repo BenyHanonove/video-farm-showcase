@@ -48,7 +48,7 @@ export function classifyFile(relPath: string): ServiceLayerInfo | null {
   const service = svcMatch[1]!;
   const folder = svcMatch[2] as "domain" | "application" | "infrastructure" | "api";
   const rest = svcMatch[3]!;
-  if (rest === "main.ts" || rest.endsWith("/main.ts") || rest.endsWith(".handler.ts")) {
+  if (rest === "index.ts" || rest === "main.ts" || rest.endsWith("/main.ts") || rest.endsWith(".handler.ts")) {
     return { service, layer: "main" };
   }
   return { service, layer: folder };
@@ -540,6 +540,7 @@ const APPROVED_ROLE_SUFFIXES = new Set([
   "writeRepo",
   "ops",
   "job",
+  "step",
   "worker",
   "cli",
   "script",

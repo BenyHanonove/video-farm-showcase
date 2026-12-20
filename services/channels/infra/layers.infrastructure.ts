@@ -60,7 +60,7 @@ export function createChannelsLayers(
 
   // Application orchestration: invokes only its own infrastructure and domain Lambdas
   const appFn = new sst.aws.Function("ChannelsApplication", {
-    handler: "application/application.handler.handler",
+    handler: "application/index.handler",
     timeout: "330 seconds",
     memory: "512 MB",
     environment: {

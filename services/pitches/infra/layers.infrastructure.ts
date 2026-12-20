@@ -78,7 +78,7 @@ export function createPitchesLayers(
 
   // Application orchestration: invokes only its own infrastructure and domain Lambdas
   const appFn = new sst.aws.Function("PitchesApplication", {
-    handler: "application/application.handler.handler",
+    handler: "application/index.handler",
     timeout: "330 seconds",
     memory: "512 MB",
     environment: {

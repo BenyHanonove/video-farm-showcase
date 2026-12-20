@@ -8,6 +8,7 @@ import {
 } from "@vf/shared/contracts/src/consts/base.consts";
 import { defineDynamoTable } from "@vf/shared/contracts/src/dynamo.schema";
 import { err, ok } from "@vf/shared/contracts/src/layer.contract";
+import { dispatchAsyncJob, publishEvent } from "@vf/shared/contracts/src/layerEvents.utils";
 import type {
   DomainErrorType,
   DynamoTableSchema,
@@ -24,10 +25,12 @@ import type {
 
 export {
   defineDynamoTable,
+  dispatchAsyncJob,
   err,
   LastEditorSchema,
   ok,
   parseInputDto,
+  publishEvent,
   StageSchema,
   TimestampSchema,
   UlidSchema,

@@ -1,4 +1,4 @@
-// Utils subject: AWS ARN builders and ULID id helpers
+// Utils subject: AWS ARN builders, ULID id helpers, and string validation helpers
 import {
   buildCognitoIssuer,
   buildDynamoTableArn,
@@ -8,6 +8,7 @@ import {
   buildStateMachineArn,
 } from "@vf/shared/utils/src/awsArn.utils";
 import { isValidUlid, newId } from "@vf/shared/utils/src/ids.utils";
+import { requireNonEmpty } from "@vf/shared/utils/src/strings.utils";
 
 export {
   buildCognitoIssuer,
@@ -18,4 +19,5 @@ export {
   buildStateMachineArn,
   isValidUlid,
   newId,
+  requireNonEmpty,
 };

@@ -1,18 +1,14 @@
 // Runtime layer handler and Lambda invoker
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
-// Application CQRS commands and queries
-import {
-  completeLinkCommand,
-  startLinkCommand,
-  syncNowCommand,
-  unlinkCommand,
-} from "@vf/insights/application/insights.command";
-import {
-  getChannelMetricsQuery,
-  getSummaryQuery,
-  getVideoMetricsQuery,
-} from "@vf/insights/application/insights.query";
+// Application commands and queries
+import { completeLinkCommand } from "@vf/insights/application/commands/src/completeLink.command";
+import { startLinkCommand } from "@vf/insights/application/commands/src/startLink.command";
+import { syncNowCommand } from "@vf/insights/application/commands/src/syncNow.command";
+import { unlinkCommand } from "@vf/insights/application/commands/src/unlink.command";
+import { getChannelMetricsQuery } from "@vf/insights/application/queries/src/getChannelMetrics.query";
+import { getSummaryQuery } from "@vf/insights/application/queries/src/getSummary.query";
+import { getVideoMetricsQuery } from "@vf/insights/application/queries/src/getVideoMetrics.query";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

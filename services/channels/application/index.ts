@@ -4,23 +4,19 @@ import type { JsonValue } from "@vf/shared";
 // Runtime layer handler and Lambda invoker
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
-// Application CQRS command and query handlers
-import {
-  approveBibleCommand,
-  createChannelCommand,
-  editBibleCommand,
-  generateBibleCommand,
-  reviseBibleCommand,
-  runGenerateBibleJob,
-  runReviseBibleJob,
-  setModelCommand,
-} from "@vf/channels/application/channels.command";
-import {
-  getChannelModelsQuery,
-  getChannelQuery,
-  listChannelsQuery,
-  listModelsQuery,
-} from "@vf/channels/application/channels.query";
+// Application commands, jobs, and queries
+import { approveBibleCommand } from "@vf/channels/application/commands/src/approveBible.command";
+import { createChannelCommand } from "@vf/channels/application/commands/src/createChannel.command";
+import { editBibleCommand } from "@vf/channels/application/commands/src/editBible.command";
+import { generateBibleCommand } from "@vf/channels/application/commands/src/generateBible.command";
+import { reviseBibleCommand } from "@vf/channels/application/commands/src/reviseBible.command";
+import { setModelCommand } from "@vf/channels/application/commands/src/setModel.command";
+import { runGenerateBibleJob } from "@vf/channels/application/jobs/src/generateBible.job";
+import { runReviseBibleJob } from "@vf/channels/application/jobs/src/reviseBible.job";
+import { getChannelModelsQuery } from "@vf/channels/application/queries/src/getChannelModels.query";
+import { getChannelQuery } from "@vf/channels/application/queries/src/getChannel.query";
+import { listChannelsQuery } from "@vf/channels/application/queries/src/listChannels.query";
+import { listModelsQuery } from "@vf/channels/application/queries/src/listModels.query";
 
 // Domain input types
 import type { CreateChannelInput } from "@vf/channels/domain/channel.domain";
