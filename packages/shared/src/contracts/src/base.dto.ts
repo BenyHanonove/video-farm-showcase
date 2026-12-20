@@ -1,31 +1,12 @@
 // External schema validation library
-import { z } from "zod";
+import type { z } from "zod";
 
-// Shared JSON value types, layer contract, and ULID helper
+// Shared JSON value types
 import type { JsonValue } from "@vf/shared/json/index";
-import { err, ok, type LayerResponse } from "@vf/shared/contracts/index";
-import { isValidUlid } from "@vf/shared/utils/index";
 
-// Crockford base32 ULID schema
-export const UlidSchema: z.ZodString = z.string().refine(isValidUlid, {
-  message: "Invalid ULID",
-});
-
-// Positive finite integer epoch timestamp schema
-export const TimestampSchema: z.ZodNumber = z.number().int().positive().finite();
-
-// Deployment stage schema
-export const StageSchema = z.enum(["dev", "live"]);
-
-// Allowed record editor source schema
-export const LastEditorSchema = z.enum([
-  "api",
-  "worker",
-  "workflow",
-  "reconciler",
-  "dlq",
-  "system",
-]);
+// Internal layer response helpers and types
+import { err, ok } from "@vf/shared/contracts/src/layer.contract";
+import type { LayerResponse } from "@vf/shared/contracts/src/types/contracts.types";
 
 function formatZodIssues(issues: ReadonlyArray<z.core.$ZodIssue>): string {
   return issues
