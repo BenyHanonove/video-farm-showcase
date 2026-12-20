@@ -1,3 +1,6 @@
+// Shared JSON value type
+import type { JsonValue } from "@vf/shared";
+
 // Runtime layer handler and Lambda invoker
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
@@ -36,7 +39,7 @@ export const handler = createLayerHandler({
   "channels.command.reviseBible": (payload, ctx) =>
     reviseBibleCommand(invoker, payload as { id: string; text: string; timestamp: number }, ctx),
   "channels.command.editBible": (payload, ctx) =>
-    editBibleCommand(invoker, payload as { id: string; bible: unknown; timestamp: number }, ctx),
+    editBibleCommand(invoker, payload as { id: string; bible: JsonValue; timestamp: number }, ctx),
   "channels.command.approveBible": (payload, ctx) =>
     approveBibleCommand(invoker, payload as { id: string; timestamp: number }, ctx),
   "channels.command.setModel": (payload, ctx) =>

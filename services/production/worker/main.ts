@@ -15,7 +15,7 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 
 // Shared logger, config loader, retry helpers, and worker helpers
 import { TimeoutError } from "@vf/runtime";
-import { loadConfig, logger } from "@vf/shared";
+import { loadConfig, logger, type JsonValue } from "@vf/shared";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpeg-args";
 import {
   runWorkerLoop,
@@ -207,7 +207,8 @@ export async function markJobRunning(
     if (
       typeof err === "object" &&
       err !== null &&
-      (err as { name?: unknown }).name === "ConditionalCheckFailedException"
+      "name" in err &&
+      err.name === "ConditionalCheckFailedException"
     ) {
       return { claimed: false };
     }
@@ -241,7 +242,8 @@ export async function releaseJobClaim(
     if (
       typeof err === "object" &&
       err !== null &&
-      (err as { name?: unknown }).name === "ConditionalCheckFailedException"
+      "name" in err &&
+      err.name === "ConditionalCheckFailedException"
     ) {
       return;
     }
@@ -282,7 +284,7 @@ function startWorker(): void {
       try {
         rmSync(dir, { recursive: true, force: true });
       } catch (err) {
-        logger.error(err, { stage: "cleanTempDir", dir });
+        logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "cleanTempDir", dir });
       }
     }
     activeWorkDirs.clear();
@@ -300,7 +302,7 @@ function startWorker(): void {
   process.on("SIGTERM", () => triggerShutdown("SIGTERM"));
   process.on("SIGINT", () => triggerShutdown("SIGINT"));
   process.on("unhandledRejection", (reason) => {
-    logger.error(reason, { stage: "unhandledRejection" });
+    logger.error(reason instanceof Error ? reason : new Error(String(reason)), { stage: "unhandledRejection" });
     triggerShutdown("unhandledRejection");
   });
 
@@ -454,10 +456,10 @@ function startWorker(): void {
       cleanTempDirs();
       if (spotInterrupted) process.exit(0);
     })
-    .catch((err: unknown) => {
+    .catch((err: Error | JsonValue | undefined) => {
       stopSpotWatch();
       cleanTempDirs();
-      logger.error(err);
+      logger.error(err instanceof Error ? err : new Error(String(err)));
       process.exit(1);
     });
 }

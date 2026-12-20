@@ -2,12 +2,13 @@
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
 // Shared helpers, provider factory, cache, and prompt templates
-import { err, ok, type LayerResponse, type ModelStepConfig } from "@vf/shared";
+import { err, ok, type JsonValue, type LayerResponse, type ModelStepConfig } from "@vf/shared";
 import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
   createProviders,
   ModelsCache,
+  type OpenRouterModel,
   type OutputModality,
 } from "@vf/providers";
 
@@ -78,7 +79,7 @@ export async function aiIsModelValid(input: {
 }
 
 // List models optionally filtered by output modality
-export async function aiListModels(input: { output?: string }): Promise<LayerResponse<unknown>> {
+export async function aiListModels(input: { output?: string }): Promise<LayerResponse<OpenRouterModel[]>> {
   const out = input.output as OutputModality | undefined;
   const models = await modelsCache.list(out);
   return ok(models);
@@ -89,7 +90,7 @@ export async function publishChannelEvent(
   events: EventBridgeClient,
   busName: string,
   detailType: string,
-  detail: unknown,
+  detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
   await events.send(
     new PutEventsCommand({

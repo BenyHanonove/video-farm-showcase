@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Shared helpers and layer contracts
-import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
+import { err, ok, type Invoker, type JsonObject, type JsonValue, type RequestContext } from "@vf/shared";
 
 // Production application use cases and infrastructure under test
 import { retryVideoCommand, startBuildCommand } from "@vf/production/application/commands";
@@ -19,12 +19,12 @@ const ctx: RequestContext = {
 
 const STATE_MACHINE_ARN = "arn:aws:states:eu-west-1:123456789012:stateMachine:vf-dev-build-video";
 
-function makeFakeBuildDeps(sendFn: (cmd: unknown) => Promise<unknown>): BuildDeps {
+function makeFakeBuildDeps(sendFn: (cmd: object) => Promise<object>): BuildDeps {
   return {
     doc: {} as BuildDeps["doc"],
     s3: {} as BuildDeps["s3"],
     ssm: {} as BuildDeps["ssm"],
-    sfn: { send: sendFn } as unknown as BuildDeps["sfn"],
+    sfn: { send: sendFn } as object as BuildDeps["sfn"],
     events: {} as BuildDeps["events"],
     stage: "dev",
     videoTable: "VF-Dev-Video",
@@ -40,7 +40,7 @@ function makeFakeBuildDeps(sendFn: (cmd: unknown) => Promise<unknown>): BuildDep
 describe("R7 deterministic start, rollback, and reconciler", () => {
   it("startBuild marks video failed and returns the error when workflow.start fails", async () => {
     const records = new Map<string, { status: string; failure?: string }>();
-    const calls: Array<{ op: string; payload: unknown }> = [];
+    const calls: Array<{ op: string; payload: JsonValue | object | undefined }> = [];
     let shouldFailStart = true;
 
     const invoker: Invoker = {
@@ -127,7 +127,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       async call(_target, op, payload) {
         if (op === "videoRepo.createQueued") return ok({ created: true }) as never;
         if (op === "workflow.start") {
-          const p = payload as { videoId: string; attempt?: number } & Record<string, unknown>;
+          const p = payload as { videoId: string; attempt?: number } & JsonObject;
           return startWorkflow(deps, p, p.attempt ?? 1) as never;
         }
         if (op === "videoRepo.setExecutionArn") {
@@ -153,7 +153,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
 
   it("retryVideo uses attempt+1 in the execution name", async () => {
     let capturedName: string | undefined;
-    let capturedRetryPayload: unknown;
+    let capturedRetryPayload: JsonValue | object | undefined;
     const deps = makeFakeBuildDeps(async (cmd) => {
       capturedName = (cmd as { input: { name?: string } }).input.name;
       return { executionArn: `${STATE_MACHINE_ARN.replace(":stateMachine:", ":execution:")}:${capturedName}` };
@@ -172,7 +172,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
           }) as never;
         }
         if (op === "workflow.start") {
-          const p = payload as { videoId: string; attempt?: number } & Record<string, unknown>;
+          const p = payload as { videoId: string; attempt?: number } & JsonObject;
           return startWorkflow(deps, p, p.attempt ?? 1) as never;
         }
         if (op === "videoRepo.setQueuedForRetry") {
@@ -253,7 +253,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
           return ok({ created: true, attempt: 2 }) as never;
         }
         if (op === "workflow.start") {
-          const p = payload as { videoId: string; attempt?: number } & Record<string, unknown>;
+          const p = payload as { videoId: string; attempt?: number } & JsonObject;
           return startWorkflow(deps, p, p.attempt ?? 1) as never;
         }
         if (op === "videoRepo.setExecutionArn") {
@@ -284,9 +284,9 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       timestamp: 1000,
       lastEditor: "workflow",
     };
-    const commands: Array<{ name: string; input: Record<string, unknown> }> = [];
+    const commands: Array<{ name: string; input: JsonObject }> = [];
     const doc = {
-      async send(cmd: { constructor: { name: string }; input: Record<string, unknown> }) {
+      async send(cmd: { constructor: { name: string }; input: JsonObject }) {
         commands.push({ name: cmd.constructor.name, input: cmd.input });
         if (cmd.constructor.name === "PutCommand") {
           const e = new Error("Conditional check failed");
@@ -301,7 +301,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
         }
         throw new Error(`unexpected ${cmd.constructor.name}`);
       },
-    } as unknown as BuildDeps["doc"];
+    } as object as BuildDeps["doc"];
 
     const res = await createQueuedVideo(doc, doc, "VF-Dev-Video", { channelId: "c1", pitchId: "p-restart" }, ctx);
     assert.equal(res.ok, true);
@@ -312,7 +312,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
     const updateCmd = commands.find((c) => c.name === "UpdateCommand");
     assert.ok(updateCmd, "expected UpdateCommand to restart failed record");
     assert.equal(
-      (updateCmd.input.ExpressionAttributeValues as Record<string, unknown>)[":attempt"],
+      (updateCmd.input.ExpressionAttributeValues as JsonObject)[":attempt"],
       2,
     );
     assert.match(String(updateCmd.input.UpdateExpression), /REMOVE executionArn, failure/);

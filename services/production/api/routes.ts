@@ -10,8 +10,11 @@ import { z } from "zod";
 import {
   logger,
   parseInputDto,
+  parseJsonValue,
   validateOutputDto,
   type Invoker,
+  type JsonObject,
+  type JsonValue,
   type RequestContext,
   type Stage,
 } from "@vf/shared";
@@ -46,19 +49,40 @@ interface PitchApprovedEvent {
 
 interface StepTaskEvent {
   op?: string;
-  payload?: unknown;
+  payload?: JsonValue;
   ctx?: RequestContext;
 }
 
-type JsonObject = Record<string, string | number | boolean | null | undefined | object>;
+export type ProductionApiEvent =
+  | APIGatewayProxyEventV2WithJWTAuthorizer
+  | PitchApprovedEvent
+  | StepTaskEvent;
+
+function isStepTaskEvent(event: ProductionApiEvent): event is StepTaskEvent & { op: string; ctx: RequestContext } {
+  return "op" in event && typeof event.op === "string" && event.op.startsWith("production.step.") && Boolean(event.ctx);
+}
+
+function isPitchApprovedEvent(
+  event: ProductionApiEvent,
+): event is PitchApprovedEvent & { "detail-type": "pitch.approved"; detail: NonNullable<PitchApprovedEvent["detail"]> } {
+  return (
+    "detail-type" in event &&
+    event["detail-type"] === "pitch.approved" &&
+    Boolean(event.detail?.channelId && event.detail?.pitchId)
+  );
+}
+
+function isHttpEvent(event: ProductionApiEvent): event is APIGatewayProxyEventV2WithJWTAuthorizer {
+  return "requestContext" in event && Boolean(event.requestContext?.http);
+}
 
 // Safely parse a JSON HTTP request body
 function parseJsonBody(body?: string): { ok: true; data: JsonObject } | { ok: false } {
   if (!body) return { ok: true, data: {} };
   try {
-    const parsed = JSON.parse(body) as unknown;
+    const parsed = parseJsonValue(body);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false };
-    return { ok: true, data: parsed as JsonObject };
+    return { ok: true, data: parsed };
   } catch {
     return { ok: false };
   }
@@ -67,12 +91,11 @@ function parseJsonBody(body?: string): { ok: true; data: JsonObject } | { ok: fa
 // Create API layer handler accepting HTTP, EventBridge pitch.approved, and Step Functions tasks
 export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
   return async (
-    event: APIGatewayProxyEventV2WithJWTAuthorizer | PitchApprovedEvent | StepTaskEvent,
-  ): Promise<APIGatewayProxyStructuredResultV2 | Record<string, unknown>> => {
+    event: ProductionApiEvent,
+  ): Promise<APIGatewayProxyStructuredResultV2 | JsonObject> => {
     // Handle Step Functions task invocations
-    const task = event as StepTaskEvent;
-    if (typeof task.op === "string" && task.op.startsWith("production.step.") && task.ctx) {
-      const res = await invoker.call("application", task.op, task.payload, task.ctx);
+    if (isStepTaskEvent(event)) {
+      const res = await invoker.call<JsonValue>("application", event.op, event.payload ?? {}, event.ctx);
       if (!res.ok) {
         throw new Error(`${res.error.type}: ${res.error.message}`);
       }
@@ -80,21 +103,24 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
     }
 
     // Handle EventBridge pitch.approved event to start a build idempotently
-    const eb = event as PitchApprovedEvent;
-    if (eb["detail-type"] === "pitch.approved" && eb.detail?.channelId && eb.detail?.pitchId) {
+    if (isPitchApprovedEvent(event)) {
       const ctx: RequestContext = {
-        requestId: `eb-${eb.detail.pitchId}`,
-        ownerId: eb.detail.ownerId ?? "system",
+        requestId: `eb-${event.detail.pitchId}`,
+        ownerId: event.detail.ownerId ?? "system",
         stage,
       };
-      const res = await invoker.call("application", "production.command.startBuild", eb.detail, ctx);
+      const res = await invoker.call("application", "production.command.startBuild", event.detail, ctx);
       if (!res.ok) {
         logger.error(new Error(res.error.message), { op: "production.command.startBuild", type: res.error.type });
       }
       return toHttpResponse(res.ok ? StatusCodes.OK : StatusCodes.BAD_GATEWAY, res.ok ? "Build triggered" : res.error.message, res.ok ? res.data : null);
     }
 
-    const httpEvent = event as APIGatewayProxyEventV2WithJWTAuthorizer;
+    if (!isHttpEvent(event)) {
+      return toHttpResponse(StatusCodes.BAD_REQUEST, "Unsupported event shape", null);
+    }
+
+    const httpEvent = event;
     const method = httpEvent.requestContext.http.method.toUpperCase();
     const path = httpEvent.requestContext.http.path;
 
@@ -210,7 +236,7 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
 
       return toHttpResponse(StatusCodes.NOT_FOUND, "Route not found", null);
     } catch (error) {
-      logger.error(error, { method, path, requestId: ctx.requestId });
+      logger.error(error instanceof Error ? error : new Error(String(error)), { method, path, requestId: ctx.requestId });
       return toHttpResponse(StatusCodes.INTERNAL_SERVER_ERROR, "Internal server error", null);
     }
   };

@@ -11,7 +11,9 @@ import {
   type UpdateCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 
-// Shared layer contract and typed DynamoDB table schema
+// Shared layer contract, DTO helpers, JSON types, and typed DynamoDB table schema
+import { zodIssuesToJson } from "@vf/shared/dto";
+import type { JsonValue } from "@vf/shared/json-types";
 import { err, ok, type LayerResponse } from "@vf/shared/layer-contract";
 import type { DynamoTableSchema } from "@vf/shared/dynamo-schema";
 
@@ -42,20 +44,21 @@ function formatZodIssues(issues: ReadonlyArray<z.core.$ZodIssue>): string {
     .join("; ");
 }
 
-function isConditionalCheckFailed(cause: unknown): boolean {
+function isConditionalCheckFailed(cause: Error | { name?: string } | undefined): boolean {
   return (
     typeof cause === "object" &&
     cause !== null &&
-    "name" in cause &&
     cause.name === "ConditionalCheckFailedException"
   );
 }
 
-function toDynamoItem(value: unknown): Record<string, unknown> | null {
+type DynamoItemValue = JsonValue | object | undefined;
+
+function toDynamoItem<T>(value: T): Record<string, DynamoItemValue> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
   }
-  const out: Record<string, unknown> = {};
+  const out: Record<string, DynamoItemValue> = {};
   for (const [k, v] of Object.entries(value)) {
     out[k] = v;
   }
@@ -64,14 +67,14 @@ function toDynamoItem(value: unknown): Record<string, unknown> | null {
 
 function validateRecord<TRecordSchema extends z.ZodTypeAny>(
   schema: TRecordSchema,
-  raw: unknown,
+  raw: z.input<TRecordSchema> | DynamoAttributeRecord | JsonValue,
   label: string,
   errorType: "Upstream" | "Validation",
 ): LayerResponse<z.output<TRecordSchema>> {
   const result = schema.safeParse(raw);
   if (!result.success) {
     return err(errorType, `${label}: ${formatZodIssues(result.error.issues)}`, {
-      issues: result.error.issues,
+      issues: zodIssuesToJson(result.error.issues),
     });
   }
   return ok(result.data);
@@ -126,9 +129,11 @@ export class DynamoReadModel<
     const rawItems = res.Items ?? [];
     const items: Array<z.output<TRecordSchema>> = [];
     for (let i = 0; i < rawItems.length; i += 1) {
+      const rawItem = rawItems[i];
+      if (rawItem === undefined) continue;
       const validated = validateRecord(
         this.schema.recordSchema,
-        rawItems[i],
+        rawItem,
         `${this.schema.logicalName}.query[${i}]`,
         "Upstream",
       );
@@ -198,7 +203,7 @@ export class DynamoWriteModel<
       );
       return ok(validated.data);
     } catch (cause) {
-      if (isConditionalCheckFailed(cause)) {
+      if (cause instanceof Error && isConditionalCheckFailed(cause)) {
         return err("Conflict", `${this.schema.logicalName}.put: conditional check failed`);
       }
       throw cause;
@@ -229,7 +234,7 @@ export class DynamoWriteModel<
 
       return ok(null);
     } catch (cause) {
-      if (isConditionalCheckFailed(cause)) {
+      if (cause instanceof Error && isConditionalCheckFailed(cause)) {
         return err("Conflict", `${this.schema.logicalName}.update: conditional check failed`);
       }
       throw cause;
@@ -252,7 +257,7 @@ export class DynamoWriteModel<
       );
       return ok(undefined);
     } catch (cause) {
-      if (isConditionalCheckFailed(cause)) {
+      if (cause instanceof Error && isConditionalCheckFailed(cause)) {
         return err("Conflict", `${this.schema.logicalName}.delete: conditional check failed`);
       }
       throw cause;

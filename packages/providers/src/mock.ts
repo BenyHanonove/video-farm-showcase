@@ -1,3 +1,6 @@
+// Shared strict JSON types (no unknown/any)
+import type { JsonValue } from "@vf/shared/json-types";
+
 // Provider interfaces for deterministic mock implementations
 import type {
   ChatProvider,
@@ -24,7 +27,7 @@ const TINY_MP3 = new Uint8Array([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00,
 export class MockChatProvider implements ChatProvider {
   async complete(req: ChatRequest): Promise<ProviderResult<string>> {
     const prompt = req.messages.map((m) => m.content).join(" ").toLowerCase();
-    let payload: unknown = { mock: true, echo: prompt.slice(0, 60) };
+    let payload: JsonValue = { mock: true, echo: prompt.slice(0, 60) };
 
     if (prompt.includes("bible")) {
       payload = {

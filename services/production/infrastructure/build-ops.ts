@@ -13,6 +13,9 @@ import {
   err,
   newId,
   ok,
+  parseJsonValue,
+  type JsonObject,
+  type JsonValue,
   type LayerResponse,
   type ModelStep,
   type ModelStepConfig,
@@ -115,7 +118,7 @@ const ASSET_GENERATION_CONCURRENCY = 3;
 // Per-video promise chain to serialize read-modify-write cost upserts under bounded concurrency
 const costWriteChains = new Map<string, Promise<void>>();
 
-function isS3NotFound(error: unknown): boolean {
+function isS3NotFound(error: Error | object | null | undefined): boolean {
   if (!error || typeof error !== "object") return false;
   const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
   return e.name === "NotFound" || e.name === "NoSuchKey" || e.$metadata?.httpStatusCode === 404;
@@ -126,7 +129,7 @@ async function s3ObjectExists(s3: S3Client, bucket: string, key: string): Promis
     await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
     return true;
   } catch (error) {
-    if (isS3NotFound(error)) return false;
+    if (isS3NotFound(error as Error | object | null | undefined)) return false;
     throw error;
   }
 }
@@ -136,8 +139,8 @@ async function runWithConcurrency<T>(
   items: readonly T[],
   limit: number,
   worker: (item: T) => Promise<void>,
-): Promise<Array<{ item: T; error: unknown }>> {
-  const errors: Array<{ item: T; error: unknown }> = [];
+): Promise<Array<{ item: T; error: Error | JsonValue | undefined }>> {
+  const errors: Array<{ item: T; error: Error | JsonValue | undefined }> = [];
   let index = 0;
   const workerCount = Math.min(Math.max(1, limit), items.length);
 
@@ -148,7 +151,7 @@ async function runWithConcurrency<T>(
       try {
         await worker(current);
       } catch (error) {
-        errors.push({ item: current, error });
+        errors.push({ item: current, error: error instanceof Error ? error : String(error) });
       }
     }
   });
@@ -172,9 +175,9 @@ export function parseStepConfig(
     throw new ConfigError(`Missing model step config for step "${step}" in live stage`, [step]);
   }
 
-  let parsed: unknown;
+  let parsed: JsonValue;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonValue(raw);
   } catch {
     throw new ConfigError(`Invalid JSON in model step config for step "${step}"`, [step]);
   }
@@ -183,7 +186,7 @@ export function parseStepConfig(
     throw new ConfigError(`Model step config for step "${step}" must be a JSON object`, [step]);
   }
 
-  const record = parsed as Record<string, unknown>;
+  const record = parsed;
   if (typeof record.model !== "string" || record.model.trim() === "") {
     throw new ConfigError(`Model step config for step "${step}" is missing required "model" field`, [step]);
   }
@@ -191,7 +194,7 @@ export function parseStepConfig(
   const result: StepConfig = {
     provider: record.provider as StepConfig["provider"],
     model: record.model,
-    params: (record.params as Record<string, unknown> | undefined) ?? {},
+    params: (record.params as JsonObject | undefined) ?? {},
   };
   if (typeof record.fallbackModel === "string") {
     result.fallbackModel = record.fallbackModel;
@@ -208,7 +211,7 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep):
     return {
       provider: r.provider,
       model: r.model,
-      params: r.params ?? {},
+      params: (r.params as JsonObject | undefined) ?? {},
       ...(typeof r.fallbackModel === "string" && r.fallbackModel.trim() !== ""
         ? { fallbackModel: r.fallbackModel }
         : {}),
@@ -230,7 +233,7 @@ export async function recordStepCost(
     provider?: string;
     model?: string;
     units?: number;
-    extraSet?: { expr: string; values: Record<string, unknown> };
+    extraSet?: { expr: string; values: JsonObject };
   },
 ): Promise<void> {
   const lockKey = `${input.channelId}:${input.videoId}`;
@@ -289,7 +292,7 @@ export async function recordStepCost(
 }
 
 // Put a JSON object into S3
-async function putJson(s3: S3Client, bucket: string, key: string, data: unknown): Promise<void> {
+async function putJson(s3: S3Client, bucket: string, key: string, data: JsonValue | object): Promise<void> {
   await s3.send(
     new PutObjectCommand({
       Bucket: bucket,
@@ -310,7 +313,7 @@ async function getJson<T>(s3: S3Client, bucket: string, key: string): Promise<T>
 // Start the build Step Functions execution with a deterministic name (${videoId}-${attempt})
 export async function startWorkflow(
   deps: BuildDeps,
-  input: { videoId?: string; attempt?: number } & Record<string, unknown>,
+  input: { videoId?: string; attempt?: number } & JsonObject,
   attempt: number = input.attempt ?? 1,
 ): Promise<LayerResponse<{ executionArn: string }>> {
   const videoId = input.videoId ?? "";
@@ -380,16 +383,16 @@ export async function buildResearch(
 
 // Parse and validate script JSON returned by the chat model
 export function parseScriptResponse(raw: string): LayerResponse<{ hook: string; body: string }> {
-  let parsed: unknown;
+  let parsed: JsonValue;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonValue(raw);
   } catch {
     return err("Upstream", "Malformed script response from model: invalid JSON");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return err("Upstream", "Malformed script response from model: expected JSON object");
   }
-  const record = parsed as Record<string, unknown>;
+  const record = parsed;
   const hook = typeof record.hook === "string" ? record.hook.trim() : "";
   const body = typeof record.body === "string" ? record.body.trim() : "";
   if (!hook || !body) {
@@ -400,16 +403,16 @@ export function parseScriptResponse(raw: string): LayerResponse<{ hook: string; 
 
 // Parse and validate scene breakdown JSON returned by the chat model
 export function parseScenesResponse(raw: string): LayerResponse<RawScene[]> {
-  let parsed: unknown;
+  let parsed: JsonValue;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonValue(raw);
   } catch {
     return err("Upstream", "Malformed scenes response from model: invalid JSON");
   }
   const items = Array.isArray(parsed)
     ? parsed
-    : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).scenes)
-      ? ((parsed as Record<string, unknown>).scenes as unknown[])
+    : parsed && typeof parsed === "object" && Array.isArray(parsed.scenes)
+      ? parsed.scenes
       : null;
   if (!items || items.length === 0) {
     return err("Upstream", "Malformed scenes response from model: expected non-empty scenes array");
@@ -420,7 +423,7 @@ export function parseScenesResponse(raw: string): LayerResponse<RawScene[]> {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       return err("Upstream", `Malformed scenes response from model: scene ${i + 1} must be an object`);
     }
-    const r = item as Record<string, unknown>;
+    const r = item;
     const narration = typeof r.narration === "string" ? r.narration.trim() : "";
     const imagePrompt = typeof r.imagePrompt === "string" ? r.imagePrompt.trim() : "";
     const overlayText = typeof r.overlayText === "string" ? r.overlayText : "";
@@ -438,16 +441,16 @@ export function parseScenesResponse(raw: string): LayerResponse<RawScene[]> {
 export function parseFinalizeResponse(
   raw: string,
 ): LayerResponse<{ title: string; description: string; tags: string[]; thumbText: string }> {
-  let parsed: unknown;
+  let parsed: JsonValue;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonValue(raw);
   } catch {
     return err("Upstream", "Malformed metadata response from model: invalid JSON");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return err("Upstream", "Malformed metadata response from model: expected JSON object");
   }
-  const record = parsed as Record<string, unknown>;
+  const record = parsed;
   const title = typeof record.title === "string" ? record.title.trim() : "";
   const description = typeof record.description === "string" ? record.description.trim() : "";
   const thumbText = typeof record.thumbText === "string" ? record.thumbText.trim() : "";
@@ -772,7 +775,7 @@ export async function publishProductionEvent(
   events: EventBridgeClient,
   busName: string,
   detailType: string,
-  detail: unknown,
+  detail: JsonValue,
 ): Promise<LayerResponse<{ published: boolean }>> {
   await events.send(
     new PutEventsCommand({

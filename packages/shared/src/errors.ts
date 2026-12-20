@@ -1,4 +1,5 @@
-// Shared layer contract types
+// Shared layer contract and JSON value types
+import type { JsonValue } from "@vf/shared/json-types";
 import type { DomainErrorType } from "@vf/shared/layer-contract";
 
 // Standard HTTP API response wrapper
@@ -22,9 +23,9 @@ export const ERROR_HTTP_STATUS: Record<DomainErrorType, number> = {
 // Typed exception for structured domain failures
 export class DomainException extends Error {
   readonly type: DomainErrorType;
-  readonly details?: unknown;
+  readonly details?: JsonValue;
 
-  constructor(type: DomainErrorType, message: string, details?: unknown) {
+  constructor(type: DomainErrorType, message: string, details?: JsonValue) {
     super(message);
     this.name = "DomainException";
     this.type = type;
@@ -36,7 +37,7 @@ export class DomainException extends Error {
 export class NotImplementedError extends DomainException {
   readonly code = "NOT_IMPLEMENTED" as const;
 
-  constructor(message = "Not implemented", details?: unknown) {
+  constructor(message = "Not implemented", details?: JsonValue) {
     super("NotImplemented", message, details);
     this.name = "NotImplementedError";
   }

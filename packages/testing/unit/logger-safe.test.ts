@@ -3,7 +3,7 @@ import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
 // Logger and safeStringify under test
-import { logger, safeStringify } from "@vf/shared";
+import { logger, safeStringify, type JsonObject, type LogMeta } from "@vf/shared";
 
 describe("logger safeStringify", () => {
   const originalLogStacks = process.env.LOG_STACKS;
@@ -17,11 +17,11 @@ describe("logger safeStringify", () => {
   });
 
   it("safeStringify handles circular objects", () => {
-    const obj: Record<string, unknown> = { name: "root" };
+    const obj: JsonObject = { name: "root" };
     obj.self = obj;
 
     const result = safeStringify(obj);
-    const parsed = JSON.parse(result) as Record<string, unknown>;
+    const parsed = JSON.parse(result) as Record<string, JsonObject | string | number | boolean | null>;
     assert.equal(parsed.name, "root");
     assert.equal(parsed.self, "[Circular]");
   });
@@ -46,7 +46,7 @@ describe("logger safeStringify", () => {
   it("safeStringify serializes Error without stack by default", () => {
     delete process.env.LOG_STACKS;
     const error = new TypeError("bad input");
-    const parsed = JSON.parse(safeStringify(error)) as Record<string, unknown>;
+    const parsed = JSON.parse(safeStringify(error)) as Record<string, JsonObject | string | number | boolean | null>;
 
     assert.equal(parsed.name, "TypeError");
     assert.equal(parsed.message, "bad input");
@@ -56,7 +56,7 @@ describe("logger safeStringify", () => {
   it("safeStringify includes Error stack when LOG_STACKS=1", () => {
     process.env.LOG_STACKS = "1";
     const error = new Error("with stack");
-    const parsed = JSON.parse(safeStringify(error)) as Record<string, unknown>;
+    const parsed = JSON.parse(safeStringify(error)) as Record<string, JsonObject | string | number | boolean | null>;
 
     assert.equal(parsed.name, "Error");
     assert.equal(parsed.message, "with stack");
@@ -87,7 +87,7 @@ describe("logger safeStringify", () => {
       return true;
     }) as typeof process.stderr.write;
 
-    const meta: Record<string, unknown> = { requestId: "req-circ" };
+    const meta: LogMeta = { requestId: "req-circ" };
     meta.self = meta;
 
     try {
@@ -99,7 +99,7 @@ describe("logger safeStringify", () => {
     }
 
     assert.equal(lines.length, 1);
-    const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+    const parsed = JSON.parse(lines[0]!) as Record<string, JsonObject | string | number | boolean | null>;
     assert.equal(parsed.level, "error");
     assert.equal(parsed.message, "boom");
     assert.equal(parsed.errorName, "Error");
@@ -116,7 +116,7 @@ describe("logger safeStringify", () => {
       return true;
     }) as typeof process.stdout.write;
 
-    const meta: Record<string, unknown> = { bytes: 123n };
+    const meta: LogMeta = { bytes: 123n };
     meta.self = meta;
 
     try {
@@ -128,7 +128,7 @@ describe("logger safeStringify", () => {
     }
 
     assert.equal(lines.length, 1);
-    const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+    const parsed = JSON.parse(lines[0]!) as Record<string, JsonObject | string | number | boolean | null>;
     assert.equal(parsed.level, "info");
     assert.equal(parsed.message, "hello");
     assert.equal(parsed.bytes, "123");

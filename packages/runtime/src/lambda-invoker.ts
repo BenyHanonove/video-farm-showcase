@@ -6,6 +6,7 @@ import {
   err,
   logger,
   type Invoker,
+  type JsonValue,
   type LayerClient,
   type LayerRequest,
   type LayerResponse,
@@ -82,7 +83,7 @@ export class LambdaInvoker implements Invoker {
   async call<Res>(
     target: LayerTarget,
     op: string,
-    payload: unknown,
+    payload: JsonValue | object,
     ctx: RequestContext,
     attemptTimeoutMs: number = this.options.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS,
   ): Promise<LayerResponse<Res>> {
@@ -91,7 +92,7 @@ export class LambdaInvoker implements Invoker {
       return err("Upstream", `Target layer ARN not configured for ${target}`);
     }
 
-    const request: LayerRequest<unknown> = { op, payload, ctx };
+    const request: LayerRequest<JsonValue | object> = { op, payload, ctx };
     const command = new InvokeCommand({
       FunctionName: arn,
       Payload: Buffer.from(JSON.stringify(request)),
@@ -116,7 +117,7 @@ export class LambdaInvoker implements Invoker {
         },
       );
     } catch (error) {
-      logger.error(error, { target, op, requestId: ctx.requestId });
+      logger.error(error instanceof Error ? error : new Error(String(error)), { target, op, requestId: ctx.requestId });
       return err("Upstream", `Failed to invoke ${target} layer`);
     }
 
@@ -139,7 +140,7 @@ export class LambdaInvoker implements Invoker {
     try {
       return JSON.parse(new TextDecoder().decode(result.Payload)) as LayerResponse<Res>;
     } catch (error) {
-      logger.error(error, { target, op, requestId: ctx.requestId });
+      logger.error(error instanceof Error ? error : new Error(String(error)), { target, op, requestId: ctx.requestId });
       return err("Upstream", `Invalid JSON response from ${target} layer`);
     }
   }
@@ -153,13 +154,13 @@ export function createLayerClients(invoker: Invoker, ctx: RequestContext): {
 } {
   return {
     app: {
-      call: <Res>(op: string, payload: unknown) => invoker.call<Res>("application", op, payload, ctx),
+      call: <Res>(op: string, payload: JsonValue | object) => invoker.call<Res>("application", op, payload, ctx),
     },
     infra: {
-      call: <Res>(op: string, payload: unknown) => invoker.call<Res>("infrastructure", op, payload, ctx),
+      call: <Res>(op: string, payload: JsonValue | object) => invoker.call<Res>("infrastructure", op, payload, ctx),
     },
     domain: {
-      call: <Res>(op: string, payload: unknown) => invoker.call<Res>("domain", op, payload, ctx),
+      call: <Res>(op: string, payload: JsonValue | object) => invoker.call<Res>("domain", op, payload, ctx),
     },
   };
 }

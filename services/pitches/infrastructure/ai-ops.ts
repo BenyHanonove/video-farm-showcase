@@ -5,7 +5,7 @@ import { PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared helpers, provider factory, and prompt templates
-import { err, ok, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
+import { err, ok, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
 import { buildPitchPrompt, buildPitchRevisionPrompt, createProviders } from "@vf/providers";
 
 // Domain pitch types
@@ -17,7 +17,7 @@ export async function readChannelUpstream(
   tableName: string,
   id: string,
   ctx: RequestContext,
-): Promise<LayerResponse<unknown>> {
+): Promise<LayerResponse<JsonValue | object>> {
   const res = await doc.send(new GetCommand({ TableName: tableName, Key: { owner: ctx.ownerId, id } }));
   if (!res.Item) return err("NotFound", `Channel "${id}" not found`);
   return ok(res.Item);
@@ -44,7 +44,7 @@ export async function resolveModelUpstream(
 
 // Generate candidate pitches using configured chat provider
 export async function aiGeneratePitches(input: {
-  bible: unknown;
+  bible: JsonValue | object;
   existingTopics: string[];
   count: number;
   hint?: string;
@@ -157,7 +157,7 @@ export async function publishPitchEvent(
   events: EventBridgeClient,
   busName: string,
   detailType: string,
-  detail: unknown,
+  detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
   await events.send(
     new PutEventsCommand({

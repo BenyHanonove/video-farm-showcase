@@ -12,7 +12,7 @@ export interface RetryOptions {
   baseDelayMs: number;
   maxDelayMs: number;
   attemptTimeoutMs: number;
-  isRetryable: (err: unknown) => boolean;
+  isRetryable: (err: Error) => boolean;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
 }
@@ -78,11 +78,12 @@ export async function withRetry<T>(
   const sleep = opts.sleep ?? defaultSleep;
   const random = opts.random ?? Math.random;
 
-  let lastError: unknown;
+  let lastError: Error | undefined;
   for (let attempt = 1; attempt <= opts.maxAttempts; attempt += 1) {
     try {
       return await withTimeout((signal) => fn(attempt, signal), opts.attemptTimeoutMs);
-    } catch (err) {
+    } catch (caught) {
+      const err = caught instanceof Error ? caught : new Error(String(caught));
       lastError = err;
       if (!opts.isRetryable(err) || attempt >= opts.maxAttempts) {
         throw err;
@@ -98,21 +99,14 @@ export async function withRetry<T>(
 /**
  * Classify transient AWS SDK / Lambda / timeout errors eligible for retry.
  */
-export function isTransientAwsError(err: unknown): boolean {
-  if (typeof err !== "object" || err === null) {
-    return false;
-  }
-
-  const candidate = err as {
-    name?: unknown;
-    $metadata?: { httpStatusCode?: unknown };
-  };
-
-  if (typeof candidate.name === "string" && TRANSIENT_AWS_ERROR_NAMES.has(candidate.name)) {
+export function isTransientAwsError(
+  err: Error & { $metadata?: { httpStatusCode?: number } },
+): boolean {
+  if (TRANSIENT_AWS_ERROR_NAMES.has(err.name)) {
     return true;
   }
 
-  const status = candidate.$metadata?.httpStatusCode;
+  const status = err.$metadata?.httpStatusCode;
   if (typeof status === "number" && (status === 429 || (status >= 500 && status < 600))) {
     return true;
   }

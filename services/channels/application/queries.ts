@@ -1,5 +1,5 @@
 // Shared invoker port and response types
-import type { Invoker, LayerResponse, RequestContext } from "@vf/shared";
+import type { Invoker, JsonValue, LayerResponse, RequestContext } from "@vf/shared";
 
 // Domain DTO types
 import type { ChannelDto } from "@vf/channels/domain/channel";
@@ -26,7 +26,7 @@ export async function getChannelModelsQuery(
   invoker: Invoker,
   input: { channelId: string },
   ctx: RequestContext,
-): Promise<LayerResponse<unknown>> {
+): Promise<LayerResponse<JsonValue | object>> {
   return invoker.call("infrastructure", "modelRepo.listEffective", input, ctx);
 }
 
@@ -35,6 +35,6 @@ export async function listModelsQuery(
   invoker: Invoker,
   input: { output?: string },
   ctx: RequestContext,
-): Promise<LayerResponse<unknown>> {
+): Promise<LayerResponse<JsonValue | object>> {
   return invoker.call("infrastructure", "ai.listModels", input, ctx);
 }

@@ -3,6 +3,8 @@ import {
   err,
   ok,
   parseInputDto,
+  type JsonObject,
+  type JsonValue,
   type LastEditor,
   type LayerResponse,
   type ModelStep,
@@ -87,9 +89,9 @@ export interface ChannelDto {
 }
 
 export interface CreateChannelInput {
-  name?: unknown;
-  nicheSeed?: unknown;
-  language?: unknown;
+  name?: JsonValue;
+  nicheSeed?: JsonValue;
+  language?: JsonValue;
 }
 
 export interface ValidatedCreateChannel {
@@ -103,7 +105,7 @@ export interface ValidatedSetModel {
   step: ModelStep;
   provider: ProviderName;
   model: string;
-  params: Record<string, unknown>;
+  params: JsonObject;
   fallbackModel?: string;
 }
 
@@ -118,7 +120,7 @@ export function isValidModelStep(step: string): step is ModelStep {
 }
 
 // Validate and normalize channel creation input
-export function validateCreateChannel(input: unknown): LayerResponse<ValidatedCreateChannel> {
+export function validateCreateChannel(input: JsonValue | object): LayerResponse<ValidatedCreateChannel> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return err("Validation", "Request body must be an object");
   }
@@ -138,7 +140,7 @@ export function validateCreateChannel(input: unknown): LayerResponse<ValidatedCr
 }
 
 // Validate ChannelBibleDto structure per 04-data-and-events.md
-export function validateBible(input: unknown): LayerResponse<ChannelBible> {
+export function validateBible(input: JsonValue | object): LayerResponse<ChannelBible> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return err("Validation", "Bible must be an object");
   }
@@ -165,7 +167,7 @@ export function appendBibleRevision(
 }
 
 // Validate PUT /channels/{id}/models/{step} input
-export function validateSetModel(step: string, input: unknown): LayerResponse<ValidatedSetModel> {
+export function validateSetModel(step: string, input: JsonValue | object): LayerResponse<ValidatedSetModel> {
   if (!isValidModelStep(step)) {
     return err("Validation", `Invalid model step: ${step}`);
   }
@@ -183,7 +185,7 @@ export function validateSetModel(step: string, input: unknown): LayerResponse<Va
     step,
     provider: parsed.data.provider,
     model: parsed.data.model,
-    params: parsed.data.params,
+    params: parsed.data.params as JsonObject,
     ...(parsed.data.fallbackModel ? { fallbackModel: parsed.data.fallbackModel } : {}),
   });
 }

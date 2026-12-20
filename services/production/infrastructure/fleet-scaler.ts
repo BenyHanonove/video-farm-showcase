@@ -52,7 +52,7 @@ export async function runFleetScaler(
     try {
       await deps.emitMetric(runningCount);
     } catch (err) {
-      logger.error(err, { stage: "fleetScalerEmitMetric", runningCount });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "fleetScalerEmitMetric", runningCount });
     }
   }
 
@@ -177,7 +177,7 @@ export async function handler(): Promise<{ action: FleetScalingAction; launched:
       });
       return { action: "noop", launched: 0 };
     }
-    logger.error(err, { stage: "fleetScaler" });
+    logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "fleetScaler" });
     throw err;
   }
 }

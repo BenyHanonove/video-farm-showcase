@@ -14,6 +14,7 @@ import {
   type Invoker,
   type RequestContext,
 } from "@vf/shared";
+import type { JsonObject, JsonValue } from "@vf/shared/json-types";
 
 // Runtime CQRS client interfaces
 import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
@@ -46,10 +47,10 @@ function makeCtx(stage: "dev" | "live", ownerId = "owner-1"): RequestContext {
 }
 
 function makeReadDeps(opts: {
-  send: (cmd: unknown) => Promise<unknown>;
+  send: (cmd: object) => Promise<object>;
 }): InsightsReadDeps {
   return {
-    doc: { send: opts.send } as unknown as DynamoReadClient,
+    doc: { send: opts.send } as object as DynamoReadClient,
     oauthStateTable: "oauth-states",
     channelMetricTable: "ch-metrics",
     videoMetricTable: "vid-metrics",
@@ -59,12 +60,12 @@ function makeReadDeps(opts: {
 
 function makeWriteDeps(opts: {
   fixtureMode: boolean;
-  send: (cmd: unknown) => Promise<unknown>;
+  send: (cmd: object) => Promise<object>;
 }): InsightsWriteDeps {
   return {
-    readDoc: { send: opts.send } as unknown as DynamoReadClient,
-    writeDoc: { send: opts.send } as unknown as DynamoWriteClient,
-    events: { send: async () => ({}) } as unknown as EventBridgeClient,
+    readDoc: { send: opts.send } as object as DynamoReadClient,
+    writeDoc: { send: opts.send } as object as DynamoWriteClient,
+    events: { send: async () => ({}) } as object as EventBridgeClient,
     youtubeLinkTable: "yt-links",
     oauthStateTable: "oauth-states",
     channelMetricTable: "ch-metrics",
@@ -108,7 +109,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
   });
 
   it("consumeOAuthState in non-fixture mode returns NotImplemented and does not delete state", async () => {
-    const commands: unknown[] = [];
+    const commands: object[] = [];
     const deps = makeWriteDeps({
       fixtureMode: false,
       send: async (cmd) => {
@@ -136,7 +137,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
   });
 
   it("state is not consumed when later work throws", async () => {
-    const commands: unknown[] = [];
+    const commands: object[] = [];
     const deps = makeWriteDeps({
       fixtureMode: true,
       send: async (cmd) => {
@@ -163,7 +164,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
 
   it("marks fixture youtube link record with source: 'fixture' and deletes state after write", async () => {
     const order: string[] = [];
-    let writtenItem: Record<string, unknown> | undefined;
+    let writtenItem: JsonObject | undefined;
     const deps = makeWriteDeps({
       fixtureMode: true,
       send: async (cmd) => {
@@ -179,7 +180,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
         }
         if (cmd instanceof PutCommand) {
           order.push("put");
-          writtenItem = cmd.input.Item as Record<string, unknown>;
+          writtenItem = cmd.input.Item as JsonObject;
           return {};
         }
         if (cmd instanceof DeleteCommand) {
@@ -197,14 +198,14 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
   });
 
   it("uploadFromS3Fixture in live throws NotImplementedError", async () => {
-    await assert.rejects(
-      () => uploadFromS3Fixture({ channelId: "ch-1", videoId: "v-1" }, "live"),
-      (err: unknown) => {
-        assert.ok(err instanceof NotImplementedError);
-        assert.equal(err.code, "NOT_IMPLEMENTED");
-        return true;
-      },
-    );
+    let caught: Error | undefined;
+    try {
+      await uploadFromS3Fixture({ channelId: "ch-1", videoId: "v-1" }, "live");
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.ok(caught instanceof NotImplementedError);
+    assert.equal(caught.code, "NOT_IMPLEMENTED");
   });
 
   it("uploadFromS3Fixture in dev returns fixture payload marked source: 'fixture'", async () => {
@@ -229,7 +230,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
   });
 
   it("startLink/unlink/sync/metrics return Forbidden for another owner's channelId and pass ownerId", async () => {
-    const channelGetPayloads: unknown[] = [];
+    const channelGetPayloads: (JsonValue | object)[] = [];
     const invoker: Invoker = {
       async call(_target, op, payload) {
         if (op === "channel.get") {
@@ -270,11 +271,11 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
       assert.equal(missingRes.error.type, "Upstream");
     }
 
-    const keys: Array<Record<string, unknown> | undefined> = [];
+    const keys: Array<JsonObject | undefined> = [];
     const deps = makeReadDeps({
       send: async (cmd) => {
         if (cmd instanceof GetCommand) {
-          keys.push(cmd.input.Key as Record<string, unknown> | undefined);
+          keys.push(cmd.input.Key as JsonObject | undefined);
           return { Item: { owner: "owner-1", id: "ch-1" } };
         }
         return {};
@@ -322,8 +323,8 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
   });
 
   it("getSummaryQuery translates days and channelIds into { channelIds, from, to }", async () => {
-    const listAllPayloads: unknown[] = [];
-    let summarizePayload: unknown;
+    const listAllPayloads: (JsonValue | object)[] = [];
+    let summarizePayload: JsonValue | object | undefined;
     const invoker: Invoker = {
       async call(_target, op, payload) {
         if (op === "channel.get") {

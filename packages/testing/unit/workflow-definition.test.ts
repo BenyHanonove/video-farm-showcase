@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared layer contracts and helpers
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
+import type { JsonObject } from "@vf/shared/json-types";
 
 // Workflow builder and application step under test
 import {
@@ -149,7 +150,7 @@ describe("buildStateMachineDefinition", () => {
       render.Parameters.QueueUrl,
       "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
     );
-    const body = render.Parameters.MessageBody as Record<string, unknown>;
+    const body = render.Parameters.MessageBody as JsonObject;
     assert.ok(body, "Render MessageBody must be defined");
     assert.equal(body["taskToken.$"], "$$.Task.Token");
     assert.equal(body["jobId.$"], "$.render.jobId");
@@ -164,10 +165,10 @@ describe("buildStateMachineDefinition", () => {
 
 describe("stepMarkFailed", () => {
   it("stepMarkFailed truncates error cause to 1000 chars and never includes a stack trace", async () => {
-    const recorded: Array<{ op: string; payload: Record<string, unknown> }> = [];
+    const recorded: Array<{ op: string; payload: JsonObject }> = [];
     const invoker: Invoker = {
       async call(_target, op, payload) {
-        recorded.push({ op, payload: payload as Record<string, unknown> });
+        recorded.push({ op, payload: payload as JsonObject });
         return ok({ ok: true }) as never;
       },
     };
@@ -206,7 +207,7 @@ describe("stepMarkFailed", () => {
 
     const eventCall = recorded.find((c) => c.op === "events.publish");
     assert.ok(eventCall, "expected events.publish call");
-    const detail = eventCall.payload.detail as Record<string, unknown>;
+    const detail = eventCall.payload.detail as JsonObject;
     assert.equal(String(detail.message).length, 1000);
     assert.equal(String(detail.message).includes("/var/task/index.js"), false);
 
@@ -263,9 +264,9 @@ describe("stepMarkFailed", () => {
 
 describe("buildEnqueueRender", () => {
   it("writes a queued RenderJob row without sending to SQS and returns jobId and manifestKey", async () => {
-    const items: Array<Record<string, unknown>> = [];
+    const items: JsonObject[] = [];
     const fakeDoc = {
-      send: async (cmd: { input?: { Item?: Record<string, unknown> } }) => {
+      send: async (cmd: { input?: { Item?: JsonObject } }) => {
         if (cmd.input?.Item) items.push(cmd.input.Item);
         return {};
       },

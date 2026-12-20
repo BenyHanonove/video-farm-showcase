@@ -219,16 +219,18 @@ async function callApi(stage: Stage, service: string, positionals: string[]): Pr
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("vf")) {
   const args = parseCliArgs(process.argv.slice(2));
-  (async () => {
-    if (args.command === "login") {
-      await login(args.stage);
-    } else if (args.command === "call") {
-      await callApi(args.stage, args.service, args.positionals);
-    } else {
-      throw new Error("Usage: vf <login|call> [--stage dev|live] [--service channels]");
+  void (async () => {
+    try {
+      if (args.command === "login") {
+        await login(args.stage);
+      } else if (args.command === "call") {
+        await callApi(args.stage, args.service, args.positionals);
+      } else {
+        throw new Error("Usage: vf <login|call> [--stage dev|live] [--service channels]");
+      }
+    } catch (err: unknown) {
+      logger.error(err instanceof Error ? err : new Error(String(err)));
+      process.exit(1);
     }
-  })().catch((err: unknown) => {
-    logger.error(err);
-    process.exit(1);
-  });
+  })();
 }

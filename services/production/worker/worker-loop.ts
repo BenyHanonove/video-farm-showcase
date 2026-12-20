@@ -1,6 +1,9 @@
-// Shared structured logger and retry primitives
+// External schema validation library
+import { z } from "zod";
+
+// Shared structured logger, JSON parser, and retry primitives
 import { isTransientAwsError, withRetry } from "@vf/runtime";
-import { logger } from "@vf/shared";
+import { logger, parseJsonValue, type JsonValue } from "@vf/shared";
 
 export interface RenderQueueMessage {
   receiptHandle: string;
@@ -51,34 +54,39 @@ const TERMINAL_TASK_TOKEN_ERRORS = new Set([
 
 const VISIBILITY_TIMEOUT_SECONDS = 900;
 
-export function isTerminalTaskTokenError(err: unknown): boolean {
+export const RenderQueueMessageSchema = z.object({
+  jobId: z.string().trim().min(1, "missing or invalid jobId"),
+  manifestKey: z.string().trim().min(1, "missing or invalid manifestKey"),
+  taskToken: z.string().trim().min(1, "missing or invalid taskToken"),
+  receiptHandle: z.string().optional(),
+});
+
+export function isTerminalTaskTokenError(err: Error | JsonValue | object | undefined): boolean {
   if (typeof err !== "object" || err === null) return false;
-  const name = (err as { name?: unknown }).name;
+  const name = "name" in err ? err.name : undefined;
   return typeof name === "string" && TERMINAL_TASK_TOKEN_ERRORS.has(name);
 }
 
 // Parse and validate an SQS render message body before processing
 export function parseRenderMessage(body: string): ParseRenderMessageResult {
-  let raw: unknown;
+  let raw: JsonValue;
   try {
-    raw = JSON.parse(body);
+    raw = parseJsonValue(body);
   } catch {
     return { invalid: true, reason: "malformed JSON" };
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return { invalid: true, reason: "message body must be a JSON object" };
   }
-  const obj = raw as Record<string, unknown>;
-  for (const field of ["jobId", "manifestKey", "taskToken"] as const) {
-    if (typeof obj[field] !== "string" || obj[field].trim().length === 0) {
-      return { invalid: true, reason: `missing or invalid ${field}` };
-    }
+  const result = RenderQueueMessageSchema.safeParse(raw);
+  if (!result.success) {
+    return { invalid: true, reason: result.error.issues[0]?.message ?? "invalid render message" };
   }
   return {
-    receiptHandle: typeof obj.receiptHandle === "string" ? obj.receiptHandle : "",
-    jobId: obj.jobId as string,
-    manifestKey: obj.manifestKey as string,
-    taskToken: obj.taskToken as string,
+    receiptHandle: result.data.receiptHandle ?? "",
+    jobId: result.data.jobId,
+    manifestKey: result.data.manifestKey,
+    taskToken: result.data.taskToken,
   };
 }
 
@@ -91,10 +99,17 @@ export async function processRenderMessage(
   const timer = setInterval(() => {
     deps
       .sendHeartbeat(msg.taskToken)
-      .catch((err: unknown) => logger.error(err, { jobId: msg.jobId, stage: "sendHeartbeat" }));
+      .catch((err: Error | JsonValue | undefined) =>
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "sendHeartbeat" }),
+      );
     deps
       .changeMessageVisibility(msg.receiptHandle, VISIBILITY_TIMEOUT_SECONDS)
-      .catch((err: unknown) => logger.error(err, { jobId: msg.jobId, stage: "changeMessageVisibility" }));
+      .catch((err: Error | JsonValue | undefined) =>
+        logger.error(err instanceof Error ? err : new Error(String(err)), {
+          jobId: msg.jobId,
+          stage: "changeMessageVisibility",
+        }),
+      );
   }, 60_000);
 
   try {
@@ -110,20 +125,20 @@ export async function processRenderMessage(
     try {
       await deps.sendTaskSuccess(msg.taskToken, outputKey);
     } catch (err) {
-      if (isTerminalTaskTokenError(err)) {
+      if (isTerminalTaskTokenError(err as Error | JsonValue | object | undefined)) {
         logger.warn("sendTaskSuccess returned terminal task token error; treating as ok", {
           jobId: msg.jobId,
           errorName: (err as Error).name,
         });
       } else {
-        logger.error(err, { jobId: msg.jobId, stage: "sendTaskSuccess" });
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "sendTaskSuccess" });
         return;
       }
     }
     try {
       await deps.deleteMessage(msg.receiptHandle);
     } catch (err) {
-      logger.error(err, { jobId: msg.jobId, stage: "deleteMessage" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteMessage" });
     }
   } catch (error) {
     // Release claim and requeue immediately on 2-minute spot interruption notice or shutdown abort
@@ -132,39 +147,39 @@ export async function processRenderMessage(
         try {
           await deps.releaseJob(msg.jobId);
         } catch (err) {
-          logger.error(err, { jobId: msg.jobId, stage: "releaseJob" });
+          logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "releaseJob" });
         }
       }
       try {
         await deps.requeueMessage(msg.receiptHandle);
       } catch (err) {
-        logger.error(err, { jobId: msg.jobId, stage: "requeueMessage" });
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "requeueMessage" });
       }
       return;
     }
     const message = error instanceof Error ? error.message : String(error);
-    logger.error(error, { jobId: msg.jobId });
+    logger.error(error instanceof Error ? error : new Error(String(error)), { jobId: msg.jobId });
     try {
       await deps.markFailed(msg.jobId, message);
     } catch (err) {
-      logger.error(err, { jobId: msg.jobId, stage: "markFailed" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "markFailed" });
     }
     try {
       await deps.sendTaskFailure(msg.taskToken, message);
     } catch (err) {
-      if (isTerminalTaskTokenError(err)) {
+      if (isTerminalTaskTokenError(err as Error | JsonValue | object | undefined)) {
         logger.warn("sendTaskFailure returned terminal task token error; treating as ok", {
           jobId: msg.jobId,
           errorName: (err as Error).name,
         });
       } else {
-        logger.error(err, { jobId: msg.jobId, stage: "sendTaskFailure" });
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "sendTaskFailure" });
       }
     }
     try {
       await deps.deleteMessage(msg.receiptHandle);
     } catch (err) {
-      logger.error(err, { jobId: msg.jobId, stage: "deleteMessage" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteMessage" });
     }
   } finally {
     clearInterval(timer);
@@ -196,7 +211,7 @@ export async function runWorkerLoop(
       );
     } catch (err) {
       if (deps.isSpotInterrupted() || opts?.signal?.aborted) break;
-      logger.error(err, { stage: "receiveMessage" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "receiveMessage" });
       throw err;
     }
 
@@ -216,7 +231,7 @@ export async function runWorkerLoop(
         try {
           await deps.deleteMessage(msg.receiptHandle);
         } catch (err) {
-          logger.error(err, { stage: "deleteInvalidMessage", messageId: msg.messageId });
+          logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "deleteInvalidMessage", messageId: msg.messageId });
         }
         continue;
       }

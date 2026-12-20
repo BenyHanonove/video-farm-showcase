@@ -14,7 +14,7 @@ import { createInsightsApiHandler } from "@vf/insights/api/routes";
 function makeEvent(
   method: string,
   path: string,
-  opts: { claims?: Record<string, unknown>; query?: Record<string, string> } = {},
+  opts: { claims?: Record<string, string | number | boolean | string[]>; query?: Record<string, string> } = {},
 ): APIGatewayProxyEventV2WithJWTAuthorizer {
   return {
     version: "2.0",
@@ -37,7 +37,7 @@ function makeEvent(
       timeEpoch: 1797681600000,
       authorizer: opts.claims
         ? { jwt: { claims: opts.claims as Record<string, string | number | boolean | string[]>, scopes: [] } }
-        : (undefined as unknown as APIGatewayProxyEventV2WithJWTAuthorizer["requestContext"]["authorizer"]),
+        : (undefined as never),
     },
   };
 }

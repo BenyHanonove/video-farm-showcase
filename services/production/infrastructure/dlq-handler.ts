@@ -3,8 +3,8 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SFNClient, SendTaskFailureCommand } from "@aws-sdk/client-sfn";
 
-// Shared logger and config loader
-import { loadConfig, logger } from "@vf/shared";
+// Shared logger, JSON helpers, and config loader
+import { loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
 
 export interface RenderQueueMessage {
   receiptHandle: string;
@@ -34,9 +34,9 @@ const TERMINAL_TASK_TOKEN_ERRORS = new Set([
   "InvalidToken",
 ]);
 
-function isTerminalTaskTokenError(err: unknown): boolean {
+function isTerminalTaskTokenError(err: Error | JsonValue | object | undefined): boolean {
   if (typeof err !== "object" || err === null) return false;
-  const name = (err as { name?: unknown }).name;
+  const name = "name" in err ? err.name : undefined;
   return typeof name === "string" && TERMINAL_TASK_TOKEN_ERRORS.has(name);
 }
 
@@ -44,18 +44,19 @@ function parseDlqBody(
   body: string,
   receiptHandle: string,
 ): RenderQueueMessage | { invalid: true; reason: string } {
-  let raw: unknown;
+  let raw: JsonValue;
   try {
-    raw = JSON.parse(body);
+    raw = parseJsonValue(body);
   } catch {
     return { invalid: true, reason: "malformed JSON" };
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return { invalid: true, reason: "message body must be a JSON object" };
   }
-  const obj = raw as Record<string, unknown>;
+  const obj = raw;
   for (const field of ["jobId", "manifestKey", "taskToken"] as const) {
-    if (typeof obj[field] !== "string" || obj[field].trim().length === 0) {
+    const val = obj[field];
+    if (typeof val !== "string" || val.trim().length === 0) {
       return { invalid: true, reason: `missing or invalid ${field}` };
     }
   }
@@ -75,19 +76,19 @@ export async function handleDlqMessage(
   try {
     await deps.markFailed(msg.jobId, DLQ_FAILURE_MESSAGE);
   } catch (err) {
-    logger.error(err, { jobId: msg.jobId, stage: "dlq.markFailed" });
+    logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "dlq.markFailed" });
   }
 
   try {
     await deps.sendTaskFailure(msg.taskToken, DLQ_FAILURE_MESSAGE, DLQ_ERROR_CODE);
   } catch (err) {
-    if (isTerminalTaskTokenError(err)) {
+    if (isTerminalTaskTokenError(err as Error | JsonValue | object | undefined)) {
       logger.warn("DLQ sendTaskFailure returned terminal task token error; treating as ok", {
         jobId: msg.jobId,
         errorName: (err as Error).name,
       });
     } else {
-      logger.error(err, { jobId: msg.jobId, stage: "dlq.sendTaskFailure" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "dlq.sendTaskFailure" });
     }
   }
 }

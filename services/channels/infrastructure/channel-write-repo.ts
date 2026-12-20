@@ -76,7 +76,7 @@ export async function putChannel(
     if (error instanceof Error && error.name === "TransactionCanceledException") {
       return err("AlreadyExists", `Channel "${input.name}" already exists`);
     }
-    logger.error(error, { op: "channelRepo.put", requestId: ctx.requestId });
+    logger.error(error instanceof Error ? error : new Error(String(error)), { op: "channelRepo.put", requestId: ctx.requestId });
     throw error;
   }
 

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared layer contracts
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
+import type { JsonObject } from "@vf/shared/json-types";
 
 // Drive chunk helper, review loop commands, and read/write repos under test
 import { buildDriveUploadChunks } from "@vf/production/infrastructure/drive-ops";
@@ -71,10 +72,10 @@ describe("production review loop commands", () => {
   });
 
   it("handles changes scope rebuild with attempt+1, resumeFrom script, and setQueuedForRetry", async () => {
-    const calls: Array<{ op: string; payload: Record<string, unknown> }> = [];
+    const calls: Array<{ op: string; payload: JsonObject }> = [];
     const invoker: Invoker = {
       async call(_target, op, payload) {
-        calls.push({ op, payload: payload as Record<string, unknown> });
+        calls.push({ op, payload: payload as JsonObject });
         if (op === "videoRepo.addComment") {
           return ok({ id: "v1", channelId: "c1", pitchId: "p1", attempt: 2 }) as never;
         }

@@ -193,7 +193,7 @@ describe("channels contracts & table schemas", () => {
   });
 
   it("channel-read-repo uses DynamoReadClient + DynamoReadModel and filters out name# guard items", async () => {
-    const seenCommands: unknown[] = [];
+    const seenCommands: object[] = [];
     const readClient: DynamoReadClient = {
       async send(command) {
         seenCommands.push(command);

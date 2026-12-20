@@ -1,5 +1,6 @@
 // Node built-ins for test runner, assertions, and ephemeral passwords
 import { describe, it, before, after } from "node:test";
+import type { JsonValue } from "@vf/shared/json-types";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 
@@ -234,7 +235,7 @@ describe("lifecycle 04: production build workflow up to render stub (dev)", () =
           data: {
             status: string;
             durationSec?: number;
-            costEntries: unknown[];
+            costEntries: JsonValue[];
             package?: { videoUrl?: string; thumbUrl?: string };
           };
         };

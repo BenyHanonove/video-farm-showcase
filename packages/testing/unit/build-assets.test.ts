@@ -15,11 +15,12 @@ import {
   type BuildDeps,
 } from "@vf/production/infrastructure/build-ops";
 import type { CostEntry, RawScene } from "@vf/production/domain/video";
+import type { JsonValue } from "@vf/shared/json-types";
 
 interface FakeStore {
   s3Objects: Map<string, Buffer | string>;
   costEntries: CostEntry[];
-  steps: Record<string, unknown>;
+  steps: Record<string, JsonValue | object>;
 }
 
 function createNotFoundError(key: string): Error {
@@ -37,7 +38,7 @@ function makeFakeDeps(
   } = {},
 ): BuildDeps {
   const doc = {
-    async send(cmd: unknown) {
+    async send(cmd: object) {
       if (cmd instanceof GetCommand) {
         const table = cmd.input.TableName;
         if (table === "VF-Dev-Model") {
@@ -79,7 +80,7 @@ function makeFakeDeps(
   };
 
   const s3 = {
-    async send(cmd: unknown) {
+    async send(cmd: object) {
       if (cmd instanceof GetObjectCommand) {
         const key = cmd.input.Key ?? "";
         const val = store.s3Objects.get(key);
@@ -107,7 +108,7 @@ function makeFakeDeps(
   };
 
   const ssm = {
-    async send(cmd: unknown) {
+    async send(cmd: object) {
       if (cmd instanceof GetParameterCommand) {
         return { Parameter: { Value: JSON.stringify({ provider: "mock", model: "mock-model" }) } };
       }
@@ -116,9 +117,9 @@ function makeFakeDeps(
   };
 
   return {
-    doc: doc as unknown as BuildDeps["doc"],
-    s3: s3 as unknown as BuildDeps["s3"],
-    ssm: ssm as unknown as BuildDeps["ssm"],
+    doc: doc as object as BuildDeps["doc"],
+    s3: s3 as object as BuildDeps["s3"],
+    ssm: ssm as object as BuildDeps["ssm"],
     sfn: {} as BuildDeps["sfn"],
     events: {} as BuildDeps["events"],
     stage: "dev",

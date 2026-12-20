@@ -16,6 +16,7 @@ import {
   layerErrorToHttp,
 } from "@vf/runtime";
 import { ok, err, type RequestContext } from "@vf/shared";
+import type { JsonValue } from "@vf/shared/json-types";
 
 // Shared test request context
 const ctx: RequestContext = {
@@ -25,7 +26,7 @@ const ctx: RequestContext = {
 };
 
 // Build a mock API Gateway HTTP API v2 event with optional JWT claims
-function makeJwtEvent(claims?: Record<string, unknown>): APIGatewayProxyEventV2WithJWTAuthorizer {
+function makeJwtEvent(claims?: Record<string, string | number | boolean | string[]>): APIGatewayProxyEventV2WithJWTAuthorizer {
   return {
     version: "2.0",
     routeKey: "GET /channels",
@@ -57,7 +58,7 @@ function makeJwtEvent(claims?: Record<string, unknown>): APIGatewayProxyEventV2W
               scopes: [],
             },
           }
-        : (undefined as unknown as APIGatewayProxyEventV2WithJWTAuthorizer["requestContext"]["authorizer"]),
+        : (undefined as never),
     },
   };
 }
@@ -65,7 +66,7 @@ function makeJwtEvent(claims?: Record<string, unknown>): APIGatewayProxyEventV2W
 describe("createLayerHandler", () => {
   it("dispatches valid op and returns LayerResponse", async () => {
     const handler = createLayerHandler({
-      "channels.query.ping": async (payload: unknown) => ok({ echo: payload }),
+      "channels.query.ping": async (payload: JsonValue | object | undefined) => ok({ echo: payload }),
     });
     const res = await handler({ op: "channels.query.ping", payload: { hi: 1 }, ctx });
     assert.deepEqual(res, { ok: true, data: { echo: { hi: 1 } } });

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared layer contracts
 import { ok, type Invoker, type RequestContext } from "@vf/shared";
+import type { JsonObject } from "@vf/shared/json-types";
 
 // Production use cases and stub guard constant under test
 import { STUB_MARKER, approveVideoCommand } from "@vf/production/application/commands";
@@ -26,13 +27,13 @@ const ctx: RequestContext = {
 };
 
 function makeBuildDeps(overrides: Partial<BuildDeps> & { chatResponse: string }): BuildDeps {
-  const docSend = async (cmd: { input?: Record<string, unknown> }) => {
+  const docSend = async (cmd: { input?: JsonObject }) => {
     const tableName = String(cmd.input?.TableName ?? "");
     if (tableName === "models") {
       return {
         Item: {
           channelId: "ch-1",
-          step: String((cmd.input?.Key as Record<string, unknown> | undefined)?.step ?? "script"),
+          step: String((cmd.input?.Key as JsonObject | undefined)?.step ?? "script"),
           provider: "mock",
           model: "test-model",
           params: {},
@@ -53,11 +54,11 @@ function makeBuildDeps(overrides: Partial<BuildDeps> & { chatResponse: string })
   };
 
   return {
-    doc: { send: docSend } as unknown as BuildDeps["doc"],
-    s3: { send: async () => ({}) } as unknown as BuildDeps["s3"],
-    ssm: { send: async () => ({}) } as unknown as BuildDeps["ssm"],
-    sfn: { send: async () => ({}) } as unknown as BuildDeps["sfn"],
-    events: { send: async () => ({}) } as unknown as BuildDeps["events"],
+    doc: { send: docSend } as object as BuildDeps["doc"],
+    s3: { send: async () => ({}) } as object as BuildDeps["s3"],
+    ssm: { send: async () => ({}) } as object as BuildDeps["ssm"],
+    sfn: { send: async () => ({}) } as object as BuildDeps["sfn"],
+    events: { send: async () => ({}) } as object as BuildDeps["events"],
     stage: "dev",
     videoTable: "videos",
     channelTable: "channels",
@@ -192,7 +193,7 @@ describe("stub honesty guardrails", () => {
   });
 
   it("buildFinalize uses model title not hardcoded", async () => {
-    let savedPkg: Record<string, unknown> | undefined;
+    let savedPkg: JsonObject | undefined;
     const deps = makeBuildDeps({
       chatResponse: JSON.stringify({
         title: "The Forgotten Subsea Cable Outage",
@@ -203,14 +204,14 @@ describe("stub honesty guardrails", () => {
     });
     const origSend = deps.doc.send;
     deps.doc = {
-      send: async (cmd: { input?: Record<string, unknown>; constructor?: { name?: string } }) => {
-        const values = cmd.input?.ExpressionAttributeValues as Record<string, unknown> | undefined;
+      send: async (cmd: { input?: JsonObject; constructor?: { name?: string } }) => {
+        const values = cmd.input?.ExpressionAttributeValues as JsonObject | undefined;
         if (values && ":pkg" in values) {
-          savedPkg = values[":pkg"] as Record<string, unknown>;
+          savedPkg = values[":pkg"] as JsonObject;
         }
         return origSend(cmd as never);
       },
-    } as unknown as BuildDeps["doc"];
+    } as object as BuildDeps["doc"];
 
     const res = await buildFinalize(deps, { channelId: "ch-1", videoId: "v-1" });
     assert.equal(res.ok, true);

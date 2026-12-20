@@ -1,3 +1,6 @@
+// Shared JSON and logging value types
+import type { LogMeta, LoggableValue } from "@vf/shared/json-types";
+
 // Log severity and structured payload types
 type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -7,44 +10,47 @@ interface LogEntry {
   message: string;
   errorName?: string;
   stack?: string;
-  [key: string]: unknown;
+  [key: string]: LoggableValue;
 }
 
 // Safely JSON-stringify any value: handles circular refs, BigInt, and Error (stack only when LOG_STACKS=1); never throws
-export function safeStringify(value: unknown): string {
+export function safeStringify(value: LoggableValue): string {
   const includeStacks = process.env.LOG_STACKS === "1";
   const ancestors: object[] = [];
 
   try {
-    const serialized = JSON.stringify(value, function (this: unknown, _key: string, val: unknown) {
-      if (typeof val === "bigint") {
-        return val.toString();
-      }
-
-      if (val instanceof Error) {
-        const out: Record<string, unknown> = {
-          name: val.name,
-          message: val.message,
-        };
-        if (includeStacks && val.stack !== undefined) {
-          out.stack = val.stack;
+    const serialized = JSON.stringify(
+      value,
+      function (this: LoggableValue, _key: string, val: LoggableValue) {
+        if (typeof val === "bigint") {
+          return val.toString();
         }
-        return out;
-      }
 
-      if (typeof val === "object" && val !== null) {
-        // Pop ancestors until `this` is on top of the stack (handles shared non-circular refs)
-        while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
-          ancestors.pop();
+        if (val instanceof Error) {
+          const out: LogMeta = {
+            name: val.name,
+            message: val.message,
+          };
+          if (includeStacks && val.stack !== undefined) {
+            out.stack = val.stack;
+          }
+          return out;
         }
-        if (ancestors.includes(val)) {
-          return "[Circular]";
-        }
-        ancestors.push(val);
-      }
 
-      return val;
-    });
+        if (typeof val === "object" && val !== null) {
+          // Pop ancestors until `this` is on top of the stack (handles shared non-circular refs)
+          while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+            ancestors.pop();
+          }
+          if (ancestors.includes(val)) {
+            return "[Circular]";
+          }
+          ancestors.push(val);
+        }
+
+        return val;
+      },
+    );
     return serialized ?? "null";
   } catch {
     return JSON.stringify("[Unserializable]");
@@ -56,8 +62,8 @@ function writeLine(stream: NodeJS.WriteStream, entry: LogEntry): void {
   stream.write(`${safeStringify(entry)}\n`);
 }
 
-// Safely extract message, name, and optional stack from unknown thrown values
-function serializeError(err: unknown): {
+// Safely extract message, name, and optional stack from an Error or string
+function serializeError(err: Error | string): {
   message: string;
   errorName?: string;
   stack?: string;
@@ -72,12 +78,12 @@ function serializeError(err: unknown): {
     }
     return info;
   }
-  return { message: typeof err === "string" ? err : safeStringify(err) };
+  return { message: err };
 }
 
 // Structured JSON logger for all backend Lambdas and scripts
 export const logger = {
-  debug(message: string, meta?: Record<string, unknown>): void {
+  debug(message: string, meta?: LogMeta): void {
     writeLine(process.stdout, {
       level: "debug",
       timestamp: new Date().toISOString(),
@@ -86,7 +92,7 @@ export const logger = {
     });
   },
 
-  info(message: string, meta?: Record<string, unknown>): void {
+  info(message: string, meta?: LogMeta): void {
     writeLine(process.stdout, {
       level: "info",
       timestamp: new Date().toISOString(),
@@ -95,7 +101,7 @@ export const logger = {
     });
   },
 
-  warn(message: string, meta?: Record<string, unknown>): void {
+  warn(message: string, meta?: LogMeta): void {
     writeLine(process.stderr, {
       level: "warn",
       timestamp: new Date().toISOString(),
@@ -104,7 +110,7 @@ export const logger = {
     });
   },
 
-  error(err: unknown, meta?: Record<string, unknown>): void {
+  error(err: Error | string, meta?: LogMeta): void {
     const info = serializeError(err);
     writeLine(process.stderr, {
       level: "error",

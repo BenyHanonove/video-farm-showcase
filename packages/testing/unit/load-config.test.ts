@@ -13,45 +13,43 @@ import { createOAuthState, type InsightsWriteDeps } from "@vf/insights/infrastru
 
 describe("loadConfig", () => {
   it("throws one ConfigError naming all missing keys", () => {
-    assert.throws(
-      () =>
-        loadConfig(
-          { PRESENT_KEY: "secret-value" },
-          {
-            PRESENT_KEY: { required: true },
-            MISSING_ONE: { required: true },
-            MISSING_TWO: { required: true },
-          },
-        ),
-      (err: unknown) => {
-        assert.ok(err instanceof ConfigError);
-        assert.match(err.message, /MISSING_ONE/);
-        assert.match(err.message, /MISSING_TWO/);
-        assert.doesNotMatch(err.message, /secret-value/);
-        assert.deepEqual(err.keys, ["MISSING_ONE", "MISSING_TWO"]);
-        return true;
-      },
-    );
+    let caught: Error | undefined;
+    try {
+      loadConfig(
+        { PRESENT_KEY: "secret-value" },
+        {
+          PRESENT_KEY: { required: true },
+          MISSING_ONE: { required: true },
+          MISSING_TWO: { required: true },
+        },
+      );
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.ok(caught instanceof ConfigError);
+    assert.match(caught.message, /MISSING_ONE/);
+    assert.match(caught.message, /MISSING_TWO/);
+    assert.doesNotMatch(caught.message, /secret-value/);
+    assert.deepEqual(caught.keys, ["MISSING_ONE", "MISSING_TWO"]);
   });
 
   it("treats empty string as missing for required keys", () => {
-    assert.throws(
-      () =>
-        loadConfig(
-          { EMPTY_KEY: "", BLANK_KEY: "   " },
-          {
-            EMPTY_KEY: { required: true },
-            BLANK_KEY: { required: true },
-          },
-        ),
-      (err: unknown) => {
-        assert.ok(err instanceof ConfigError);
-        assert.match(err.message, /EMPTY_KEY/);
-        assert.match(err.message, /BLANK_KEY/);
-        assert.deepEqual(err.keys, ["EMPTY_KEY", "BLANK_KEY"]);
-        return true;
-      },
-    );
+    let caught: Error | undefined;
+    try {
+      loadConfig(
+        { EMPTY_KEY: "", BLANK_KEY: "   " },
+        {
+          EMPTY_KEY: { required: true },
+          BLANK_KEY: { required: true },
+        },
+      );
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.ok(caught instanceof ConfigError);
+    assert.match(caught.message, /EMPTY_KEY/);
+    assert.match(caught.message, /BLANK_KEY/);
+    assert.deepEqual(caught.keys, ["EMPTY_KEY", "BLANK_KEY"]);
   });
 
   it("applies defaults for missing or empty keys", () => {
@@ -75,64 +73,67 @@ describe("loadConfig", () => {
 
   it("never includes env values in ConfigError message", () => {
     const sensitiveValue = "sk-super-secret-value-12345";
-    assert.throws(
-      () =>
-        loadConfig(
-          { API_KEY: sensitiveValue, TABLE_NAME: "" },
-          {
-            API_KEY: { required: true },
-            TABLE_NAME: { required: true },
-          },
-        ),
-      (err: unknown) => {
-        assert.ok(err instanceof ConfigError);
-        assert.doesNotMatch(err.message, new RegExp(sensitiveValue));
-        assert.match(err.message, /TABLE_NAME/);
-        return true;
-      },
-    );
+    let caught: Error | undefined;
+    try {
+      loadConfig(
+        { API_KEY: sensitiveValue, TABLE_NAME: "" },
+        {
+          API_KEY: { required: true },
+          TABLE_NAME: { required: true },
+        },
+      );
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.ok(caught instanceof ConfigError);
+    assert.doesNotMatch(caught.message, new RegExp(sensitiveValue));
+    assert.match(caught.message, /TABLE_NAME/);
   });
 });
 
 describe("parseStepConfig", () => {
   it("throws ConfigError on malformed JSON", () => {
-    assert.throws(
-      () => parseStepConfig("{not valid json", "script"),
-      (err: unknown) => {
-        assert.ok(err instanceof ConfigError);
-        assert.match(err.message, /script/);
-        return true;
-      },
-    );
+    let caught: Error | undefined;
+    try {
+      parseStepConfig("{not valid json", "script");
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.ok(caught instanceof ConfigError);
+    assert.match(caught.message, /script/);
   });
 
   it("throws ConfigError on missing model field", () => {
-    assert.throws(
-      () => parseStepConfig(JSON.stringify({ provider: "openrouter", params: {} }), "research"),
-      (err: unknown) => {
-        assert.ok(err instanceof ConfigError);
-        assert.match(err.message, /model/i);
-        return true;
-      },
-    );
+    let caught: Error | undefined;
+    try {
+      parseStepConfig(JSON.stringify({ provider: "openrouter", params: {} }), "research");
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.ok(caught instanceof ConfigError);
+    assert.match(caught.message, /model/i);
   });
 
   it("throws ConfigError on empty value when STAGE=live", () => {
     const prev = process.env.STAGE;
     process.env.STAGE = "live";
     try {
-      assert.throws(
-        () => parseStepConfig(undefined, "voice"),
-        (err: unknown) => {
-          assert.ok(err instanceof ConfigError);
-          assert.match(err.message, /voice/);
-          return true;
-        },
-      );
-      assert.throws(
-        () => parseStepConfig("", "voice"),
-        (err: unknown) => err instanceof ConfigError,
-      );
+      let err1: Error | undefined;
+      try {
+        parseStepConfig(undefined, "voice");
+      } catch (err: unknown) {
+        if (err instanceof Error) err1 = err;
+      }
+      assert.ok(err1 instanceof ConfigError);
+      assert.match(err1.message, /voice/);
+
+      let err2: Error | undefined;
+      try {
+        parseStepConfig("", "voice");
+      } catch (err: unknown) {
+        if (err instanceof Error) err2 = err;
+      }
+      assert.ok(err2 instanceof ConfigError);
     } finally {
       if (prev === undefined) delete process.env.STAGE;
       else process.env.STAGE = prev;
@@ -186,17 +187,17 @@ describe("createOAuthState config validation", () => {
       },
       oauthStateTable: "oauth-state-table",
       apiBaseUrl: "https://example.com",
-    } as unknown as InsightsWriteDeps;
+    } as object as InsightsWriteDeps;
 
     try {
-      await assert.rejects(
-        () => createOAuthState(deps, "ch-1"),
-        (err: unknown) => {
-          assert.ok(err instanceof ConfigError);
-          assert.match(err.message, /GOOGLE_OAUTH_CLIENT_ID/);
-          return true;
-        },
-      );
+      let caught: Error | undefined;
+      try {
+        await createOAuthState(deps, "ch-1");
+      } catch (err: unknown) {
+        if (err instanceof Error) caught = err;
+      }
+      assert.ok(caught instanceof ConfigError);
+      assert.match(caught.message, /GOOGLE_OAUTH_CLIENT_ID/);
       assert.equal(sendCalled, false);
     } finally {
       if (prev === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_ID;
@@ -218,17 +219,17 @@ describe("createOAuthState config validation", () => {
         },
       },
       oauthStateTable: "oauth-state-table",
-    } as unknown as InsightsWriteDeps;
+    } as object as InsightsWriteDeps;
 
     try {
-      await assert.rejects(
-        () => createOAuthState(deps, "ch-1"),
-        (err: unknown) => {
-          assert.ok(err instanceof ConfigError);
-          assert.match(err.message, /INSIGHTS_API_URL/);
-          return true;
-        },
-      );
+      let caught: Error | undefined;
+      try {
+        await createOAuthState(deps, "ch-1");
+      } catch (err: unknown) {
+        if (err instanceof Error) caught = err;
+      }
+      assert.ok(caught instanceof ConfigError);
+      assert.match(caught.message, /INSIGHTS_API_URL/);
       assert.equal(sendCalled, false);
     } finally {
       if (prevClientId === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_ID;

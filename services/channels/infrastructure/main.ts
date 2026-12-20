@@ -5,7 +5,7 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared types
-import type { LastEditor, ModelStep, ModelStepConfig, Stage } from "@vf/shared";
+import type { JsonValue, LastEditor, ModelStep, ModelStepConfig, Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper and CQRS DynamoDB client interfaces
 import {
@@ -43,8 +43,8 @@ import {
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-const readClient = doc as unknown as DynamoReadClient;
-const writeClient = doc as unknown as DynamoWriteClient;
+const readClient = doc as object as DynamoReadClient;
+const writeClient = doc as object as DynamoWriteClient;
 const ssm = new SSMClient({});
 const events = new EventBridgeClient({});
 
@@ -86,7 +86,7 @@ export const handler = createLayerHandler({
     aiReviseBible(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }),
   "ai.listModels": (payload) => aiListModels((payload ?? {}) as { output?: string }),
   "events.publish": (payload) => {
-    const p = payload as { detailType: string; detail: unknown };
+    const p = payload as { detailType: string; detail: JsonValue | object };
     return publishChannelEvent(events, busName, p.detailType, p.detail);
   },
   "jobs.dispatch": (payload) => publishChannelEvent(events, busName, "channels.job.requested", payload),

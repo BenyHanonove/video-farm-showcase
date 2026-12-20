@@ -1,8 +1,8 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage and JSON types
+import type { JsonObject, Stage } from "@vf/shared";
 
 // Configurable workflow timeout (6 hours) and per-task timeout (Lambda timeout + 30s)
 export const WORKFLOW_TIMEOUT_SECONDS = 6 * 60 * 60;
@@ -29,7 +29,7 @@ export interface TaskStateDefinition {
   Resource: string;
   TimeoutSeconds: number;
   HeartbeatSeconds?: number;
-  Parameters: Record<string, unknown>;
+  Parameters: JsonObject;
   ResultSelector?: Record<string, string>;
   ResultPath?: string | null;
   Retry: RetryRule[];

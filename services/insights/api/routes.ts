@@ -179,7 +179,7 @@ export function createInsightsApiHandler(invoker: Invoker, stage: Stage) {
 
       return toHttpResponse(StatusCodes.NOT_FOUND, "Route not found", null);
     } catch (error) {
-      logger.error(error, { method, path, requestId: ctx.requestId });
+      logger.error(error instanceof Error ? error : new Error(String(error)), { method, path, requestId: ctx.requestId });
       return toHttpResponse(StatusCodes.INTERNAL_SERVER_ERROR, "Internal server error", null);
     }
   };

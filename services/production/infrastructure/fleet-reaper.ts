@@ -4,8 +4,8 @@ import { DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { EC2Client, TerminateInstancesCommand } from "@aws-sdk/client-ec2";
 import { SQSClient } from "@aws-sdk/client-sqs";
 
-// Shared config loader, logger, and stage type
-import { loadConfig, logger, type Stage } from "@vf/shared";
+// Shared config loader, JSON types, logger, and stage type
+import { loadConfig, logger, type JsonObject, type Stage } from "@vf/shared";
 
 // Shared EC2/SQS fleet inspection helpers
 import {
@@ -75,7 +75,7 @@ function getDefaultDeps(): FleetReaperDeps {
     listWorkerInstances: () => listRenderWorkerInstances(ec2, { stage }),
     getQueueCounts: () => getRenderQueueCounts(sqs, config.RENDER_QUEUE_URL),
     hasInFlightJob: async () => {
-      let lastKey: Record<string, unknown> | undefined;
+      let lastKey: JsonObject | undefined;
       do {
         const res = await doc.send(
           new ScanCommand({
@@ -88,7 +88,7 @@ function getDefaultDeps(): FleetReaperDeps {
           }),
         );
         if ((res.Items?.length ?? 0) > 0) return true;
-        lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+        lastKey = res.LastEvaluatedKey as JsonObject | undefined;
       } while (lastKey);
       return false;
     },

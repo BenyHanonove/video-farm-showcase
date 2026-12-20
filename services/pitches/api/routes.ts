@@ -10,8 +10,11 @@ import { z } from "zod";
 import {
   logger,
   parseInputDto,
+  parseJsonValue,
   validateOutputDto,
   type Invoker,
+  type JsonObject,
+  type JsonValue,
   type RequestContext,
   type Stage,
 } from "@vf/shared";
@@ -38,20 +41,18 @@ interface JobEventEnvelope {
   "detail-type"?: string;
   detail?: {
     op: string;
-    payload: unknown;
+    payload: JsonValue | object;
     ctx: RequestContext;
   };
 }
-
-type JsonObject = Record<string, string | number | boolean | null | undefined | object>;
 
 // Safely parse a JSON HTTP request body
 function parseJsonBody(body?: string): { ok: true; data: JsonObject } | { ok: false } {
   if (!body) return { ok: true, data: {} };
   try {
-    const parsed = JSON.parse(body) as unknown;
+    const parsed = parseJsonValue(body);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false };
-    return { ok: true, data: parsed as JsonObject };
+    return { ok: true, data: parsed };
   } catch {
     return { ok: false };
   }
@@ -65,7 +66,7 @@ export function createPitchesApiHandler(invoker: Invoker, stage: Stage) {
     // Handle async EventBridge job invocations trusted via IAM
     const job = event as JobEventEnvelope;
     if (job["detail-type"] === "pitches.job.requested" && job.detail?.op && job.detail?.ctx) {
-      const res = await invoker.call("application", job.detail.op, job.detail.payload, job.detail.ctx);
+      const res = await invoker.call("application", job.detail.op, job.detail.payload as object, job.detail.ctx);
       if (!res.ok) {
         logger.error(new Error(res.error.message), { op: job.detail.op, type: res.error.type });
       }
@@ -173,7 +174,7 @@ export function createPitchesApiHandler(invoker: Invoker, stage: Stage) {
 
       return toHttpResponse(StatusCodes.NOT_FOUND, "Route not found", null);
     } catch (error) {
-      logger.error(error, { method, path, requestId: ctx.requestId });
+      logger.error(error instanceof Error ? error : new Error(String(error)), { method, path, requestId: ctx.requestId });
       return toHttpResponse(StatusCodes.INTERNAL_SERVER_ERROR, "Internal server error", null);
     }
   };

@@ -1,7 +1,8 @@
 // External schema validation library
 import { z } from "zod";
 
-// Shared layer contract and ULID helper
+// Shared JSON value types, layer contract, and ULID helper
+import type { JsonValue } from "@vf/shared/json-types";
 import { err, ok, type LayerResponse } from "@vf/shared/layer-contract";
 import { isValidUlid } from "@vf/shared/ids";
 
@@ -23,6 +24,7 @@ export const LastEditorSchema = z.enum([
   "workflow",
   "reconciler",
   "dlq",
+  "system",
 ]);
 
 function formatZodIssues(issues: ReadonlyArray<z.core.$ZodIssue>): string {
@@ -34,6 +36,15 @@ function formatZodIssues(issues: ReadonlyArray<z.core.$ZodIssue>): string {
     .join("; ");
 }
 
+// Convert Zod issues into a plain JSON-serializable array
+export function zodIssuesToJson(issues: ReadonlyArray<z.core.$ZodIssue>): JsonValue[] {
+  return issues.map((issue) => ({
+    code: issue.code,
+    path: issue.path.map((segment) => (typeof segment === "symbol" ? String(segment) : segment)),
+    message: issue.message,
+  }));
+}
+
 // Validate an inbound DTO and return Validation error with issue details on failure
 export function parseInputDto<S extends z.ZodTypeAny>(
   schema: S,
@@ -43,7 +54,7 @@ export function parseInputDto<S extends z.ZodTypeAny>(
   const result = schema.safeParse(raw);
   if (!result.success) {
     return err("Validation", `${label}: ${formatZodIssues(result.error.issues)}`, {
-      issues: result.error.issues,
+      issues: zodIssuesToJson(result.error.issues),
     });
   }
   return ok(result.data);
@@ -58,7 +69,7 @@ export function validateOutputDto<S extends z.ZodTypeAny>(
   const result = schema.safeParse(data);
   if (!result.success) {
     return err("Upstream", `${label}: ${formatZodIssues(result.error.issues)}`, {
-      issues: result.error.issues,
+      issues: zodIssuesToJson(result.error.issues),
     });
   }
   return ok(result.data);

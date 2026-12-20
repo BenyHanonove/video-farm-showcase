@@ -4,7 +4,7 @@ import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 
 // Shared config loader
-import { loadConfig } from "@vf/shared";
+import { loadConfig, type JsonValue } from "@vf/shared";
 
 // Runtime layer handler wrapper and CQRS client types
 import { createLayerHandler, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
@@ -38,8 +38,8 @@ const insightsConfig = loadConfig(process.env, {
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-const readClient = doc as unknown as DynamoReadClient;
-const writeClient = doc as unknown as DynamoWriteClient;
+const readClient = doc as object as DynamoReadClient;
+const writeClient = doc as object as DynamoWriteClient;
 const events = new EventBridgeClient({});
 
 const readDeps: InsightsReadDeps = {
@@ -82,7 +82,7 @@ export const handler = createLayerHandler({
   "metrics.listAll": (payload) =>
     listAllMetrics(readDeps, (payload ?? {}) as { channelIds?: string[]; from?: string; to?: string }),
   "events.publish": (payload) => {
-    const p = payload as { detailType: string; detail: unknown };
+    const p = payload as { detailType: string; detail: JsonValue | object };
     return publishInsightsEvent(writeDeps.events, writeDeps.busName, p.detailType, p.detail);
   },
 });

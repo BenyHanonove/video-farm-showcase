@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared errors and providers under test
 import { DomainException } from "@vf/shared";
+import type { JsonValue } from "@vf/shared/json-types";
 import {
   OpenRouterChatProvider,
   OpenRouterImageProvider,
@@ -11,7 +12,7 @@ import {
   type FetchLike,
 } from "@vf/providers";
 
-function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+function jsonResponse(body: JsonValue, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json", ...headers },
@@ -79,18 +80,17 @@ describe("OpenRouter resilience", () => {
       sleep: async () => {},
     });
 
-    await assert.rejects(
-      () =>
-        provider.complete({
-          model: "openai/gpt-4o-mini",
-          messages: [{ role: "user", content: "hang" }],
-        }),
-      (err: unknown) => {
-        assert.ok(err instanceof Error);
-        assert.equal(err.name, "TimeoutError");
-        return true;
-      },
-    );
+    let caught: Error | undefined;
+    try {
+      await provider.complete({
+        model: "openai/gpt-4o-mini",
+        messages: [{ role: "user", content: "hang" }],
+      });
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.ok(caught instanceof Error);
+    assert.equal(caught.name, "TimeoutError");
 
     assert.equal(calls, 2);
     assert.equal(abortedSignals.length, 2);
@@ -154,15 +154,15 @@ describe("OpenRouter resilience", () => {
       sleep: async () => {},
     });
 
-    await assert.rejects(
-      () => speech.synthesize({ model: "openai/tts-1", voice: "onyx", text: "hi" }),
-      (err: unknown) => {
-        assert.ok(err instanceof DomainException);
-        assert.equal(err.type, "Upstream");
-        assert.match(err.message, /too large|exceeds|25/i);
-        return true;
-      },
-    );
+    let speechErr: Error | undefined;
+    try {
+      await speech.synthesize({ model: "openai/tts-1", voice: "onyx", text: "hi" });
+    } catch (err: unknown) {
+      if (err instanceof Error) speechErr = err;
+    }
+    assert.ok(speechErr instanceof DomainException);
+    assert.equal(speechErr.type, "Upstream");
+    assert.match(speechErr.message, /too large|exceeds|25/i);
     assert.equal(calls, 1);
 
     const image = new OpenRouterImageProvider("test-key", fakeFetch, {
@@ -171,14 +171,14 @@ describe("OpenRouter resilience", () => {
       sleep: async () => {},
     });
 
-    await assert.rejects(
-      () => image.generate({ model: "img-model", prompt: "planet", size: "1280x720" }),
-      (err: unknown) => {
-        assert.ok(err instanceof DomainException);
-        assert.equal(err.type, "Upstream");
-        return true;
-      },
-    );
+    let imageErr: Error | undefined;
+    try {
+      await image.generate({ model: "img-model", prompt: "planet", size: "1280x720" });
+    } catch (err: unknown) {
+      if (err instanceof Error) imageErr = err;
+    }
+    assert.ok(imageErr instanceof DomainException);
+    assert.equal(imageErr.type, "Upstream");
     assert.equal(calls, 2);
   });
 });
