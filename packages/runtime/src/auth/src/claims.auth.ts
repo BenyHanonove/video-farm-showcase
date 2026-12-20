@@ -12,12 +12,12 @@ function parseGroups(raw: string | number | boolean | string[] | undefined): str
   if (typeof raw !== "string") return [];
   const trimmed = raw.trim();
   if (trimmed.length === 0) return [];
-  // Cognito HTTP API JWT claims sometimes serialize bracketed group strings
+  // Cognito HTTP API JWT claims sometimes serialize bracketed group strings (space- or comma-separated)
   if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
     return trimmed
       .slice(1, -1)
-      .split(",")
-      .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+      .split(/[\s,]+/)
+      .map((s) => s.replace(/^["']+|["']+$/g, "").trim())
       .filter((s) => s.length > 0);
   }
   return trimmed.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
@@ -29,6 +29,11 @@ export function parseClaims(
 ): AuthClaims | null {
   const claims = event.requestContext?.authorizer?.jwt?.claims;
   if (!claims || typeof claims.sub !== "string" || claims.sub.length === 0) {
+    return null;
+  }
+
+  // Reject non-access tokens (e.g. Cognito ID tokens) when token_use is present
+  if (typeof claims.token_use === "string" && claims.token_use !== "access") {
     return null;
   }
 
