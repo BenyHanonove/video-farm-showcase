@@ -1,21 +1,20 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "baseUrl": ".",
     "paths": {
-      "@vf/shared": ["packages/shared/src/index.ts"],
-      "@vf/shared/*": ["packages/shared/src/*.ts"],
-      "@vf/runtime": ["packages/runtime/src/index.ts"],
-      "@vf/runtime/*": ["packages/runtime/src/*.ts"],
-      "@vf/providers": ["packages/providers/src/index.ts"],
-      "@vf/providers/*": ["packages/providers/src/*.ts"],
-      "@vf/testing/*": ["packages/testing/*.ts"],
-      "@vf/core/*": ["services/core/*.ts"],
-      "@vf/channels/*": ["services/channels/*.ts"],
-      "@vf/pitches/*": ["services/pitches/*.ts"],
-      "@vf/production/*": ["services/production/*.ts"],
-      "@vf/insights/*": ["services/insights/*.ts"],
-      "@vf/scripts/*": ["scripts/*.ts"]
+      "@vf/shared": ["./packages/shared/src/index.ts"],
+      "@vf/shared/*": ["./packages/shared/src/*.ts"],
+      "@vf/runtime": ["./packages/runtime/src/index.ts"],
+      "@vf/runtime/*": ["./packages/runtime/src/*.ts"],
+      "@vf/providers": ["./packages/providers/src/index.ts"],
+      "@vf/providers/*": ["./packages/providers/src/*.ts"],
+      "@vf/testing/*": ["./packages/testing/*.ts"],
+      "@vf/core/*": ["./services/core/*.ts"],
+      "@vf/channels/*": ["./services/channels/*.ts"],
+      "@vf/pitches/*": ["./services/pitches/*.ts"],
+      "@vf/production/*": ["./services/production/*.ts"],
+      "@vf/insights/*": ["./services/insights/*.ts"],
+      "@vf/scripts/*": ["./scripts/*.ts"]
     }
   },
   "include": [
