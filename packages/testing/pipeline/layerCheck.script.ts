@@ -563,7 +563,7 @@ export function checkFileNaming(files: string[]): string[] {
 
     const base = posix.basename(p);
     if (base === "index.ts" || base === "routes.ts" || base === "sst.config.ts") continue;
-    if (/^services\/[^/]+\/application\/(commands|queries)\/src\/[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*\.ts$/.test(p)) continue;
+    if (/^services\/[^/]+\/application\/(commands|queries|jobs)\/([a-z][a-zA-Z0-9]*\/)?[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+\.ts$/.test(p)) continue;
 
     const match = base.match(NAMING_PATTERN_RE);
     if (!match) {

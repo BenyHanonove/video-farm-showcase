@@ -13,7 +13,7 @@ import {
   type StateDefinition,
   type TaskStateDefinition,
 } from "@vf/production/infra/workflow.infrastructure";
-import { stepMarkFailed } from "@vf/production/application/steps/src/markFailed.step";
+import { stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
 import { buildEnqueueRender } from "@vf/production/infrastructure/build.ops";
 
 const ctx: RequestContext = {

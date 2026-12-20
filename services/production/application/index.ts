@@ -2,26 +2,26 @@
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
 // Application commands, queries, and workflow steps
-import { approveVideoCommand } from "@vf/production/application/commands/src/video.approve";
-import { markPublishedCommand } from "@vf/production/application/commands/src/video.publish";
-import { rejectVideoCommand } from "@vf/production/application/commands/src/video.reject";
-import { requestChangesCommand } from "@vf/production/application/commands/src/video.requestChanges";
-import { retryVideoCommand } from "@vf/production/application/commands/src/video.retry";
-import { startBuildCommand } from "@vf/production/application/commands/src/build.start";
-import { getCostsQuery } from "@vf/production/application/queries/src/costs.get";
-import { getFleetQuery } from "@vf/production/application/queries/src/fleet.get";
-import { getVideoQuery } from "@vf/production/application/queries/src/video.get";
-import { listVideosQuery } from "@vf/production/application/queries/src/videos.list";
-import { stepAssets } from "@vf/production/application/steps/src/assets.step";
-import { stepBuildManifest } from "@vf/production/application/steps/src/buildManifest.step";
-import { stepEnqueueRender } from "@vf/production/application/steps/src/enqueueRender.step";
-import { stepFinalize } from "@vf/production/application/steps/src/finalize.step";
-import { stepLoadContext } from "@vf/production/application/steps/src/loadContext.step";
-import { stepMarkFailed } from "@vf/production/application/steps/src/markFailed.step";
-import { stepMarkReady } from "@vf/production/application/steps/src/markReady.step";
-import { stepPlanScenes } from "@vf/production/application/steps/src/planScenes.step";
-import { stepResearch } from "@vf/production/application/steps/src/research.step";
-import { stepScript } from "@vf/production/application/steps/src/script.step";
+import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
+import { markPublishedCommand } from "@vf/production/application/commands/video/video.publish";
+import { rejectVideoCommand } from "@vf/production/application/commands/video/video.reject";
+import { requestChangesCommand } from "@vf/production/application/commands/video/video.requestChanges";
+import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
+import { startBuildCommand } from "@vf/production/application/commands/build.start";
+import { getCostsQuery } from "@vf/production/application/queries/costs.get";
+import { getFleetQuery } from "@vf/production/application/queries/fleet.get";
+import { getVideoQuery } from "@vf/production/application/queries/video.get";
+import { listVideosQuery } from "@vf/production/application/queries/videos.list";
+import { stepAssets } from "@vf/production/application/steps/assets.step";
+import { stepBuildManifest } from "@vf/production/application/steps/buildManifest.step";
+import { stepEnqueueRender } from "@vf/production/application/steps/enqueueRender.step";
+import { stepFinalize } from "@vf/production/application/steps/finalize.step";
+import { stepLoadContext } from "@vf/production/application/steps/loadContext.step";
+import { stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
+import { stepMarkReady } from "@vf/production/application/steps/markReady.step";
+import { stepPlanScenes } from "@vf/production/application/steps/planScenes.step";
+import { stepResearch } from "@vf/production/application/steps/research.step";
+import { stepScript } from "@vf/production/application/steps/script.step";
 import type { BuildInput } from "@vf/production/application/types/production.types";
 
 // Shared invoker reused across warm invocations

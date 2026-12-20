@@ -6,13 +6,13 @@ import assert from "node:assert/strict";
 import { err, ok, type Invoker, type LayerTarget, type RequestContext } from "@vf/shared";
 
 // Application CQRS handlers under test
-import { approveBibleCommand } from "@vf/channels/application/commands/src/bible.approve";
-import { createChannelCommand } from "@vf/channels/application/commands/src/channel.create";
-import { editBibleCommand } from "@vf/channels/application/commands/src/bible.edit";
-import { generateBibleCommand } from "@vf/channels/application/commands/src/bible.generate";
-import { setModelCommand } from "@vf/channels/application/commands/src/model.set";
-import { runGenerateBibleJob } from "@vf/channels/application/jobs/src/generateBible.job";
-import { listChannelsQuery } from "@vf/channels/application/queries/src/channel.list";
+import { approveBibleCommand } from "@vf/channels/application/commands/bible/bible.approve";
+import { createChannelCommand } from "@vf/channels/application/commands/channel.create";
+import { editBibleCommand } from "@vf/channels/application/commands/bible/bible.edit";
+import { generateBibleCommand } from "@vf/channels/application/commands/bible/bible.generate";
+import { setModelCommand } from "@vf/channels/application/commands/model.set";
+import { runGenerateBibleJob } from "@vf/channels/application/jobs/bible/bible.generate.job";
+import { listChannelsQuery } from "@vf/channels/application/queries/channel/channel.list";
 
 const ctx: RequestContext = {
   requestId: "req-1",

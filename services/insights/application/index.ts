@@ -2,13 +2,13 @@
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
 // Application commands and queries
-import { completeLinkCommand } from "@vf/insights/application/commands/src/link.complete";
-import { startLinkCommand } from "@vf/insights/application/commands/src/link.start";
-import { syncNowCommand } from "@vf/insights/application/commands/src/youtube.sync";
-import { unlinkCommand } from "@vf/insights/application/commands/src/youtube.unlink";
-import { getChannelMetricsQuery } from "@vf/insights/application/queries/src/channelMetrics.get";
-import { getSummaryQuery } from "@vf/insights/application/queries/src/summary.get";
-import { getVideoMetricsQuery } from "@vf/insights/application/queries/src/videoMetrics.get";
+import { completeLinkCommand } from "@vf/insights/application/commands/link/link.complete";
+import { startLinkCommand } from "@vf/insights/application/commands/link/link.start";
+import { syncNowCommand } from "@vf/insights/application/commands/youtube/youtube.sync";
+import { unlinkCommand } from "@vf/insights/application/commands/youtube/youtube.unlink";
+import { getChannelMetricsQuery } from "@vf/insights/application/queries/channelMetrics.get";
+import { getSummaryQuery } from "@vf/insights/application/queries/summary.get";
+import { getVideoMetricsQuery } from "@vf/insights/application/queries/videoMetrics.get";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

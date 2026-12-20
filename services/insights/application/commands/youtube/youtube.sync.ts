@@ -2,7 +2,7 @@
 import type { Invoker, LayerResponse, RequestContext } from "@vf/shared";
 
 // Internal ownership check helper
-import { assertChannelOwner } from "@vf/insights/application/queries/src/channelOwner.assert";
+import { assertChannelOwner } from "@vf/insights/application/queries/channelOwner.assert";
 
 export async function syncNowCommand(
   invoker: Invoker,
