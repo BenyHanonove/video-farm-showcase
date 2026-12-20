@@ -25,6 +25,7 @@ export function isExempt(relPath: string): boolean {
   if (p.startsWith("packages/testing/")) return true;
   if (p.startsWith("scripts/")) return true;
   if (/^services\/core\/auth-guard\//.test(p)) return true;
+  if (p.startsWith("packages/infra/")) return true;
   if (/^services\/[^/]+\/infra\//.test(p)) return true;
   if (/^services\/[^/]+\/worker\//.test(p)) return true;
   if (/^services\/[^/]+\/sst\.config\.ts$/.test(p)) return true;
@@ -526,6 +527,7 @@ const APPROVED_ROLE_SUFFIXES = new Set([
   "validation",
   "utils",
   "rules",
+  "infra",
   "http",
   "retry",
   "get",

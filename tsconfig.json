@@ -8,6 +8,8 @@
       "@vf/runtime/*": ["./packages/runtime/src/*.ts"],
       "@vf/providers": ["./packages/providers/src/index.ts"],
       "@vf/providers/*": ["./packages/providers/src/*.ts"],
+      "@vf/infra": ["./packages/infra/src/index.ts"],
+      "@vf/infra/*": ["./packages/infra/src/*.ts"],
       "@vf/testing/*": ["./packages/testing/*.ts"],
       "@vf/core/*": ["./services/core/*.ts"],
       "@vf/channels/*": ["./services/channels/*.ts"],
@@ -27,6 +29,7 @@
     ".sst",
     "dist",
     "services/*/sst.config.ts",
-    "services/*/infra/**"
+    "services/*/infra/**",
+    "packages/infra/**"
   ]
 }
