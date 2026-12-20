@@ -10,6 +10,7 @@ import type { JsonObject } from "@vf/shared/json/index";
 import {
   WORKFLOW_TIMEOUT_SECONDS,
   buildStateMachineDefinition,
+  type MapStateDefinition,
   type StateDefinition,
   type TaskStateDefinition,
 } from "@vf/production/infra/workflow.infrastructure";
@@ -119,7 +120,7 @@ describe("buildStateMachineDefinition", () => {
     assert.equal(findTarget("research"), "Research");
     assert.equal(findTarget("script"), "Script");
     assert.equal(findTarget("planScenes"), "PlanScenes");
-    assert.equal(findTarget("assets"), "Assets");
+    assert.equal(findTarget("assets"), "ListScenes");
     assert.equal(findTarget("finalize"), "Finalize");
     assert.equal(findTarget("manifest"), "BuildManifest");
     assert.equal(findTarget("render"), "PrepareRender");
@@ -175,7 +176,8 @@ describe("per-step failure handling (H5 T8)", () => {
     Research: "research",
     Script: "script",
     PlanScenes: "planScenes",
-    Assets: "assets",
+    ListScenes: "assets",
+    AssetsMap: "assets",
     Finalize: "finalize",
     BuildManifest: "manifest",
     PrepareRender: "render",
@@ -210,6 +212,34 @@ describe("per-step failure handling (H5 T8)", () => {
 
   it("the definition never reads $.error.Cause directly", () => {
     assert.equal(JSON.stringify(def).includes("$.error.Cause"), false);
+  });
+});
+
+describe("asset Map state (H5 T9)", () => {
+  const def = buildStateMachineDefinition({
+    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
+    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    stage: "dev",
+  });
+  const map = def.States.AssetsMap as MapStateDefinition;
+
+  it("fans out per scene with bounded concurrency and no result payload", () => {
+    assert.equal(map.Type, "Map");
+    assert.equal(map.MaxConcurrency, 8);
+    assert.equal(map.ItemsPath, "$.assets.scenes");
+    assert.equal(map.ItemProcessor.StartAt, "SceneAssets");
+    assert.equal(map.ItemSelector["no.$"], "$$.Map.Item.Value.no");
+    assert.equal(map.ResultPath, null);
+    assert.equal(map.Catch[0]?.Next, "FailedAssets");
+    assert.equal(map.Next, "Finalize");
+  });
+
+  it("the old single Assets task is gone and the definition stays small", () => {
+    assert.equal(def.States.Assets, undefined);
+    assert.ok(JSON.stringify(def).length < 20_000);
+    const list = def.States.ListScenes as TaskStateDefinition;
+    assert.equal(list.ResultPath, "$.assets");
+    assert.deepEqual(list.ResultSelector, { "scenes.$": "$.data.scenes" });
   });
 });
 

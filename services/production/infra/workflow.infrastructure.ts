@@ -71,7 +71,30 @@ export interface PassStateDefinition {
   Next: string;
 }
 
-export type StateDefinition = TaskStateDefinition | ChoiceStateDefinition | FailStateDefinition | PassStateDefinition;
+export interface MapStateDefinition {
+  Type: "Map";
+  ItemsPath: string;
+  MaxConcurrency: number;
+  ItemSelector: JsonObject;
+  ItemProcessor: {
+    ProcessorConfig: { Mode: "INLINE" };
+    StartAt: string;
+    States: Record<string, TaskStateDefinition>;
+  };
+  ResultPath: string | null;
+  Catch: CatchRule[];
+  Next: string;
+}
+
+export type StateDefinition =
+  | TaskStateDefinition
+  | ChoiceStateDefinition
+  | FailStateDefinition
+  | PassStateDefinition
+  | MapStateDefinition;
+
+// Most scenes processed at once by the asset Map state
+export const ASSET_MAP_CONCURRENCY = 8;
 
 export interface StateMachineDefinition {
   TimeoutSeconds: number;
@@ -168,7 +191,7 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
           resumeChoice("research", "Research"),
           resumeChoice("script", "Script"),
           resumeChoice("planScenes", "PlanScenes"),
-          resumeChoice("assets", "Assets"),
+          resumeChoice("assets", "ListScenes"),
           resumeChoice("finalize", "Finalize"),
           resumeChoice("manifest", "BuildManifest"),
           resumeChoice("render", "PrepareRender"),
@@ -178,8 +201,46 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
       LoadContext: makeTask("LoadContext", "loadContext", "production.step.loadContext", "Research"),
       Research: makeTask("Research", "research", "production.step.research", "Script"),
       Script: makeTask("Script", "script", "production.step.script", "PlanScenes"),
-      PlanScenes: makeTask("PlanScenes", "planScenes", "production.step.planScenes", "Assets"),
-      Assets: makeTask("Assets", "assets", "production.step.assets", "Finalize"),
+      PlanScenes: makeTask("PlanScenes", "planScenes", "production.step.planScenes", "ListScenes"),
+      ListScenes: {
+        ...makeTask("ListScenes", "assets", "production.step.listScenes", "AssetsMap"),
+        ResultSelector: { "scenes.$": "$.data.scenes" },
+        ResultPath: "$.assets",
+      },
+      AssetsMap: {
+        Type: "Map",
+        ItemsPath: "$.assets.scenes",
+        MaxConcurrency: ASSET_MAP_CONCURRENCY,
+        ItemSelector: {
+          "channelId.$": "$.channelId",
+          "videoId.$": "$.videoId",
+          "pitchId.$": "$.pitchId",
+          "ownerId.$": "$.ownerId",
+          "attempt.$": "$.attempt",
+          "no.$": "$$.Map.Item.Value.no",
+        },
+        ItemProcessor: {
+          ProcessorConfig: { Mode: "INLINE" },
+          StartAt: "SceneAssets",
+          States: {
+            SceneAssets: {
+              Type: "Task",
+              Resource: apiArn,
+              TimeoutSeconds: taskTimeoutSeconds,
+              Parameters: {
+                op: "production.step.sceneAssets",
+                "payload.$": "$",
+                ctx: { "requestId.$": "$$.Execution.Name", "ownerId.$": "$.ownerId", stage },
+              },
+              Retry: [LAMBDA_RETRY],
+              End: true,
+            },
+          },
+        },
+        ResultPath: null,
+        Catch: [{ ErrorEquals: ["States.ALL"], ResultPath: "$.error", Next: failedFor("Assets", "assets") }],
+        Next: "Finalize",
+      },
       Finalize: makeTask("Finalize", "finalize", "production.step.finalize", "BuildManifest"),
       BuildManifest: makeTask("BuildManifest", "manifest", "production.step.buildManifest", "PrepareRender"),
       PrepareRender: {

@@ -9,7 +9,8 @@ import { GetParameterCommand } from "@aws-sdk/client-ssm";
 
 // Production infrastructure under test
 import {
-  buildGenerateAssets,
+  buildListScenes,
+  buildSceneAssets,
   recordStepCost,
   s3ObjectExists,
   type BuildDeps,
@@ -156,6 +157,25 @@ function makeFakeDeps(
         },
       }) as ReturnType<NonNullable<BuildDeps["providersFactory"]>>,
   };
+}
+
+// What the workflow Map state does: run every scene, report failure if any scene failed
+async function buildGenerateAssets(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+): Promise<{ ok: boolean }> {
+  const listed = await buildListScenes(deps, input);
+  if (!listed.ok) return { ok: false };
+  let allOk = true;
+  for (const { no } of listed.data.scenes) {
+    try {
+      const res = await buildSceneAssets(deps, { ...input, no });
+      if (!res.ok) allOk = false;
+    } catch {
+      allOk = false;
+    }
+  }
+  return { ok: allOk };
 }
 
 // Image and narration key of scene `no` for the fixture scenes

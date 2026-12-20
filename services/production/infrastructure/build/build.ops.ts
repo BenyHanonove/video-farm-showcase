@@ -120,8 +120,6 @@ export interface BuildDeps {
   providersFactory?: typeof createProviders;
 }
 
-const ASSET_GENERATION_CONCURRENCY = 3;
-
 function isS3NotFound(error: Error | object | null | undefined): boolean {
   if (!error || typeof error !== "object") return false;
   const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
@@ -145,32 +143,6 @@ export async function s3ObjectExists(s3: S3Client, bucket: string, key: string):
     if (isS3NotFound(e) || isS3Forbidden(e)) return false;
     throw error;
   }
-}
-
-// Bounded p-limit-style worker pool with per-item error collection
-async function runWithConcurrency<T>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<void>,
-): Promise<Array<{ item: T; error: Error | JsonValue | undefined }>> {
-  const errors: Array<{ item: T; error: Error | JsonValue | undefined }> = [];
-  let index = 0;
-  const workerCount = Math.min(Math.max(1, limit), items.length);
-
-  const runners = Array.from({ length: workerCount }, async () => {
-    while (index < items.length) {
-      const current = items[index++];
-      if (current === undefined) break;
-      try {
-        await worker(current);
-      } catch (error) {
-        errors.push({ item: current, error: error instanceof Error ? error : String(error) });
-      }
-    }
-  });
-
-  await Promise.all(runners);
-  return errors;
 }
 
 export type StepConfig = ModelStepConfig;
@@ -720,14 +692,25 @@ export async function buildSaveScenes(
   return ok({ scenesKey: key });
 }
 
-// Step 5: idempotently generate per-scene PNG and MP3 assets into S3 with bounded concurrency
-export async function buildGenerateAssets(
-  deps: BuildDeps,
+// Step 5a: scene numbers of the planned scenes, fanned out by the workflow Map state
+export async function buildListScenes(
+  deps: Pick<BuildDeps, "s3" | "assetsBucket">,
   input: { channelId: string; videoId: string },
+): Promise<LayerResponse<{ scenes: Array<{ no: number }> }>> {
+  const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
+  return ok({ scenes: scenes.map((sc) => ({ no: sc.no })) });
+}
+
+// Step 5b: idempotently generate one scene's PNG and MP3 into S3 (content-hashed keys, cost recorded per key)
+export async function buildSceneAssets(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string; no: number },
   ctx?: RequestContext,
-): Promise<LayerResponse<{ count: number }>> {
-  const scenesKey = workKey(input.channelId, input.videoId, "scenes.json");
-  const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, scenesKey);
+): Promise<LayerResponse<{ no: number }>> {
+  const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
+  const scene = scenes.find((sc) => sc.no === input.no);
+  if (!scene) return err("NotFound", `Scene ${input.no} not found`);
+
   const imagePrep = await prepareStep(deps, input.channelId, "image");
   if (!imagePrep.ok) return imagePrep;
   const voicePrep = await prepareStep(deps, input.channelId, "voice");
@@ -743,77 +726,54 @@ export async function buildGenerateAssets(
     if (chRes.ok && chRes.data?.bible?.narrator?.voiceId) voiceId = chRes.data.bible.narrator.voiceId;
   }
 
-  const errors = await runWithConcurrency(scenes, ASSET_GENERATION_CONCURRENCY, async (scene) => {
-    const imgKey = sceneAssetKey(input.channelId, input.videoId, scene, "image");
-    const audioKey = sceneAssetKey(input.channelId, input.videoId, scene, "tts");
+  const imgKey = sceneAssetKey(input.channelId, input.videoId, scene, "image");
+  const audioKey = sceneAssetKey(input.channelId, input.videoId, scene, "tts");
 
-    if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, imgKey))) {
-      const imgCap = await assertWithinCap(deps, input.channelId, input.videoId);
-      if (!imgCap.ok) throw new Error(imgCap.error.message);
-      const img = await imgProviders.image.generate({
-        model: imageSetting.model,
-        fallbackModel: imageSetting.fallbackModel,
-        prompt: scene.imagePrompt,
-        size: "1280x720",
-      });
-      await deps.s3.send(
-        new PutObjectCommand({
-          Bucket: deps.assetsBucket,
-          Key: imgKey,
-          Body: img.data,
-          ContentType: "image/png",
-        }),
-      );
-      await recordStepCost(deps, {
-        channelId: input.channelId,
-        videoId: input.videoId,
-        step: "image",
-        key: imgKey,
-        provider: imageSetting.provider,
-        model: imageSetting.model,
-        ...usageUsd(img.usage, "image"),
-        units: 1,
-      });
-    }
-
-    if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, audioKey))) {
-      const audioCap = await assertWithinCap(deps, input.channelId, input.videoId);
-      if (!audioCap.ok) throw new Error(audioCap.error.message);
-      const audio = await voiceProviders.speech.synthesize({
-        model: voiceSetting.model,
-        fallbackModel: voiceSetting.fallbackModel,
-        voice: voiceId,
-        text: scene.narration,
-      });
-      await deps.s3.send(
-        new PutObjectCommand({
-          Bucket: deps.assetsBucket,
-          Key: audioKey,
-          Body: audio.data,
-          ContentType: "audio/mpeg",
-        }),
-      );
-      await recordStepCost(deps, {
-        channelId: input.channelId,
-        videoId: input.videoId,
-        step: "voice",
-        key: audioKey,
-        provider: voiceSetting.provider,
-        model: voiceSetting.model,
-        ...usageUsd(audio.usage, "speech"),
-        units: 1,
-      });
-    }
-  });
-
-  if (errors.length > 0) {
-    const summary = errors
-      .map(({ item, error }) => `scene ${item.no}: ${error instanceof Error ? error.message : "unknown error"}`)
-      .join("; ");
-    return err("Upstream", `Asset generation failed for ${errors.length} scene(s) (${summary})`);
+  if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, imgKey))) {
+    const cap = await assertWithinCap(deps, input.channelId, input.videoId);
+    if (!cap.ok) return cap;
+    const img = await imgProviders.image.generate({
+      model: imageSetting.model,
+      fallbackModel: imageSetting.fallbackModel,
+      prompt: scene.imagePrompt,
+      size: "1280x720",
+    });
+    await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: imgKey, Body: img.data, ContentType: "image/png" }));
+    await recordStepCost(deps, {
+      channelId: input.channelId,
+      videoId: input.videoId,
+      step: "image",
+      key: imgKey,
+      provider: imageSetting.provider,
+      model: imageSetting.model,
+      ...usageUsd(img.usage, "image"),
+      units: 1,
+    });
   }
 
-  return ok({ count: scenes.length });
+  if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, audioKey))) {
+    const cap = await assertWithinCap(deps, input.channelId, input.videoId);
+    if (!cap.ok) return cap;
+    const audio = await voiceProviders.speech.synthesize({
+      model: voiceSetting.model,
+      fallbackModel: voiceSetting.fallbackModel,
+      voice: voiceId,
+      text: scene.narration,
+    });
+    await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey, Body: audio.data, ContentType: "audio/mpeg" }));
+    await recordStepCost(deps, {
+      channelId: input.channelId,
+      videoId: input.videoId,
+      step: "voice",
+      key: audioKey,
+      provider: voiceSetting.provider,
+      model: voiceSetting.model,
+      ...usageUsd(audio.usage, "speech"),
+      units: 1,
+    });
+  }
+
+  return ok({ no: input.no });
 }
 
 // Step 6: generate YouTube metadata and thumbnail image

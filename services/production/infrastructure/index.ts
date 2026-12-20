@@ -39,13 +39,14 @@ import {
   buildCheckArtifacts,
   buildEnqueueRender,
   buildFinalize,
-  buildGenerateAssets,
   buildLoadContext,
+  buildListScenes,
   buildLoadManifestInputs,
   buildPlanScenesDraft,
   buildResearch,
   buildSaveManifest,
   buildSaveScenes,
+  buildSceneAssets,
   buildScript,
   buildVerifyRender,
   publishProductionEvent,
@@ -123,7 +124,9 @@ export const handler = createLayerHandler({
     buildPlanScenesDraft(deps, payload as { channelId: string; videoId: string }, ctx),
   "build.saveScenes": (payload) =>
     buildSaveScenes(deps, payload as { channelId: string; videoId: string; scenes: RawScene[] }),
-  "build.generateAssets": (payload, ctx) => buildGenerateAssets(deps, payload as { channelId: string; videoId: string }, ctx),
+  "build.listScenes": (payload) => buildListScenes(deps, payload as { channelId: string; videoId: string }),
+  "build.sceneAssets": (payload, ctx) =>
+    buildSceneAssets(deps, payload as { channelId: string; videoId: string; no: number }, ctx),
   "build.finalize": (payload, ctx) => buildFinalize(deps, payload as { channelId: string; videoId: string }, ctx),
   "build.loadManifestInputs": (payload) => buildLoadManifestInputs(deps, payload as { channelId: string; videoId: string }),
   "build.saveManifest": (payload) =>

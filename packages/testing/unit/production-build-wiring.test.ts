@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {
   buildCheckArtifacts,
   buildFinalize,
-  buildGenerateAssets,
+  buildSceneAssets,
   buildPlanScenesDraft,
   buildResearch,
   buildScript,
@@ -86,7 +86,7 @@ describe("generation steps are wired together (H5 T6)", () => {
     const text = promptText(world, "metadata");
     assert.ok(text.includes("Silent") && text.includes("LOST SIGNAL"));
     assert.ok((world.images[0] ?? "").startsWith("editorial ink illustration"));
-    const assets = await buildGenerateAssets(world.deps, input, ctx);
+    const assets = await buildSceneAssets(world.deps, { ...input, no: 1 }, ctx);
     assert.equal(assets.ok, true);
     assert.equal(world.speech[0]?.voice, "nova");
   });
