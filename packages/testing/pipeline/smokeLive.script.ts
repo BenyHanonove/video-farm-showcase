@@ -1,11 +1,13 @@
 // Node built-ins for script entry detection
 import { fileURLToPath } from "node:url";
 
-// External AWS SSM SDK client
+// External AWS Cognito and SSM SDK clients
+import { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
-// Shared structured logger
+// Shared structured logger and live MFA check
 import { EnvKey, logger } from "@vf/shared";
+import { assertOwnerHasMfa } from "@vf/testing/pipeline/mfaCheck.script";
 
 const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
 
@@ -44,6 +46,14 @@ export async function runLiveSmoke(stage: string): Promise<void> {
     throw new Error("SSM /vf/live/auth/allowed-emails must contain exactly one email on live");
   }
   process.stdout.write("PASS: /vf/live/auth/allowed-emails has exactly one entry.\n");
+
+  const userPoolId = await getOptionalParam(ssm, "/vf/live/cognito/user-pool-id");
+  if (!userPoolId) {
+    throw new Error("Missing SSM parameter /vf/live/cognito/user-pool-id");
+  }
+  const cognito = new CognitoIdentityProviderClient({ region: REGION });
+  await assertOwnerHasMfa(cognito, userPoolId);
+  process.stdout.write("PASS: live Cognito user(s) have TOTP MFA enabled.\n");
 
   const channelsUrl = await getOptionalParam(ssm, "/vf/live/channels/api-url");
   if (!channelsUrl) {
