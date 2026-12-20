@@ -133,7 +133,10 @@ export const PitchTableSchema = defineDynamoTable({
   hashKey: "channelId",
   rangeKey: "id",
   recordSchema: PitchRecordSchema,
-  gsis: [{ name: "byStatus", hashKey: "owner", rangeKey: "statusCreatedAt" }],
+  gsis: [
+    { name: "byStatus", hashKey: "owner", rangeKey: "statusCreatedAt" },
+    { name: "byId", hashKey: "id" },
+  ],
   buildKey: (key: { channelId: string; id: string }) => ({
     channelId: key.channelId,
     id: key.id,

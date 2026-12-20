@@ -9,7 +9,7 @@ import { listPitchesQuery } from "@vf/pitches/application/queries/pitches/pitche
 export function pitchesQueries(invoker: Invoker): LayerRegistry {
   return {
     "pitches.query.list": (payload, ctx) =>
-      listPitchesQuery(invoker, (payload ?? {}) as { status?: string; channelId?: string; limit?: number }, ctx),
+      listPitchesQuery(invoker, (payload ?? {}) as { status?: string; channelId?: string; limit?: number; cursor?: string }, ctx),
     "pitches.query.get": (payload, ctx) =>
       getPitchQuery(invoker, payload as { id: string }, ctx),
   };

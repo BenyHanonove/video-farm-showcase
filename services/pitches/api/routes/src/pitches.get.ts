@@ -11,9 +11,14 @@ import { layerErrorToHttp, parseLimit, pathId, toHttpResponse, type RouteDefinit
 // Pitches DTO contracts
 import { PitchDtoSchema } from "@vf/pitches/domain/pitches.contract";
 
-const PitchDtoListSchema = z.array(PitchDtoSchema);
+const PitchListResponseSchema = z
+  .object({
+    items: z.array(PitchDtoSchema),
+    nextCursor: z.string().min(1).optional(),
+  })
+  .strict();
 
-// GET /pitches — list pitches with optional filters
+// GET /pitches — list pitches with optional filters and cursor pagination
 export const pitchesGetRoute: RouteDefinition = {
   method: "GET",
   path: "/pitches",
@@ -31,15 +36,15 @@ export const pitchesGetRoute: RouteDefinition = {
     const res = await invoker.call(
       "application",
       "pitches.query.list",
-      { status: query.status, channelId, limit: lim.value },
+      { status: query.status, channelId, limit: lim.value, cursor: query.cursor },
       ctx!,
     );
     if (!res.ok) return layerErrorToHttp(res);
 
     const out = validateOutputDto(
-      PitchDtoListSchema,
-      res.data as z.input<typeof PitchDtoListSchema>,
-      "PitchDto[]",
+      PitchListResponseSchema,
+      res.data as z.input<typeof PitchListResponseSchema>,
+      "PitchListResponse",
     );
     if (!out.ok) return layerErrorToHttp(out);
 

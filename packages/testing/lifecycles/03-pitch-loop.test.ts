@@ -217,17 +217,26 @@ describe("lifecycle 03: pitch loop (dev)", () => {
     const pending = await pollUntil(
       async () => {
         const r = await fetch(`${pitchesUrl}/pitches?status=pending_review&channelId=${channelId}`, { headers: authHeaders });
-        return (await r.json()) as { data: Array<{ id: string; timestamp: number; topicKey: string; conceptThumbKey?: string; conceptThumbUrl?: string }> };
+        return (await r.json()) as {
+          data: {
+            items: Array<{ id: string; timestamp: number; topicKey: string; conceptThumbKey?: string; conceptThumbUrl?: string }>;
+            nextCursor?: string;
+          };
+        };
       },
-      (b) => b.data.length === 3,
+      (b) => b.data.items.length === 3,
     );
 
-    for (const p of pending.data) {
+    for (const p of pending.data.items) {
       if (p.conceptThumbKey) createdThumbKeys.push(p.conceptThumbKey);
       assert.ok(p.conceptThumbUrl);
     }
 
-    const [p1, p2, p3] = pending.data as [typeof pending.data[0], typeof pending.data[0], typeof pending.data[0]];
+    const [p1, p2, p3] = pending.data.items as [
+      typeof pending.data.items[0],
+      typeof pending.data.items[0],
+      typeof pending.data.items[0],
+    ];
 
     // 3. Comment on p1 -> poll until revision 2
     assert.equal(
@@ -279,7 +288,7 @@ describe("lifecycle 03: pitch loop (dev)", () => {
     );
     if (newPitch.data.conceptThumbKey) createdThumbKeys.push(newPitch.data.conceptThumbKey);
     if (newPitch.data.status === "pending_review") {
-      const existingKeys = new Set(pending.data.map((p) => p.topicKey));
+      const existingKeys = new Set(pending.data.items.map((p) => p.topicKey));
       assert.equal(existingKeys.has(newPitch.data.topicKey!), false);
     }
   });

@@ -55,10 +55,32 @@ const validPitchDto = {
 };
 
 describe("pitches domain", () => {
-  it("normalizes topic keys and computes token-Jaccard similarity", () => {
+  it("normalizes topic keys (including Unicode/Hebrew/accents) and computes token-Jaccard similarity", () => {
     assert.equal(normalizeTopicKey("Mars Polar Lander, 1999!"), "mars polar lander 1999");
+    assert.equal(normalizeTopicKey("Café Mars!"), "cafe mars");
+    const hebrew = normalizeTopicKey("מה קרה לחללית?");
+    assert.ok(hebrew.length > 0);
+    assert.equal(hebrew, normalizeTopicKey("מה   קרה לחללית!"));
     assert.equal(tokenJaccard("mars polar lander 1999", "mars polar lander"), 0.75);
     assert.equal(tokenJaccard("apollo 13 oxygen tank", "voyager golden record"), 0);
+  });
+
+  it("matches banned topics as contiguous token sequences without substring false positives", () => {
+    const kept = dedupePitchCandidates({
+      candidates: [
+        // "war" must NOT match "software"
+        { title: "The Software Bug That Ended A Mars Mission", topic: "software flight computer bug", brief },
+        // "cold war" MUST match contiguous phrase
+        { title: "Inside The Cold War Space Race Secrets", topic: "inside the cold war era", brief },
+        // Hebrew banned phrase MUST match
+        { title: "הסיפור האמיתי מאחורי תיאוריית קשר בחלל העמוק", topic: "תיאוריית קשר בחלל", brief },
+      ],
+      existingTopicKeys: [],
+      bannedTopics: ["war", "cold war", "תיאוריית קשר"],
+      count: 5,
+    });
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0]!.topicKey, "software flight computer bug");
   });
 
   it("dedupes candidates against existing topics, self-duplicates, banned topics, and title length", () => {
@@ -135,12 +157,13 @@ describe("pitches domain", () => {
     assert.equal(canTransitionPitch("rejected", "approved"), false);
   });
 
-  it("defines PitchTableSchema with channelId/id keys and byStatus GSI", () => {
+  it("defines PitchTableSchema with channelId/id keys and byStatus + byId GSIs", () => {
     assert.equal(PitchTableSchema.logicalName, "Pitch");
     assert.equal(PitchTableSchema.hashKey, "channelId");
     assert.equal(PitchTableSchema.rangeKey, "id");
     assert.deepEqual(PitchTableSchema.gsis, [
       { name: "byStatus", hashKey: "owner", rangeKey: "statusCreatedAt" },
+      { name: "byId", hashKey: "id" },
     ]);
   });
 

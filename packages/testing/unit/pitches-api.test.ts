@@ -78,7 +78,7 @@ describe("pitches API layer", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         ops.push(op);
-        if (op === "pitches.query.list") return ok([validPitchDto]) as never;
+        if (op === "pitches.query.list") return ok({ items: [validPitchDto] }) as never;
         if (
           op === "pitches.query.get" ||
           op === "pitches.command.comment" ||
@@ -165,7 +165,7 @@ describe("pitches API layer", () => {
         if (op === "pitches.query.get") {
           return ok({ ...validPitchDto, owner: "owner-1" }) as never;
         }
-        return ok([{ ...validPitchDto, statusCreatedAt: "pending_review#1000" }]) as never;
+        return ok({ items: [{ ...validPitchDto, statusCreatedAt: "pending_review#1000" }] }) as never;
       },
     };
     const handler = createPitchesApiHandler(leakedOwnerInvoker, "dev");

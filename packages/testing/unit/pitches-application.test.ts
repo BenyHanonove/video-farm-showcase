@@ -220,9 +220,9 @@ describe("pitches application commands and queries", () => {
     const okRes = await listPitches(validClient, fakeS3, "pitches-table", "", { status: "pending_review" }, ctx);
     assert.equal(okRes.ok, true);
     if (okRes.ok) {
-      assert.equal(okRes.data.length, 1);
-      assert.equal("owner" in okRes.data[0]!, false);
-      assert.equal("statusCreatedAt" in okRes.data[0]!, false);
+      assert.equal(okRes.data.items.length, 1);
+      assert.equal("owner" in okRes.data.items[0]!, false);
+      assert.equal("statusCreatedAt" in okRes.data.items[0]!, false);
     }
 
     const corruptClient: DynamoReadClient = {

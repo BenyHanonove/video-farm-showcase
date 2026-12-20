@@ -77,7 +77,14 @@ export const handler = createLayerHandler({
   "pitchRepo.listTopics": (payload) =>
     listTopicKeys(readClient, pitchTable, (payload as { channelId: string }).channelId),
   "pitchRepo.list": (payload, ctx) =>
-    listPitches(readClient, s3, pitchTable, assetsBucket, payload as { status: string; channelId?: string; limit?: number }, ctx),
+    listPitches(
+      readClient,
+      s3,
+      pitchTable,
+      assetsBucket,
+      payload as { status: string; channelId?: string; limit?: number; cursor?: string },
+      ctx,
+    ),
   "pitchRepo.getById": (payload, ctx) =>
     getPitchById(readClient, s3, pitchTable, assetsBucket, (payload as { id: string }).id, ctx),
   "pitchRepo.saveGenerated": (payload) =>

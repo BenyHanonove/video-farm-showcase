@@ -92,13 +92,31 @@ export function canTransitionPitch(from: PitchStatus, to: PitchStatus): boolean 
   return ALLOWED_TRANSITIONS[from].includes(to);
 }
 
-// Normalize a topic string into lowercase alphanumeric tokens
+// Normalize a topic string into Unicode-safe lowercase alphanumeric tokens (accents stripped, Hebrew/Latin preserved)
 export function normalizeTopicKey(raw: string): string {
   return raw
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// Match a banned phrase only when its normalized tokens appear as a contiguous token sequence
+function containsTokenSequence(haystack: readonly string[], needle: readonly string[]): boolean {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let i = 0; i <= haystack.length - needle.length; i += 1) {
+    let matched = true;
+    for (let j = 0; j < needle.length; j += 1) {
+      if (haystack[i + j] !== needle[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
 }
 
 // Compute token-Jaccard similarity between two normalized topic strings
@@ -189,7 +207,9 @@ export function dedupePitchCandidates(input: {
   count: number;
 }): AcceptedPitchCandidate[] {
   const seenKeys = input.existingTopicKeys.map(normalizeTopicKey).filter(Boolean);
-  const banned = input.bannedTopics.map((b) => b.toLowerCase().trim()).filter(Boolean);
+  const bannedPhrases = input.bannedTopics
+    .map((b) => normalizeTopicKey(b).split(" ").filter(Boolean))
+    .filter((tokens) => tokens.length > 0);
   const kept: AcceptedPitchCandidate[] = [];
 
   for (const rawCandidate of input.candidates) {
@@ -201,8 +221,12 @@ export function dedupePitchCandidates(input: {
     const topicKey = normalizeTopicKey(topic);
     if (!topicKey) continue;
 
-    const combined = `${title} ${topicKey}`.toLowerCase();
-    if (banned.some((word) => combined.includes(word))) continue;
+    const titleTokens = normalizeTopicKey(title).split(" ").filter(Boolean);
+    const topicTokens = topicKey.split(" ").filter(Boolean);
+    const isBanned = bannedPhrases.some(
+      (phrase) => containsTokenSequence(titleTokens, phrase) || containsTokenSequence(topicTokens, phrase),
+    );
+    if (isBanned) continue;
 
     const isDup = seenKeys.some((existing) => tokenJaccard(existing, topicKey) >= 0.6);
     if (isDup) continue;
