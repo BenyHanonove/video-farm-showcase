@@ -91,10 +91,10 @@ export async function processRenderMessage(
   const timer = setInterval(() => {
     deps
       .sendHeartbeat(msg.taskToken)
-      .catch((err: unknown) => logger.error(err, { jobId: msg.jobId, stage: "sendHeartbeat" }));
+      .catch((err: unknown) => logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "sendHeartbeat" }));
     deps
       .changeMessageVisibility(msg.receiptHandle, VISIBILITY_TIMEOUT_SECONDS)
-      .catch((err: unknown) => logger.error(err, { jobId: msg.jobId, stage: "changeMessageVisibility" }));
+      .catch((err: unknown) => logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "changeMessageVisibility" }));
   }, 60_000);
 
   try {
@@ -116,14 +116,14 @@ export async function processRenderMessage(
           errorName: (err as Error).name,
         });
       } else {
-        logger.error(err, { jobId: msg.jobId, stage: "sendTaskSuccess" });
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "sendTaskSuccess" });
         return;
       }
     }
     try {
       await deps.deleteMessage(msg.receiptHandle);
     } catch (err) {
-      logger.error(err, { jobId: msg.jobId, stage: "deleteMessage" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteMessage" });
     }
   } catch (error) {
     // Release claim and requeue immediately on 2-minute spot interruption notice or shutdown abort
@@ -132,22 +132,22 @@ export async function processRenderMessage(
         try {
           await deps.releaseJob(msg.jobId);
         } catch (err) {
-          logger.error(err, { jobId: msg.jobId, stage: "releaseJob" });
+          logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "releaseJob" });
         }
       }
       try {
         await deps.requeueMessage(msg.receiptHandle);
       } catch (err) {
-        logger.error(err, { jobId: msg.jobId, stage: "requeueMessage" });
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "requeueMessage" });
       }
       return;
     }
     const message = error instanceof Error ? error.message : String(error);
-    logger.error(error, { jobId: msg.jobId });
+    logger.error(error instanceof Error ? error : new Error(String(error)), { jobId: msg.jobId });
     try {
       await deps.markFailed(msg.jobId, message);
     } catch (err) {
-      logger.error(err, { jobId: msg.jobId, stage: "markFailed" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "markFailed" });
     }
     try {
       await deps.sendTaskFailure(msg.taskToken, message);
@@ -158,13 +158,13 @@ export async function processRenderMessage(
           errorName: (err as Error).name,
         });
       } else {
-        logger.error(err, { jobId: msg.jobId, stage: "sendTaskFailure" });
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "sendTaskFailure" });
       }
     }
     try {
       await deps.deleteMessage(msg.receiptHandle);
     } catch (err) {
-      logger.error(err, { jobId: msg.jobId, stage: "deleteMessage" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteMessage" });
     }
   } finally {
     clearInterval(timer);
@@ -196,7 +196,7 @@ export async function runWorkerLoop(
       );
     } catch (err) {
       if (deps.isSpotInterrupted() || opts?.signal?.aborted) break;
-      logger.error(err, { stage: "receiveMessage" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "receiveMessage" });
       throw err;
     }
 
@@ -216,7 +216,7 @@ export async function runWorkerLoop(
         try {
           await deps.deleteMessage(msg.receiptHandle);
         } catch (err) {
-          logger.error(err, { stage: "deleteInvalidMessage", messageId: msg.messageId });
+          logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "deleteInvalidMessage", messageId: msg.messageId });
         }
         continue;
       }

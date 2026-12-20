@@ -43,7 +43,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["packages/shared/src/json-types.ts"],
+    files: ["packages/shared/**/*.ts"],
     rules: {
       "no-restricted-syntax": [
         "error",

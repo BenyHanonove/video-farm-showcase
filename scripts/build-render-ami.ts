@@ -29,7 +29,7 @@ async function main(): Promise<void> {
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("build-render-ami")) {
   main().catch((err: unknown) => {
-    logger.error(err);
+    logger.error(err instanceof Error ? err : new Error(String(err)));
     process.exit(1);
   });
 }

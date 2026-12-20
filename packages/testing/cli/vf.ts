@@ -228,7 +228,7 @@ if (isMain && process.argv[1]?.includes("vf")) {
       throw new Error("Usage: vf <login|call> [--stage dev|live] [--service channels]");
     }
   })().catch((err: unknown) => {
-    logger.error(err);
+    logger.error(err instanceof Error ? err : new Error(String(err)));
     process.exit(1);
   });
 }

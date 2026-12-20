@@ -8,7 +8,7 @@ import { GetObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 // Shared response helpers and request context
-import { err, ok, type LayerResponse, type RequestContext } from "@vf/shared";
+import { err, ok, zodIssuesToJson, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Runtime CQRS read model enforcing VideoTableSchema validation on reads
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
@@ -41,7 +41,7 @@ function parseScannedVideo(raw: DynamoAttributeRecord): LayerResponse<VideoRecor
     const issues = parsed.error.issues
       .map((i) => `${i.path.length > 0 ? `${i.path.join(".")}: ` : ""}${i.message}`)
       .join("; ");
-    return err("Upstream", `Video.scan: ${issues}`, { issues: parsed.error.issues });
+    return err("Upstream", `Video.scan: ${issues}`, { issues: zodIssuesToJson(parsed.error.issues) });
   }
   return ok(parsed.data);
 }

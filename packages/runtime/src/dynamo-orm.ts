@@ -11,7 +11,8 @@ import {
   type UpdateCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 
-// Shared layer contract and typed DynamoDB table schema
+// Shared layer contract, DTO helpers, and typed DynamoDB table schema
+import { zodIssuesToJson } from "@vf/shared/dto";
 import { err, ok, type LayerResponse } from "@vf/shared/layer-contract";
 import type { DynamoTableSchema } from "@vf/shared/dynamo-schema";
 
@@ -71,7 +72,7 @@ function validateRecord<TRecordSchema extends z.ZodTypeAny>(
   const result = schema.safeParse(raw);
   if (!result.success) {
     return err(errorType, `${label}: ${formatZodIssues(result.error.issues)}`, {
-      issues: result.error.issues,
+      issues: zodIssuesToJson(result.error.issues),
     });
   }
   return ok(result.data);

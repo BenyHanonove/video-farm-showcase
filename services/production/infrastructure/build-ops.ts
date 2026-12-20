@@ -13,6 +13,7 @@ import {
   err,
   newId,
   ok,
+  type JsonObject,
   type LayerResponse,
   type ModelStep,
   type ModelStepConfig,
@@ -191,7 +192,7 @@ export function parseStepConfig(
   const result: StepConfig = {
     provider: record.provider as StepConfig["provider"],
     model: record.model,
-    params: (record.params as Record<string, unknown> | undefined) ?? {},
+    params: (record.params as JsonObject | undefined) ?? {},
   };
   if (typeof record.fallbackModel === "string") {
     result.fallbackModel = record.fallbackModel;
@@ -208,7 +209,7 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep):
     return {
       provider: r.provider,
       model: r.model,
-      params: r.params ?? {},
+      params: (r.params as JsonObject | undefined) ?? {},
       ...(typeof r.fallbackModel === "string" && r.fallbackModel.trim() !== ""
         ? { fallbackModel: r.fallbackModel }
         : {}),

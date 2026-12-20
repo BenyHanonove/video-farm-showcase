@@ -282,7 +282,7 @@ function startWorker(): void {
       try {
         rmSync(dir, { recursive: true, force: true });
       } catch (err) {
-        logger.error(err, { stage: "cleanTempDir", dir });
+        logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "cleanTempDir", dir });
       }
     }
     activeWorkDirs.clear();
@@ -300,7 +300,7 @@ function startWorker(): void {
   process.on("SIGTERM", () => triggerShutdown("SIGTERM"));
   process.on("SIGINT", () => triggerShutdown("SIGINT"));
   process.on("unhandledRejection", (reason) => {
-    logger.error(reason, { stage: "unhandledRejection" });
+    logger.error(reason instanceof Error ? reason : new Error(String(reason)), { stage: "unhandledRejection" });
     triggerShutdown("unhandledRejection");
   });
 
@@ -457,7 +457,7 @@ function startWorker(): void {
     .catch((err: unknown) => {
       stopSpotWatch();
       cleanTempDirs();
-      logger.error(err);
+      logger.error(err instanceof Error ? err : new Error(String(err)));
       process.exit(1);
     });
 }

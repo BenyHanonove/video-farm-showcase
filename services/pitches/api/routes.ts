@@ -65,7 +65,7 @@ export function createPitchesApiHandler(invoker: Invoker, stage: Stage) {
     // Handle async EventBridge job invocations trusted via IAM
     const job = event as JobEventEnvelope;
     if (job["detail-type"] === "pitches.job.requested" && job.detail?.op && job.detail?.ctx) {
-      const res = await invoker.call("application", job.detail.op, job.detail.payload, job.detail.ctx);
+      const res = await invoker.call("application", job.detail.op, job.detail.payload as object, job.detail.ctx);
       if (!res.ok) {
         logger.error(new Error(res.error.message), { op: job.detail.op, type: res.error.type });
       }
@@ -173,7 +173,7 @@ export function createPitchesApiHandler(invoker: Invoker, stage: Stage) {
 
       return toHttpResponse(StatusCodes.NOT_FOUND, "Route not found", null);
     } catch (error) {
-      logger.error(error, { method, path, requestId: ctx.requestId });
+      logger.error(error instanceof Error ? error : new Error(String(error)), { method, path, requestId: ctx.requestId });
       return toHttpResponse(StatusCodes.INTERNAL_SERVER_ERROR, "Internal server error", null);
     }
   };

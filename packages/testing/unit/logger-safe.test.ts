@@ -3,7 +3,7 @@ import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
 // Logger and safeStringify under test
-import { logger, safeStringify } from "@vf/shared";
+import { logger, safeStringify, type JsonObject, type LogMeta } from "@vf/shared";
 
 describe("logger safeStringify", () => {
   const originalLogStacks = process.env.LOG_STACKS;
@@ -17,7 +17,7 @@ describe("logger safeStringify", () => {
   });
 
   it("safeStringify handles circular objects", () => {
-    const obj: Record<string, unknown> = { name: "root" };
+    const obj: JsonObject = { name: "root" };
     obj.self = obj;
 
     const result = safeStringify(obj);
@@ -87,7 +87,7 @@ describe("logger safeStringify", () => {
       return true;
     }) as typeof process.stderr.write;
 
-    const meta: Record<string, unknown> = { requestId: "req-circ" };
+    const meta: LogMeta = { requestId: "req-circ" };
     meta.self = meta;
 
     try {
@@ -116,7 +116,7 @@ describe("logger safeStringify", () => {
       return true;
     }) as typeof process.stdout.write;
 
-    const meta: Record<string, unknown> = { bytes: 123n };
+    const meta: LogMeta = { bytes: 123n };
     meta.self = meta;
 
     try {

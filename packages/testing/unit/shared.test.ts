@@ -11,6 +11,7 @@ import {
   isValidUlid,
   logger,
 } from "@vf/shared";
+import { parseJsonValue, toError, type JsonValue } from "@vf/shared/json-types";
 
 describe("packages/shared", () => {
   it("builds ok and err LayerResponse shapes", () => {
@@ -62,5 +63,23 @@ describe("packages/shared", () => {
     assert.equal(parsed.level, "error");
     assert.equal(parsed.message, "boom");
     assert.equal(parsed.requestId, "req-1");
+  });
+
+  it("parseJsonValue parses valid JSON into JsonValue", () => {
+    const value: JsonValue = parseJsonValue('{"a":1,"b":[true,null,"x"]}');
+    assert.deepEqual(value, { a: 1, b: [true, null, "x"] });
+  });
+
+  it("parseJsonValue throws SyntaxError on invalid JSON", () => {
+    assert.throws(() => parseJsonValue("invalid"), SyntaxError);
+  });
+
+  it("toError returns the same Error instance and wraps non-Errors", () => {
+    const original = new Error("boom");
+    assert.equal(toError(original), original);
+
+    const wrapped = toError("boom");
+    assert.ok(wrapped instanceof Error);
+    assert.equal(wrapped.message, "boom");
   });
 });

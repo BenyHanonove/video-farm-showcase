@@ -1,3 +1,6 @@
+// Shared JSON value types
+import type { JsonObject } from "@vf/shared/json-types";
+
 // Pipeline step identifiers configurable per channel
 export type ModelStep =
   | "bible"
@@ -22,6 +25,6 @@ export type LastEditor = "api" | "workflow" | "system";
 export interface ModelStepConfig {
   provider: ProviderName;
   model: string;
-  params: Record<string, unknown>;
+  params: JsonObject;
   fallbackModel?: string;
 }

@@ -75,7 +75,7 @@ export async function handleDlqMessage(
   try {
     await deps.markFailed(msg.jobId, DLQ_FAILURE_MESSAGE);
   } catch (err) {
-    logger.error(err, { jobId: msg.jobId, stage: "dlq.markFailed" });
+    logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "dlq.markFailed" });
   }
 
   try {
@@ -87,7 +87,7 @@ export async function handleDlqMessage(
         errorName: (err as Error).name,
       });
     } else {
-      logger.error(err, { jobId: msg.jobId, stage: "dlq.sendTaskFailure" });
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "dlq.sendTaskFailure" });
     }
   }
 }

@@ -72,7 +72,7 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
     // Handle Step Functions task invocations
     const task = event as StepTaskEvent;
     if (typeof task.op === "string" && task.op.startsWith("production.step.") && task.ctx) {
-      const res = await invoker.call("application", task.op, task.payload, task.ctx);
+      const res = await invoker.call("application", task.op, task.payload as object, task.ctx);
       if (!res.ok) {
         throw new Error(`${res.error.type}: ${res.error.message}`);
       }
@@ -210,7 +210,7 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
 
       return toHttpResponse(StatusCodes.NOT_FOUND, "Route not found", null);
     } catch (error) {
-      logger.error(error, { method, path, requestId: ctx.requestId });
+      logger.error(error instanceof Error ? error : new Error(String(error)), { method, path, requestId: ctx.requestId });
       return toHttpResponse(StatusCodes.INTERNAL_SERVER_ERROR, "Internal server error", null);
     }
   };

@@ -41,7 +41,7 @@ export function createLayerHandler(registry: LayerRegistry) {
       return await fn(event.payload, event.ctx);
     } catch (error) {
       // Unexpected errors throw across Lambda boundary so caller maps FunctionError to Upstream
-      logger.error(error, { op: event.op, requestId: event.ctx.requestId });
+      logger.error(error instanceof Error ? error : new Error(String(error)), { op: event.op, requestId: event.ctx.requestId });
       throw error;
     }
   };

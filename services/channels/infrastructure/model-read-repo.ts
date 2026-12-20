@@ -2,7 +2,7 @@
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared types and helpers
-import { err, ok, type LayerResponse, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
+import { err, ok, type JsonObject, type LayerResponse, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
 
 // Runtime CQRS read model enforcing ModelSettingTableSchema validation
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
@@ -36,7 +36,7 @@ export async function resolveModelStep(
       step,
       provider: rec.provider,
       model: rec.model,
-      params: rec.params,
+      params: rec.params as JsonObject,
       ...(rec.fallbackModel ? { fallbackModel: rec.fallbackModel } : {}),
       source: "channel",
       timestamp: rec.timestamp,
@@ -92,7 +92,7 @@ export async function listEffectiveModels(
         step,
         provider: hit.provider,
         model: hit.model,
-        params: hit.params,
+        params: hit.params as JsonObject,
         ...(hit.fallbackModel ? { fallbackModel: hit.fallbackModel } : {}),
         source: "channel",
         timestamp: hit.timestamp,

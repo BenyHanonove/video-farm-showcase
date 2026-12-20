@@ -1,5 +1,5 @@
 // Shared invoker port and response types
-import { err, type Invoker, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
+import { err, type Invoker, type JsonValue, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
 
 // Domain types shared between layers
 import type {
@@ -122,7 +122,7 @@ export async function runReviseBibleJob(
 // Directly edit channel bible with domain validation and optimistic concurrency
 export async function editBibleCommand(
   invoker: Invoker,
-  input: { id: string; bible: unknown; timestamp: number },
+  input: { id: string; bible: JsonValue; timestamp: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<ChannelDto>> {
   const validated = await invoker.call<ChannelBible>("domain", "channel.validateBible", input.bible, ctx);
