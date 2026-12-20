@@ -901,6 +901,47 @@ export async function buildFinalize(
   return ok({ thumbKey });
 }
 
+// Artifacts a resumable step needs before it can run again (scene asset keys derive from scenes.json)
+export async function buildCheckArtifacts(
+  deps: Pick<BuildDeps, "s3" | "assetsBucket">,
+  input: { channelId: string; videoId: string; step: string },
+): Promise<LayerResponse<{ present: boolean }>> {
+  const { channelId, videoId } = input;
+  const exists = (key: string) => s3ObjectExists(deps.s3, deps.assetsBucket, key);
+  const allExist = async (keys: string[]) => {
+    for (const key of keys) if (!(await exists(key))) return false;
+    return true;
+  };
+  const sceneAssetKeys = async (): Promise<string[] | null> => {
+    const scenesKey = workKey(channelId, videoId, "scenes.json");
+    if (!(await exists(scenesKey))) return null;
+    const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, scenesKey);
+    return [scenesKey, ...scenes.flatMap((sc) => [sceneAssetKey(channelId, videoId, sc, "image"), sceneAssetKey(channelId, videoId, sc, "tts")])];
+  };
+  switch (input.step) {
+    case "research":
+      return ok({ present: true });
+    case "script":
+      return ok({ present: await exists(workKey(channelId, videoId, "research.json")) });
+    case "planScenes":
+      return ok({ present: await exists(workKey(channelId, videoId, "script.json")) });
+    case "assets":
+      return ok({ present: await exists(workKey(channelId, videoId, "scenes.json")) });
+    case "finalize": {
+      const keys = await sceneAssetKeys();
+      return ok({ present: keys !== null && (await allExist(keys)) });
+    }
+    case "manifest": {
+      const keys = await sceneAssetKeys();
+      return ok({ present: keys !== null && (await allExist([...keys, thumbObjectKey(channelId, videoId)])) });
+    }
+    case "render":
+      return ok({ present: await exists(workKey(channelId, videoId, "manifest.json")) });
+    default:
+      return ok({ present: false });
+  }
+}
+
 // Step 7: load manifest inputs from scenes.json
 export async function buildLoadManifestInputs(
   deps: BuildDeps,

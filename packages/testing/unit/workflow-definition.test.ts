@@ -13,7 +13,8 @@ import {
   type StateDefinition,
   type TaskStateDefinition,
 } from "@vf/production/infra/workflow.infrastructure";
-import { stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
+import { sanitizeFailureMessage, stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
+import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
 import { buildEnqueueRender } from "@vf/production/infrastructure/build/build.ops";
 
 const ctx: RequestContext = {
@@ -157,9 +158,104 @@ describe("buildStateMachineDefinition", () => {
     assert.equal(body["videoId.$"], "$.videoId");
     assert.equal(body["manifestKey.$"], "$.render.manifestKey");
     assert.ok(
-      render.Catch?.some((c) => c.ErrorEquals.includes("States.ALL") && c.Next === "MarkFailed"),
-      "Render must catch States.ALL to MarkFailed",
+      render.Catch?.some((c) => c.ErrorEquals.includes("States.ALL") && c.Next === "FailedRender"),
+      "Render must catch States.ALL to FailedRender",
     );
+  });
+});
+
+describe("per-step failure handling (H5 T8)", () => {
+  const def = buildStateMachineDefinition({
+    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
+    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    stage: "dev",
+  });
+  const expected: Record<string, string> = {
+    LoadContext: "loadContext",
+    Research: "research",
+    Script: "script",
+    PlanScenes: "planScenes",
+    Assets: "assets",
+    Finalize: "finalize",
+    BuildManifest: "manifest",
+    PrepareRender: "render",
+    Render: "render",
+    MarkReady: "markReady",
+  };
+
+  it("every task Catch goes to a Failed<Step> Pass state carrying the step name", () => {
+    for (const [name, step] of Object.entries(expected)) {
+      const task = def.States[name] as TaskStateDefinition;
+      const next = task.Catch?.[0]?.Next ?? "";
+      assert.match(next, /^Failed/, name);
+      const pass = def.States[next];
+      assert.equal(pass?.Type, "Pass", next);
+      if (pass?.Type === "Pass") {
+        assert.equal(pass.Result, step);
+        assert.equal(pass.ResultPath, "$.failedStep");
+        assert.equal(pass.Next, "MarkFailed");
+      }
+    }
+  });
+
+  it("MarkFailed reads the step from failedStep and the whole error, then ends in a Fail state", () => {
+    const markFailed = def.States.MarkFailed as TaskStateDefinition;
+    const payload = markFailed.Parameters.payload as JsonObject;
+    assert.equal(payload["step.$"], "$.failedStep");
+    assert.equal(payload["message.$"], "States.JsonToString($.error)");
+    assert.equal(payload["attempt.$"], "$.attempt");
+    assert.equal(markFailed.Next, "BuildFailed");
+    assert.equal(def.States.BuildFailed?.Type, "Fail");
+  });
+
+  it("the definition never reads $.error.Cause directly", () => {
+    assert.equal(JSON.stringify(def).includes("$.error.Cause"), false);
+  });
+});
+
+describe("sanitizeFailureMessage (H5 T8)", () => {
+  it("handles Error-only, Cause JSON, Cause text and plain text", () => {
+    assert.equal(sanitizeFailureMessage(JSON.stringify({ Error: "States.Timeout" })), "States.Timeout");
+    assert.equal(sanitizeFailureMessage(JSON.stringify({ Error: "E", Cause: JSON.stringify({ errorMessage: "boom" }) })), "boom");
+    assert.equal(sanitizeFailureMessage(JSON.stringify({ Error: "E", Cause: "plain cause" })), "plain cause");
+    assert.equal(sanitizeFailureMessage("not json at all"), "not json at all");
+    assert.equal(sanitizeFailureMessage(undefined), "Build workflow failed");
+  });
+});
+
+describe("resume from the nearest present artifacts (H5 T8)", () => {
+  function invokerFor(present: Record<string, boolean>, failureStep?: string) {
+    const started: JsonObject[] = [];
+    const invoker: Invoker = {
+      async call(_t, op, payload) {
+        if (op === "videoRepo.getById") return ok({ id: "V", channelId: "C", pitchId: "V", status: "failed", attempt: 1, ...(failureStep ? { failure: { step: failureStep, message: "m" } } : {}) }) as never;
+        if (op === "build.checkArtifacts") return ok({ present: present[(payload as { step: string }).step] ?? false }) as never;
+        if (op === "workflow.start") {
+          started.push(payload as JsonObject);
+          return ok({ executionArn: "arn" }) as never;
+        }
+        return ok({ ok: true }) as never;
+      },
+    };
+    return { invoker, started };
+  }
+
+  it("resumes at the failed step when its artifacts are present", async () => {
+    const { invoker, started } = invokerFor({ assets: true }, "assets");
+    await retryVideoCommand(invoker, { id: "V" }, ctx);
+    assert.equal(started[0]?.resumeFrom, "assets");
+  });
+
+  it("falls back to the nearest earlier step with artifacts", async () => {
+    const { invoker, started } = invokerFor({ assets: false, planScenes: false, script: true }, "assets");
+    await retryVideoCommand(invoker, { id: "V" }, ctx);
+    assert.equal(started[0]?.resumeFrom, "script");
+  });
+
+  it("a failure before any artifact restarts from LoadContext", async () => {
+    const { invoker, started } = invokerFor({}, "loadContext");
+    await retryVideoCommand(invoker, { id: "V" }, ctx);
+    assert.equal("resumeFrom" in (started[0] ?? {}), false);
   });
 });
 

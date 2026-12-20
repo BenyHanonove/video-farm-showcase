@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 // Code under test and shared fixtures
 import {
+  buildCheckArtifacts,
   buildFinalize,
   buildGenerateAssets,
   buildPlanScenesDraft,
@@ -12,6 +13,7 @@ import {
   MAX_RESEARCH_PROMPT_CHARS,
   resetCostCapCache,
 } from "@vf/production/infrastructure/build/build.ops";
+import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { stepScript } from "@vf/production/application/steps/script.step";
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import { CHANNEL, makeBuildWorld, promptText, VIDEO } from "@vf/testing/unit/support/buildWorld.helper";
@@ -124,5 +126,31 @@ describe("stepScript treats validation as a gate (H5 T6)", () => {
       assert.equal(res.error.type, "Validation");
       assert.ok(res.error.message.includes("Hook is too short"));
     }
+  });
+});
+
+describe("artifact checks for resume (H5 T8)", () => {
+  it("script needs research.json, planScenes needs script.json, render needs manifest.json", async () => {
+    const world = makeBuildWorld({ s3: { [`work/${CHANNEL}/${VIDEO}/research.json`]: "{}" } });
+    const check = async (step: string) => {
+      const r = await buildCheckArtifacts(world.deps, { channelId: CHANNEL, videoId: VIDEO, step });
+      return r.ok && r.data.present;
+    };
+    assert.equal(await check("script"), true);
+    assert.equal(await check("planScenes"), false);
+    assert.equal(await check("render"), false);
+    assert.equal(await check("research"), true);
+  });
+
+  it("finalize needs scenes.json and every scene asset", async () => {
+    const scenes = [{ no: 1, narration: "n", overlayText: "o", imagePrompt: "p", estSeconds: 8 }];
+    const world = makeBuildWorld({ s3: { [`work/${CHANNEL}/${VIDEO}/scenes.json`]: JSON.stringify(scenes) } });
+    const before = await buildCheckArtifacts(world.deps, { channelId: CHANNEL, videoId: VIDEO, step: "finalize" });
+    assert.equal(before.ok && before.data.present, false);
+    for (const kind of ["image", "tts"] as const) {
+      world.s3Objects.set(sceneAssetKey(CHANNEL, VIDEO, scenes[0]!, kind), "x");
+    }
+    const after = await buildCheckArtifacts(world.deps, { channelId: CHANNEL, videoId: VIDEO, step: "finalize" });
+    assert.equal(after.ok && after.data.present, true);
   });
 });
