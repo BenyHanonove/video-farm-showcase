@@ -12,7 +12,7 @@ import {
   type StateDefinition,
   type TaskStateDefinition,
 } from "@vf/production/infra/workflow.infrastructure";
-import { stepMarkFailed } from "@vf/production/application/use-cases";
+import { stepMarkFailed } from "@vf/production/application/commands";
 import { buildEnqueueRender } from "@vf/production/infrastructure/build-ops";
 
 const ctx: RequestContext = {

@@ -66,6 +66,12 @@ describe("insights API layer", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         ops.push(op);
+        if (op === "insights.query.channelMetrics" || op === "insights.query.videoMetrics") {
+          return ok([]) as never;
+        }
+        if (op === "insights.query.summary") {
+          return ok({ channels: {}, leaderboard: [] }) as never;
+        }
         return ok({ ok: true }) as never;
       },
     };
@@ -86,5 +92,66 @@ describe("insights API layer", () => {
       "insights.query.videoMetrics",
       "insights.query.summary",
     ]);
+  });
+
+  it("rejects malformed from/to dates, invalid days, and invalid channelIds with 400", async () => {
+    const invoker: Invoker = {
+      async call() {
+        throw new Error("Should not invoke application on invalid query");
+      },
+    };
+    const handler = createInsightsApiHandler(invoker, "dev");
+
+    assert.equal(
+      (await handler(makeEvent("GET", "/channels/c1/metrics", { claims: adminClaims, query: { from: "2026/12/01" } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("GET", "/videos/v1/metrics", { claims: adminClaims, query: { to: "not-a-date" } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { days: "0" } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { days: "-5" } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { days: "366" } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { channelIds: "c1,,c2" } }))).statusCode,
+      400,
+    );
+  });
+
+  it("returns 502 when outbound video metrics leak storage-only channelVideo key", async () => {
+    const invoker: Invoker = {
+      async call() {
+        return ok([
+          {
+            channelVideo: "c1#v1",
+            channelId: "c1",
+            videoId: "v1",
+            date: "2026-12-19",
+            views: 100,
+            averageViewDurationSec: 120,
+            averageViewPercentage: 50,
+            likes: 10,
+            comments: 2,
+            impressions: 500,
+            impressionsCtr: 0.05,
+            estimatedRevenueUsd: null,
+          },
+        ]) as never;
+      },
+    };
+    const handler = createInsightsApiHandler(invoker, "dev");
+
+    const res = await handler(makeEvent("GET", "/videos/v1/metrics", { claims: adminClaims }));
+    assert.equal(res.statusCode, 502);
   });
 });

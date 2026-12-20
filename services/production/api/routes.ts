@@ -1,15 +1,34 @@
-// External AWS Lambda types and HTTP status codes
+// External AWS Lambda types, HTTP status codes, and Zod
 import type {
   APIGatewayProxyEventV2WithJWTAuthorizer,
   APIGatewayProxyStructuredResultV2,
 } from "aws-lambda";
 import { StatusCodes } from "http-status-codes";
+import { z } from "zod";
 
-// Shared contracts and logger
-import { logger, type Invoker, type RequestContext, type Stage } from "@vf/shared";
+// Shared contracts, DTO validation helpers, and logger
+import {
+  logger,
+  parseInputDto,
+  validateOutputDto,
+  type Invoker,
+  type RequestContext,
+  type Stage,
+} from "@vf/shared";
 
 // Runtime auth guard and HTTP response helpers
 import { layerErrorToHttp, RolesGuard, toHttpResponse } from "@vf/runtime";
+
+// Production DTO contracts
+import {
+  ApproveRejectVideoRequestSchema,
+  ChangesRequestSchema,
+  MarkPublishedRequestSchema,
+  RetryVideoRequestSchema,
+  VideoDtoSchema,
+} from "@vf/production/domain/contracts";
+
+const VideoDtoListSchema = z.array(VideoDtoSchema);
 
 // Only the ADMIN group may call protected routes
 const requireAdmin = RolesGuard(["ADMIN"]);
@@ -29,6 +48,20 @@ interface StepTaskEvent {
   op?: string;
   payload?: unknown;
   ctx?: RequestContext;
+}
+
+type JsonObject = Record<string, string | number | boolean | null | undefined | object>;
+
+// Safely parse a JSON HTTP request body
+function parseJsonBody(body?: string): { ok: true; data: JsonObject } | { ok: false } {
+  if (!body) return { ok: true, data: {} };
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false };
+    return { ok: true, data: parsed as JsonObject };
+  } catch {
+    return { ok: false };
+  }
 }
 
 // Create API layer handler accepting HTTP, EventBridge pitch.approved, and Step Functions tasks
@@ -81,7 +114,13 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
         const q = httpEvent.queryStringParameters ?? {};
         const res = await invoker.call("application", "production.query.list", { channelId: q.channelId, status: q.status }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Videos retrieved", res.data);
+        const out = validateOutputDto(
+          VideoDtoListSchema,
+          res.data as z.input<typeof VideoDtoListSchema>,
+          "VideoDto[]",
+        );
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Videos retrieved", out.data);
       }
 
       if (method === "GET" && path === "/costs") {
@@ -99,48 +138,74 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
 
       const retryMatch = path.match(/^\/videos\/([^/]+)\/retry$/);
       if (method === "POST" && retryMatch) {
-        const res = await invoker.call("application", "production.command.retry", { id: retryMatch[1] }, ctx);
+        const parsed = parseJsonBody(httpEvent.body);
+        if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+        const dto = parseInputDto(RetryVideoRequestSchema, parsed.data, "RetryVideoRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "production.command.retry", { id: retryMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
         return toHttpResponse(StatusCodes.ACCEPTED, "Video retry started", res.data);
       }
 
       const approveMatch = path.match(/^\/videos\/([^/]+)\/approve$/);
       if (method === "POST" && approveMatch) {
-        const body = httpEvent.body ? (JSON.parse(httpEvent.body) as Record<string, unknown>) : {};
-        const res = await invoker.call("application", "production.command.approve", { id: approveMatch[1], ...body }, ctx);
+        const parsed = parseJsonBody(httpEvent.body);
+        if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+        const dto = parseInputDto(ApproveRejectVideoRequestSchema, parsed.data, "ApproveRejectVideoRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "production.command.approve", { id: approveMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Video approved", res.data);
+        const out = validateOutputDto(VideoDtoSchema, res.data as z.input<typeof VideoDtoSchema>, "VideoDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Video approved", out.data);
       }
 
       const changesMatch = path.match(/^\/videos\/([^/]+)\/changes$/);
       if (method === "POST" && changesMatch) {
-        const body = httpEvent.body ? (JSON.parse(httpEvent.body) as Record<string, unknown>) : {};
-        const res = await invoker.call("application", "production.command.requestChanges", { id: changesMatch[1], ...body }, ctx);
+        const parsed = parseJsonBody(httpEvent.body);
+        if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+        const dto = parseInputDto(ChangesRequestSchema, parsed.data, "ChangesRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "production.command.requestChanges", { id: changesMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Changes processed", res.data);
+        const out = validateOutputDto(VideoDtoSchema, res.data as z.input<typeof VideoDtoSchema>, "VideoDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Changes processed", out.data);
       }
 
       const rejectMatch = path.match(/^\/videos\/([^/]+)\/reject$/);
       if (method === "POST" && rejectMatch) {
-        const body = httpEvent.body ? (JSON.parse(httpEvent.body) as Record<string, unknown>) : {};
-        const res = await invoker.call("application", "production.command.reject", { id: rejectMatch[1], ...body }, ctx);
+        const parsed = parseJsonBody(httpEvent.body);
+        if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+        const dto = parseInputDto(ApproveRejectVideoRequestSchema, parsed.data, "ApproveRejectVideoRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "production.command.reject", { id: rejectMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Video rejected", res.data);
+        const out = validateOutputDto(VideoDtoSchema, res.data as z.input<typeof VideoDtoSchema>, "VideoDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Video rejected", out.data);
       }
 
       const publishMatch = path.match(/^\/videos\/([^/]+)\/mark-published$/);
       if (method === "POST" && publishMatch) {
-        const body = httpEvent.body ? (JSON.parse(httpEvent.body) as Record<string, unknown>) : {};
-        const res = await invoker.call("application", "production.command.markPublished", { id: publishMatch[1], ...body }, ctx);
+        const parsed = parseJsonBody(httpEvent.body);
+        if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+        const dto = parseInputDto(MarkPublishedRequestSchema, parsed.data, "MarkPublishedRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "production.command.markPublished", { id: publishMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Video marked published", res.data);
+        const out = validateOutputDto(VideoDtoSchema, res.data as z.input<typeof VideoDtoSchema>, "VideoDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Video marked published", out.data);
       }
 
       const idMatch = path.match(/^\/videos\/([^/]+)$/);
       if (method === "GET" && idMatch) {
         const res = await invoker.call("application", "production.query.get", { id: idMatch[1] }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Video retrieved", res.data);
+        const out = validateOutputDto(VideoDtoSchema, res.data as z.input<typeof VideoDtoSchema>, "VideoDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Video retrieved", out.data);
       }
 
       return toHttpResponse(StatusCodes.NOT_FOUND, "Route not found", null);

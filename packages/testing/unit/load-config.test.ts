@@ -9,7 +9,7 @@ import { ConfigError, loadConfig } from "@vf/shared";
 import { parseStepConfig } from "@vf/production/infrastructure/build-ops";
 
 // Insights OAuth state creator under test
-import { createOAuthState, type InsightsDeps } from "@vf/insights/infrastructure/insights-repo";
+import { createOAuthState, type InsightsWriteDeps } from "@vf/insights/infrastructure/insights-write-repo";
 
 describe("loadConfig", () => {
   it("throws one ConfigError naming all missing keys", () => {
@@ -178,7 +178,7 @@ describe("createOAuthState config validation", () => {
     delete process.env.GOOGLE_OAUTH_CLIENT_ID;
     let sendCalled = false;
     const deps = {
-      doc: {
+      writeDoc: {
         send: async () => {
           sendCalled = true;
           return {};
@@ -186,7 +186,7 @@ describe("createOAuthState config validation", () => {
       },
       oauthStateTable: "oauth-state-table",
       apiBaseUrl: "https://example.com",
-    } as unknown as InsightsDeps;
+    } as unknown as InsightsWriteDeps;
 
     try {
       await assert.rejects(
@@ -211,14 +211,14 @@ describe("createOAuthState config validation", () => {
     delete process.env.INSIGHTS_API_URL;
     let sendCalled = false;
     const deps = {
-      doc: {
+      writeDoc: {
         send: async () => {
           sendCalled = true;
           return {};
         },
       },
       oauthStateTable: "oauth-state-table",
-    } as unknown as InsightsDeps;
+    } as unknown as InsightsWriteDeps;
 
     try {
       await assert.rejects(

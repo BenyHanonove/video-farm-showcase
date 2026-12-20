@@ -11,7 +11,7 @@ import type {
 } from "@vf/channels/domain/channel";
 
 // Validate create input in domain, then persist in infrastructure
-export async function createChannelUseCase(
+export async function createChannelCommand(
   invoker: Invoker,
   input: CreateChannelInput,
   ctx: RequestContext,
@@ -21,25 +21,8 @@ export async function createChannelUseCase(
   return invoker.call<ChannelDto>("infrastructure", "channelRepo.put", validated.data, ctx);
 }
 
-// List all channels owned by the authenticated caller
-export async function listChannelsUseCase(
-  invoker: Invoker,
-  ctx: RequestContext,
-): Promise<LayerResponse<ChannelDto[]>> {
-  return invoker.call<ChannelDto[]>("infrastructure", "channelRepo.list", {}, ctx);
-}
-
-// Get a single channel by id
-export async function getChannelUseCase(
-  invoker: Invoker,
-  input: { id: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<ChannelDto>> {
-  return invoker.call<ChannelDto>("infrastructure", "channelRepo.get", input, ctx);
-}
-
 // Transition channel to bibleStatus=generating and enqueue async generation job
-export async function generateBibleUseCase(
+export async function generateBibleCommand(
   invoker: Invoker,
   input: { id: string; hint?: string },
   ctx: RequestContext,
@@ -57,7 +40,7 @@ export async function generateBibleUseCase(
 }
 
 // Transition channel to bibleStatus=generating and enqueue async revision job
-export async function reviseBibleUseCase(
+export async function reviseBibleCommand(
   invoker: Invoker,
   input: { id: string; text: string; timestamp: number },
   ctx: RequestContext,
@@ -137,7 +120,7 @@ export async function runReviseBibleJob(
 }
 
 // Directly edit channel bible with domain validation and optimistic concurrency
-export async function editBibleUseCase(
+export async function editBibleCommand(
   invoker: Invoker,
   input: { id: string; bible: unknown; timestamp: number },
   ctx: RequestContext,
@@ -154,7 +137,7 @@ export async function editBibleUseCase(
 }
 
 // Approve a ready bible, activate channel, and publish channel.bible.approved
-export async function approveBibleUseCase(
+export async function approveBibleCommand(
   invoker: Invoker,
   input: { id: string; timestamp: number },
   ctx: RequestContext,
@@ -171,14 +154,15 @@ export async function approveBibleUseCase(
 }
 
 // Validate and save a per-channel model override
-export async function setModelUseCase(
+export async function setModelCommand(
   invoker: Invoker,
   input: { channelId: string; step: string; provider?: unknown; model?: unknown; params?: unknown; fallbackModel?: unknown },
   ctx: RequestContext,
 ): Promise<LayerResponse<unknown>> {
+  const { channelId, step, ...body } = input;
   const validated = await invoker.call<ValidatedSetModel>("domain", "channel.validateSetModel", {
-    step: input.step,
-    body: input,
+    step,
+    body,
   }, ctx);
   if (!validated.ok) return validated;
 
@@ -192,25 +176,7 @@ export async function setModelUseCase(
   }
 
   return invoker.call("infrastructure", "modelRepo.put", {
-    channelId: input.channelId,
+    channelId,
     ...validated.data,
   }, ctx);
-}
-
-// Return effective model settings per step (override or SSM default)
-export async function getChannelModelsUseCase(
-  invoker: Invoker,
-  input: { channelId: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<unknown>> {
-  return invoker.call("infrastructure", "modelRepo.listEffective", input, ctx);
-}
-
-// List available models filtered by output modality
-export async function listModelsUseCase(
-  invoker: Invoker,
-  input: { output?: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<unknown>> {
-  return invoker.call("infrastructure", "ai.listModels", input, ctx);
 }

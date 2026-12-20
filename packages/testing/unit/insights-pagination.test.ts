@@ -4,29 +4,23 @@ import assert from "node:assert/strict";
 
 // External AWS SDK commands
 import { QueryCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
-import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-import type { EventBridgeClient } from "@aws-sdk/client-eventbridge";
+import type { DynamoReadClient } from "@vf/runtime";
 
 // Units under test
 import {
   listChannelMetrics,
   listVideoMetrics,
   queryAll,
-  type InsightsDeps,
-} from "@vf/insights/infrastructure/insights-repo";
+  type InsightsReadDeps,
+} from "@vf/insights/infrastructure/insights-read-repo";
 
-function makeDeps(send: (cmd: unknown) => Promise<unknown>): InsightsDeps {
+function makeDeps(send: (cmd: unknown) => Promise<unknown>): InsightsReadDeps {
   return {
-    doc: { send } as unknown as DynamoDBDocumentClient,
-    events: { send: async () => ({}) } as unknown as EventBridgeClient,
-    youtubeLinkTable: "yt-links",
+    doc: { send } as unknown as DynamoReadClient,
     oauthStateTable: "oauth-states",
     channelMetricTable: "ch-metrics",
     videoMetricTable: "vid-metrics",
     channelTable: "channels",
-    busName: "vf-bus",
-    apiBaseUrl: "https://api.example.com",
-    fixtureMode: true,
   };
 }
 
@@ -45,7 +39,7 @@ describe("insights pagination and range queries", () => {
         startKeys.push(cmd.input.ExclusiveStartKey as Record<string, unknown> | undefined);
         return pages[callIdx++];
       },
-    } as unknown as DynamoDBDocumentClient;
+    } as unknown as DynamoReadClient;
 
     const rows = await queryAll<{ id: string }>(doc, {
       TableName: "ch-metrics",

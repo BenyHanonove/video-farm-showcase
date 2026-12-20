@@ -8,25 +8,31 @@ import { SSMClient } from "@aws-sdk/client-ssm";
 // Shared types
 import type { ModelStep, ModelStepConfig, Stage } from "@vf/shared";
 
-// Runtime layer handler wrapper
-import { createLayerHandler } from "@vf/runtime";
+// Runtime layer handler wrapper and CQRS DynamoDB client interfaces
+import {
+  createLayerHandler,
+  type DynamoReadClient,
+  type DynamoWriteClient,
+} from "@vf/runtime";
 
 // Domain pitch types
 import type { PitchBrief } from "@vf/pitches/domain/pitch";
 
-// Infrastructure repository and AI operations
+// Infrastructure CQRS read/write repositories and AI operations
 import {
-  approvePitch,
-  createPlaceholders,
   getPitchById,
   listPitches,
   listTopicKeys,
+} from "@vf/pitches/infrastructure/pitch-read-repo";
+import {
+  approvePitch,
+  createPlaceholders,
   markPitchFailed,
   rejectPitch,
   saveGeneratedPitch,
   savePitchRevision,
   setPitchRevising,
-} from "@vf/pitches/infrastructure/pitch-repo";
+} from "@vf/pitches/infrastructure/pitch-write-repo";
 import {
   aiGenerateConceptThumb,
   aiGeneratePitches,
@@ -38,6 +44,8 @@ import {
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const readClient = doc as unknown as DynamoReadClient;
+const writeClient = doc as unknown as DynamoWriteClient;
 const s3 = new S3Client({});
 const ssm = new SSMClient({});
 const events = new EventBridgeClient({});
@@ -58,34 +66,35 @@ export const handler = createLayerHandler({
   },
   "pitchRepo.createPlaceholders": (payload, ctx) => {
     const p = payload as { channelId: string; count: number };
-    return createPlaceholders(doc, pitchTable, p.channelId, p.count, ctx);
+    return createPlaceholders(writeClient, pitchTable, p.channelId, p.count, ctx);
   },
   "pitchRepo.listTopics": (payload) =>
-    listTopicKeys(doc, pitchTable, (payload as { channelId: string }).channelId),
+    listTopicKeys(readClient, pitchTable, (payload as { channelId: string }).channelId),
   "pitchRepo.list": (payload, ctx) =>
-    listPitches(doc, s3, pitchTable, assetsBucket, payload as { status: string; channelId?: string; limit?: number }, ctx),
+    listPitches(readClient, s3, pitchTable, assetsBucket, payload as { status: string; channelId?: string; limit?: number }, ctx),
   "pitchRepo.getById": (payload, ctx) =>
-    getPitchById(doc, s3, pitchTable, assetsBucket, (payload as { id: string }).id, ctx),
+    getPitchById(readClient, s3, pitchTable, assetsBucket, (payload as { id: string }).id, ctx),
   "pitchRepo.saveGenerated": (payload) =>
     saveGeneratedPitch(
-      doc,
+      writeClient,
       pitchTable,
       payload as { channelId: string; id: string; title: string; brief: PitchBrief; topicKey: string; conceptThumbKey: string },
     ),
   "pitchRepo.markFailed": (payload) =>
-    markPitchFailed(doc, pitchTable, payload as { channelId: string; id: string; step: string; message: string }),
+    markPitchFailed(writeClient, pitchTable, payload as { channelId: string; id: string; step: string; message: string }),
   "pitchRepo.setRevising": (payload, ctx) =>
-    setPitchRevising(doc, pitchTable, payload as { id: string; timestamp: number }, ctx),
+    setPitchRevising(writeClient, readClient, pitchTable, payload as { id: string; timestamp: number }, ctx),
   "pitchRepo.saveRevision": (payload) =>
     savePitchRevision(
-      doc,
+      writeClient,
+      readClient,
       pitchTable,
       payload as { channelId: string; id: string; revision: number; title: string; brief: PitchBrief; conceptThumbKey: string; comment: string },
     ),
   "pitchRepo.approve": (payload, ctx) =>
-    approvePitch(doc, pitchTable, payload as { id: string; timestamp?: number }, ctx),
+    approvePitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp?: number }, ctx),
   "pitchRepo.reject": (payload, ctx) =>
-    rejectPitch(doc, pitchTable, payload as { id: string; timestamp?: number; reason?: string }, ctx),
+    rejectPitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp?: number; reason?: string }, ctx),
   "ai.generatePitches": (payload) =>
     aiGeneratePitches(payload as { bible: unknown; existingTopics: string[]; count: number; hint?: string; setting: ModelStepConfig }),
   "ai.revisePitch": (payload) =>

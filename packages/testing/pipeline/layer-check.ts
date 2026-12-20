@@ -57,14 +57,16 @@ export function classifyFile(relPath: string): ServiceLayerInfo | null {
 // Allowed third-party packages per architectural layer
 function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boolean {
   if (layer === "main") return true;
-  if (layer === "domain") return false;
+  if (layer === "domain") return pkg === "zod";
   if (layer === "application") return false;
-  if (layer === "shared") return pkg === "ulid";
+  if (layer === "shared") return pkg === "ulid" || pkg === "zod";
   if (layer === "runtime") {
     return (
       pkg === "@aws-sdk/client-lambda" ||
+      pkg === "@aws-sdk/lib-dynamodb" ||
       pkg === "aws-lambda" ||
-      pkg === "http-status-codes"
+      pkg === "http-status-codes" ||
+      pkg === "zod"
     );
   }
   if (layer === "providers") {
@@ -75,6 +77,7 @@ function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boole
       pkg.startsWith("@aws-sdk/") ||
       pkg === "ulid" ||
       pkg === "uuid" ||
+      pkg === "zod" ||
       pkg.startsWith("node:")
     );
   }
@@ -84,7 +87,8 @@ function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boole
       pkg === "class-validator" ||
       pkg === "class-transformer" ||
       pkg === "reflect-metadata" ||
-      pkg === "http-status-codes"
+      pkg === "http-status-codes" ||
+      pkg === "zod"
     );
   }
   return false;
@@ -136,7 +140,8 @@ function isAllowedInternal(from: ServiceLayerInfo, target: ServiceLayerInfo): bo
       target.layer === "application" ||
       target.layer === "domain" ||
       target.layer === "providers" ||
-      target.layer === "shared"
+      target.layer === "shared" ||
+      target.layer === "runtime"
     );
   }
   if (from.layer === "api") {
@@ -332,14 +337,179 @@ export function checkIacIam(rootDir: string = DEFAULT_ROOT): string[] {
   return violations;
 }
 
+// Forbidden imports in CQRS read and write repositories
+const READ_REPO_FORBIDDEN_IMPORTS = new Set([
+  "PutCommand",
+  "UpdateCommand",
+  "DeleteCommand",
+  "TransactWriteCommand",
+  "BatchWriteCommand",
+  "DynamoWriteModel",
+]);
+const WRITE_REPO_FORBIDDEN_IMPORTS = new Set(["ScanCommand"]);
+
+// Collect imported symbol names (original names for aliased named imports)
+function extractImportedNames(sf: ts.SourceFile): string[] {
+  const names: string[] = [];
+  function visit(node: ts.Node): void {
+    if (ts.isImportDeclaration(node) && node.importClause) {
+      if (node.importClause.name) {
+        names.push(node.importClause.name.text);
+      }
+      const bindings = node.importClause.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const el of bindings.elements) {
+          names.push(el.propertyName ? el.propertyName.text : el.name.text);
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sf);
+  return names;
+}
+
+// Detect whether an op string represents a write/mutation operation in queries.ts
+function isWriteOpInQuery(op: string): boolean {
+  if (op.includes(".command.")) return true;
+  if (/Write/.test(op)) return true;
+  const lastSegment = op.split(".").pop() ?? op;
+  return /^(put|update|delete)([A-Z]|$)/i.test(lastSegment);
+}
+
+// Check whether a conditional expression checks HTTP method === "GET"
+function isGetMethodGuard(expr: ts.Expression): boolean {
+  if (ts.isParenthesizedExpression(expr)) {
+    return isGetMethodGuard(expr.expression);
+  }
+  if (!ts.isBinaryExpression(expr)) return false;
+  const op = expr.operatorToken.kind;
+  if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+    return isGetMethodGuard(expr.left) || isGetMethodGuard(expr.right);
+  }
+  if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken) {
+    const leftIsMethod = ts.isIdentifier(expr.left)
+      ? expr.left.text === "method"
+      : ts.isPropertyAccessExpression(expr.left) && expr.left.name.text === "method";
+    const rightIsMethod = ts.isIdentifier(expr.right)
+      ? expr.right.text === "method"
+      : ts.isPropertyAccessExpression(expr.right) && expr.right.name.text === "method";
+    const leftIsGet = ts.isStringLiteral(expr.left) && expr.left.text.toUpperCase() === "GET";
+    const rightIsGet = ts.isStringLiteral(expr.right) && expr.right.text.toUpperCase() === "GET";
+    return (leftIsMethod && rightIsGet) || (rightIsMethod && leftIsGet);
+  }
+  return false;
+}
+
+// Extract string literal op names from `*.call(layer, "<op>", ...)` expressions
+function extractInvokerCallOps(root: ts.Node): string[] {
+  const ops: string[] = [];
+  function visit(node: ts.Node): void {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "call" &&
+      node.arguments.length >= 2 &&
+      node.arguments[1] !== undefined &&
+      ts.isStringLiteral(node.arguments[1])
+    ) {
+      ops.push(node.arguments[1].text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(root);
+  return ops;
+}
+
+// Verify static CQRS read/write separation boundaries across all services
+export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
+  const servicesDir = join(rootDir, "services");
+  if (!existsSync(servicesDir)) return [];
+
+  const violations = new Set<string>();
+  const files = walkTs(servicesDir);
+
+  for (const file of files) {
+    const rel = normalizeRel(relative(rootDir, file));
+
+    // Rule 1: services/*/application/queries.ts must not import write repos or invoke write ops
+    if (/^services\/[^/]+\/application\/queries\.ts$/.test(rel)) {
+      for (const spec of extractSpecifiers(file)) {
+        if (spec.includes("-write-repo")) {
+          violations.add(`[CQRS] CQRS violation: ${rel} must not import write repository "${spec}"`);
+        }
+      }
+      const content = readFileSync(file, "utf8");
+      const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+      for (const op of extractInvokerCallOps(sf)) {
+        if (isWriteOpInQuery(op)) {
+          violations.add(`[CQRS] CQRS violation: ${rel} must not invoke write op "${op}"`);
+        }
+      }
+    }
+
+    // Rule 2: services/*/infrastructure/*-read-repo.ts must not import write commands or DynamoWriteModel
+    if (/^services\/[^/]+\/infrastructure\/[^/]+-read-repo\.ts$/.test(rel)) {
+      const content = readFileSync(file, "utf8");
+      const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+      for (const name of extractImportedNames(sf)) {
+        if (READ_REPO_FORBIDDEN_IMPORTS.has(name)) {
+          violations.add(`[CQRS] CQRS violation: ${rel} (read-repo) must not import ${name}`);
+        }
+      }
+    }
+
+    // Rule 3: services/*/infrastructure/*-write-repo.ts must not import ScanCommand
+    if (/^services\/[^/]+\/infrastructure\/[^/]+-write-repo\.ts$/.test(rel)) {
+      const content = readFileSync(file, "utf8");
+      const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+      for (const name of extractImportedNames(sf)) {
+        if (WRITE_REPO_FORBIDDEN_IMPORTS.has(name)) {
+          violations.add(`[CQRS] CQRS violation: ${rel} (write-repo) must not import ${name}`);
+        }
+      }
+    }
+
+    // Rule 4: services/*/api/routes.ts must not invoke .command.* inside GET route branches
+    if (/^services\/[^/]+\/api\/routes\.ts$/.test(rel)) {
+      const content = readFileSync(file, "utf8");
+      const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+      function visitRoutes(node: ts.Node): void {
+        if (ts.isIfStatement(node) && isGetMethodGuard(node.expression)) {
+          const condText = node.expression.getText(sf);
+          for (const op of extractInvokerCallOps(node.thenStatement)) {
+            if (!op.includes(".command.")) continue;
+            // OAuth 2.0 browser redirects are required by spec to use HTTP GET (05-api-and-pipelines.md)
+            if (
+              rel === "services/insights/api/routes.ts" &&
+              op === "insights.command.completeLink" &&
+              condText.includes("/youtube/oauth/callback")
+            ) {
+              continue;
+            }
+            violations.add(
+              `[CQRS] CQRS violation: ${rel} must not invoke "${op}" inside a GET route branch`,
+            );
+          }
+        }
+        ts.forEachChild(node, visitRoutes);
+      }
+      visitRoutes(sf);
+    }
+  }
+
+  return Array.from(violations).sort();
+}
+
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("layer-check")) {
   const importViolations = checkLayers(DEFAULT_ROOT);
   const iamViolations = checkIacIam(DEFAULT_ROOT);
-  const all = [...importViolations, ...iamViolations];
+  const cqrsViolations = checkCqrs(DEFAULT_ROOT);
+  const all = [...importViolations, ...iamViolations, ...cqrsViolations];
   if (all.length > 0) {
-    console.error(`Found ${all.length} layer/IAM violation(s):`);
+    console.error(`Found ${all.length} layer/IAM/CQRS violation(s):`);
     for (const v of all) console.error(`  - ${v}`);
     process.exit(1);
   }

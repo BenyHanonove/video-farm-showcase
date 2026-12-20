@@ -10,12 +10,46 @@ import {
   tokenJaccard,
   type PitchCandidate,
 } from "@vf/pitches/domain/pitch";
+import {
+  ApproveRejectPitchRequestSchema,
+  BatchPitchesRequestSchema,
+  CommentPitchRequestSchema,
+  GeneratePitchesRequestSchema,
+  PitchDtoSchema,
+  PitchTableSchema,
+} from "@vf/pitches/domain/contracts";
+
+const VALID_PITCH_ID = "01J00000000000000000000001";
+const VALID_CHANNEL_ID = "01J00000000000000000000002";
 
 const brief = {
   hook: "A signal stopped in deep space.",
   story: "Engineers raced to diagnose the fault.",
   angle: "Forensic mission timeline.",
   ending: "What we learned for future probes.",
+};
+
+const validPitchDto = {
+  id: VALID_PITCH_ID,
+  channelId: VALID_CHANNEL_ID,
+  status: "pending_review" as const,
+  revision: 1,
+  title: "Why The Galileo Antenna Never Opened Fully",
+  brief,
+  conceptThumbKey: "pitches/c1/p1/concept-r1.png",
+  conceptThumbUrl: "https://example.com/thumb.png",
+  revisions: [
+    {
+      n: 1,
+      title: "Why The Galileo Antenna Never Opened Fully",
+      brief,
+      conceptThumbKey: "pitches/c1/p1/concept-r1.png",
+      at: 1000,
+    },
+  ],
+  topicKey: "galileo high gain antenna failure",
+  createdAt: 1000,
+  timestamp: 1000,
 };
 
 describe("pitches domain", () => {
@@ -60,5 +94,52 @@ describe("pitches domain", () => {
     assert.equal(canTransitionPitch("pending_review", "rejected"), true);
     assert.equal(canTransitionPitch("approved", "rejected"), false);
     assert.equal(canTransitionPitch("rejected", "approved"), false);
+  });
+
+  it("defines PitchTableSchema with channelId/id keys and byStatus GSI", () => {
+    assert.equal(PitchTableSchema.logicalName, "Pitch");
+    assert.equal(PitchTableSchema.hashKey, "channelId");
+    assert.equal(PitchTableSchema.rangeKey, "id");
+    assert.deepEqual(PitchTableSchema.gsis, [
+      { name: "byStatus", hashKey: "owner", rangeKey: "statusCreatedAt" },
+    ]);
+  });
+
+  it("strictly validates PitchDtoSchema and rejects leaked storage fields", () => {
+    assert.equal(PitchDtoSchema.safeParse(validPitchDto).success, true);
+    assert.equal(PitchDtoSchema.safeParse({ ...validPitchDto, owner: "owner-1" }).success, false);
+    assert.equal(
+      PitchDtoSchema.safeParse({ ...validPitchDto, statusCreatedAt: "pending_review#1000" }).success,
+      false,
+    );
+    assert.equal(PitchDtoSchema.safeParse({ ...validPitchDto, lastEditor: "api" }).success, false);
+  });
+
+  it("validates inbound pitch request DTO schemas strictly", () => {
+    assert.equal(GeneratePitchesRequestSchema.safeParse({ count: 3 }).success, true);
+    assert.equal(GeneratePitchesRequestSchema.safeParse({ count: 0 }).success, false);
+    assert.equal(GeneratePitchesRequestSchema.safeParse({ count: 11 }).success, false);
+    assert.equal(GeneratePitchesRequestSchema.safeParse({ count: 2, extra: true }).success, false);
+
+    assert.equal(CommentPitchRequestSchema.safeParse({ text: "sharper hook", timestamp: 1 }).success, true);
+    assert.equal(CommentPitchRequestSchema.safeParse({ text: "   ", timestamp: 1 }).success, false);
+    assert.equal(CommentPitchRequestSchema.safeParse({ text: "sharper hook" }).success, false);
+    assert.equal(CommentPitchRequestSchema.safeParse({ text: "sharper hook", timestamp: 1, extra: 1 }).success, false);
+
+    assert.equal(ApproveRejectPitchRequestSchema.safeParse({ timestamp: 1 }).success, true);
+    assert.equal(ApproveRejectPitchRequestSchema.safeParse({ timestamp: 1, reason: "dup" }).success, true);
+    assert.equal(ApproveRejectPitchRequestSchema.safeParse({ reason: "dup" }).success, false);
+
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1"], timestamp: 1 }).success, true);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [], timestamp: 1 }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ reject: [], timestamp: 1 }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ timestamp: 1 }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1", "p1"], timestamp: 1 }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1"], reject: ["p1"], timestamp: 1 }).success, false);
+    assert.equal(
+      BatchPitchesRequestSchema.safeParse({ approve: ["p1"], comments: { p1: "fix" }, timestamp: 1 }).success,
+      false,
+    );
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1"] }).success, false);
   });
 });

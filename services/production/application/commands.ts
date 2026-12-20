@@ -2,7 +2,7 @@
 import { err, ok, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain types
-import type { CostEntry, RawScene, VideoDto } from "@vf/production/domain/video";
+import type { RawScene, VideoDto } from "@vf/production/domain/video";
 
 export interface BuildInput {
   channelId: string;
@@ -12,7 +12,7 @@ export interface BuildInput {
 }
 
 // Idempotently create a queued Video item and start the build state machine once
-export async function startBuildUseCase(
+export async function startBuildCommand(
   invoker: Invoker,
   input: { channelId: string; pitchId: string },
   ctx: RequestContext,
@@ -47,24 +47,6 @@ export async function startBuildUseCase(
   return ok({ started: true, videoId: input.pitchId });
 }
 
-// List videos with computed totals
-export async function listVideosUseCase(
-  invoker: Invoker,
-  input: { channelId?: string; status?: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<VideoDto[]>> {
-  return invoker.call<VideoDto[]>("infrastructure", "videoRepo.list", input, ctx);
-}
-
-// Get single video with presigned package URLs
-export async function getVideoUseCase(
-  invoker: Invoker,
-  input: { id: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<VideoDto>> {
-  return invoker.call<VideoDto>("infrastructure", "videoRepo.getById", input, ctx);
-}
-
 const RESUMABLE_STEPS = new Set([
   "research",
   "script",
@@ -75,21 +57,22 @@ const RESUMABLE_STEPS = new Set([
   "render",
 ]);
 
-// Retry a failed video build from its failed step when resumable, otherwise from LoadContext
-export async function retryVideoUseCase(
+// Retry a failed video build from its requested/failed step when resumable, otherwise from LoadContext
+export async function retryVideoCommand(
   invoker: Invoker,
-  input: { id: string },
+  input: { id: string; resumeFrom?: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ restarted: boolean }>> {
-  const video = await invoker.call<VideoDto>("infrastructure", "videoRepo.getById", input, ctx);
+  const video = await invoker.call<VideoDto>("infrastructure", "videoRepo.getById", { id: input.id }, ctx);
   if (!video.ok) return video;
   if (video.data.status !== "failed") {
     return err("Conflict", `Only failed videos can be retried (status is "${video.data.status}")`);
   }
 
   const nextAttempt = (video.data.attempt ?? 1) + 1;
+  const requested = input.resumeFrom && RESUMABLE_STEPS.has(input.resumeFrom) ? input.resumeFrom : undefined;
   const failedStep = video.data.failure?.step;
-  const resumeFrom = failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined;
+  const resumeFrom = requested ?? (failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined);
   const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
     channelId: video.data.channelId,
     videoId: video.data.id,
@@ -110,25 +93,6 @@ export async function retryVideoUseCase(
   return ok({ restarted: true });
 }
 
-// Compute aggregated cost summary across matching videos
-export async function getCostsUseCase(
-  invoker: Invoker,
-  input: { channelId?: string; from?: string; to?: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<unknown>> {
-  const entries = await invoker.call<{ entries: CostEntry[] }>("infrastructure", "videoRepo.listCostEntries", input, ctx);
-  if (!entries.ok) return entries;
-  return invoker.call("domain", "cost.compute", { entries: entries.data.entries }, ctx);
-}
-
-// Read current render queue depth and running worker fleet status
-export async function getFleetUseCase(
-  invoker: Invoker,
-  ctx: RequestContext,
-): Promise<LayerResponse<unknown>> {
-  return invoker.call("infrastructure", "fleet.status", {}, ctx);
-}
-
 // Marker identifying stub render output that must never be approved for publication
 export const STUB_MARKER = "VF_RENDER_STUB_MP4";
 
@@ -145,7 +109,7 @@ function containsStubMarker(video: VideoDto & { renderArtifact?: unknown; manife
 }
 
 // Approve an awaiting_approval video and publish video.approved
-export async function approveVideoUseCase(
+export async function approveVideoCommand(
   invoker: Invoker,
   input: { id: string; timestamp: number },
   ctx: RequestContext,
@@ -165,7 +129,7 @@ export async function approveVideoUseCase(
 }
 
 // Request changes (metadata/thumbnail revise inline; rebuild restarts workflow)
-export async function requestChangesUseCase(
+export async function requestChangesCommand(
   invoker: Invoker,
   input: { id: string; text: string; scope: "metadata" | "thumbnail" | "rebuild"; timestamp: number },
   ctx: RequestContext,
@@ -213,7 +177,7 @@ export async function requestChangesUseCase(
 }
 
 // Reject a video (terminal)
-export async function rejectVideoUseCase(
+export async function rejectVideoCommand(
   invoker: Invoker,
   input: { id: string; timestamp: number; reason?: string },
   ctx: RequestContext,
@@ -222,7 +186,7 @@ export async function rejectVideoUseCase(
 }
 
 // Mark an approved video as published on YouTube and publish video.published
-export async function markPublishedUseCase(
+export async function markPublishedCommand(
   invoker: Invoker,
   input: { id: string; youtubeVideoId: string; timestamp: number },
   ctx: RequestContext,

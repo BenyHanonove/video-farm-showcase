@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { ok, type Invoker, type RequestContext } from "@vf/shared";
 
 // Production use cases and stub guard constant under test
-import { STUB_MARKER, approveVideoUseCase } from "@vf/production/application/use-cases";
+import { STUB_MARKER, approveVideoCommand } from "@vf/production/application/commands";
 
 // Production build operations and response validators under test
 import {
@@ -130,7 +130,7 @@ describe("stub honesty guardrails", () => {
       },
     };
 
-    const res = await approveVideoUseCase(invoker, { id: "v-stub", timestamp: 10 }, ctx);
+    const res = await approveVideoCommand(invoker, { id: "v-stub", timestamp: 10 }, ctx);
     assert.equal(res.ok, false);
     if (!res.ok) {
       assert.equal(res.error.type, "Conflict");

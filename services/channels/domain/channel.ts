@@ -1,24 +1,28 @@
 // Shared layer response helpers and metadata types
-import { err, ok, type LastEditor, type LayerResponse, type ModelStep, type ProviderName } from "@vf/shared";
+import {
+  err,
+  ok,
+  parseInputDto,
+  type LastEditor,
+  type LayerResponse,
+  type ModelStep,
+  type ProviderName,
+} from "@vf/shared";
+
+// Domain Zod contracts
+import {
+  ChannelBibleSchema,
+  CreateChannelRequestSchema,
+  MODEL_STEP_VALUES,
+  SetModelRequestSchema,
+} from "@vf/channels/domain/contracts";
 
 // Channel lifecycle and bible status enums
 export type ChannelStatus = "draft" | "active" | "paused";
 export type BibleStatus = "none" | "generating" | "ready" | "approved";
 
 // All valid model configuration steps
-export const MODEL_STEPS: readonly ModelStep[] = [
-  "bible",
-  "pitch",
-  "revision",
-  "research",
-  "script",
-  "scenes",
-  "imagePrompt",
-  "image",
-  "voice",
-  "metadata",
-  "thumbnail",
-];
+export const MODEL_STEPS: readonly ModelStep[] = MODEL_STEP_VALUES;
 
 // Channel bible shape per 04-data-and-events.md
 export interface ChannelBible {
@@ -115,58 +119,36 @@ export function isValidModelStep(step: string): step is ModelStep {
 
 // Validate and normalize channel creation input
 export function validateCreateChannel(input: unknown): LayerResponse<ValidatedCreateChannel> {
-  if (typeof input !== "object" || input === null) {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return err("Validation", "Request body must be an object");
   }
-  const body = input as CreateChannelInput;
-  if (typeof body.name !== "string" || body.name.trim().length === 0) {
-    return err("Validation", "Channel name is required");
-  }
-  if (typeof body.nicheSeed !== "string" || body.nicheSeed.trim().length === 0) {
-    return err("Validation", "Channel nicheSeed is required");
-  }
-
-  const name = body.name.trim();
-  const nicheSeed = body.nicheSeed.trim();
-  const language =
-    typeof body.language === "string" && body.language.trim().length > 0
-      ? body.language.trim()
-      : "en";
+  const parsed = parseInputDto(
+    CreateChannelRequestSchema,
+    input as Record<string, string | number | boolean | null | undefined | object>,
+    "CreateChannelRequest",
+  );
+  if (!parsed.ok) return parsed;
 
   return ok({
-    name,
-    nicheSeed,
-    language,
-    nameKey: normalizeChannelNameKey(name),
+    name: parsed.data.name,
+    nicheSeed: parsed.data.nicheSeed,
+    language: parsed.data.language,
+    nameKey: normalizeChannelNameKey(parsed.data.name),
   });
 }
 
 // Validate ChannelBibleDto structure per 04-data-and-events.md
 export function validateBible(input: unknown): LayerResponse<ChannelBible> {
-  if (typeof input !== "object" || input === null) {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return err("Validation", "Bible must be an object");
   }
-  const b = input as Partial<ChannelBible>;
-  const reqStrings = [b.niche, b.angle, b.audience, b.tone];
-  if (reqStrings.some((s) => typeof s !== "string" || s.trim().length === 0)) {
-    return err("Validation", "Bible requires niche, angle, audience, and tone");
-  }
-  if (!b.artStyle || typeof b.artStyle.basePrompt !== "string" || b.artStyle.aspectRatio !== "16:9") {
-    return err("Validation", "Bible artStyle requires basePrompt and aspectRatio '16:9'");
-  }
-  if (!b.narrator || typeof b.narrator.voiceId !== "string" || !["slow", "normal", "fast"].includes(b.narrator.pace)) {
-    return err("Validation", "Bible narrator requires voiceId and valid pace");
-  }
-  if (!Array.isArray(b.hookPatterns) || b.hookPatterns.length < 5) {
-    return err("Validation", "Bible requires at least 5 hookPatterns");
-  }
-  if (!b.length || typeof b.length.minMinutes !== "number" || typeof b.length.maxMinutes !== "number") {
-    return err("Validation", "Bible length requires minMinutes and maxMinutes");
-  }
-  if (b.length.minMinutes <= 0 || b.length.maxMinutes < b.length.minMinutes) {
-    return err("Validation", "Bible length range is invalid");
-  }
-  return ok(b as ChannelBible);
+  const parsed = parseInputDto(
+    ChannelBibleSchema,
+    input as Record<string, string | number | boolean | null | undefined | object>,
+    "ChannelBible",
+  );
+  if (!parsed.ok) return parsed;
+  return ok(parsed.data);
 }
 
 // Append a bible revision and retain only the last 10 entries
@@ -187,36 +169,27 @@ export function validateSetModel(step: string, input: unknown): LayerResponse<Va
   if (!isValidModelStep(step)) {
     return err("Validation", `Invalid model step: ${step}`);
   }
-  if (typeof input !== "object" || input === null) {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return err("Validation", "Request body must be an object");
   }
-  const body = input as { provider?: unknown; model?: unknown; params?: unknown; fallbackModel?: unknown };
-  if (body.provider !== "mock" && body.provider !== "openrouter") {
-    return err("Validation", "provider must be 'mock' or 'openrouter'");
-  }
-  if (typeof body.model !== "string" || body.model.trim().length === 0) {
-    return err("Validation", "model is required");
-  }
-  const params =
-    typeof body.params === "object" && body.params !== null && !Array.isArray(body.params)
-      ? (body.params as Record<string, unknown>)
-      : {};
-  const fallbackModel =
-    typeof body.fallbackModel === "string" && body.fallbackModel.trim().length > 0
-      ? body.fallbackModel.trim()
-      : undefined;
+  const parsed = parseInputDto(
+    SetModelRequestSchema,
+    input as Record<string, string | number | boolean | null | undefined | object>,
+    "SetModelRequest",
+  );
+  if (!parsed.ok) return parsed;
 
   return ok({
     step,
-    provider: body.provider,
-    model: body.model.trim(),
-    params,
-    ...(fallbackModel ? { fallbackModel } : {}),
+    provider: parsed.data.provider,
+    model: parsed.data.model,
+    params: parsed.data.params,
+    ...(parsed.data.fallbackModel ? { fallbackModel: parsed.data.fallbackModel } : {}),
   });
 }
 
 // Strip owner and lastEditor before returning channel data over HTTP
-export function toChannelDto(record: ChannelRecord): ChannelDto {
+export function toChannelDto(record: Omit<ChannelRecord, "lastEditor"> & { lastEditor?: string }): ChannelDto {
   return {
     id: record.id,
     name: record.name,

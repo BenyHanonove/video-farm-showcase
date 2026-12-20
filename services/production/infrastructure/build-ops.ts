@@ -1,12 +1,25 @@
-// External AWS SDK clients
-import { GetCommand, PutCommand, UpdateCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+// External AWS SDK clients and Zod
+import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
+import { z } from "zod";
 
-// Shared helpers, provider factory, and prompt templates
-import { ConfigError, err, newId, ok, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
+// Shared helpers, provider factory, DynamoDB table schema helper, and prompt templates
+import {
+  ConfigError,
+  defineDynamoTable,
+  err,
+  newId,
+  ok,
+  type LayerResponse,
+  type ModelStep,
+  type ModelStepConfig,
+  type RequestContext,
+  type Stage,
+} from "@vf/shared";
+import { DynamoReadModel, DynamoWriteModel } from "@vf/runtime";
 import {
   buildMetadataPrompt,
   buildResearchPrompt,
@@ -15,8 +28,64 @@ import {
   createProviders,
 } from "@vf/providers";
 
-// Domain video types
+// Domain video types and table schemas
 import type { CostEntry, RawScene, VideoPackage } from "@vf/production/domain/video";
+import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/contracts";
+
+// Lean cross-service read schemas (DynamoReadModel only — never written by production)
+const ChannelReadTableSchema = defineDynamoTable({
+  logicalName: "ChannelRead",
+  hashKey: "owner",
+  rangeKey: "id",
+  recordSchema: z
+    .object({
+      status: z.string().optional(),
+      bibleStatus: z.string().optional(),
+      bible: z
+        .object({
+          artStyle: z
+            .object({
+              basePrompt: z.string().optional(),
+              negativePrompt: z.string().optional(),
+            })
+            .passthrough()
+            .optional(),
+          motifs: z.array(z.object({ promptSnippet: z.string().optional() }).passthrough()).optional(),
+        })
+        .passthrough()
+        .optional(),
+    })
+    .passthrough(),
+  buildKey: (key: { owner: string; id: string }) => ({ owner: key.owner, id: key.id }),
+});
+
+const PitchReadTableSchema = defineDynamoTable({
+  logicalName: "PitchRead",
+  hashKey: "channelId",
+  rangeKey: "id",
+  recordSchema: z
+    .object({
+      title: z.string().optional(),
+      brief: z.unknown().optional(),
+    })
+    .passthrough(),
+  buildKey: (key: { channelId: string; id: string }) => ({ channelId: key.channelId, id: key.id }),
+});
+
+const ModelReadTableSchema = defineDynamoTable({
+  logicalName: "ModelRead",
+  hashKey: "channelId",
+  rangeKey: "step",
+  recordSchema: z
+    .object({
+      provider: z.enum(["openrouter", "mock"]),
+      model: z.string(),
+      params: z.record(z.string(), z.unknown()).optional(),
+      fallbackModel: z.string().optional(),
+    })
+    .passthrough(),
+  buildKey: (key: { channelId: string; step: string }) => ({ channelId: key.channelId, step: key.step }),
+});
 
 export interface BuildDeps {
   doc: DynamoDBDocumentClient;
@@ -130,11 +199,12 @@ export function parseStepConfig(
   return result;
 }
 
-// Resolve a model step from upstream ModelSetting or SSM default
+// Resolve a model step from upstream ModelSetting or SSM default (cross-service read-only)
 async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep): Promise<ModelStepConfig> {
-  const res = await deps.doc.send(new GetCommand({ TableName: deps.modelTable, Key: { channelId, step } }));
-  if (res.Item) {
-    const r = res.Item as ModelStepConfig;
+  const modelRead = new DynamoReadModel(deps.doc, deps.modelTable, ModelReadTableSchema);
+  const res = await modelRead.get({ channelId, step });
+  if (res.ok && res.data) {
+    const r = res.data;
     return {
       provider: r.provider,
       model: r.model,
@@ -166,13 +236,12 @@ export async function recordStepCost(
   const lockKey = `${input.channelId}:${input.videoId}`;
   const prev = costWriteChains.get(lockKey) ?? Promise.resolve();
   const next = prev.catch(() => undefined).then(async () => {
-    const existingRes = await deps.doc.send(
-      new GetCommand({
-        TableName: deps.videoTable,
-        Key: { channelId: input.channelId, id: input.videoId },
-      }),
-    );
-    const existing = ((existingRes.Item as { costEntries?: CostEntry[] } | undefined)?.costEntries ?? []).slice();
+    const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
+    const existingRes = await videoRead.get({ channelId: input.channelId, id: input.videoId });
+    if (!existingRes.ok) {
+      throw new Error(existingRes.error.message);
+    }
+    const existing = ((existingRes.data ? existingRes.data.costEntries : []) ?? []).slice();
     const entry: CostEntry = {
       step: input.step,
       provider: input.provider ?? "unknown",
@@ -190,10 +259,10 @@ export async function recordStepCost(
 
     const now = Date.now();
     const extraExpr = input.extraSet ? `, ${input.extraSet.expr}` : "";
-    await deps.doc.send(
-      new UpdateCommand({
-        TableName: deps.videoTable,
-        Key: { channelId: input.channelId, id: input.videoId },
+    const videoWrite = new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema);
+    const updateRes = await videoWrite.update(
+      { channelId: input.channelId, id: input.videoId },
+      {
         UpdateExpression: `SET costEntries = :entries, #steps.#s = :state, #ts = :now${extraExpr}`,
         ExpressionAttributeNames: { "#steps": "steps", "#s": input.step, "#ts": "timestamp" },
         ExpressionAttributeValues: {
@@ -202,8 +271,11 @@ export async function recordStepCost(
           ":now": now,
           ...(input.extraSet?.values ?? {}),
         },
-      }),
+      },
     );
+    if (!updateRes.ok) {
+      throw new Error(updateRes.error.message);
+    }
   });
 
   costWriteChains.set(lockKey, next);
@@ -261,16 +333,17 @@ export async function startWorkflow(
   }
 }
 
-// Step 1: load upstream channel status and bibleStatus
+// Step 1: load upstream channel status and bibleStatus (cross-service read-only)
 export async function buildLoadContext(
   deps: BuildDeps,
   input: { channelId: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ status: string; bibleStatus: string }>> {
-  const res = await deps.doc.send(new GetCommand({ TableName: deps.channelTable, Key: { owner: ctx.ownerId, id: input.channelId } }));
-  if (!res.Item) return err("NotFound", `Channel "${input.channelId}" not found`);
-  const ch = res.Item as { status: string; bibleStatus: string };
-  return ok({ status: ch.status, bibleStatus: ch.bibleStatus });
+  const channelRead = new DynamoReadModel(deps.doc, deps.channelTable, ChannelReadTableSchema);
+  const res = await channelRead.get({ owner: ctx.ownerId, id: input.channelId });
+  if (!res.ok) return res;
+  if (!res.data) return err("NotFound", `Channel "${input.channelId}" not found`);
+  return ok({ status: res.data.status ?? "", bibleStatus: res.data.bibleStatus ?? "" });
 }
 
 // Step 2: research notes -> S3
@@ -279,9 +352,9 @@ export async function buildResearch(
   input: { channelId: string; videoId: string; pitchId: string },
 ): Promise<LayerResponse<{ researchKey: string }>> {
   const setting = await resolveStep(deps, input.channelId, "research");
-  const pitch = (await deps.doc.send(new GetCommand({ TableName: deps.pitchTable, Key: { channelId: input.channelId, id: input.pitchId } }))).Item as
-    | { title?: string; brief?: unknown }
-    | undefined;
+  const pitchRead = new DynamoReadModel(deps.doc, deps.pitchTable, PitchReadTableSchema);
+  const pitchRes = await pitchRead.get({ channelId: input.channelId, id: input.pitchId });
+  const pitch = pitchRes.ok ? pitchRes.data : null;
   const providers = createProviders(setting.provider, process.env.OPENROUTER_API_KEY);
   const res = await providers.chat.complete({
     model: setting.model,
@@ -432,9 +505,9 @@ export async function buildPlanScenesDraft(
   ctx: RequestContext,
 ): Promise<LayerResponse<{ rawScenes: RawScene[]; basePrompt: string; motifSnippets: string[]; negativePrompt: string }>> {
   const setting = await resolveStep(deps, input.channelId, "scenes");
-  const ch = (await deps.doc.send(new GetCommand({ TableName: deps.channelTable, Key: { owner: ctx.ownerId, id: input.channelId } }))).Item as
-    | { bible?: { artStyle?: { basePrompt?: string; negativePrompt?: string }; motifs?: Array<{ promptSnippet?: string }> } }
-    | undefined;
+  const channelRead = new DynamoReadModel(deps.doc, deps.channelTable, ChannelReadTableSchema);
+  const chRes = await channelRead.get({ owner: ctx.ownerId, id: input.channelId });
+  const ch = chRes.ok ? chRes.data : null;
   const factory = deps.providersFactory ?? createProviders;
   const providers = factory(setting.provider, process.env.OPENROUTER_API_KEY);
   const res = await providers.chat.complete({
@@ -473,15 +546,16 @@ export async function buildSaveScenes(
 ): Promise<LayerResponse<{ scenesKey: string }>> {
   const key = `videos/${input.channelId}/${input.videoId}/scenes.json`;
   await putJson(deps.s3, deps.assetsBucket, key, input.scenes);
-  await deps.doc.send(
-    new UpdateCommand({
-      TableName: deps.videoTable,
-      Key: { channelId: input.channelId, id: input.videoId },
+  const videoWrite = new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema);
+  const updRes = await videoWrite.update(
+    { channelId: input.channelId, id: input.videoId },
+    {
       UpdateExpression: "SET scenesKey = :sk, sceneCount = :sc, #ts = :now",
       ExpressionAttributeNames: { "#ts": "timestamp" },
       ExpressionAttributeValues: { ":sk": key, ":sc": input.scenes.length, ":now": Date.now() },
-    }),
+    },
   );
+  if (!updRes.ok) return updRes;
   return ok({ scenesKey: key });
 }
 
@@ -617,15 +691,16 @@ export async function buildFinalize(
     units: 1,
   });
   // Alias #pkg safely with dedicated update to keep expression names clean
-  await deps.doc.send(
-    new UpdateCommand({
-      TableName: deps.videoTable,
-      Key: { channelId: input.channelId, id: input.videoId },
+  const videoWrite = new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema);
+  const updRes = await videoWrite.update(
+    { channelId: input.channelId, id: input.videoId },
+    {
       UpdateExpression: "SET #pkg = :pkg",
       ExpressionAttributeNames: { "#pkg": "package" },
       ExpressionAttributeValues: { ":pkg": pkg },
-    }),
+    },
   );
+  if (!updRes.ok) return updRes;
   return ok({ thumbKey });
 }
 
@@ -653,15 +728,16 @@ export async function buildSaveManifest(
 ): Promise<LayerResponse<{ manifestKey: string }>> {
   const key = `videos/${input.channelId}/${input.videoId}/manifest.json`;
   await putJson(deps.s3, deps.assetsBucket, key, input.manifest);
-  await deps.doc.send(
-    new UpdateCommand({
-      TableName: deps.videoTable,
-      Key: { channelId: input.channelId, id: input.videoId },
+  const videoWrite = new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema);
+  const updRes = await videoWrite.update(
+    { channelId: input.channelId, id: input.videoId },
+    {
       UpdateExpression: "SET manifestKey = :mk, durationSec = :dur, #ts = :now",
       ExpressionAttributeNames: { "#ts": "timestamp" },
       ExpressionAttributeValues: { ":mk": key, ":dur": input.manifest.totalDurationSec, ":now": Date.now() },
-    }),
+    },
   );
+  if (!updRes.ok) return updRes;
   return ok({ manifestKey: key });
 }
 
@@ -676,21 +752,18 @@ export async function buildEnqueueRender(
   const jobId = newId();
   const manifestKey = `videos/${input.channelId}/${input.videoId}/manifest.json`;
   const outputKey = `videos/${input.channelId}/${input.videoId}/render/final.mp4`;
-  await deps.doc.send(
-    new PutCommand({
-      TableName: deps.renderJobTable,
-      Item: {
-        id: jobId,
-        videoId: input.videoId,
-        channelId: input.channelId,
-        status: "queued",
-        attempts: 0,
-        manifestKey,
-        outputKey,
-        enqueuedAt: Date.now(),
-      },
-    }),
-  );
+  const renderJobWrite = new DynamoWriteModel(deps.doc, deps.renderJobTable, RenderJobTableSchema);
+  const putRes = await renderJobWrite.put({
+    id: jobId,
+    videoId: input.videoId,
+    channelId: input.channelId,
+    status: "queued",
+    attempts: 0,
+    manifestKey,
+    outputKey,
+    enqueuedAt: Date.now(),
+  });
+  if (!putRes.ok) return putRes;
   return ok({ jobId, manifestKey });
 }
 

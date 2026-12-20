@@ -1,15 +1,38 @@
-// External AWS Lambda types and HTTP status codes
+// External AWS Lambda types, HTTP status codes, and Zod
 import type {
   APIGatewayProxyEventV2WithJWTAuthorizer,
   APIGatewayProxyStructuredResultV2,
 } from "aws-lambda";
 import { StatusCodes } from "http-status-codes";
+import { z } from "zod";
 
-// Shared contracts and logger
-import { logger, type Invoker, type RequestContext, type Stage } from "@vf/shared";
+// Shared contracts, DTO validation helpers, and logger
+import {
+  logger,
+  parseInputDto,
+  validateOutputDto,
+  type Invoker,
+  type RequestContext,
+  type Stage,
+} from "@vf/shared";
 
 // Runtime auth guard and HTTP response helpers
 import { layerErrorToHttp, RolesGuard, toHttpResponse } from "@vf/runtime";
+
+// Channels DTO contracts
+import {
+  ApproveBibleRequestSchema,
+  ChannelDtoSchema,
+  CreateChannelRequestSchema,
+  GenerateBibleRequestSchema,
+  ModelSettingDtoSchema,
+  ReviseBibleRequestSchema,
+  SetModelRequestSchema,
+  UpdateBibleRequestSchema,
+} from "@vf/channels/domain/contracts";
+
+const ChannelDtoListSchema = z.array(ChannelDtoSchema);
+const ModelSettingDtoListSchema = z.array(ModelSettingDtoSchema);
 
 // Only the ADMIN group may call protected routes
 const requireAdmin = RolesGuard(["ADMIN"]);
@@ -25,13 +48,15 @@ interface JobEventEnvelope {
   };
 }
 
+type JsonObject = Record<string, string | number | boolean | null | undefined | object>;
+
 // Safely parse a JSON HTTP request body
-function parseJsonBody(body?: string): { ok: true; data: Record<string, unknown> } | { ok: false } {
+function parseJsonBody(body?: string): { ok: true; data: JsonObject } | { ok: false } {
   if (!body) return { ok: true, data: {} };
   try {
     const parsed = JSON.parse(body) as unknown;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false };
-    return { ok: true, data: parsed as Record<string, unknown> };
+    return { ok: true, data: parsed as JsonObject };
   } catch {
     return { ok: false };
   }
@@ -76,15 +101,25 @@ export function createChannelsApiHandler(invoker: Invoker, stage: Stage) {
       if (method === "POST" && path === "/channels") {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "channels.command.create", parsed.data, ctx);
+        const dto = parseInputDto(CreateChannelRequestSchema, parsed.data, "CreateChannelRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "channels.command.create", dto.data, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.CREATED, "Channel created", res.data);
+        const out = validateOutputDto(ChannelDtoSchema, res.data as z.input<typeof ChannelDtoSchema>, "ChannelDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.CREATED, "Channel created", out.data);
       }
 
       if (method === "GET" && path === "/channels") {
         const res = await invoker.call("application", "channels.query.list", {}, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Channels retrieved", res.data);
+        const out = validateOutputDto(
+          ChannelDtoListSchema,
+          res.data as z.input<typeof ChannelDtoListSchema>,
+          "ChannelDto[]",
+        );
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Channels retrieved", out.data);
       }
 
       if (method === "GET" && path === "/models") {
@@ -98,63 +133,95 @@ export function createChannelsApiHandler(invoker: Invoker, stage: Stage) {
       if (method === "GET" && idMatch) {
         const res = await invoker.call("application", "channels.query.get", { id: idMatch[1] }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Channel retrieved", res.data);
+        const out = validateOutputDto(ChannelDtoSchema, res.data as z.input<typeof ChannelDtoSchema>, "ChannelDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Channel retrieved", out.data);
       }
 
       const genMatch = path.match(/^\/channels\/([^/]+)\/bible\/generate$/);
       if (method === "POST" && genMatch) {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "channels.command.generateBible", { id: genMatch[1], ...parsed.data }, ctx);
+        const dto = parseInputDto(GenerateBibleRequestSchema, parsed.data, "GenerateBibleRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "channels.command.generateBible", { id: genMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.ACCEPTED, "Bible generation started", res.data);
+        const out = validateOutputDto(ChannelDtoSchema, res.data as z.input<typeof ChannelDtoSchema>, "ChannelDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.ACCEPTED, "Bible generation started", out.data);
       }
 
       const commentMatch = path.match(/^\/channels\/([^/]+)\/bible\/comment$/);
       if (method === "POST" && commentMatch) {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "channels.command.reviseBible", { id: commentMatch[1], ...parsed.data }, ctx);
+        const dto = parseInputDto(ReviseBibleRequestSchema, parsed.data, "ReviseBibleRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "channels.command.reviseBible", { id: commentMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.ACCEPTED, "Bible revision started", res.data);
+        const out = validateOutputDto(ChannelDtoSchema, res.data as z.input<typeof ChannelDtoSchema>, "ChannelDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.ACCEPTED, "Bible revision started", out.data);
       }
 
       const editBibleMatch = path.match(/^\/channels\/([^/]+)\/bible$/);
       if (method === "PUT" && editBibleMatch) {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "channels.command.editBible", { id: editBibleMatch[1], ...parsed.data }, ctx);
+        const dto = parseInputDto(UpdateBibleRequestSchema, parsed.data, "UpdateBibleRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "channels.command.editBible", { id: editBibleMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Bible updated", res.data);
+        const out = validateOutputDto(ChannelDtoSchema, res.data as z.input<typeof ChannelDtoSchema>, "ChannelDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Bible updated", out.data);
       }
 
       const approveMatch = path.match(/^\/channels\/([^/]+)\/bible\/approve$/);
       if (method === "POST" && approveMatch) {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "channels.command.approveBible", { id: approveMatch[1], ...parsed.data }, ctx);
+        const dto = parseInputDto(ApproveBibleRequestSchema, parsed.data, "ApproveBibleRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "channels.command.approveBible", { id: approveMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Bible approved", res.data);
+        const out = validateOutputDto(ChannelDtoSchema, res.data as z.input<typeof ChannelDtoSchema>, "ChannelDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Bible approved", out.data);
       }
 
       const setModelMatch = path.match(/^\/channels\/([^/]+)\/models\/([^/]+)$/);
       if (method === "PUT" && setModelMatch) {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+        const dto = parseInputDto(SetModelRequestSchema, parsed.data, "SetModelRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
         const res = await invoker.call("application", "channels.command.setModel", {
           channelId: setModelMatch[1],
           step: setModelMatch[2],
-          ...parsed.data,
+          ...dto.data,
         }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Model setting saved", res.data);
+        const out = validateOutputDto(
+          ModelSettingDtoSchema,
+          res.data as z.input<typeof ModelSettingDtoSchema>,
+          "ModelSettingDto",
+        );
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Model setting saved", out.data);
       }
 
       const modelsMatch = path.match(/^\/channels\/([^/]+)\/models$/);
       if (method === "GET" && modelsMatch) {
         const res = await invoker.call("application", "channels.query.models", { channelId: modelsMatch[1] }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Channel models retrieved", res.data);
+        const out = validateOutputDto(
+          ModelSettingDtoListSchema,
+          res.data as z.input<typeof ModelSettingDtoListSchema>,
+          "ModelSettingDto[]",
+        );
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Channel models retrieved", out.data);
       }
 
       return toHttpResponse(StatusCodes.NOT_FOUND, "Route not found", null);

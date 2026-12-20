@@ -11,6 +11,51 @@ import { err, ok, type Invoker } from "@vf/shared";
 // API route handler under test
 import { createChannelsApiHandler } from "@vf/channels/api/routes";
 
+const VALID_ULID = "01J00000000000000000000001";
+
+const validChannelDto = {
+  id: VALID_ULID,
+  name: "Space",
+  language: "en",
+  nicheSeed: "probes",
+  status: "draft" as const,
+  bibleStatus: "none" as const,
+  youtubeLinked: false,
+  createdAt: 1000,
+  timestamp: 1000,
+};
+
+const validBible = {
+  niche: "Space disasters",
+  angle: "Forensic mission breakdowns",
+  audience: "Curious adults",
+  tone: "Calm and suspenseful",
+  artStyle: {
+    name: "Retro Space Oil",
+    description: "Painterly deep space",
+    basePrompt: "cinematic retro oil painting",
+    negativePrompt: "watermark, text",
+    palette: ["#0b132b", "#e0fbfc"],
+    aspectRatio: "16:9" as const,
+  },
+  motifs: [{ name: "Signal wave", description: "Fading radio arc", promptSnippet: "glowing radio wave" }],
+  narrator: { voiceId: "onyx", style: "measured", pace: "normal" as const },
+  hookPatterns: ["h1", "h2", "h3", "h4", "h5"],
+  titleRules: ["Under 70 chars"],
+  thumbnailRules: ["Max 5 words"],
+  bannedTopics: ["conspiracies"],
+  length: { minMinutes: 8, maxMinutes: 12 },
+};
+
+const validModelSettingDto = {
+  step: "bible" as const,
+  provider: "mock" as const,
+  model: "mock",
+  params: {},
+  source: "channel" as const,
+  timestamp: 1000,
+};
+
 // Build a mock API Gateway HTTP API v2 event
 function makeEvent(
   method: string,
@@ -76,15 +121,69 @@ describe("channels API layer", () => {
     );
   });
 
+  it("rejects POST /channels with extra field or invalid language with 400 and field-level error", async () => {
+    let called = false;
+    const invoker: Invoker = {
+      async call() {
+        called = true;
+        return ok(validChannelDto) as never;
+      },
+    };
+    const handler = createChannelsApiHandler(invoker, "dev");
+
+    const extraRes = await handler(
+      makeEvent("POST", "/channels", {
+        claims: adminClaims,
+        body: { name: "Space", nicheSeed: "probes", unexpectedField: "nope" },
+      }),
+    );
+    assert.equal(extraRes.statusCode, 400);
+    assert.match(extraRes.body ?? "", /unexpectedField|Unrecognized/i);
+    assert.equal(called, false);
+
+    const langRes = await handler(
+      makeEvent("POST", "/channels", {
+        claims: adminClaims,
+        body: { name: "Space", nicheSeed: "probes", language: "invalid-lang-123" },
+      }),
+    );
+    assert.equal(langRes.statusCode, 400);
+    assert.match(langRes.body ?? "", /language/i);
+    assert.equal(called, false);
+  });
+
+  it("returns 502 Upstream if GET /channels/{id} leaks owner or lastEditor", async () => {
+    const invokerOwner: Invoker = {
+      async call() {
+        return ok({ ...validChannelDto, owner: "secret-owner" }) as never;
+      },
+    };
+    const resOwner = await createChannelsApiHandler(invokerOwner, "dev")(
+      makeEvent("GET", `/channels/${VALID_ULID}`, { claims: adminClaims }),
+    );
+    assert.equal(resOwner.statusCode, 502);
+    assert.doesNotMatch(resOwner.body ?? "", /secret-owner/);
+
+    const invokerEditor: Invoker = {
+      async call() {
+        return ok({ ...validChannelDto, lastEditor: "api" }) as never;
+      },
+    };
+    const resEditor = await createChannelsApiHandler(invokerEditor, "dev")(
+      makeEvent("GET", `/channels/${VALID_ULID}`, { claims: adminClaims }),
+    );
+    assert.equal(resEditor.statusCode, 502);
+  });
+
   it("handles POST /channels (201/409) and GET /channels (200)", async () => {
     const invoker: Invoker = {
       async call(_target, op, payload) {
         if (op === "channels.command.create") {
           const p = payload as { name: string };
           if (p.name === "Dup") return err("AlreadyExists", "Channel name already exists");
-          return ok({ id: "01J1", name: p.name }) as never;
+          return ok({ ...validChannelDto, name: p.name }) as never;
         }
-        return ok([{ id: "01J1", name: "Space" }]) as never;
+        return ok([validChannelDto]) as never;
       },
     };
     const handler = createChannelsApiHandler(invoker, "dev");
@@ -104,7 +203,10 @@ describe("channels API layer", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         ops.push(op);
-        return ok({ ok: true }) as never;
+        if (op === "channels.query.models") return ok([validModelSettingDto]) as never;
+        if (op === "channels.command.setModel") return ok(validModelSettingDto) as never;
+        if (op === "channels.query.listModels") return ok([{ id: "mock" }]) as never;
+        return ok(validChannelDto) as never;
       },
     };
     const handler = createChannelsApiHandler(invoker, "dev");
@@ -112,7 +214,7 @@ describe("channels API layer", () => {
     assert.equal((await handler(makeEvent("GET", "/channels/c1", { claims: adminClaims }))).statusCode, 200);
     assert.equal((await handler(makeEvent("POST", "/channels/c1/bible/generate", { claims: adminClaims, body: { hint: "dark" } }))).statusCode, 202);
     assert.equal((await handler(makeEvent("POST", "/channels/c1/bible/comment", { claims: adminClaims, body: { text: "shorter", timestamp: 1 } }))).statusCode, 202);
-    assert.equal((await handler(makeEvent("PUT", "/channels/c1/bible", { claims: adminClaims, body: { bible: {}, timestamp: 1 } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("PUT", "/channels/c1/bible", { claims: adminClaims, body: { bible: validBible, timestamp: 1 } }))).statusCode, 200);
     assert.equal((await handler(makeEvent("POST", "/channels/c1/bible/approve", { claims: adminClaims, body: { timestamp: 1 } }))).statusCode, 200);
     assert.equal((await handler(makeEvent("PUT", "/channels/c1/models/bible", { claims: adminClaims, body: { provider: "mock", model: "mock" } }))).statusCode, 200);
     assert.equal((await handler(makeEvent("GET", "/channels/c1/models", { claims: adminClaims }))).statusCode, 200);

@@ -11,6 +11,20 @@ import { ok, type Invoker } from "@vf/shared";
 // API route handler under test
 import { createPitchesApiHandler } from "@vf/pitches/api/routes";
 
+const VALID_PITCH_ID = "01J00000000000000000000001";
+const VALID_CHANNEL_ID = "01J00000000000000000000002";
+
+const validPitchDto = {
+  id: VALID_PITCH_ID,
+  channelId: VALID_CHANNEL_ID,
+  status: "pending_review" as const,
+  revision: 1,
+  title: "Why The Galileo Antenna Never Opened Fully",
+  revisions: [],
+  createdAt: 1000,
+  timestamp: 1000,
+};
+
 // Build a mock API Gateway HTTP API v2 event
 function makeEvent(
   method: string,
@@ -59,23 +73,32 @@ describe("pitches API layer", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         ops.push(op);
+        if (op === "pitches.query.list") return ok([validPitchDto]) as never;
+        if (
+          op === "pitches.query.get" ||
+          op === "pitches.command.comment" ||
+          op === "pitches.command.approve" ||
+          op === "pitches.command.reject"
+        ) {
+          return ok(validPitchDto) as never;
+        }
         return ok({ ok: true }) as never;
       },
     };
     const handler = createPitchesApiHandler(invoker, "dev");
 
-    assert.equal((await handler(makeEvent("POST", "/channels/c1/pitches/generate", { claims: adminClaims, body: { count: 3 } }))).statusCode, 202);
+    assert.equal((await handler(makeEvent("POST", `/channels/${VALID_CHANNEL_ID}/pitches/generate`, { claims: adminClaims, body: { count: 3 } }))).statusCode, 202);
     assert.equal((await handler(makeEvent("GET", "/pitches", { claims: adminClaims, query: { status: "pending_review" } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("GET", "/pitches/p1", { claims: adminClaims }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("POST", "/pitches/p1/comment", { claims: adminClaims, body: { text: "sharper hook", timestamp: 1 } }))).statusCode, 202);
-    assert.equal((await handler(makeEvent("POST", "/pitches/p1/approve", { claims: adminClaims, body: { timestamp: 1 } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("POST", "/pitches/p1/reject", { claims: adminClaims, body: { timestamp: 1, reason: "nope" } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: ["p1"] } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("GET", `/pitches/${VALID_PITCH_ID}`, { claims: adminClaims }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/comment`, { claims: adminClaims, body: { text: "sharper hook", timestamp: 1 } }))).statusCode, 202);
+    assert.equal((await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/approve`, { claims: adminClaims, body: { timestamp: 1 } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/reject`, { claims: adminClaims, body: { timestamp: 1, reason: "nope" } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [VALID_PITCH_ID], timestamp: 1 } }))).statusCode, 200);
 
     await handler({
       source: "vf.pitches",
       "detail-type": "pitches.job.requested",
-      detail: { op: "pitches.job.generate", payload: { channelId: "c1" }, ctx: { requestId: "r1", ownerId: "o1", stage: "dev" } },
+      detail: { op: "pitches.job.generate", payload: { channelId: VALID_CHANNEL_ID }, ctx: { requestId: "r1", ownerId: "o1", stage: "dev" } },
     });
 
     assert.deepEqual(ops, [
@@ -88,5 +111,61 @@ describe("pitches API layer", () => {
       "pitches.command.batch",
       "pitches.job.generate",
     ]);
+  });
+
+  it("rejects invalid inbound DTOs on batch and comment routes with 400", async () => {
+    let called = false;
+    const invoker: Invoker = {
+      async call() {
+        called = true;
+        return ok(validPitchDto) as never;
+      },
+    };
+    const handler = createPitchesApiHandler(invoker, "dev");
+
+    // POST /pitches/batch: empty array, duplicate ids, missing timestamp
+    assert.equal(
+      (await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [], timestamp: 1 } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [VALID_PITCH_ID, VALID_PITCH_ID], timestamp: 1 } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [VALID_PITCH_ID] } }))).statusCode,
+      400,
+    );
+
+    // POST /pitches/{id}/comment: missing timestamp, blank text, extra field
+    assert.equal(
+      (await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/comment`, { claims: adminClaims, body: { text: "better hook" } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/comment`, { claims: adminClaims, body: { text: "   ", timestamp: 1 } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/comment`, { claims: adminClaims, body: { text: "ok", timestamp: 1, extra: true } }))).statusCode,
+      400,
+    );
+
+    assert.equal(called, false);
+  });
+
+  it("rejects leaked storage fields on outbound PitchDto responses with 502", async () => {
+    const leakedOwnerInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "pitches.query.get") {
+          return ok({ ...validPitchDto, owner: "owner-1" }) as never;
+        }
+        return ok([{ ...validPitchDto, statusCreatedAt: "pending_review#1000" }]) as never;
+      },
+    };
+    const handler = createPitchesApiHandler(leakedOwnerInvoker, "dev");
+
+    assert.equal((await handler(makeEvent("GET", `/pitches/${VALID_PITCH_ID}`, { claims: adminClaims }))).statusCode, 502);
+    assert.equal((await handler(makeEvent("GET", "/pitches", { claims: adminClaims }))).statusCode, 502);
   });
 });

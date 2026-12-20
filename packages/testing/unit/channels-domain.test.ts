@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-// Domain functions under test
+// Domain functions and schemas under test
 import {
   appendBibleRevision,
   isValidModelStep,
@@ -14,6 +14,15 @@ import {
   type ChannelBible,
   type ChannelRecord,
 } from "@vf/channels/domain/channel";
+import {
+  ChannelDtoSchema,
+  ChannelTableSchema,
+  CreateChannelRequestSchema,
+  ModelSettingDtoSchema,
+  ModelSettingTableSchema,
+} from "@vf/channels/domain/contracts";
+import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
+import { listChannels } from "@vf/channels/infrastructure/channel-read-repo";
 
 const validBible: ChannelBible = {
   niche: "Space disasters",
@@ -36,6 +45,8 @@ const validBible: ChannelBible = {
   bannedTopics: ["conspiracies"],
   length: { minMinutes: 8, maxMinutes: 12 },
 };
+
+const VALID_ULID = "01J00000000000000000000001";
 
 describe("channels domain", () => {
   it("normalizes channel name keys for case-insensitive uniqueness", () => {
@@ -112,5 +123,117 @@ describe("channels domain", () => {
     assert.equal("lastEditor" in dto, false);
     assert.equal(dto.name, "Lost Probes");
     assert.equal(dto.status, "draft");
+  });
+});
+
+describe("channels contracts & table schemas", () => {
+  it("defines ChannelTableSchema and ModelSettingTableSchema keys", () => {
+    assert.equal(ChannelTableSchema.logicalName, "Channel");
+    assert.equal(ChannelTableSchema.hashKey, "owner");
+    assert.equal(ChannelTableSchema.rangeKey, "id");
+    assert.deepEqual(ChannelTableSchema.buildKey({ owner: "u1", id: VALID_ULID }), {
+      owner: "u1",
+      id: VALID_ULID,
+    });
+
+    assert.equal(ModelSettingTableSchema.logicalName, "ModelSetting");
+    assert.equal(ModelSettingTableSchema.hashKey, "channelId");
+    assert.equal(ModelSettingTableSchema.rangeKey, "step");
+    assert.deepEqual(ModelSettingTableSchema.buildKey({ channelId: VALID_ULID, step: "bible" }), {
+      channelId: VALID_ULID,
+      step: "bible",
+    });
+  });
+
+  it("rejects unknown fields and invalid language on CreateChannelRequestSchema", () => {
+    const extra = CreateChannelRequestSchema.safeParse({
+      name: "Space",
+      nicheSeed: "probes",
+      language: "en",
+      owner: "should-not-pass",
+    });
+    assert.equal(extra.success, false);
+
+    const badLang = CreateChannelRequestSchema.safeParse({
+      name: "Space",
+      nicheSeed: "probes",
+      language: "english-invalid-123",
+    });
+    assert.equal(badLang.success, false);
+  });
+
+  it("strictly rejects owner or lastEditor in ChannelDtoSchema", () => {
+    const base = {
+      id: VALID_ULID,
+      name: "Lost Probes",
+      language: "en",
+      nicheSeed: "space",
+      status: "draft" as const,
+      bibleStatus: "none" as const,
+      youtubeLinked: false,
+      createdAt: 1000,
+      timestamp: 1000,
+    };
+    assert.equal(ChannelDtoSchema.safeParse(base).success, true);
+    assert.equal(ChannelDtoSchema.safeParse({ ...base, owner: "leak" }).success, false);
+    assert.equal(ChannelDtoSchema.safeParse({ ...base, lastEditor: "api" }).success, false);
+  });
+
+  it("strictly validates ModelSettingDtoSchema", () => {
+    const valid = {
+      step: "bible" as const,
+      provider: "mock" as const,
+      model: "mock-model",
+      params: {},
+      source: "channel" as const,
+      timestamp: 1000,
+    };
+    assert.equal(ModelSettingDtoSchema.safeParse(valid).success, true);
+    assert.equal(ModelSettingDtoSchema.safeParse({ ...valid, extra: true }).success, false);
+  });
+
+  it("channel-read-repo uses DynamoReadClient + DynamoReadModel and filters out name# guard items", async () => {
+    const seenCommands: unknown[] = [];
+    const readClient: DynamoReadClient = {
+      async send(command) {
+        seenCommands.push(command);
+        return {
+          Items: [
+            {
+              owner: "owner-1",
+              id: VALID_ULID,
+              name: "Lost Probes",
+              language: "en",
+              nicheSeed: "space",
+              status: "draft",
+              bibleStatus: "none",
+              youtubeLinked: false,
+              createdAt: 1000,
+              timestamp: 1000,
+              lastEditor: "api",
+            },
+          ],
+        };
+      },
+    };
+
+    const res = await listChannels(readClient, "VF-Channel", {
+      requestId: "req-1",
+      ownerId: "owner-1",
+      stage: "dev",
+    });
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.data.length, 1);
+      assert.equal("owner" in res.data[0]!, false);
+      assert.equal("lastEditor" in res.data[0]!, false);
+    }
+
+    const queryCmd = seenCommands[0] as { input?: { FilterExpression?: string; ExpressionAttributeValues?: Record<string, string> } };
+    assert.match(queryCmd.input?.FilterExpression ?? "", /begins_with/);
+    assert.equal(queryCmd.input?.ExpressionAttributeValues?.[":namePrefix"], "name#");
+
+    const model = new DynamoReadModel(readClient, "VF-Channel", ChannelTableSchema);
+    assert.ok(model);
   });
 });

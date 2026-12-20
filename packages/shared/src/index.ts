@@ -6,3 +6,5 @@ export * from "@vf/shared/logger";
 export * from "@vf/shared/config";
 export * from "@vf/shared/load-config";
 export * from "@vf/shared/aws-arn";
+export * from "@vf/shared/dto";
+export * from "@vf/shared/dynamo-schema";

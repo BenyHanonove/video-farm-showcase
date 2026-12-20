@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 
 // Production application use cases and infrastructure under test
-import { retryVideoUseCase, startBuildUseCase } from "@vf/production/application/use-cases";
+import { retryVideoCommand, startBuildCommand } from "@vf/production/application/commands";
 import { startWorkflow, type BuildDeps } from "@vf/production/infrastructure/build-ops";
 import { reconcileStrandedVideos } from "@vf/production/infrastructure/reconciler";
-import { createQueuedVideo } from "@vf/production/infrastructure/video-repo";
+import { createQueuedVideo } from "@vf/production/infrastructure/video-write-repo";
 
 const ctx: RequestContext = {
   requestId: "req-r7",
@@ -77,7 +77,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       },
     };
 
-    const first = await startBuildUseCase(invoker, { channelId: "c1", pitchId: "p1" }, ctx);
+    const first = await startBuildCommand(invoker, { channelId: "c1", pitchId: "p1" }, ctx);
     assert.equal(first.ok, false);
     if (!first.ok) {
       assert.equal(first.error.type, "Upstream");
@@ -96,7 +96,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
 
     // Second startBuild call for the same pitch succeeds in creating a new queue entry
     shouldFailStart = false;
-    const second = await startBuildUseCase(invoker, { channelId: "c1", pitchId: "p1" }, ctx);
+    const second = await startBuildCommand(invoker, { channelId: "c1", pitchId: "p1" }, ctx);
     assert.equal(second.ok, true);
     if (second.ok) {
       assert.equal(second.data.started, true);
@@ -139,8 +139,8 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
     };
 
     const [r1, r2] = await Promise.all([
-      startBuildUseCase(invoker, { channelId: "c1", pitchId: "p-conc" }, ctx),
-      startBuildUseCase(invoker, { channelId: "c1", pitchId: "p-conc" }, ctx),
+      startBuildCommand(invoker, { channelId: "c1", pitchId: "p-conc" }, ctx),
+      startBuildCommand(invoker, { channelId: "c1", pitchId: "p-conc" }, ctx),
     ]);
 
     assert.equal(startCount, 1);
@@ -183,7 +183,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       },
     };
 
-    const res = await retryVideoUseCase(invoker, { id: "vid-42" }, ctx);
+    const res = await retryVideoCommand(invoker, { id: "vid-42" }, ctx);
     assert.equal(res.ok, true);
     assert.equal(capturedName, "vid-42-3");
     assert.equal((capturedRetryPayload as { attempt?: number })?.attempt, 3);
@@ -264,7 +264,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       },
     };
 
-    const res = await startBuildUseCase(invoker, { channelId: "c1", pitchId: "p-restart" }, ctx);
+    const res = await startBuildCommand(invoker, { channelId: "c1", pitchId: "p-restart" }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(capturedNames, ["p-restart-2"]);
     assert.equal(recordedArn, newArn);
@@ -280,7 +280,9 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       status: "failed",
       attempt: 1,
       executionArn: `${STATE_MACHINE_ARN.replace(":stateMachine:", ":execution:")}:p-restart-1`,
+      createdAt: 1000,
       timestamp: 1000,
+      lastEditor: "workflow",
     };
     const commands: Array<{ name: string; input: Record<string, unknown> }> = [];
     const doc = {
@@ -301,7 +303,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       },
     } as unknown as BuildDeps["doc"];
 
-    const res = await createQueuedVideo(doc, "VF-Dev-Video", { channelId: "c1", pitchId: "p-restart" }, ctx);
+    const res = await createQueuedVideo(doc, doc, "VF-Dev-Video", { channelId: "c1", pitchId: "p-restart" }, ctx);
     assert.equal(res.ok, true);
     if (res.ok) {
       assert.equal(res.data.created, true);

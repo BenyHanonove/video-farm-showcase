@@ -6,23 +6,26 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 // Shared config loader
 import { loadConfig } from "@vf/shared";
 
-// Runtime layer handler wrapper
-import { createLayerHandler } from "@vf/runtime";
+// Runtime layer handler wrapper and CQRS client types
+import { createLayerHandler, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
 
-// Infrastructure operations
+// Infrastructure CQRS read/write operations
 import {
-  consumeOAuthState,
-  createOAuthState,
   getChannel,
   listAllMetrics,
   listChannelMetrics,
   listVideoMetrics,
+  type DateRange,
+  type InsightsReadDeps,
+} from "@vf/insights/infrastructure/insights-read-repo";
+import {
+  consumeOAuthState,
+  createOAuthState,
   publishInsightsEvent,
   syncChannelMetrics,
   unlinkYoutube,
-  type DateRange,
-  type InsightsDeps,
-} from "@vf/insights/infrastructure/insights-repo";
+  type InsightsWriteDeps,
+} from "@vf/insights/infrastructure/insights-write-repo";
 
 // Validate required runtime environment at cold start
 const insightsConfig = loadConfig(process.env, {
@@ -34,14 +37,27 @@ const insightsConfig = loadConfig(process.env, {
 });
 
 // Shared AWS clients reused across warm invocations
-const deps: InsightsDeps = {
-  doc: DynamoDBDocumentClient.from(new DynamoDBClient({})),
-  events: new EventBridgeClient({}),
-  youtubeLinkTable: insightsConfig.YOUTUBE_LINK_TABLE_NAME,
+const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const readClient = doc as unknown as DynamoReadClient;
+const writeClient = doc as unknown as DynamoWriteClient;
+const events = new EventBridgeClient({});
+
+const readDeps: InsightsReadDeps = {
+  doc: readClient,
   oauthStateTable: insightsConfig.OAUTH_STATE_TABLE_NAME,
   channelMetricTable: insightsConfig.CHANNEL_METRIC_TABLE_NAME,
   videoMetricTable: insightsConfig.VIDEO_METRIC_TABLE_NAME,
   channelTable: process.env.CHANNEL_TABLE_NAME,
+};
+
+const writeDeps: InsightsWriteDeps = {
+  readDoc: readClient,
+  writeDoc: writeClient,
+  events,
+  youtubeLinkTable: insightsConfig.YOUTUBE_LINK_TABLE_NAME,
+  oauthStateTable: insightsConfig.OAUTH_STATE_TABLE_NAME,
+  channelMetricTable: insightsConfig.CHANNEL_METRIC_TABLE_NAME,
+  videoMetricTable: insightsConfig.VIDEO_METRIC_TABLE_NAME,
   busName: insightsConfig.EVENT_BUS_NAME,
   apiBaseUrl: process.env.INSIGHTS_API_URL,
   fixtureMode: process.env.YOUTUBE_FIXTURE === "1",
@@ -50,23 +66,23 @@ const deps: InsightsDeps = {
 // Composition root for vf-[dev-]insights-infrastructure
 export const handler = createLayerHandler({
   "channel.get": (payload, ctx) =>
-    getChannel(deps, (payload as { channelId: string }).channelId, ctx.ownerId),
-  "oauth.createState": (payload) => createOAuthState(deps, (payload as { channelId: string }).channelId),
-  "oauth.consumeState": (payload) => consumeOAuthState(deps, (payload as { state: string }).state),
-  "youtube.unlink": (payload) => unlinkYoutube(deps, (payload as { channelId: string }).channelId),
-  "youtube.syncChannel": (payload) => syncChannelMetrics(deps, (payload as { channelId: string }).channelId),
+    getChannel(readDeps, (payload as { channelId: string }).channelId, ctx.ownerId),
+  "oauth.createState": (payload) => createOAuthState(writeDeps, (payload as { channelId: string }).channelId),
+  "oauth.consumeState": (payload) => consumeOAuthState(writeDeps, (payload as { state: string }).state),
+  "youtube.unlink": (payload) => unlinkYoutube(writeDeps, (payload as { channelId: string }).channelId),
+  "youtube.syncChannel": (payload) => syncChannelMetrics(writeDeps, (payload as { channelId: string }).channelId),
   "metrics.listChannel": (payload) => {
     const p = payload as { channelId: string } & DateRange;
-    return listChannelMetrics(deps, p.channelId, { from: p.from, to: p.to });
+    return listChannelMetrics(readDeps, p.channelId, { from: p.from, to: p.to });
   },
   "metrics.listVideo": (payload) => {
     const p = payload as { videoId: string } & DateRange;
-    return listVideoMetrics(deps, p.videoId, { from: p.from, to: p.to });
+    return listVideoMetrics(readDeps, p.videoId, { from: p.from, to: p.to });
   },
   "metrics.listAll": (payload) =>
-    listAllMetrics(deps, (payload ?? {}) as { channelIds?: string[]; from?: string; to?: string }),
+    listAllMetrics(readDeps, (payload ?? {}) as { channelIds?: string[]; from?: string; to?: string }),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: unknown };
-    return publishInsightsEvent(deps.events, deps.busName, p.detailType, p.detail);
+    return publishInsightsEvent(writeDeps.events, writeDeps.busName, p.detailType, p.detail);
   },
 });
