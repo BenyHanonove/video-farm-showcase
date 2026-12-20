@@ -40,6 +40,7 @@ export const ModelSettingRecordSchema = z
   .object({
     channelId: z.string().min(1),
     step: ModelStepSchema,
+    owner: z.string().min(1).optional(),
     provider: ProviderNameSchema,
     model: z.string().min(1),
     params: z.record(z.string(), z.unknown()),

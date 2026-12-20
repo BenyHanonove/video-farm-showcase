@@ -66,9 +66,9 @@ const resolveKey = (provider: ProviderName) => resolveProviderKey(provider, stag
 // Composition root for vf-[dev-]pitches-infrastructure
 export const handler = createLayerHandler({
   "channelRead.get": (payload, ctx) => readChannelUpstream(doc, channelTable, (payload as { id: string }).id, ctx),
-  "modelRead.resolveStep": (payload) => {
+  "modelRead.resolveStep": (payload, ctx) => {
     const p = payload as { channelId: string; step: ModelStep };
-    return resolveModelUpstream(doc, ssm, modelTable, stage, p.channelId, p.step);
+    return resolveModelUpstream(doc, ssm, modelTable, stage, p.channelId, p.step, ctx.ownerId);
   },
   "pitchRepo.createPlaceholders": (payload, ctx) => {
     const p = payload as { channelId: string; count: number };

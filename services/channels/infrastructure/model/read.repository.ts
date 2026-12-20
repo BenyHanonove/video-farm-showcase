@@ -2,7 +2,17 @@
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared types and helpers
-import { DomainException, err, ok, type JsonObject, type LayerResponse, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
+import {
+  DomainException,
+  err,
+  ok,
+  type JsonObject,
+  type LayerResponse,
+  type ModelStep,
+  type ModelStepConfig,
+  type RequestContext,
+  type Stage,
+} from "@vf/shared";
 
 // Provider stage policy
 import { assertProviderAllowed } from "@vf/providers";
@@ -20,7 +30,7 @@ export interface EffectiveModelSetting extends ModelStepConfig {
   timestamp?: number;
 }
 
-// Resolve a single step's effective model config (channel override else SSM default)
+// Resolve a single step's effective model config (owner-scoped channel override else SSM default)
 export async function resolveModelStep(
   client: DynamoReadClient,
   ssm: SSMClient,
@@ -28,12 +38,13 @@ export async function resolveModelStep(
   stage: Stage,
   channelId: string,
   step: ModelStep,
+  ctx: RequestContext,
 ): Promise<LayerResponse<EffectiveModelSetting>> {
   const model = new DynamoReadModel(client, tableName, ModelSettingTableSchema);
   const res = await model.get({ channelId, step });
   if (!res.ok) return res;
 
-  if (res.data !== null) {
+  if (res.data !== null && res.data.owner === ctx.ownerId) {
     const rec = res.data;
     try {
       assertProviderAllowed(rec.provider, stage);
@@ -77,13 +88,14 @@ export async function resolveModelStep(
   }
 }
 
-// List effective settings for all 11 model steps
+// List effective settings for all 11 model steps (ignoring overrides owned by other users)
 export async function listEffectiveModels(
   client: DynamoReadClient,
   ssm: SSMClient,
   tableName: string,
   stage: Stage,
   channelId: string,
+  ctx: RequestContext,
 ): Promise<LayerResponse<EffectiveModelSetting[]>> {
   const model = new DynamoReadModel(client, tableName, ModelSettingTableSchema);
   const q = await model.query({
@@ -94,7 +106,9 @@ export async function listEffectiveModels(
 
   const overrides = new Map<ModelStep, ModelSettingRecordContract>();
   for (const row of q.data.items) {
-    overrides.set(row.step, row);
+    if (row.owner === ctx.ownerId) {
+      overrides.set(row.step, row);
+    }
   }
 
   const results: EffectiveModelSetting[] = [];
@@ -112,7 +126,7 @@ export async function listEffectiveModels(
       });
       continue;
     }
-    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step);
+    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step, ctx);
     if (resolved.ok) results.push(resolved.data);
   }
   return ok(results);

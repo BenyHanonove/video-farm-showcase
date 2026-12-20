@@ -86,14 +86,14 @@ export const handler = createLayerHandler({
     approveBible(writeClient, channelTable, payload as { id: string; timestamp: number }, ctx),
   "channelRepo.markBibleFailed": (payload, ctx) =>
     markBibleFailed(writeClient, channelTable, payload as { id: string; message: string }, ctx),
-  "modelRepo.put": (payload) =>
-    putModelSetting(writeClient, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig),
-  "modelRepo.resolveStep": (payload) => {
+  "modelRepo.put": (payload, ctx) =>
+    putModelSetting(writeClient, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig, ctx),
+  "modelRepo.resolveStep": (payload, ctx) => {
     const p = payload as { channelId: string; step: ModelStep };
-    return resolveModelStep(readClient, ssm, modelTable, stage, p.channelId, p.step);
+    return resolveModelStep(readClient, ssm, modelTable, stage, p.channelId, p.step, ctx);
   },
-  "modelRepo.listEffective": (payload) =>
-    listEffectiveModels(readClient, ssm, modelTable, stage, (payload as { channelId: string }).channelId),
+  "modelRepo.listEffective": (payload, ctx) =>
+    listEffectiveModels(readClient, ssm, modelTable, stage, (payload as { channelId: string }).channelId, ctx),
   "modelRepo.isModelValid": (payload) =>
     aiIsModelValid(payload as { provider: "mock" | "openrouter"; model: string }),
   "ai.generateBible": (payload) =>

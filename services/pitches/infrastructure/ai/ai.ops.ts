@@ -56,7 +56,7 @@ export async function readChannelUpstream(
   return ok(res.Item);
 }
 
-// Resolve model step from upstream ModelSetting table else SSM default
+// Resolve model step from upstream ModelSetting table (owner-scoped) else SSM default
 export async function resolveModelUpstream(
   doc: DynamoDBDocumentClient,
   ssm: SSMClient,
@@ -64,9 +64,10 @@ export async function resolveModelUpstream(
   stage: Stage,
   channelId: string,
   step: ModelStep,
+  ownerId: string,
 ): Promise<LayerResponse<ModelStepConfig>> {
   const res = await doc.send(new GetCommand({ TableName: tableName, Key: { channelId, step } }));
-  if (res.Item) {
+  if (res.Item && (res.Item as { owner?: string }).owner === ownerId) {
     const rec = res.Item as ModelStepConfig;
     try {
       assertProviderAllowed(rec.provider, stage);

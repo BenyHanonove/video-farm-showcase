@@ -246,16 +246,25 @@ describe("pitches application commands and queries", () => {
     }
   });
 
-  it("resolveModelUpstream rejects a stored mock setting on live with Policy", async () => {
+  it("resolveModelUpstream rejects a stored mock setting on live with Policy and ignores other owners", async () => {
     const fakeDoc = {
       async send() {
-        return { Item: { channelId: VALID_CHANNEL_ID, step: "pitch", provider: "mock", model: "mock", params: {} } };
+        return { Item: { channelId: VALID_CHANNEL_ID, step: "pitch", owner: "owner-1", provider: "mock", model: "mock", params: {} } };
       },
     } as object as DynamoDBDocumentClient;
-    const fakeSsm = {} as SSMClient;
-    const res = await resolveModelUpstream(fakeDoc, fakeSsm, "ModelSetting", "live", VALID_CHANNEL_ID, "pitch");
+    const fakeSsm = {
+      async send() {
+        return { Parameter: { Value: JSON.stringify({ provider: "openrouter", model: "default-live", params: {} }) } };
+      },
+    } as object as SSMClient;
+    const res = await resolveModelUpstream(fakeDoc, fakeSsm, "ModelSetting", "live", VALID_CHANNEL_ID, "pitch", "owner-1");
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.type, "Policy");
+
+    // Different owner's record is ignored and falls back to SSM default
+    const otherOwner = await resolveModelUpstream(fakeDoc, fakeSsm, "ModelSetting", "live", VALID_CHANNEL_ID, "pitch", "owner-2");
+    assert.equal(otherOwner.ok, true);
+    if (otherOwner.ok) assert.equal(otherOwner.data.model, "default-live");
   });
 
   it("compensates placeholders and revising state when dispatch fails", async () => {
