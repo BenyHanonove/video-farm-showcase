@@ -7,7 +7,7 @@ import type { JsonValue } from "@vf/shared/json.types";
 import { err, ok, type LayerResponse } from "@vf/shared/layer.contract";
 
 // Internal DynamoDB types
-import type { DynamoAttributeRecord, DynamoItemValue } from "@vf/runtime/db/src/dynamo.types";
+import type { DynamoAttributeRecord, DynamoItemValue } from "@vf/runtime/db/src/types/dynamo.types";
 
 function formatZodIssues(issues: ReadonlyArray<z.core.$ZodIssue>): string {
   return issues

@@ -1,4 +1,6 @@
 // Shared timeout, exponential backoff with full jitter, and AWS transient error classification
+import { TRANSIENT_AWS_ERROR_NAMES } from "@vf/runtime/retry/src/consts/retry.consts";
+import type { RetryOptions } from "@vf/runtime/retry/src/types/retry.types";
 
 export class TimeoutError extends Error {
   constructor(message = "Operation timed out") {
@@ -6,26 +8,6 @@ export class TimeoutError extends Error {
     this.name = "TimeoutError";
   }
 }
-
-export interface RetryOptions {
-  maxAttempts: number;
-  baseDelayMs: number;
-  maxDelayMs: number;
-  attemptTimeoutMs: number;
-  isRetryable: (err: Error) => boolean;
-  sleep?: (ms: number) => Promise<void>;
-  random?: () => number;
-}
-
-const TRANSIENT_AWS_ERROR_NAMES = new Set([
-  "ThrottlingException",
-  "TooManyRequestsException",
-  "ProvisionedThroughputExceededException",
-  "ServiceException",
-  "Lambda.ServiceException",
-  "RequestTimeout",
-  "TimeoutError",
-]);
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

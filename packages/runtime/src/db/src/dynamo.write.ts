@@ -12,7 +12,7 @@ import { err, ok, type LayerResponse } from "@vf/shared/layer.contract";
 import type { DynamoTableSchema } from "@vf/shared/dynamo.schema";
 
 // Internal DynamoDB types and validation helpers
-import type { DynamoWriteClient } from "@vf/runtime/db/src/dynamo.types";
+import type { DynamoWriteClient } from "@vf/runtime/db/src/types/dynamo.types";
 import {
   isConditionalCheckFailed,
   toDynamoItem,
