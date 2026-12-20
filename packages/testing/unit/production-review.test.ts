@@ -8,10 +8,10 @@ import type { JsonObject } from "@vf/shared/json/index";
 
 // Drive chunk helper, review loop commands, and read/write repos under test
 import { buildDriveUploadChunks } from "@vf/production/infrastructure/drive.ops";
-import { approveVideoCommand } from "@vf/production/application/commands/src/video.approve";
-import { markPublishedCommand } from "@vf/production/application/commands/src/video.publish";
-import { rejectVideoCommand } from "@vf/production/application/commands/src/video.reject";
-import { requestChangesCommand } from "@vf/production/application/commands/src/video.requestChanges";
+import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
+import { markPublishedCommand } from "@vf/production/application/commands/video/video.publish";
+import { rejectVideoCommand } from "@vf/production/application/commands/video/video.reject";
+import { requestChangesCommand } from "@vf/production/application/commands/video/video.requestChanges";
 import { listVideos } from "@vf/production/infrastructure/video.readRepo";
 import { markQueuedFailed } from "@vf/production/infrastructure/video.writeRepo";
 import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";

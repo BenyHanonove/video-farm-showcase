@@ -2,15 +2,15 @@
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
 // Application commands, jobs, and queries
-import { approvePitchCommand } from "@vf/pitches/application/commands/src/pitch.approve";
-import { batchPitchesCommand } from "@vf/pitches/application/commands/src/pitches.batch";
-import { commentPitchCommand } from "@vf/pitches/application/commands/src/pitch.comment";
-import { generatePitchesCommand } from "@vf/pitches/application/commands/src/pitches.generate";
-import { rejectPitchCommand } from "@vf/pitches/application/commands/src/pitch.reject";
-import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/src/generatePitches.job";
-import { runRevisePitchJob } from "@vf/pitches/application/jobs/src/revisePitch.job";
-import { getPitchQuery } from "@vf/pitches/application/queries/src/pitch.get";
-import { listPitchesQuery } from "@vf/pitches/application/queries/src/pitches.list";
+import { approvePitchCommand } from "@vf/pitches/application/commands/pitch/pitch.approve";
+import { batchPitchesCommand } from "@vf/pitches/application/commands/pitches/pitches.batch";
+import { commentPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.comment";
+import { generatePitchesCommand } from "@vf/pitches/application/commands/pitches/pitches.generate";
+import { rejectPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.reject";
+import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/generatePitches.job";
+import { runRevisePitchJob } from "@vf/pitches/application/jobs/revisePitch.job";
+import { getPitchQuery } from "@vf/pitches/application/queries/pitch.get";
+import { listPitchesQuery } from "@vf/pitches/application/queries/pitches.list";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

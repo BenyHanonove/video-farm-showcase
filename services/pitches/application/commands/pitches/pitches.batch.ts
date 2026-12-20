@@ -2,9 +2,9 @@
 import { ok, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Internal single-pitch commands
-import { approvePitchCommand } from "@vf/pitches/application/commands/src/pitch.approve";
-import { commentPitchCommand } from "@vf/pitches/application/commands/src/pitch.comment";
-import { rejectPitchCommand } from "@vf/pitches/application/commands/src/pitch.reject";
+import { approvePitchCommand } from "@vf/pitches/application/commands/pitch/pitch.approve";
+import { commentPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.comment";
+import { rejectPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.reject";
 
 // Apply approve/reject/comment decisions independently and report per-id outcomes
 export async function batchPitchesCommand(

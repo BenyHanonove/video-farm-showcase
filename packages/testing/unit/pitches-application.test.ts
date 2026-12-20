@@ -12,13 +12,13 @@ import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import type { DynamoReadClient } from "@vf/runtime";
 
 // Application commands, jobs, and queries under test
-import { approvePitchCommand } from "@vf/pitches/application/commands/src/pitch.approve";
-import { batchPitchesCommand } from "@vf/pitches/application/commands/src/pitches.batch";
-import { generatePitchesCommand } from "@vf/pitches/application/commands/src/pitches.generate";
-import { rejectPitchCommand } from "@vf/pitches/application/commands/src/pitch.reject";
-import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/src/generatePitches.job";
-import { getPitchQuery } from "@vf/pitches/application/queries/src/pitch.get";
-import { listPitchesQuery } from "@vf/pitches/application/queries/src/pitches.list";
+import { approvePitchCommand } from "@vf/pitches/application/commands/pitch/pitch.approve";
+import { batchPitchesCommand } from "@vf/pitches/application/commands/pitches/pitches.batch";
+import { generatePitchesCommand } from "@vf/pitches/application/commands/pitches/pitches.generate";
+import { rejectPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.reject";
+import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/generatePitches.job";
+import { getPitchQuery } from "@vf/pitches/application/queries/pitch.get";
+import { listPitchesQuery } from "@vf/pitches/application/queries/pitches.list";
 
 // Infrastructure CQRS read repo under test
 import { listPitches } from "@vf/pitches/infrastructure/pitch.readRepo";
