@@ -27,6 +27,7 @@ import {
   OpenRouterChatProvider,
   OpenRouterImageProvider,
   OpenRouterSpeechProvider,
+  isPng,
 } from "@vf/providers/clients/src/openrouter.provider";
 import { createProviders } from "@vf/providers/clients/src/providers.factory";
 import type { OpenRouterResilienceOptions } from "@vf/providers/clients/src/types/openrouter.types";
@@ -68,6 +69,7 @@ export {
   OpenRouterChatProvider,
   OpenRouterImageProvider,
   OpenRouterSpeechProvider,
+  isPng,
   validateParams,
 };
 export type {

@@ -46,7 +46,6 @@ export default $config({
     const eventBusArn = await param(`/vf/${stage}/events/bus-arn`);
     const channelTableName = await param(`/vf/${stage}/channels/tables/channel/name`);
     const channelTableArn = await param(`/vf/${stage}/channels/tables/channel/arn`);
-    const videoTableArn = await param(`/vf/${stage}/production/tables/video/arn`);
     const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
     const tables = createInsightsTables(stage, isLive);
@@ -56,7 +55,6 @@ export default $config({
       {
         channelTableName,
         channelTableArn,
-        videoTableArn,
         eventBusName,
         eventBusArn,
       },

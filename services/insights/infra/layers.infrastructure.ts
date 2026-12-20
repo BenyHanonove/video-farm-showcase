@@ -17,7 +17,6 @@ export function createInsightsLayers(
   upstream: {
     channelTableName: string;
     channelTableArn: string;
-    videoTableArn: string;
     eventBusName: string;
     eventBusArn: string;
   },
@@ -36,7 +35,7 @@ export function createInsightsLayers(
     memory: "256 MB",
   });
 
-  // Infrastructure adapter: owned tables RW, upstream Channel/Video RO, EventBridge publish
+  // Infrastructure adapter: owned tables RW, upstream Channel RO, SSM Google OAuth client id, EventBridge publish
   const infraFn = new sst.aws.Function("InsightsInfrastructure", {
     handler: "infrastructure/index.handler",
     timeout: "120 seconds",
@@ -64,7 +63,7 @@ export function createInsightsLayers(
       },
       {
         actions: ["dynamodb:GetItem", "dynamodb:Query"],
-        resources: [upstream.channelTableArn, upstream.videoTableArn],
+        resources: [upstream.channelTableArn],
       },
       {
         actions: ["ssm:GetParameter"],

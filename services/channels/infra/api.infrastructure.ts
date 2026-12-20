@@ -1,10 +1,9 @@
 // External Pulumi AWS provider and output combinators
 import * as aws from "@pulumi/aws";
-import { all } from "@pulumi/pulumi";
+import { all, interpolate } from "@pulumi/pulumi";
 
-// Shared stage type and HTTP API builder
-import type { Stage } from "@vf/shared";
-import { createServiceHttpApi } from "@vf/runtime/infra/index";
+// Shared stage type and Cognito issuer builder
+import { buildCognitoIssuer, type Stage } from "@vf/shared";
 
 // All JWT-protected routes for the channels service
 const PROTECTED_ROUTES = [
@@ -20,7 +19,7 @@ const PROTECTED_ROUTES = [
   "GET /models",
 ] as const;
 
-// Provision HTTP API v2, EventBridge job rule with DLQ/retry, Lambda failure destination, and SSM api-url
+// Provision HTTP API v2 with default throttling & access logs, EventBridge job DLQ/retry, Lambda failure destination, and SSM api-url
 export function createChannelsApi(
   stage: Stage,
   apiFn: sst.aws.Function,
@@ -28,15 +27,92 @@ export function createChannelsApi(
   clientId: string,
   eventBusName: string,
 ) {
-  const { api } = createServiceHttpApi({
-    service: "channels",
-    resourcePrefix: "Channels",
-    stage,
-    apiFn,
-    userPoolId,
-    clientId,
-    protectedRoutes: PROTECTED_ROUTES,
-    publicRoutes: [{ resourceName: "RouteHealth", routeKey: "GET /health" }],
+  const region = aws.getRegionOutput().region;
+
+  const api = new aws.apigatewayv2.Api("ChannelsHttpApi", {
+    name: stage === "live" ? "vf-channels-api" : "vf-dev-channels-api",
+    protocolType: "HTTP",
+  });
+
+  const authorizer = new aws.apigatewayv2.Authorizer("ChannelsJwtAuthorizer", {
+    apiId: api.id,
+    authorizerType: "JWT",
+    identitySources: ["$request.header.Authorization"],
+    name: "cognito-jwt",
+    jwtConfiguration: {
+      audiences: [clientId],
+      issuer: region.apply((r) => buildCognitoIssuer(r, userPoolId)),
+    },
+  });
+
+  const integration = new aws.apigatewayv2.Integration("ChannelsApiIntegration", {
+    apiId: api.id,
+    integrationType: "AWS_PROXY",
+    integrationUri: apiFn.arn,
+    payloadFormatVersion: "2.0",
+  });
+
+  // Public health route (no JWT authorizer)
+  new aws.apigatewayv2.Route("RouteHealth", {
+    apiId: api.id,
+    routeKey: "GET /health",
+    target: interpolate`integrations/${integration.id}`,
+  });
+
+  // JWT-protected routes
+  for (const routeKey of PROTECTED_ROUTES) {
+    const id = routeKey.replace(/[^a-zA-Z0-9]/g, "");
+    new aws.apigatewayv2.Route(`Route${id}`, {
+      apiId: api.id,
+      routeKey,
+      authorizationType: "JWT",
+      authorizerId: authorizer.id,
+      target: interpolate`integrations/${integration.id}`,
+    });
+  }
+
+  // CloudWatch access-log group (1 week dev, 1 month live)
+  const accessLogGroup = new aws.cloudwatch.LogGroup("ChannelsApiAccessLogs", {
+    name: `/aws/apigateway/vf-${stage}-channels-api`,
+    retentionInDays: stage === "live" ? 30 : 7,
+  });
+
+  // Default stage with throttling caps and structured access logs
+  new aws.apigatewayv2.Stage("ChannelsApiStage", {
+    apiId: api.id,
+    name: "$default",
+    autoDeploy: true,
+    defaultRouteSettings: {
+      throttlingBurstLimit: 20,
+      throttlingRateLimit: 10,
+    },
+    accessLogSettings: {
+      destinationArn: accessLogGroup.arn,
+      format: JSON.stringify({
+        requestId: "$context.requestId",
+        ip: "$context.identity.sourceIp",
+        method: "$context.httpMethod",
+        routeKey: "$context.routeKey",
+        status: "$context.status",
+        latencyMs: "$context.responseLatency",
+        error: "$context.integrationErrorMessage",
+      }),
+    },
+  });
+
+  new aws.lambda.Permission("AllowApiGatewayInvokeChannelsApi", {
+    action: "lambda:InvokeFunction",
+    function: apiFn.name,
+    principal: "apigateway.amazonaws.com",
+    sourceArn: interpolate`${api.executionArn}/*/*`,
+  });
+
+  // Publish base URL to SSM for CLI, smoke checks, and lifecycles
+  new aws.ssm.Parameter("SsmChannelsApiUrl", {
+    name: `/vf/${stage}/channels/api-url`,
+    type: "String",
+    value: api.apiEndpoint,
+    overwrite: true,
   });
 
   // SQS dead-letter queue (14-day retention) for failed async job deliveries and executions

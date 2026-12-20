@@ -1,10 +1,9 @@
 // External Pulumi AWS provider and output combinators
 import * as aws from "@pulumi/aws";
-import { all } from "@pulumi/pulumi";
+import { all, interpolate } from "@pulumi/pulumi";
 
-// Shared stage type and HTTP API builder
-import type { Stage } from "@vf/shared";
-import { createServiceHttpApi } from "@vf/runtime/infra/index";
+// Shared stage type and Cognito issuer builder
+import { buildCognitoIssuer, type Stage } from "@vf/shared";
 
 const PROTECTED_ROUTES = [
   "POST /channels/{channelId}/pitches/generate",
@@ -16,7 +15,7 @@ const PROTECTED_ROUTES = [
   "POST /pitches/batch",
 ] as const;
 
-// Provision HTTP API v2, EventBridge job rule with DLQ/retry, Lambda failure destination, and SSM api-url
+// Provision HTTP API v2 with default throttling & access logs, EventBridge job DLQ/retry, Lambda failure destination, and SSM api-url
 export function createPitchesApi(
   stage: Stage,
   apiFn: sst.aws.Function,
@@ -24,14 +23,85 @@ export function createPitchesApi(
   clientId: string,
   eventBusName: string,
 ) {
-  const { api } = createServiceHttpApi({
-    service: "pitches",
-    resourcePrefix: "Pitches",
-    stage,
-    apiFn,
-    userPoolId,
-    clientId,
-    protectedRoutes: PROTECTED_ROUTES,
+  const region = aws.getRegionOutput().region;
+
+  const api = new aws.apigatewayv2.Api("PitchesHttpApi", {
+    name: stage === "live" ? "vf-pitches-api" : "vf-dev-pitches-api",
+    protocolType: "HTTP",
+  });
+
+  const authorizer = new aws.apigatewayv2.Authorizer("PitchesJwtAuthorizer", {
+    apiId: api.id,
+    authorizerType: "JWT",
+    identitySources: ["$request.header.Authorization"],
+    name: "cognito-jwt",
+    jwtConfiguration: {
+      audiences: [clientId],
+      issuer: region.apply((r) => buildCognitoIssuer(r, userPoolId)),
+    },
+  });
+
+  const integration = new aws.apigatewayv2.Integration("PitchesApiIntegration", {
+    apiId: api.id,
+    integrationType: "AWS_PROXY",
+    integrationUri: apiFn.arn,
+    payloadFormatVersion: "2.0",
+  });
+
+  // JWT-protected routes
+  for (const routeKey of PROTECTED_ROUTES) {
+    const id = routeKey.replace(/[^a-zA-Z0-9]/g, "");
+    new aws.apigatewayv2.Route(`Route${id}`, {
+      apiId: api.id,
+      routeKey,
+      authorizationType: "JWT",
+      authorizerId: authorizer.id,
+      target: interpolate`integrations/${integration.id}`,
+    });
+  }
+
+  // CloudWatch access-log group (1 week dev, 1 month live)
+  const accessLogGroup = new aws.cloudwatch.LogGroup("PitchesApiAccessLogs", {
+    name: `/aws/apigateway/vf-${stage}-pitches-api`,
+    retentionInDays: stage === "live" ? 30 : 7,
+  });
+
+  // Default stage with throttling caps and structured access logs
+  new aws.apigatewayv2.Stage("PitchesApiStage", {
+    apiId: api.id,
+    name: "$default",
+    autoDeploy: true,
+    defaultRouteSettings: {
+      throttlingBurstLimit: 20,
+      throttlingRateLimit: 10,
+    },
+    accessLogSettings: {
+      destinationArn: accessLogGroup.arn,
+      format: JSON.stringify({
+        requestId: "$context.requestId",
+        ip: "$context.identity.sourceIp",
+        method: "$context.httpMethod",
+        routeKey: "$context.routeKey",
+        status: "$context.status",
+        latencyMs: "$context.responseLatency",
+        error: "$context.integrationErrorMessage",
+      }),
+    },
+  });
+
+  new aws.lambda.Permission("AllowApiGatewayInvokePitchesApi", {
+    action: "lambda:InvokeFunction",
+    function: apiFn.name,
+    principal: "apigateway.amazonaws.com",
+    sourceArn: interpolate`${api.executionArn}/*/*`,
+  });
+
+  // Publish base URL to SSM for CLI, smoke checks, and lifecycles
+  new aws.ssm.Parameter("SsmPitchesApiUrl", {
+    name: `/vf/${stage}/pitches/api-url`,
+    type: "String",
+    value: api.apiEndpoint,
+    overwrite: true,
   });
 
   // SQS dead-letter queue (14-day retention) for failed async job deliveries and executions

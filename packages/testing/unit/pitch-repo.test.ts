@@ -127,8 +127,13 @@ describe("pitch write repository conditional transitions", () => {
     if (!res.ok) assert.equal(res.error.type, "Conflict");
   });
 
-  it("saveGeneratedPitch requires attribute_exists(id) and status generating", async () => {
+  it("saveGeneratedPitch requires attribute_exists(id), status generating, and sets statusCreatedAt using createdAt", async () => {
     const sent: Array<{ input?: { ConditionExpression?: string; ExpressionAttributeValues?: Record<string, string> } }> = [];
+    const readClient: DynamoReadClient = {
+      async send() {
+        return { Item: { ...samplePitchRecord("generating"), createdAt: 1000 } };
+      },
+    };
     const writeClient: DynamoWriteClient = {
       async send(cmd) {
         sent.push(cmd as object as { input?: { ConditionExpression?: string; ExpressionAttributeValues?: Record<string, string> } });
@@ -136,17 +141,24 @@ describe("pitch write repository conditional transitions", () => {
       },
     };
 
-    const res = await saveGeneratedPitch(writeClient, "VF-Pitch", {
-      channelId: VALID_CHANNEL_ID,
-      id: VALID_PITCH_ID,
-      title: "The Last Signal From Mars Polar Lander",
-      brief: { hook: "h", story: "s", angle: "a", ending: "e" },
-      topicKey: "mars polar lander",
-      conceptThumbKey: "pitches/c/p/concept-r1.png",
-    });
+    const res = await saveGeneratedPitch(
+      writeClient,
+      "VF-Pitch",
+      {
+        channelId: VALID_CHANNEL_ID,
+        id: VALID_PITCH_ID,
+        title: "The Last Signal From Mars Polar Lander",
+        brief: { hook: "h", story: "s", angle: "a", ending: "e" },
+        topicKey: "mars polar lander",
+        conceptThumbKey: "pitches/c/p/concept-r1.png",
+      },
+      readClient,
+    );
     assert.equal(res.ok, true);
     assert.match(sent[0]!.input?.ConditionExpression ?? "", /attribute_exists\(id\)/);
     assert.equal(sent[0]!.input?.ExpressionAttributeValues?.[":f0"], "generating");
+    const values = Object.values(sent[0]!.input?.ExpressionAttributeValues ?? {});
+    assert.equal(values.includes("pending_review#1000"), true, `Expected pending_review#1000 in ${JSON.stringify(values)}`);
   });
 
   it("publishPitchEvent returns Upstream when FailedEntryCount > 0", async () => {

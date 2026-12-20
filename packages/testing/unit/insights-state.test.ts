@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
 // External AWS SDK commands
-import { DeleteCommand, PutCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 
 // Shared layer types
@@ -23,6 +23,7 @@ import {
 import {
   consumeOAuthState,
   createOAuthState,
+  unlinkYoutube,
   type InsightsWriteDeps,
 } from "@vf/insights/infrastructure/insights/write.repository";
 
@@ -258,5 +259,29 @@ describe("insights OAuth state (F43, F44)", () => {
     if (res.ok) {
       assert.deepEqual(res.data, ["01J00000000000000000000001", "01J00000000000000000000002"]);
     }
+  });
+
+  it("unlinkYoutube requires attribute_exists(channelId) and returns NotFound for unknown channel", async () => {
+    const seen: UpdateCommand[] = [];
+    const deps = makeWriteDeps({
+      fixtureMode: true,
+      send: async (cmd) => {
+        if (cmd instanceof UpdateCommand) {
+          seen.push(cmd);
+          const err = new Error("The conditional request failed");
+          err.name = "ConditionalCheckFailedException";
+          throw err;
+        }
+        return {};
+      },
+    });
+
+    const res = await unlinkYoutube(deps, CHANNEL_ULID);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.error.type, "NotFound");
+    }
+    assert.equal(seen.length, 1);
+    assert.match(seen[0]!.input.ConditionExpression ?? "", /attribute_exists\(channelId\)/);
   });
 });

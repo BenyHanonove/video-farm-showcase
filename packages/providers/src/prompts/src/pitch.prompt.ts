@@ -1,5 +1,9 @@
-// Chat message type
+// Chat message type and untrusted delimiter helpers
 import type { ChatMessage } from "@vf/providers/clients/src/types/providers.types";
+import {
+  UNTRUSTED_DATA_INSTRUCTION,
+  wrapUntrusted,
+} from "@vf/providers/prompts/src/promptDelimiters.helper";
 
 // Build prompt to generate candidate video pitches avoiding existing topics
 export function buildPitchPrompt(input: {
@@ -9,15 +13,15 @@ export function buildPitchPrompt(input: {
   hint?: string;
 }): ChatMessage[] {
   const avoid = input.existingTopics.length > 0 ? input.existingTopics.join(", ") : "none";
-  const hintLine = input.hint ? `\nHint: ${input.hint}` : "";
+  const hintLine = input.hint ? `\nHint:\n${wrapUntrusted(input.hint)}` : "";
   return [
     {
       role: "system",
-      content: 'Return JSON { "candidates": [{ "title", "topic", "brief": { "hook", "story", "angle", "ending" } }] }.',
+      content: `Return JSON { "candidates": [{ "title", "topic", "brief": { "hook", "story", "angle", "ending" } }] }. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
-      content: `Generate ${input.count} video pitch candidates.\nBible:\n${input.bibleSummary}\nAvoid topics: ${avoid}${hintLine}`,
+      content: `Generate ${input.count} video pitch candidates.\nBible:\n${wrapUntrusted(input.bibleSummary)}\nAvoid topics:\n${wrapUntrusted(avoid)}${hintLine}`,
     },
   ];
 }
@@ -31,11 +35,11 @@ export function buildPitchRevisionPrompt(input: {
   return [
     {
       role: "system",
-      content: 'Revise the pitch based on owner feedback. Return JSON { "title", "brief": { "hook", "story", "angle", "ending" } }.',
+      content: `Revise the pitch based on owner feedback. Return JSON { "title", "brief": { "hook", "story", "angle", "ending" } }. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
-      content: `Title: ${input.title}\nBrief: ${input.briefJson}\nOwner comment: ${input.comment}`,
+      content: `Title:\n${wrapUntrusted(input.title)}\nBrief:\n${wrapUntrusted(input.briefJson)}\nOwner comment:\n${wrapUntrusted(input.comment)}`,
     },
   ];
 }

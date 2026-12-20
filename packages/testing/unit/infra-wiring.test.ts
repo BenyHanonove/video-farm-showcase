@@ -258,4 +258,20 @@ describe("infra hardcoded region and coupling guards", () => {
       );
     }
   });
+
+  it("channels and pitches api infra configure default route throttling and access logs (F45)", () => {
+    for (const svc of ["channels", "pitches"]) {
+      const file = join(REPO_ROOT, "services", svc, "infra", "api.infrastructure.ts");
+      const src = readFileSync(file, "utf8");
+      assert.match(src, /throttlingBurstLimit/, `services/${svc}/infra/api.infrastructure.ts missing throttlingBurstLimit`);
+      assert.match(src, /throttlingRateLimit/, `services/${svc}/infra/api.infrastructure.ts missing throttlingRateLimit`);
+      assert.match(src, /accessLogSettings/, `services/${svc}/infra/api.infrastructure.ts missing accessLogSettings`);
+    }
+  });
+
+  it("insights layers infra does not grant unused Video table read access (F45)", () => {
+    const file = join(REPO_ROOT, "services/insights/infra/layers.infrastructure.ts");
+    const src = readFileSync(file, "utf8");
+    assert.equal(src.includes("videoTableArn"), false, "services/insights/infra/layers.infrastructure.ts must not reference unused videoTableArn");
+  });
 });

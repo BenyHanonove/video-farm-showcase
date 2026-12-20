@@ -151,8 +151,18 @@ export async function saveGeneratedPitch(
     topicKey: string;
     conceptThumbKey: string;
   },
+  readClient?: DynamoReadClient,
 ): Promise<LayerResponse<PitchDto>> {
   const now = Date.now();
+  let createdAt = now;
+  if (readClient) {
+    const existing = await getPitchRecordByKey(readClient, tableName, input.channelId, input.id);
+    if (!existing.ok) return existing;
+    if (existing.data) {
+      createdAt = existing.data.createdAt;
+    }
+  }
+
   const res = await transitionPitch(
     writeClient,
     tableName,
@@ -162,7 +172,7 @@ export async function saveGeneratedPitch(
       to: "pending_review",
       requireExisting: true,
       set: {
-        statusCreatedAt: `pending_review#${now}`,
+        statusCreatedAt: `pending_review#${createdAt}`,
         title: input.title,
         brief: input.brief,
         topicKey: input.topicKey,

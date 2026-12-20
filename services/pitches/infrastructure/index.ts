@@ -92,6 +92,7 @@ export const handler = createLayerHandler({
       writeClient,
       pitchTable,
       payload as { channelId: string; id: string; title: string; brief: PitchBrief; topicKey: string; conceptThumbKey: string },
+      readClient,
     ),
   "pitchRepo.markFailed": (payload) =>
     markPitchFailed(writeClient, pitchTable, payload as { channelId: string; id: string; step: string; message: string }),

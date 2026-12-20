@@ -167,7 +167,7 @@ export async function consumeOAuthState(
   });
 }
 
-// Mark a YouTube channel link as revoked
+// Mark an existing YouTube channel link as revoked (returns NotFound if absent)
 export async function unlinkYoutube(
   deps: Pick<InsightsWriteDeps, "writeDoc" | "youtubeLinkTable">,
   channelId: string,
@@ -177,11 +177,17 @@ export async function unlinkYoutube(
     { channelId },
     {
       UpdateExpression: "SET #st = :rev",
+      ConditionExpression: "attribute_exists(channelId)",
       ExpressionAttributeNames: { "#st": "status" },
       ExpressionAttributeValues: { ":rev": "revoked" },
     },
   );
-  if (!res.ok) return res;
+  if (!res.ok) {
+    if (res.error.type === "Conflict") {
+      return err("NotFound", `YouTube link for channel "${channelId}" not found`);
+    }
+    return res;
+  }
   return ok({ unlinked: true });
 }
 

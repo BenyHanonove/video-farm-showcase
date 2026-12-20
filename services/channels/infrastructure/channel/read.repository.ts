@@ -38,22 +38,57 @@ export async function getChannel(
   return ok(toChannelDto(record.data));
 }
 
-// Query all channel items for the owner, filtering out name# uniqueness guard rows
+// Strip heavy bible fields for lightweight list projections
+function toChannelListDto(record: ChannelRecordContract): ChannelDto {
+  const dto = toChannelDto(record);
+  return {
+    id: dto.id,
+    name: dto.name,
+    language: dto.language,
+    nicheSeed: dto.nicheSeed,
+    status: dto.status,
+    bibleStatus: dto.bibleStatus,
+    ...(dto.bibleError ? { bibleError: dto.bibleError } : {}),
+    youtubeLinked: dto.youtubeLinked,
+    createdAt: dto.createdAt,
+    timestamp: dto.timestamp,
+  };
+}
+
+// Query all channel items for the owner with pagination and lightweight projection (no bible/bibleRevisions)
 export async function listChannels(
   client: DynamoReadClient,
   tableName: string,
   ctx: RequestContext,
 ): Promise<LayerResponse<ChannelDto[]>> {
   const model = new DynamoReadModel(client, tableName, ChannelTableSchema);
-  const res = await model.query({
-    KeyConditionExpression: "#owner = :owner",
-    FilterExpression: "NOT begins_with(#id, :namePrefix)",
-    ExpressionAttributeNames: { "#owner": "owner", "#id": "id" },
-    ExpressionAttributeValues: {
-      ":owner": ctx.ownerId,
-      ":namePrefix": "name#",
-    },
-  });
-  if (!res.ok) return res;
-  return ok(res.data.items.map(toChannelDto));
+  const items: ChannelDto[] = [];
+  let lastKey: Record<string, string | number> | undefined;
+
+  do {
+    const res = await model.query({
+      KeyConditionExpression: "#owner = :owner",
+      FilterExpression: "NOT begins_with(#id, :namePrefix)",
+      ProjectionExpression:
+        "#owner, #id, #name, #language, nicheSeed, #status, bibleStatus, bibleError, youtubeLinked, createdAt, #ts, lastEditor",
+      ExpressionAttributeNames: {
+        "#owner": "owner",
+        "#id": "id",
+        "#name": "name",
+        "#language": "language",
+        "#status": "status",
+        "#ts": "timestamp",
+      },
+      ExpressionAttributeValues: {
+        ":owner": ctx.ownerId,
+        ":namePrefix": "name#",
+      },
+      ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
+    });
+    if (!res.ok) return res;
+    items.push(...res.data.items.map(toChannelListDto));
+    lastKey = res.data.lastEvaluatedKey;
+  } while (lastKey);
+
+  return ok(items);
 }

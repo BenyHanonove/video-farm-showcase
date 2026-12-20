@@ -8,7 +8,8 @@ import type { RequestContext } from "@vf/shared";
 // Runtime CQRS client types
 import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 
-// Channel write repository under test
+// Channel read & write repositories under test
+import { listChannels } from "@vf/channels/infrastructure/channel/read.repository";
 import { saveBible, setBibleGenerating } from "@vf/channels/infrastructure/channel/write.repository";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 
@@ -125,5 +126,45 @@ describe("channel write repository guards", () => {
     assert.equal(conflictEdit.ok, false);
     if (!conflictEdit.ok) assert.equal(conflictEdit.error.type, "Conflict");
     assert.equal(sent.length, 2);
+  });
+
+  it("listChannels follows LastEvaluatedKey and omits bibleRevisions from returned DTOs", async () => {
+    const secondId = "01J00000000000000000000002";
+    const queries: Array<{ input?: { ProjectionExpression?: string; ExclusiveStartKey?: Record<string, string | number> } }> = [];
+    const pages = [
+      {
+        Items: [
+          {
+            ...sampleChannelRecord("ready"),
+            bible: validBible,
+            bibleRevisions: [{ n: 1, bible: validBible, at: 1000 }],
+          },
+        ],
+        LastEvaluatedKey: { owner: "owner-1", id: VALID_CHANNEL_ID },
+      },
+      {
+        Items: [{ ...sampleChannelRecord("none"), id: secondId, name: "Second Channel" }],
+        LastEvaluatedKey: undefined,
+      },
+    ];
+    let pageIdx = 0;
+    const readClient: DynamoReadClient = {
+      async send(cmd) {
+        queries.push(cmd as object as { input?: { ProjectionExpression?: string; ExclusiveStartKey?: Record<string, string | number> } });
+        return pages[pageIdx++] ?? { Items: [] };
+      },
+    };
+
+    const res = await listChannels(readClient, "VF-Channel", ctx);
+    assert.equal(res.ok, true);
+    assert.equal(queries.length, 2);
+    assert.deepEqual(queries[1]!.input?.ExclusiveStartKey, { owner: "owner-1", id: VALID_CHANNEL_ID });
+    assert.ok(queries[0]!.input?.ProjectionExpression, "listChannels must send a ProjectionExpression");
+    assert.equal(queries[0]!.input?.ProjectionExpression?.includes("bibleRevisions"), false);
+    if (res.ok) {
+      assert.equal(res.data.length, 2);
+      assert.equal("bibleRevisions" in res.data[0]!, false);
+      assert.equal("bible" in res.data[0]!, false);
+    }
   });
 });

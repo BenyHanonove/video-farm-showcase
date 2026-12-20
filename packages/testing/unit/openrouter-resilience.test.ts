@@ -233,4 +233,59 @@ describe("OpenRouter resilience", () => {
     assert.equal(capturedBodies[2]!.voice, "onyx");
     assert.equal(capturedBodies[2]!.input, "hello");
   });
+
+  it("OpenRouterImageProvider rejects non-PNG/JPEG decoded text body with DomainException(Upstream)", async () => {
+    const fakeTextBase64 = Buffer.from("<html>error page</html>", "utf8").toString("base64");
+    const fakeFetch: FetchLike = async () =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              images: [{ image_url: { url: `data:image/png;base64,${fakeTextBase64}` } }],
+            },
+          },
+        ],
+      });
+
+    const image = new OpenRouterImageProvider("test-key", fakeFetch, { maxAttempts: 1 });
+    await assert.rejects(
+      () => image.generate({ model: "img-model", prompt: "planet", size: "1024x576" }),
+      (e: Error) => e instanceof DomainException && e.type === "Upstream",
+    );
+  });
+
+  it("rejects streamed bodies exceeding 25 MB even without Content-Length header", async () => {
+    const chunk = new Uint8Array(1024 * 1024); // 1 MB reusable chunk
+    const makeOversizedStream = () => {
+      let sent = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent >= 26) {
+            controller.close();
+            return;
+          }
+          sent += 1;
+          controller.enqueue(chunk);
+        },
+      });
+    };
+
+    const fakeFetch: FetchLike = async () =>
+      new Response(makeOversizedStream(), {
+        status: 200,
+        headers: { "content-type": "audio/mpeg" },
+      });
+
+    const speech = new OpenRouterSpeechProvider("test-key", fakeFetch, { maxAttempts: 1 });
+    await assert.rejects(
+      () => speech.synthesize({ model: "openai/tts-1", voice: "onyx", text: "hi" }),
+      (e: Error) => e instanceof DomainException && e.type === "Upstream",
+    );
+
+    const image = new OpenRouterImageProvider("test-key", fakeFetch, { maxAttempts: 1 });
+    await assert.rejects(
+      () => image.generate({ model: "img-model", prompt: "planet", size: "1024x576" }),
+      (e: Error) => e instanceof DomainException && e.type === "Upstream",
+    );
+  });
 });
