@@ -5,8 +5,9 @@ import type {
 } from "aws-lambda";
 import { StatusCodes } from "http-status-codes";
 
-// Shared logger and types
+// Shared env keys, logger, and types
 import {
+  EnvKey,
   logger,
   type Invoker,
   type JsonObject,
@@ -15,8 +16,8 @@ import {
   type Stage,
 } from "@vf/shared";
 
-// Runtime HTTP router and response helpers
-import { createHttpRouter, toHttpResponse } from "@vf/runtime";
+// Runtime HTTP router, Lambda invoker, and response helpers
+import { createHttpRouter, LambdaInvoker, toHttpResponse } from "@vf/runtime";
 
 // Registered production HTTP route definitions
 import { productionRoutes } from "@vf/production/api/routes/index";
@@ -119,3 +120,10 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
     return httpHandler(event);
   };
 }
+
+// Shared invoker reused across warm invocations
+const invoker = new LambdaInvoker();
+const stage: Stage = process.env[EnvKey.Stage] === "live" ? "live" : "dev";
+
+// Composition root for vf-[dev-]production-api
+export const handler = createProductionApiHandler(invoker, stage);
