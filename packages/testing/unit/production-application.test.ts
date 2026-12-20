@@ -65,7 +65,7 @@ describe("production application CQRS", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         calls.push(op);
-        if (op === "videoRepo.list") return ok([]) as never;
+        if (op === "videoRepo.list") return ok({ items: [] }) as never;
         if (op === "videoRepo.getById") return ok({ id: "v1" }) as never;
         if (op === "videoRepo.listCostEntries") return ok({ entries: [] }) as never;
         if (op === "cost.compute") return ok({ totalUsd: 0, byStep: {}, byModel: {} }) as never;

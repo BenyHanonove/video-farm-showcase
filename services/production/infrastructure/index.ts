@@ -98,11 +98,16 @@ export const handler = createLayerHandler({
   "videoRepo.markFailed": (payload) =>
     markVideoFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; step: string; message: string }),
   "videoRepo.list": (payload, ctx) =>
-    listVideos(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string; status?: string }, ctx),
+    listVideos(
+      deps.doc,
+      deps.videoTable,
+      (payload ?? {}) as { channelId?: string; status?: string; limit?: number; cursor?: string },
+      ctx,
+    ),
   "videoRepo.getById": (payload, ctx) =>
     getVideoById(deps.doc, deps.s3, deps.videoTable, deps.assetsBucket, (payload as { id: string }).id, ctx),
   "videoRepo.listCostEntries": (payload, ctx) =>
-    listCostEntries(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string }, ctx),
+    listCostEntries(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string; from?: number; to?: number }, ctx),
   "workflow.start": (payload) => {
     const p = payload as { videoId?: string; attempt?: number } & JsonObject;
     return startWorkflow(deps, p, p.attempt ?? 1);

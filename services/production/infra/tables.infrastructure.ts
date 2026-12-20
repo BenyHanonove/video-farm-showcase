@@ -17,6 +17,7 @@ export function createProductionTables(stage: Stage, isLive: boolean) {
       { name: "channelId", type: "S" },
       { name: "id", type: "S" },
     ],
+    globalSecondaryIndexes: [{ name: "byId", hashKey: "id", projectionType: "ALL" }],
     deletionProtectionEnabled: isLive,
     pointInTimeRecovery: { enabled: isLive },
   });

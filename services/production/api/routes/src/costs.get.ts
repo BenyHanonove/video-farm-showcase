@@ -9,10 +9,17 @@ export const costsGetRoute: RouteDefinition = {
   method: "GET",
   path: "/costs",
   async handler({ query, invoker, ctx }) {
+    const bounds: { from?: number; to?: number } = {};
+    for (const key of ["from", "to"] as const) {
+      const raw = query[key];
+      if (raw === undefined) continue;
+      if (!/^\d{1,15}$/.test(raw)) return toHttpResponse(StatusCodes.BAD_REQUEST, `Invalid ${key}`, null);
+      bounds[key] = Number(raw);
+    }
     const res = await invoker.call(
       "application",
       "production.query.costs",
-      { channelId: query.channelId, from: query.from, to: query.to },
+      { channelId: query.channelId, ...bounds },
       ctx!,
     );
     if (!res.ok) return layerErrorToHttp(res);

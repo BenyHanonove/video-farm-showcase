@@ -162,8 +162,8 @@ describe("production review loop commands", () => {
     const listed = await listVideos(readClient, "VF-Dev-Video", { channelId: "01J00000000000000000000002" }, ctx);
     assert.equal(listed.ok, true);
     if (listed.ok) {
-      assert.equal(listed.data.length, 1);
-      assert.equal(listed.data[0]?.id, "01J00000000000000000000001");
+      assert.equal(listed.data.items.length, 1);
+      assert.equal(listed.data.items[0]?.id, "01J00000000000000000000001");
     }
 
     const writeClient: DynamoWriteClient = {

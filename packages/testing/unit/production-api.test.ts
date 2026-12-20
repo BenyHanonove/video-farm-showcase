@@ -88,7 +88,7 @@ describe("production API layer", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         ops.push(op);
-        if (op === "production.query.list") return ok([validVideoDto]) as never;
+        if (op === "production.query.list") return ok({ items: [validVideoDto] }) as never;
         if (
           op === "production.query.get" ||
           op === "production.command.approve" ||
@@ -215,6 +215,19 @@ describe("production API layer", () => {
     const handler = createProductionApiHandler(invoker, "dev");
     const res = await handler(makeEvent("GET", `/videos/${VALID_VIDEO_ID}`, { claims: adminClaims }));
     assert.equal(res.statusCode, 502);
+  });
+
+  it("rejects a bad costs range and a bad list limit with 400", async () => {
+    const invoker: Invoker = { async call() { return ok({ items: [] }) as never; } };
+    const handler = createProductionApiHandler(invoker, "dev");
+    const bad = (path: string, q: Record<string, string>) => {
+      const ev = makeEvent("GET", path, { claims: adminClaims });
+      ev.queryStringParameters = q;
+      return handler(ev);
+    };
+    assert.equal((await bad("/costs", { from: "abc" })).statusCode, 400);
+    assert.equal((await bad("/videos", { limit: "0" })).statusCode, 400);
+    assert.equal((await bad("/videos", { limit: "101" })).statusCode, 400);
   });
 
   it("declares VideoTableSchema and RenderJobTableSchema with expected keys", () => {

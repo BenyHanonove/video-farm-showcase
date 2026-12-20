@@ -193,6 +193,7 @@ export const VideoTableSchema = defineDynamoTable({
   hashKey: "channelId",
   rangeKey: "id",
   recordSchema: VideoRecordSchema,
+  gsis: [{ name: "byId", hashKey: "id" }],
   buildKey: (key: { channelId: string; id: string }) => ({
     channelId: key.channelId,
     id: key.id,

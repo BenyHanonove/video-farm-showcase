@@ -71,7 +71,7 @@ export function createProductionLayers(
     permissions: [
       {
         actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:Scan"],
-        resources: [videoTable.arn, renderJobTableArn],
+        resources: [videoTable.arn, $util.interpolate`${videoTable.arn}/index/*`, renderJobTableArn],
       },
       {
         actions: ["sqs:SendMessage", "sqs:GetQueueAttributes"],
