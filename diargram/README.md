@@ -71,14 +71,18 @@ flowchart LR
     Core -. "exports ARNs/names via SSM" .-> Channels & Pitches & Production & Insights
 ```
 
-## Standard 4-Layer Pattern (All Feature Services)
+## Standard 4-Layer + CQRS + DTO/ORM Pattern (All Feature Services)
 
-Every feature service (`channels`, `pitches`, `production`, `insights`) enforces strict 4-layer isolation via `npm run layer-check`:
+Every feature service (`channels`, `pitches`, `production`, `insights`) enforces strict 4-layer isolation **and** strict CQRS read/write separation via `npm run layer-check`, runtime Zod v4 DTO validation on API boundaries (`@vf/shared/dto`), and typed DynamoDB table-model ORM validation (`@vf/shared/dynamo-schema` + `@vf/runtime/dynamo-orm`) verified against IaC by `dynamo-schema-parity.test.ts` (9/9 tables). Repo-wide ESLint (`eslint.config.mjs`) bans `any` everywhere and restricts `unknown` strictly to `catch` clause parameters (`@vf/shared/json-types` provides `JsonValue`/`JsonObject`).
 
 ```mermaid
 flowchart LR
-    Caller["API Gateway / EventBridge / Step Functions"] --> API["api Lambda (auth, HTTP routing, envelope)"]
-    API -- "LambdaInvoker (withRetry)" --> APP["application Lambda (use-cases & orchestration)"]
-    APP -- "LambdaInvoker" --> DOM["domain Lambda (pure validation & rules)"]
-    APP -- "LambdaInvoker (withRetry)" --> INF["infrastructure Lambda (DynamoDB, S3, SQS, EC2, OpenRouter)"]
+    Caller["API Gateway / EventBridge / Step Functions"] --> API["api Lambda\n(auth, HTTP routing,\nparseInputDto / validateOutputDto)"]
+    API -- "GET -> queries\nPOST/PUT/DELETE -> commands" --> APP_Q["application/queries.ts\n(read-only ops)"]
+    API -- "mutations / async jobs" --> APP_C["application/commands.ts\n(write ops)"]
+    APP_Q & APP_C -- "LambdaInvoker" --> DOM["domain Lambda\n(contracts.ts Zod DTOs,\n*TableSchema, pure rules)"]
+    APP_Q -- "reads only\n(layer-check enforced)" --> INF_R["infrastructure/*-read-repo.ts\n(DynamoReadClient / DynamoReadModel)"]
+    APP_C -- "reads + writes" --> INF_W["infrastructure/*-write-repo.ts\n(DynamoWriteClient / DynamoWriteModel)"]
+    INF_R -. "GetItem / Query\n(Zod validated)" .-> DDB[("DynamoDB Tables\n(9/9 IaC parity tested)")]
+    INF_W -. "Put / Update / Delete / TransactWrite\n(Zod validated pre-write)" .-> DDB
 ```

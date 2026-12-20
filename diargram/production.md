@@ -1,30 +1,34 @@
 # `vf-production` Service Workflow
 
-`services/production` orchestrates the end-to-end video build pipeline using Step Functions, an on-demand EC2 FFmpeg render fleet, SQS (`waitForTaskToken`), DLQ handling, and the human review loop.
+`services/production` orchestrates the end-to-end video build pipeline using Step Functions, an on-demand EC2 FFmpeg render fleet, SQS (`waitForTaskToken`), DLQ handling, the human review loop, Zod DTOs (`domain/contracts.ts`), typed DynamoDB ORM models (`VideoTableSchema`, `RenderJobTableSchema`), and strict CQRS read/write separation.
 
 ## 1. API, Triggers & Scheduled Jobs
 
 ```mermaid
 flowchart TD
-    EB["EventBridge: pitch.approved"] --> API["production API Lambda"]
+    EB["EventBridge: pitch.approved"] --> API["production API Lambda\n(parseInputDto / validateOutputDto)"]
     Admin["Admin User (Cognito JWT, ADMIN)"] --> API
 
-    subgraph Routes["HTTP Routes"]
-        R1["GET /videos, GET /videos/{id}\nGET /costs, GET /render/fleet"]
-        R2["POST /videos/{id}/retry\n(attempt + 1, resumeFrom)"]
-        R3["POST /videos/{id}/approve\n(rejects STUB_MARKER)"]
-        R4["POST /videos/{id}/changes\n(metadata finalize or rebuild w/ attempt+1)"]
-        R5["POST /videos/{id}/reject\nPOST /videos/{id}/mark-published"]
+    subgraph Routes["HTTP Routes (Zod Request/Response DTOs)"]
+        R1["GET /videos, GET /videos/{id}\nGET /costs, GET /render/fleet\n(VideoDtoSchema.strict)"]
+        R2["POST /videos/{id}/retry\n(RetryVideoRequestSchema)"]
+        R3["POST /videos/{id}/approve\n(ApproveRejectVideoRequestSchema)"]
+        R4["POST /videos/{id}/changes\n(ChangesRequestSchema)"]
+        R5["POST /videos/{id}/reject\nPOST /videos/{id}/mark-published\n(MarkPublishedRequestSchema)"]
     end
 
     API --> R1 & R2 & R3 & R4 & R5
-    API --> App["application Lambda"]
-    App --> Inf["infrastructure Lambda"]
+    R1 --> AppQ["application/queries.ts\n(read-only)"]
+    R2 & R3 & R4 & R5 --> AppC["application/commands.ts"]
+    AppQ --> InfR["infrastructure/video-read-repo.ts\n(DynamoReadModel)"]
+    AppC --> InfW["infrastructure/video-write-repo.ts\n(DynamoWriteModel + build-ops)"]
 
-    Inf -- "StartExecution\nname = videoId-attempt" --> SFN["Step Functions:\nBuildVideoStateMachine"]
-    Inf --> VDB[("DynamoDB: Video Table")]
-    Inf --> JDB[("DynamoDB: RenderJob Table")]
-    Inf -- "Drive archive in live:\n501 NotImplementedError" --> Drive["drive-ops\n(uploadFromS3Fixture)"]
+    InfW -- "StartExecution\nname = videoId-attempt" --> SFN["Step Functions:\nBuildVideoStateMachine"]
+    InfR -. "read (validated)" .-> VDB[("DynamoDB: Video Table\n(VideoTableSchema: channelId, id)")]
+    InfW -. "write (validated pre-write)" .-> VDB
+    InfW -. "owned writes" .-> JDB[("DynamoDB: RenderJob Table\n(RenderJobTableSchema: id)")]
+    InfW -. "read-only cross-service\n(DynamoReadModel)" .-> CrossDB[("VF-Channel / VF-Pitch")]
+    InfW -- "Drive archive in live:\n501 NotImplementedError" --> Drive["drive-ops\n(uploadFromS3Fixture)"]
 
     subgraph Schedules["Scheduled Guardrail Lambdas"]
         Rec["BuildReconciler\n(rate 10 min)\nmarks stranded queued videos\n> 10m with no executionArn failed"]
