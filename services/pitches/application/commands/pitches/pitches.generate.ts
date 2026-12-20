@@ -25,6 +25,22 @@ export async function generatePitchesCommand(
   if (channel.data.status !== "active") {
     return err("Policy", "Channel must be active before generating pitches");
   }
+  if (channel.data.bibleStatus !== "approved") {
+    return err("Policy", "Bible must be approved before generating pitches");
+  }
+
+  // Reject overlapping pitch generation for the same channel while placeholders are still generating
+  const inFlight = await invoker.call<Array<{ id: string }> | { items: Array<{ id: string }> }>(
+    "infrastructure",
+    "pitchRepo.list",
+    { status: "generating", channelId: input.channelId, limit: 1 },
+    ctx,
+  );
+  if (!inFlight.ok) return inFlight;
+  const inFlightItems = Array.isArray(inFlight.data) ? inFlight.data : inFlight.data.items;
+  if (inFlightItems.length > 0) {
+    return err("Conflict", "Pitch generation is already in progress for this channel");
+  }
 
   const ids = await invoker.call<string[]>("infrastructure", "pitchRepo.createPlaceholders", {
     channelId: input.channelId,

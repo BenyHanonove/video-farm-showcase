@@ -1,5 +1,5 @@
 // Shared invoker port and response types
-import type { Invoker, LayerResponse, ModelStepConfig, RequestContext } from "@vf/shared";
+import { ok, type Invoker, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
 
 // Domain types
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
@@ -24,6 +24,8 @@ export async function runGenerateBibleJob(
 
   const channel = await invoker.call<ChannelDto>("infrastructure", "channelRepo.get", { id: input.id }, ctx);
   if (!channel.ok) return fail(channel);
+  // Duplicate delivery or replay: channel already left generating state
+  if (channel.data.bibleStatus !== "generating") return ok(channel.data);
 
   const setting = await invoker.call<ModelStepConfig>("infrastructure", "modelRepo.resolveStep", { channelId: input.id, step: "bible" }, ctx);
   if (!setting.ok) return fail(setting);
@@ -39,6 +41,7 @@ export async function runGenerateBibleJob(
     id: input.id,
     bible: generated.data.bible,
     lastEditor: "workflow",
+    mode: "job",
   }, ctx);
   if (!saved.ok) return fail(saved);
   return saved;

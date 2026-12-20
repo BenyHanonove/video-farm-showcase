@@ -55,7 +55,8 @@ describe("pitches application commands and queries", () => {
     const activeInvoker: Invoker = {
       async call(_target, op) {
         okCalls.push(op);
-        if (op === "channelRead.get") return ok({ id: "c1", status: "active" }) as never;
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved" }) as never;
+        if (op === "pitchRepo.list") return ok([]) as never;
         if (op === "pitchRepo.createPlaceholders") return ok(["p1", "p2"]) as never;
         if (op === "jobs.dispatch") return ok({ dispatched: true }) as never;
         return err("Validation", `unexpected ${op}`);
@@ -63,7 +64,7 @@ describe("pitches application commands and queries", () => {
     };
     const allowed = await generatePitchesCommand(activeInvoker, { channelId: "c1", count: 2 }, ctx);
     assert.equal(allowed.ok, true);
-    assert.deepEqual(okCalls, ["channelRead.get", "pitchRepo.createPlaceholders", "jobs.dispatch"]);
+    assert.deepEqual(okCalls, ["channelRead.get", "pitchRepo.list", "pitchRepo.createPlaceholders", "jobs.dispatch"]);
   });
 
   it("dedupes candidates, renders concept thumbs, and saves pending_review items in async job", async () => {
@@ -389,5 +390,60 @@ describe("pitches application commands and queries", () => {
     if (!badReason.ok) assert.equal(badReason.error.type, "Validation");
 
     assert.equal(called, false);
+  });
+
+  it("enforces bible approval gate and in-flight pitch guard and skips already-saved pitches on replay", async () => {
+    // Active channel with unapproved (ready) bible -> Policy
+    const unapprovedInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "ready" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const unapproved = await generatePitchesCommand(unapprovedInvoker, { channelId: "c1", count: 1 }, ctx);
+    assert.equal(unapproved.ok, false);
+    if (!unapproved.ok) assert.equal(unapproved.error.type, "Policy");
+
+    // In-flight generating placeholder exists -> Conflict
+    const inFlightInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved" }) as never;
+        if (op === "pitchRepo.list") return ok([{ id: "p-old", status: "generating" }]) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const conflict = await generatePitchesCommand(inFlightInvoker, { channelId: "c1", count: 1 }, ctx);
+    assert.equal(conflict.ok, false);
+    if (!conflict.ok) assert.equal(conflict.error.type, "Conflict");
+
+    // Replay of runGeneratePitchesJob: Conflict on saveGenerated is counted as saved and does not fail
+    const replayInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved", bible: { bannedTopics: [], artStyle: { basePrompt: "oil" } } }) as never;
+        if (op === "pitchRepo.listTopics") return ok([]) as never;
+        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "ai.generatePitches") return ok({ candidates: [{ title: "Why The Galileo Antenna Never Opened Fully", topic: "galileo", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }] }) as never;
+        if (op === "pitch.dedupe") return ok([{ title: "Why The Galileo Antenna Never Opened Fully", topicKey: "galileo", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }]) as never;
+        if (op === "ai.generateConceptThumb") return ok({ key: "pitches/c1/p1/concept-r1.png" }) as never;
+        if (op === "pitchRepo.saveGenerated") return err("Conflict", "Pitch is no longer in the expected state");
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const replay = await runGeneratePitchesJob(replayInvoker, { channelId: "c1", pitchIds: ["p1"], count: 1 }, ctx);
+    assert.equal(replay.ok, true);
+    if (replay.ok) assert.equal(replay.data.saved, 1);
+
+    // Replay of runRevisePitchJob when pitch is no longer revising returns ok without calling AI
+    const revCalls: string[] = [];
+    const revReplayInvoker: Invoker = {
+      async call(_target, op) {
+        revCalls.push(op);
+        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "pending_review", revision: 2 }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const revReplay = await runRevisePitchJob(revReplayInvoker, { id: "p1", channelId: "c1", text: "fix" }, ctx);
+    assert.equal(revReplay.ok, true);
+    assert.deepEqual(revCalls, ["pitchRepo.getById"]);
   });
 });

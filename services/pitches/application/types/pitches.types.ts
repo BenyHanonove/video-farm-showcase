@@ -2,6 +2,7 @@
 export interface UpstreamChannel {
   id: string;
   status: string;
+  bibleStatus?: string;
   bible?: {
     tone?: string;
     bannedTopics?: string[];

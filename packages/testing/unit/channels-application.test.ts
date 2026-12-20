@@ -232,4 +232,48 @@ describe("channels application CQRS commands & queries", () => {
     assert.equal(revRes.ok, false);
     assert.equal(revCalls.filter((c) => c === "channelRepo.markBibleFailed").length, 1);
   });
+
+  it("returns ok without calling AI when bible jobs are replayed after channel left generating state", async () => {
+    const genCalls: string[] = [];
+    const genInvoker: Invoker = {
+      async call(_target, op) {
+        genCalls.push(op);
+        if (op === "channelRepo.get") return ok({ ...sampleChannel, bibleStatus: "ready" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const genRes = await runGenerateBibleJob(genInvoker, { id: sampleChannel.id }, ctx);
+    assert.equal(genRes.ok, true);
+    assert.deepEqual(genCalls, ["channelRepo.get"]);
+
+    const revCalls: string[] = [];
+    const revInvoker: Invoker = {
+      async call(_target, op) {
+        revCalls.push(op);
+        if (op === "channelRepo.get") return ok({ ...sampleChannel, bibleStatus: "ready", bible: { niche: "x" } }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const revRes = await runReviseBibleJob(revInvoker, { id: sampleChannel.id, text: "tighter" }, ctx);
+    assert.equal(revRes.ok, true);
+    assert.deepEqual(revCalls, ["channelRepo.get"]);
+  });
+
+  it("passes mode: edit when editing bible and surfaces Conflict if generating", async () => {
+    let seenMode: string | undefined;
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "channel.validateBible") return ok({ tone: "calm" }) as never;
+        if (op === "channelRepo.saveBible") {
+          seenMode = (payload as { mode?: string }).mode;
+          return err("Conflict", "Cannot edit bible while generation is in progress");
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const res = await editBibleCommand(invoker, { id: sampleChannel.id, bible: {}, timestamp: 200 }, ctx);
+    assert.equal(seenMode, "edit");
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.type, "Conflict");
+  });
 });

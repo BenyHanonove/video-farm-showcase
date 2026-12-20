@@ -1,5 +1,5 @@
-// Shared invoker port, response types, and config types
-import type { Invoker, LayerResponse, ModelStepConfig, RequestContext } from "@vf/shared";
+// Shared invoker port, response helpers, and config types
+import { ok, type Invoker, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
 
 // Domain pitch types
 import type { PitchBrief, PitchDto } from "@vf/pitches/domain/pitch.domain";
@@ -23,6 +23,8 @@ export async function runRevisePitchJob(
 
   const pitch = await invoker.call<PitchDto>("infrastructure", "pitchRepo.getById", { id: input.id }, ctx);
   if (!pitch.ok) return fail(pitch);
+  // Idempotent replay: pitch already left revising state
+  if (pitch.data.status !== "revising") return ok(pitch.data);
 
   const setting = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "revision" }, ctx);
   if (!setting.ok) return fail(setting);
@@ -57,6 +59,9 @@ export async function runRevisePitchJob(
     conceptThumbKey: thumb.data.key,
     comment: input.text,
   }, ctx);
-  if (!saved.ok) return fail(saved);
+  if (!saved.ok) {
+    if (saved.error.type === "Conflict") return ok(pitch.data);
+    return fail(saved);
+  }
   return saved;
 }

@@ -91,7 +91,15 @@ export async function runGeneratePitchesJob(
       topicKey: candidate.topicKey,
       conceptThumbKey: thumb.data.key,
     }, ctx);
-    if (!stored.ok) return failRemaining("pitchRepo.saveGenerated", stored);
+    if (!stored.ok) {
+      // Idempotent replay: placeholder already transitioned out of generating
+      if (stored.error.type === "Conflict") {
+        remaining.delete(pitchId);
+        saved += 1;
+        continue;
+      }
+      return failRemaining("pitchRepo.saveGenerated", stored);
+    }
     remaining.delete(pitchId);
     saved += 1;
   }

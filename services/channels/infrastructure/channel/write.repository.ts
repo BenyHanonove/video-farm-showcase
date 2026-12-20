@@ -79,7 +79,7 @@ export async function putChannel(
   return ok(toChannelDto(validated.data));
 }
 
-// Mark bibleStatus as generating with optional OCC check on timestamp
+// Mark bibleStatus as generating (refusing concurrent generation and demoting active channels to draft)
 export async function setBibleGenerating(
   writeClient: DynamoWriteClient,
   tableName: string,
@@ -93,11 +93,14 @@ export async function setBibleGenerating(
   const res = await model.update(
     { owner: ctx.ownerId, id: input.id },
     {
-      UpdateExpression: "SET bibleStatus = :gen, #ts = :now, lastEditor = :ed",
-      ConditionExpression: hasOcc ? "attribute_exists(id) AND #ts = :expectedTs" : "attribute_exists(id)",
-      ExpressionAttributeNames: { "#ts": "timestamp" },
+      UpdateExpression: "SET bibleStatus = :generating, #st = :draft, #ts = :now, lastEditor = :ed",
+      ConditionExpression: hasOcc
+        ? "attribute_exists(id) AND bibleStatus <> :generating AND #ts = :expectedTs"
+        : "attribute_exists(id) AND bibleStatus <> :generating",
+      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
       ExpressionAttributeValues: {
-        ":gen": "generating",
+        ":generating": "generating",
+        ":draft": "draft",
         ":now": now,
         ":ed": "api" satisfies LastEditor,
         ...(hasOcc ? { ":expectedTs": input.timestamp } : {}),
@@ -106,8 +109,8 @@ export async function setBibleGenerating(
     },
   );
   if (!res.ok) {
-    if (res.error.type === "Conflict" && !hasOcc) {
-      return err("NotFound", `Channel "${input.id}" not found`);
+    if (res.error.type === "Conflict") {
+      return err("Conflict", "Bible generation already in progress");
     }
     return res;
   }
@@ -122,29 +125,45 @@ export async function saveBible(
   writeClient: DynamoWriteClient,
   readClient: DynamoReadClient,
   tableName: string,
-  input: { id: string; bible: ChannelBible; comment?: string; timestamp?: number; lastEditor: LastEditor },
+  input: {
+    id: string;
+    bible: ChannelBible;
+    comment?: string;
+    timestamp?: number;
+    lastEditor: LastEditor;
+    mode?: "job" | "edit";
+  },
   ctx: RequestContext,
 ): Promise<LayerResponse<ChannelDto>> {
+  const mode = input.mode ?? (input.lastEditor === "workflow" ? "job" : "edit");
   const current = await getChannelRecord(readClient, tableName, input.id, ctx);
   if (!current.ok) return current;
   if (typeof input.timestamp === "number" && current.data.timestamp !== input.timestamp) {
     return err("Conflict", "Stale timestamp");
+  }
+  if (mode === "edit" && current.data.bibleStatus === "generating") {
+    return err("Conflict", "Cannot edit bible while generation is in progress");
+  }
+  if (mode === "job" && current.data.bibleStatus !== "generating") {
+    return err("Conflict", "Bible is not in generating state");
   }
 
   const now = Date.now();
   const revisions = appendBibleRevision(current.data.bibleRevisions, input.bible, input.comment, now);
   const model = new DynamoWriteModel(writeClient, tableName, ChannelTableSchema);
 
+  const statusCond = mode === "job" ? "bibleStatus = :generating" : "bibleStatus <> :generating";
   const res = await model.update(
     { owner: ctx.ownerId, id: input.id },
     {
       UpdateExpression: "SET bible = :bible, bibleRevisions = :revs, bibleStatus = :ready, #ts = :now, lastEditor = :ed",
-      ConditionExpression: "#ts = :expectedTs",
+      ConditionExpression: `#ts = :expectedTs AND ${statusCond}`,
       ExpressionAttributeNames: { "#ts": "timestamp" },
       ExpressionAttributeValues: {
         ":bible": input.bible,
         ":revs": revisions,
         ":ready": "ready",
+        ":generating": "generating",
         ":now": now,
         ":ed": input.lastEditor,
         ":expectedTs": current.data.timestamp,

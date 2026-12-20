@@ -72,7 +72,14 @@ export const handler = createLayerHandler({
       writeClient,
       readClient,
       channelTable,
-      payload as { id: string; bible: ChannelBible; comment?: string; timestamp?: number; lastEditor: LastEditor },
+      payload as {
+        id: string;
+        bible: ChannelBible;
+        comment?: string;
+        timestamp?: number;
+        lastEditor: LastEditor;
+        mode?: "job" | "edit";
+      },
       ctx,
     ),
   "channelRepo.approveBible": (payload, ctx) =>
