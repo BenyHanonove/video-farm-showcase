@@ -7,8 +7,8 @@ import { SFNClient } from "@aws-sdk/client-sfn";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
-// Shared stage and JSON types
-import { err, NotImplementedError, type JsonObject, type JsonValue, type Stage } from "@vf/shared";
+// Shared env keys, stage, and JSON types
+import { EnvKey, err, NotImplementedError, type JsonObject, type JsonValue, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper
 import { createLayerHandler } from "@vf/runtime";
@@ -53,8 +53,8 @@ import { getFleetStatus } from "@vf/production/infrastructure/fleet.ops";
 import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive.ops";
 
 const sqs = new SQSClient({});
-const renderJobTable = process.env.RENDER_JOB_TABLE_NAME ?? "";
-const renderQueueUrl = process.env.RENDER_QUEUE_URL ?? "";
+const renderJobTable = process.env[EnvKey.RenderJobTableName] ?? "";
+const renderQueueUrl = process.env[EnvKey.RenderQueueUrl] ?? "";
 
 // Shared AWS clients reused across warm invocations
 const deps: BuildDeps = {
@@ -63,14 +63,14 @@ const deps: BuildDeps = {
   ssm: new SSMClient({}),
   sfn: new SFNClient({}),
   events: new EventBridgeClient({}),
-  stage: (process.env.STAGE === "live" ? "live" : "dev") as Stage,
-  videoTable: process.env.VIDEO_TABLE_NAME ?? "",
-  channelTable: process.env.CHANNEL_TABLE_NAME ?? "",
-  modelTable: process.env.MODEL_TABLE_NAME ?? "",
-  pitchTable: process.env.PITCH_TABLE_NAME ?? "",
-  assetsBucket: process.env.ASSETS_BUCKET ?? "",
-  busName: process.env.EVENT_BUS_NAME ?? "",
-  stateMachineArn: process.env.BUILD_STATE_MACHINE_ARN ?? "",
+  stage: (process.env[EnvKey.Stage] === "live" ? "live" : "dev") as Stage,
+  videoTable: process.env[EnvKey.VideoTableName] ?? "",
+  channelTable: process.env[EnvKey.ChannelTableName] ?? "",
+  modelTable: process.env[EnvKey.ModelTableName] ?? "",
+  pitchTable: process.env[EnvKey.PitchTableName] ?? "",
+  assetsBucket: process.env[EnvKey.AssetsBucket] ?? "",
+  busName: process.env[EnvKey.EventBusName] ?? "",
+  stateMachineArn: process.env[EnvKey.BuildStateMachineArn] ?? "",
   renderJobTable,
 };
 

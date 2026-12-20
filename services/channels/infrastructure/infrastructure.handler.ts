@@ -4,8 +4,8 @@ import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
-// Shared types
-import type { JsonValue, LastEditor, ModelStep, ModelStepConfig, Stage } from "@vf/shared";
+// Shared env keys and types
+import { EnvKey, type JsonValue, type LastEditor, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper and CQRS DynamoDB client interfaces
 import {
@@ -48,10 +48,10 @@ const writeClient = doc as object as DynamoWriteClient;
 const ssm = new SSMClient({});
 const events = new EventBridgeClient({});
 
-const channelTable = process.env.CHANNEL_TABLE_NAME ?? "";
-const modelTable = process.env.MODEL_TABLE_NAME ?? "";
-const busName = process.env.EVENT_BUS_NAME ?? "";
-const stage: Stage = process.env.STAGE === "live" ? "live" : "dev";
+const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
+const modelTable = process.env[EnvKey.ModelTableName] ?? "";
+const busName = process.env[EnvKey.EventBusName] ?? "";
+const stage: Stage = process.env[EnvKey.Stage] === "live" ? "live" : "dev";
 
 // Composition root for vf-[dev-]channels-infrastructure
 export const handler = createLayerHandler({

@@ -17,9 +17,9 @@ import {
 } from "@aws-sdk/client-s3";
 
 // Shared structured logger
-import { logger } from "@vf/shared";
+import { EnvKey, logger } from "@vf/shared";
 
-const REGION = process.env.AWS_REGION || "eu-west-1";
+const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
 const DEV_TABLE_PREFIX = "VF-Dev-";
 const DEV_BUCKET_PREFIX = "vf-dev-assets-";
 const BATCH_SIZE = 25;
@@ -43,7 +43,7 @@ export function assertDevStage(stage: string): void {
 function parseStageArg(argv: string[]): string {
   const idx = argv.indexOf("--stage");
   if (idx >= 0 && argv[idx + 1]) return argv[idx + 1]!;
-  return process.env.STAGE || "dev";
+  return process.env[EnvKey.Stage] || "dev";
 }
 
 // List all DynamoDB tables belonging to the dev stage
@@ -148,7 +148,7 @@ export async function cleanDev(stage: string): Promise<void> {
     }
   }
 
-  const bucket = process.env.DEV_ASSETS_BUCKET;
+  const bucket = process.env[EnvKey.DevAssetsBucket];
   if (bucket) {
     const count = await emptyDevBucket(s3, bucket);
     process.stdout.write(`Cleaned ${count} objects from ${bucket}\n`);

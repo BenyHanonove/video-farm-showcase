@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 // Pure ARN/URL wiring helpers and core infra under test
 import {
   ConfigError,
+  EnvKey,
   buildCognitoIssuer,
   buildDynamoTableArn,
   buildQueueArn,
@@ -124,8 +125,8 @@ describe("infra hardcoded region and coupling guards", () => {
   });
 
   it("requires ALERT_EMAIL when stage is live in alarms and budget infrastructure", () => {
-    const prev = process.env.ALERT_EMAIL;
-    delete process.env.ALERT_EMAIL;
+    const prev = process.env[EnvKey.AlertEmail];
+    delete process.env[EnvKey.AlertEmail];
     try {
       let alarmsErr: Error | undefined;
       try {
@@ -143,8 +144,8 @@ describe("infra hardcoded region and coupling guards", () => {
       }
       assert.ok(budgetErr instanceof ConfigError && budgetErr.keys.includes("ALERT_EMAIL"));
     } finally {
-      if (prev === undefined) delete process.env.ALERT_EMAIL;
-      else process.env.ALERT_EMAIL = prev;
+      if (prev === undefined) delete process.env[EnvKey.AlertEmail];
+      else process.env[EnvKey.AlertEmail] = prev;
     }
   });
 });

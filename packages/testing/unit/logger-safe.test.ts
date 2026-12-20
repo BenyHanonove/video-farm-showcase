@@ -3,16 +3,16 @@ import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
 // Logger and safeStringify under test
-import { logger, safeStringify, type JsonObject, type LogMeta } from "@vf/shared";
+import { EnvKey, logger, safeStringify, type JsonObject, type LogMeta } from "@vf/shared";
 
 describe("logger safeStringify", () => {
-  const originalLogStacks = process.env.LOG_STACKS;
+  const originalLogStacks = process.env[EnvKey.LogStacks];
 
   afterEach(() => {
     if (originalLogStacks === undefined) {
-      delete process.env.LOG_STACKS;
+      delete process.env[EnvKey.LogStacks];
     } else {
-      process.env.LOG_STACKS = originalLogStacks;
+      process.env[EnvKey.LogStacks] = originalLogStacks;
     }
   });
 
@@ -44,7 +44,7 @@ describe("logger safeStringify", () => {
   });
 
   it("safeStringify serializes Error without stack by default", () => {
-    delete process.env.LOG_STACKS;
+    delete process.env[EnvKey.LogStacks];
     const error = new TypeError("bad input");
     const parsed = JSON.parse(safeStringify(error)) as Record<string, JsonObject | string | number | boolean | null>;
 
@@ -54,7 +54,7 @@ describe("logger safeStringify", () => {
   });
 
   it("safeStringify includes Error stack when LOG_STACKS=1", () => {
-    process.env.LOG_STACKS = "1";
+    process.env[EnvKey.LogStacks] = "1";
     const error = new Error("with stack");
     const parsed = JSON.parse(safeStringify(error)) as Record<string, JsonObject | string | number | boolean | null>;
 

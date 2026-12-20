@@ -3,8 +3,8 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 
-// Shared config loader
-import { loadConfig, type JsonValue } from "@vf/shared";
+// Shared config loader and env keys
+import { EnvKey, loadConfig, type JsonValue } from "@vf/shared";
 
 // Runtime layer handler wrapper and CQRS client types
 import { createLayerHandler, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
@@ -47,7 +47,7 @@ const readDeps: InsightsReadDeps = {
   oauthStateTable: insightsConfig.OAUTH_STATE_TABLE_NAME,
   channelMetricTable: insightsConfig.CHANNEL_METRIC_TABLE_NAME,
   videoMetricTable: insightsConfig.VIDEO_METRIC_TABLE_NAME,
-  channelTable: process.env.CHANNEL_TABLE_NAME,
+  channelTable: process.env[EnvKey.ChannelTableName],
 };
 
 const writeDeps: InsightsWriteDeps = {
@@ -59,8 +59,8 @@ const writeDeps: InsightsWriteDeps = {
   channelMetricTable: insightsConfig.CHANNEL_METRIC_TABLE_NAME,
   videoMetricTable: insightsConfig.VIDEO_METRIC_TABLE_NAME,
   busName: insightsConfig.EVENT_BUS_NAME,
-  apiBaseUrl: process.env.INSIGHTS_API_URL,
-  fixtureMode: process.env.YOUTUBE_FIXTURE === "1",
+  apiBaseUrl: process.env[EnvKey.InsightsApiUrl],
+  fixtureMode: process.env[EnvKey.YoutubeFixture] === "1",
 };
 
 // Composition root for vf-[dev-]insights-infrastructure

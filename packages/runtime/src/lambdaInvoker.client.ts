@@ -3,6 +3,7 @@ import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 
 // Shared layer contract, logger, and retry utilities
 import {
+  EnvKey,
   err,
   logger,
   type Invoker,
@@ -55,9 +56,9 @@ const defaultLambdaClient = new LambdaClient({});
 // Read target layer ARNs from environment variables set by IaC
 function defaultArnsFromEnv(): TargetArnMap {
   return {
-    application: process.env.APPLICATION_ARN,
-    infrastructure: process.env.INFRASTRUCTURE_ARN,
-    domain: process.env.DOMAIN_ARN,
+    application: process.env[EnvKey.ApplicationArn],
+    infrastructure: process.env[EnvKey.InfrastructureArn],
+    domain: process.env[EnvKey.DomainArn],
   };
 }
 

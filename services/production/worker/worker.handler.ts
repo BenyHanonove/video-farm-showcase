@@ -15,7 +15,7 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 
 // Shared logger, config loader, retry helpers, and worker helpers
 import { TimeoutError } from "@vf/runtime";
-import { loadConfig, logger, type JsonValue } from "@vf/shared";
+import { EnvKey, loadConfig, logger, type JsonValue } from "@vf/shared";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import {
   runWorkerLoop,
@@ -376,7 +376,7 @@ function startWorker(): void {
     }
   }
 
-  const workerId = process.env.WORKER_ID?.trim() || hostname();
+  const workerId = process.env[EnvKey.WorkerId]?.trim() || hostname();
   const deps: WorkerDeps = {
     markRunning: (jobId) => markJobRunning(doc, RENDER_JOB_TABLE, jobId, workerId),
     releaseJob: (jobId) => releaseJobClaim(doc, RENDER_JOB_TABLE, jobId, workerId),

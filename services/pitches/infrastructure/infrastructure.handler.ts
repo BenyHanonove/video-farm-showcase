@@ -5,8 +5,8 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
-// Shared types
-import type { JsonValue, ModelStep, ModelStepConfig, Stage } from "@vf/shared";
+// Shared env keys and types
+import { EnvKey, type JsonValue, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper and CQRS DynamoDB client interfaces
 import {
@@ -50,12 +50,12 @@ const s3 = new S3Client({});
 const ssm = new SSMClient({});
 const events = new EventBridgeClient({});
 
-const pitchTable = process.env.PITCH_TABLE_NAME ?? "";
-const channelTable = process.env.CHANNEL_TABLE_NAME ?? "";
-const modelTable = process.env.MODEL_TABLE_NAME ?? "";
-const assetsBucket = process.env.ASSETS_BUCKET ?? "";
-const busName = process.env.EVENT_BUS_NAME ?? "";
-const stage: Stage = process.env.STAGE === "live" ? "live" : "dev";
+const pitchTable = process.env[EnvKey.PitchTableName] ?? "";
+const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
+const modelTable = process.env[EnvKey.ModelTableName] ?? "";
+const assetsBucket = process.env[EnvKey.AssetsBucket] ?? "";
+const busName = process.env[EnvKey.EventBusName] ?? "";
+const stage: Stage = process.env[EnvKey.Stage] === "live" ? "live" : "dev";
 
 // Composition root for vf-[dev-]pitches-infrastructure
 export const handler = createLayerHandler({

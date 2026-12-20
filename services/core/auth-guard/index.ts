@@ -2,6 +2,9 @@
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import type { PreAuthenticationTriggerEvent, PreSignUpTriggerEvent } from "aws-lambda";
 
+// Shared canonical env keys
+import { EnvKey } from "@vf/shared";
+
 type AuthGuardEvent = PreSignUpTriggerEvent | PreAuthenticationTriggerEvent;
 
 // Shared SSM client reused across warm invocations
@@ -9,7 +12,7 @@ const ssm = new SSMClient({});
 
 // Read comma-separated allowed emails from SSM Parameter Store
 async function fetchAllowedEmailsFromSsm(): Promise<string[]> {
-  const paramName = process.env.ALLOWED_EMAILS_PARAM;
+  const paramName = process.env[EnvKey.AllowedEmailsParam];
   if (!paramName) return [];
   const res = await ssm.send(new GetParameterCommand({ Name: paramName }));
   const raw = res.Parameter?.Value ?? "";

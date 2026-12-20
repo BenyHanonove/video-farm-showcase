@@ -9,6 +9,7 @@ import { z } from "zod";
 // Shared helpers, provider factory, DynamoDB table schema helper, and prompt templates
 import {
   ConfigError,
+  EnvKey,
   defineDynamoTable,
   err,
   newId,
@@ -166,7 +167,7 @@ export type StepConfig = ModelStepConfig;
 export function parseStepConfig(
   raw: string | undefined,
   step: string,
-  stage: Stage = process.env.STAGE === "live" ? "live" : "dev",
+  stage: Stage = process.env[EnvKey.Stage] === "live" ? "live" : "dev",
 ): StepConfig {
   if (raw === undefined || raw.trim() === "") {
     if (stage !== "live") {
@@ -358,7 +359,7 @@ export async function buildResearch(
   const pitchRead = new DynamoReadModel(deps.doc, deps.pitchTable, PitchReadTableSchema);
   const pitchRes = await pitchRead.get({ channelId: input.channelId, id: input.pitchId });
   const pitch = pitchRes.ok ? pitchRes.data : null;
-  const providers = createProviders(setting.provider, process.env.OPENROUTER_API_KEY);
+  const providers = createProviders(setting.provider, process.env[EnvKey.OpenRouterApiKey]);
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
@@ -474,7 +475,7 @@ export async function buildScript(
 ): Promise<LayerResponse<{ hook: string; body: string; bannedTopics: string[] }>> {
   const setting = await resolveStep(deps, input.channelId, "script");
   const factory = deps.providersFactory ?? createProviders;
-  const providers = factory(setting.provider, process.env.OPENROUTER_API_KEY);
+  const providers = factory(setting.provider, process.env[EnvKey.OpenRouterApiKey]);
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
@@ -512,7 +513,7 @@ export async function buildPlanScenesDraft(
   const chRes = await channelRead.get({ owner: ctx.ownerId, id: input.channelId });
   const ch = chRes.ok ? chRes.data : null;
   const factory = deps.providersFactory ?? createProviders;
-  const providers = factory(setting.provider, process.env.OPENROUTER_API_KEY);
+  const providers = factory(setting.provider, process.env[EnvKey.OpenRouterApiKey]);
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
@@ -572,8 +573,8 @@ export async function buildGenerateAssets(
   const imageSetting = await resolveStep(deps, input.channelId, "image");
   const voiceSetting = await resolveStep(deps, input.channelId, "voice");
   const factory = deps.providersFactory ?? createProviders;
-  const imgProviders = factory(imageSetting.provider, process.env.OPENROUTER_API_KEY);
-  const voiceProviders = factory(voiceSetting.provider, process.env.OPENROUTER_API_KEY);
+  const imgProviders = factory(imageSetting.provider, process.env[EnvKey.OpenRouterApiKey]);
+  const voiceProviders = factory(voiceSetting.provider, process.env[EnvKey.OpenRouterApiKey]);
 
   const errors = await runWithConcurrency(scenes, ASSET_GENERATION_CONCURRENCY, async (scene) => {
     const sceneId = String(scene.no);
@@ -653,8 +654,8 @@ export async function buildFinalize(
   const metaSetting = await resolveStep(deps, input.channelId, "metadata");
   const thumbSetting = await resolveStep(deps, input.channelId, "thumbnail");
   const factory = deps.providersFactory ?? createProviders;
-  const metaProviders = factory(metaSetting.provider, process.env.OPENROUTER_API_KEY);
-  const thumbProviders = factory(thumbSetting.provider, process.env.OPENROUTER_API_KEY);
+  const metaProviders = factory(metaSetting.provider, process.env[EnvKey.OpenRouterApiKey]);
+  const thumbProviders = factory(thumbSetting.provider, process.env[EnvKey.OpenRouterApiKey]);
 
   const metaRes = await metaProviders.chat.complete({
     model: metaSetting.model,

@@ -1,4 +1,5 @@
-// Shared JSON and logging value types
+// Shared JSON, logging value types, and canonical env keys
+import { EnvKey } from "@vf/shared/env.config";
 import type { LogMeta, LoggableValue } from "@vf/shared/json.types";
 
 // Log severity and structured payload types
@@ -15,7 +16,7 @@ interface LogEntry {
 
 // Safely JSON-stringify any value: handles circular refs, BigInt, and Error (stack only when LOG_STACKS=1); never throws
 export function safeStringify(value: LoggableValue): string {
-  const includeStacks = process.env.LOG_STACKS === "1";
+  const includeStacks = process.env[EnvKey.LogStacks] === "1";
   const ancestors: object[] = [];
 
   try {
@@ -73,7 +74,7 @@ function serializeError(err: Error | string): {
       message: err.message,
       errorName: err.name,
     };
-    if (process.env.LOG_STACKS === "1" && err.stack !== undefined) {
+    if (process.env[EnvKey.LogStacks] === "1" && err.stack !== undefined) {
       info.stack = err.stack;
     }
     return info;

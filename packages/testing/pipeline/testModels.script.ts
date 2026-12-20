@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url";
 
 // Shared logger and provider factory
-import { logger } from "@vf/shared";
+import { EnvKey, logger } from "@vf/shared";
 import { createProviders } from "@vf/providers";
 
 // Manual opt-in probe for chat, image, and speech models (prints usage/cost)
@@ -13,13 +13,13 @@ async function main(): Promise<void> {
     throw new Error(`test:models only runs against --stage dev, got "${stage}"`);
   }
 
-  const apiKey = process.env.OPENROUTER_API_KEY;
+  const apiKey = process.env[EnvKey.OpenRouterApiKey];
   const providerName = apiKey ? "openrouter" : "mock";
   const providers = createProviders(providerName, apiKey);
 
-  const chatModel = process.env.CHAT_MODEL || (apiKey ? "openai/gpt-4o-mini" : "mock");
-  const imageModel = process.env.IMAGE_MODEL || (apiKey ? "google/gemini-2.5-flash-image" : "mock");
-  const speechModel = process.env.SPEECH_MODEL || (apiKey ? "openai/tts-1" : "mock");
+  const chatModel = process.env[EnvKey.ChatModel] || (apiKey ? "openai/gpt-4o-mini" : "mock");
+  const imageModel = process.env[EnvKey.ImageModel] || (apiKey ? "google/gemini-2.5-flash-image" : "mock");
+  const speechModel = process.env[EnvKey.SpeechModel] || (apiKey ? "openai/tts-1" : "mock");
 
   process.stdout.write(`Running test:models with provider="${providerName}" (stage=${stage})\n`);
 

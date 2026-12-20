@@ -5,7 +5,7 @@ import { PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared helpers, provider factory, and prompt templates
-import { err, ok, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
+import { EnvKey, err, ok, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
 import { buildPitchPrompt, buildPitchRevisionPrompt, createProviders } from "@vf/providers";
 
 // Domain pitch types
@@ -50,7 +50,7 @@ export async function aiGeneratePitches(input: {
   hint?: string;
   setting: ModelStepConfig;
 }): Promise<LayerResponse<{ candidates: PitchCandidate[] }>> {
-  const providers = createProviders(input.setting.provider, process.env.OPENROUTER_API_KEY);
+  const providers = createProviders(input.setting.provider, process.env[EnvKey.OpenRouterApiKey]);
   const messages = buildPitchPrompt({
     bibleSummary: JSON.stringify(input.bible),
     existingTopics: input.existingTopics,
@@ -102,7 +102,7 @@ export async function aiRevisePitch(input: {
   comment: string;
   setting: ModelStepConfig;
 }): Promise<LayerResponse<{ title: string; brief: PitchBrief }>> {
-  const providers = createProviders(input.setting.provider, process.env.OPENROUTER_API_KEY);
+  const providers = createProviders(input.setting.provider, process.env[EnvKey.OpenRouterApiKey]);
   const messages = buildPitchRevisionPrompt({
     title: input.title,
     briefJson: JSON.stringify(input.brief),
@@ -133,7 +133,7 @@ export async function aiGenerateConceptThumb(
   bucket: string,
   input: { channelId: string; pitchId: string; revision: number; prompt: string; setting: ModelStepConfig },
 ): Promise<LayerResponse<{ key: string }>> {
-  const providers = createProviders(input.setting.provider, process.env.OPENROUTER_API_KEY);
+  const providers = createProviders(input.setting.provider, process.env[EnvKey.OpenRouterApiKey]);
   const img = await providers.image.generate({
     model: input.setting.model,
     prompt: input.prompt,

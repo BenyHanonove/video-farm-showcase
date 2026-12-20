@@ -2,7 +2,7 @@
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
 // Shared helpers, provider factory, cache, and prompt templates
-import { err, ok, type JsonValue, type LayerResponse, type ModelStepConfig } from "@vf/shared";
+import { EnvKey, err, ok, type JsonValue, type LayerResponse, type ModelStepConfig } from "@vf/shared";
 import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
@@ -23,7 +23,7 @@ export async function aiGenerateBible(input: {
   hint?: string;
   setting: ModelStepConfig;
 }): Promise<LayerResponse<{ bible: ChannelBible }>> {
-  const apiKey = process.env.OPENROUTER_API_KEY;
+  const apiKey = process.env[EnvKey.OpenRouterApiKey];
   const providers = createProviders(input.setting.provider, apiKey);
   const messages = buildBiblePrompt({
     name: input.channel.name,
@@ -50,7 +50,7 @@ export async function aiReviseBible(input: {
   comment: string;
   setting: ModelStepConfig;
 }): Promise<LayerResponse<{ bible: ChannelBible }>> {
-  const apiKey = process.env.OPENROUTER_API_KEY;
+  const apiKey = process.env[EnvKey.OpenRouterApiKey];
   const providers = createProviders(input.setting.provider, apiKey);
   const messages = buildBibleRevisionPrompt({
     currentBibleJson: JSON.stringify(input.currentBible),

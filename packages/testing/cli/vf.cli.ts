@@ -15,9 +15,9 @@ import {
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared logger and stage types
-import { logger, type Stage } from "@vf/shared";
+import { EnvKey, logger, type Stage } from "@vf/shared";
 
-const REGION = process.env.AWS_REGION || "eu-west-1";
+const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
 const CACHE_DIR = join(homedir(), ".vf");
 
 export interface CachedTokens {
@@ -117,8 +117,8 @@ async function getSsmParam(name: string): Promise<string> {
 // Authenticate against Cognito (supporting optional TOTP MFA challenge)
 async function login(stage: Stage): Promise<void> {
   const clientId = await getSsmParam(`/vf/${stage}/cognito/client-id`);
-  const email = process.env.VF_EMAIL || (await promptInput("Email: ", false));
-  const password = process.env.VF_PASSWORD || (await promptInput("Password: ", true));
+  const email = process.env[EnvKey.VfEmail] || (await promptInput("Email: ", false));
+  const password = process.env[EnvKey.VfPassword] || (await promptInput("Password: ", true));
 
   const cognito = new CognitoIdentityProviderClient({ region: REGION });
   let res = await cognito.send(

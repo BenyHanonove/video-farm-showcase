@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared structured logger
-import { logger } from "@vf/shared";
+import { EnvKey, logger } from "@vf/shared";
 
-const REGION = process.env.AWS_REGION || "eu-west-1";
+const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
 
 // Verify the allowed-emails list contains exactly one non-empty entry
 export function validateAllowedEmailsCount(raw: string): boolean {

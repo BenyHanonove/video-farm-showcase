@@ -16,8 +16,10 @@ import { DeleteCommand, DynamoDBDocumentClient, QueryCommand } from "@aws-sdk/li
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { GetParameterCommand, PutParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
-const REGION = process.env.AWS_REGION || "eu-west-1";
-const STAGE = process.env.STAGE || "dev";
+import { EnvKey } from "@vf/shared";
+
+const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
+const STAGE = process.env[EnvKey.Stage] || "dev";
 
 const ssm = new SSMClient({ region: REGION });
 const cognito = new CognitoIdentityProviderClient({ region: REGION });

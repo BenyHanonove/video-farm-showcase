@@ -13,11 +13,11 @@ import {
 import { IAMClient, ListOpenIDConnectProvidersCommand } from "@aws-sdk/client-iam";
 
 // Shared structured logger
-import { logger } from "@vf/shared";
+import { EnvKey, logger } from "@vf/shared";
 import type { JsonObject } from "@vf/shared/json.types";
 
 const STACK_NAME = "vf-ci-bootstrap";
-const REGION = process.env.AWS_REGION || "eu-west-1";
+const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
 const OIDC_URL = "https://token.actions.githubusercontent.com";
 
 export interface BootstrapTemplateInput {
@@ -196,8 +196,8 @@ async function oidcProviderExists(iam: IAMClient): Promise<boolean> {
 
 // Deploy or update the vf-ci-bootstrap CloudFormation stack
 async function main(): Promise<void> {
-  const repo = process.env.GITHUB_REPO;
-  const accountId = process.env.AWS_ACCOUNT_ID;
+  const repo = process.env[EnvKey.GithubRepo];
+  const accountId = process.env[EnvKey.AwsAccountId];
   if (!repo || !accountId) {
     process.stderr.write("Set GITHUB_REPO=<owner/repo> and AWS_ACCOUNT_ID=<12-digit id>.\n");
     process.exit(1);

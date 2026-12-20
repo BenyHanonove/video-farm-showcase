@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Config loader and typed error under test
-import { ConfigError, loadConfig } from "@vf/shared";
+import { ConfigError, EnvKey, loadConfig } from "@vf/shared";
 
 // Step config parser under test
 import { parseStepConfig } from "@vf/production/infrastructure/build.ops";
@@ -115,8 +115,8 @@ describe("parseStepConfig", () => {
   });
 
   it("throws ConfigError on empty value when STAGE=live", () => {
-    const prev = process.env.STAGE;
-    process.env.STAGE = "live";
+    const prev = process.env[EnvKey.Stage];
+    process.env[EnvKey.Stage] = "live";
     try {
       let err1: Error | undefined;
       try {
@@ -135,14 +135,14 @@ describe("parseStepConfig", () => {
       }
       assert.ok(err2 instanceof ConfigError);
     } finally {
-      if (prev === undefined) delete process.env.STAGE;
-      else process.env.STAGE = prev;
+      if (prev === undefined) delete process.env[EnvKey.Stage];
+      else process.env[EnvKey.Stage] = prev;
     }
   });
 
   it("returns mock config on empty value when STAGE=dev", () => {
-    const prev = process.env.STAGE;
-    process.env.STAGE = "dev";
+    const prev = process.env[EnvKey.Stage];
+    process.env[EnvKey.Stage] = "dev";
     try {
       assert.deepEqual(parseStepConfig(undefined, "voice"), {
         provider: "mock",
@@ -155,8 +155,8 @@ describe("parseStepConfig", () => {
         params: {},
       });
     } finally {
-      if (prev === undefined) delete process.env.STAGE;
-      else process.env.STAGE = prev;
+      if (prev === undefined) delete process.env[EnvKey.Stage];
+      else process.env[EnvKey.Stage] = prev;
     }
   });
 
@@ -175,8 +175,8 @@ describe("parseStepConfig", () => {
 
 describe("createOAuthState config validation", () => {
   it("throws ConfigError before writing state when GOOGLE_OAUTH_CLIENT_ID is missing", async () => {
-    const prev = process.env.GOOGLE_OAUTH_CLIENT_ID;
-    delete process.env.GOOGLE_OAUTH_CLIENT_ID;
+    const prev = process.env[EnvKey.GoogleOAuthClientId];
+    delete process.env[EnvKey.GoogleOAuthClientId];
     let sendCalled = false;
     const deps = {
       writeDoc: {
@@ -200,16 +200,16 @@ describe("createOAuthState config validation", () => {
       assert.match(caught.message, /GOOGLE_OAUTH_CLIENT_ID/);
       assert.equal(sendCalled, false);
     } finally {
-      if (prev === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_ID;
-      else process.env.GOOGLE_OAUTH_CLIENT_ID = prev;
+      if (prev === undefined) delete process.env[EnvKey.GoogleOAuthClientId];
+      else process.env[EnvKey.GoogleOAuthClientId] = prev;
     }
   });
 
   it("throws ConfigError before writing state when INSIGHTS_API_URL is missing", async () => {
-    const prevClientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
-    const prevApiUrl = process.env.INSIGHTS_API_URL;
-    process.env.GOOGLE_OAUTH_CLIENT_ID = "client-id-123";
-    delete process.env.INSIGHTS_API_URL;
+    const prevClientId = process.env[EnvKey.GoogleOAuthClientId];
+    const prevApiUrl = process.env[EnvKey.InsightsApiUrl];
+    process.env[EnvKey.GoogleOAuthClientId] = "client-id-123";
+    delete process.env[EnvKey.InsightsApiUrl];
     let sendCalled = false;
     const deps = {
       writeDoc: {
@@ -232,10 +232,10 @@ describe("createOAuthState config validation", () => {
       assert.match(caught.message, /INSIGHTS_API_URL/);
       assert.equal(sendCalled, false);
     } finally {
-      if (prevClientId === undefined) delete process.env.GOOGLE_OAUTH_CLIENT_ID;
-      else process.env.GOOGLE_OAUTH_CLIENT_ID = prevClientId;
-      if (prevApiUrl === undefined) delete process.env.INSIGHTS_API_URL;
-      else process.env.INSIGHTS_API_URL = prevApiUrl;
+      if (prevClientId === undefined) delete process.env[EnvKey.GoogleOAuthClientId];
+      else process.env[EnvKey.GoogleOAuthClientId] = prevClientId;
+      if (prevApiUrl === undefined) delete process.env[EnvKey.InsightsApiUrl];
+      else process.env[EnvKey.InsightsApiUrl] = prevApiUrl;
     }
   });
 });
