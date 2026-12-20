@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { deployStage } from "./deploy-stage.js";
 import { getRunDir, runLogged } from "./run-logger.js";
 
-process.env.AWS_PROFILE ||= "benjamin";
+// Respect caller-provided AWS_PROFILE (or default credential chain in CI)
 process.env.AWS_REGION ||= "eu-west-1";
 
 // Print a clear visual header for each pipeline gate

@@ -11,7 +11,7 @@ export default $config({
       providers: {
         aws: {
           region: "eu-west-1",
-          ...(process.env.CI ? {} : { profile: "benjamin" }),
+          ...(process.env.CI ? {} : process.env.AWS_PROFILE ? { profile: process.env.AWS_PROFILE } : {}),
         },
       },
     };
@@ -23,16 +23,6 @@ export default $config({
 
     const stage = $app.stage;
     const isLive = stage === "live";
-
-    $transform(sst.aws.Function, (args: sst.aws.FunctionArgs, _opts: object, name: string) => {
-      args.runtime ??= "nodejs24.x";
-      args.architecture ??= "arm64";
-      args.logging = {
-        retention: isLive ? "1 month" : "1 week",
-      };
-      const layer = name.replace(/^Production/, "").toLowerCase();
-      args.name ??= isLive ? `vf-production-${layer}` : `vf-dev-production-${layer}`;
-    });
 
     const aws = await import("@pulumi/aws");
     const { buildStateMachineArn } = await import("@vf/shared");
@@ -47,6 +37,23 @@ export default $config({
     const { createProductionApi } = await import("@vf/production/infra/api.infrastructure");
 
     const accountId = (await aws.getCallerIdentity({})).accountId;
+
+    // Apply standard Node 24, arm64, log retention, naming, and CI permissions boundary
+    $transform(sst.aws.Function, (args: sst.aws.FunctionArgs, _opts: object, name: string) => {
+      args.runtime ??= "nodejs24.x";
+      args.architecture ??= "arm64";
+      args.logging = {
+        retention: isLive ? "1 month" : "1 week",
+      };
+      const layer = name.replace(/^Production/, "").toLowerCase();
+      args.name ??= isLive ? `vf-production-${layer}` : `vf-dev-production-${layer}`;
+      args.transform = {
+        ...args.transform,
+        role: (role) => {
+          role.permissionsBoundary = `arn:aws:iam::${accountId}:policy/vf-ci-permissions-boundary`;
+        },
+      };
+    });
     const region = (await aws.getRegion({})).region;
     const param = async (name: string) => (await aws.ssm.getParameter({ name })).value;
 

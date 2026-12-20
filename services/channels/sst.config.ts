@@ -11,7 +11,7 @@ export default $config({
       providers: {
         aws: {
           region: "eu-west-1",
-          ...(process.env.CI ? {} : { profile: "benjamin" }),
+          ...(process.env.CI ? {} : process.env.AWS_PROFILE ? { profile: process.env.AWS_PROFILE } : {}),
         },
       },
     };
@@ -25,17 +25,6 @@ export default $config({
     const stage = $app.stage;
     const isLive = stage === "live";
 
-    // Apply standard Node 24, arm64, log retention, and vf-[dev-]channels-<layer> naming
-    $transform(sst.aws.Function, (args: sst.aws.FunctionArgs, _opts: object, name: string) => {
-      args.runtime ??= "nodejs24.x";
-      args.architecture ??= "arm64";
-      args.logging = {
-        retention: isLive ? "1 month" : "1 week",
-      };
-      const layer = name.replace(/^Channels/, "").toLowerCase();
-      args.name ??= isLive ? `vf-channels-${layer}` : `vf-dev-channels-${layer}`;
-    });
-
     // Dynamic imports required by SST config loader
     const aws = await import("@pulumi/aws");
     const { createChannelsTables } = await import("@vf/channels/infra/tables.infrastructure");
@@ -44,6 +33,23 @@ export default $config({
 
     // Discover core Cognito and EventBridge identifiers exclusively through SSM
     const accountId = (await aws.getCallerIdentity({})).accountId;
+
+    // Apply standard Node 24, arm64, log retention, naming, and CI permissions boundary
+    $transform(sst.aws.Function, (args: sst.aws.FunctionArgs, _opts: object, name: string) => {
+      args.runtime ??= "nodejs24.x";
+      args.architecture ??= "arm64";
+      args.logging = {
+        retention: isLive ? "1 month" : "1 week",
+      };
+      const layer = name.replace(/^Channels/, "").toLowerCase();
+      args.name ??= isLive ? `vf-channels-${layer}` : `vf-dev-channels-${layer}`;
+      args.transform = {
+        ...args.transform,
+        role: (role) => {
+          role.permissionsBoundary = `arn:aws:iam::${accountId}:policy/vf-ci-permissions-boundary`;
+        },
+      };
+    });
     const userPoolId = (await aws.ssm.getParameter({ name: `/vf/${stage}/cognito/user-pool-id` })).value;
     const clientId = (await aws.ssm.getParameter({ name: `/vf/${stage}/cognito/client-id` })).value;
     const eventBusName = (await aws.ssm.getParameter({ name: `/vf/${stage}/events/bus-name` })).value;

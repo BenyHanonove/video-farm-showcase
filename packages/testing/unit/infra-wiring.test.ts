@@ -124,6 +124,54 @@ describe("infra hardcoded region and coupling guards", () => {
     assert.match(src, /createProductionLayers\([\s\S]*renderResources/);
   });
 
+  it("every aws.iam.Role in infra sets permissionsBoundary", () => {
+    const files = collectInfraFiles(REPO_ROOT);
+    let totalRoles = 0;
+    for (const file of files) {
+      const src = readFileSync(file, "utf8");
+      const roleCount = (src.match(/new aws\.iam\.Role\(/g) ?? []).length;
+      const boundaryCount = (src.match(/\bpermissionsBoundary\b/g) ?? []).length;
+      totalRoles += roleCount;
+      assert.equal(
+        boundaryCount,
+        roleCount,
+        `${file.slice(REPO_ROOT.length + 1)}: expected ${roleCount} permissionsBoundary entries for ${roleCount} roles, found ${boundaryCount}`,
+      );
+    }
+    assert.ok(totalRoles > 0, "expected at least one aws.iam.Role in services/*/infra");
+  });
+
+  it("every sst.config.ts attaches permissionsBoundary to SST Functions", () => {
+    for (const svc of ["core", "channels", "pitches", "production", "insights"]) {
+      const src = readFileSync(join(REPO_ROOT, "services", svc, "sst.config.ts"), "utf8");
+      assert.match(
+        src,
+        /permissionsBoundary/,
+        `services/${svc}/sst.config.ts must attach permissionsBoundary via $transform`,
+      );
+      assert.match(
+        src,
+        /vf-ci-permissions-boundary/,
+        `services/${svc}/sst.config.ts must reference vf-ci-permissions-boundary`,
+      );
+    }
+  });
+
+  it("no sst.config.ts or deploy.js hard-codes an AWS profile name", () => {
+    const paths = [
+      ...["core", "channels", "pitches", "production", "insights"].map((svc) =>
+        join(REPO_ROOT, "services", svc, "sst.config.ts"),
+      ),
+      join(REPO_ROOT, "packages/testing/pipeline/deploy.js"),
+    ];
+    for (const file of paths) {
+      const src = readFileSync(file, "utf8");
+      const rel = file.slice(REPO_ROOT.length + 1);
+      assert.equal(src.includes('profile: "benjamin"'), false, `${rel} must not hard-code profile: "benjamin"`);
+      assert.equal(src.includes('"benjamin"'), false, `${rel} must not hard-code "benjamin"`);
+    }
+  });
+
   it("requires ALERT_EMAIL when stage is live in alarms and budget infrastructure", () => {
     const prev = process.env[EnvKey.AlertEmail];
     delete process.env[EnvKey.AlertEmail];

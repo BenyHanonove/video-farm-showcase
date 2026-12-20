@@ -1,7 +1,12 @@
 // Node built-ins for script entry detection
 import { fileURLToPath } from "node:url";
 
-// External AWS DynamoDB and S3 SDK clients
+// External AWS Cognito, DynamoDB, S3, and SSM SDK clients
+import {
+  AdminDeleteUserCommand,
+  CognitoIdentityProviderClient,
+  ListUsersCommand,
+} from "@aws-sdk/client-cognito-identity-provider";
 import {
   BatchWriteItemCommand,
   DescribeTableCommand,
@@ -10,27 +15,43 @@ import {
   ScanCommand,
   type AttributeValue,
 } from "@aws-sdk/client-dynamodb";
-import {
-  DeleteObjectsCommand,
-  ListObjectsV2Command,
-  S3Client,
-} from "@aws-sdk/client-s3";
+import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
-// Shared structured logger
+// Shared structured logger and env keys
 import { EnvKey, logger } from "@vf/shared";
 
 const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
 const DEV_TABLE_PREFIX = "VF-Dev-";
 const DEV_BUCKET_PREFIX = "vf-dev-assets-";
 const BATCH_SIZE = 25;
+const MAX_UNPROCESSED_ATTEMPTS = 10;
+const ACCOUNT_ID_PATTERN = /^\d{12}$/;
+const SSM_ASSETS_BUCKET_PARAM = "/vf/dev/assets/bucket";
+const SSM_USER_POOL_ID_PARAM = "/vf/dev/cognito/user-pool-id";
+const STALE_E2E_USER_AGE_MS = 60 * 60 * 1000;
+
+// Email pattern created by ephemeral dev lifecycle tests
+export const EPHEMERAL_E2E_EMAIL = /^e2e-[a-z]+-[0-9a-f]{8}@example\.com$/i;
 
 // Guard helpers preventing accidental writes to live resources
 export function isDevTableName(name: string): boolean {
   return name.startsWith(DEV_TABLE_PREFIX);
 }
 
-export function isDevBucketName(name: string): boolean {
-  return name.startsWith(DEV_BUCKET_PREFIX);
+export function isDevBucketName(name: string, accountId: string): boolean {
+  if (!ACCOUNT_ID_PATTERN.test(accountId)) return false;
+  return name === `${DEV_BUCKET_PREFIX}${accountId}`;
+}
+
+export function isStaleEphemeralE2eUser(
+  email: string | undefined,
+  createdAt: Date | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!email || !createdAt) return false;
+  if (!EPHEMERAL_E2E_EMAIL.test(email)) return false;
+  return nowMs - createdAt.getTime() > STALE_E2E_USER_AGE_MS;
 }
 
 export function assertDevStage(stage: string): void {
@@ -46,6 +67,13 @@ function parseStageArg(argv: string[]): string {
   return process.env[EnvKey.Stage] || "dev";
 }
 
+// Extract the 12-digit AWS account ID from an SSM parameter ARN
+function extractAccountIdFromArn(arn: string | undefined): string | undefined {
+  if (!arn) return undefined;
+  const match = /^arn:aws:ssm:[^:]+:(\d{12}):parameter\//.exec(arn);
+  return match?.[1];
+}
+
 // List all DynamoDB tables belonging to the dev stage
 async function listDevTables(dynamo: DynamoDBClient): Promise<string[]> {
   const names: string[] = [];
@@ -58,24 +86,38 @@ async function listDevTables(dynamo: DynamoDBClient): Promise<string[]> {
   return names.filter(isDevTableName);
 }
 
-// Delete a batch of DynamoDB keys with simple exponential backoff for unprocessed items
+// Delete a batch of DynamoDB keys with bounded retries for unprocessed items
 async function deleteKeyBatch(
   dynamo: DynamoDBClient,
   tableName: string,
   keys: Record<string, AttributeValue>[],
+  retryDelayMs?: number,
 ): Promise<void> {
   let requests = { [tableName]: keys.map((Key) => ({ DeleteRequest: { Key } })) };
-  for (let attempt = 0; requests[tableName]?.length; attempt += 1) {
+  for (let attempt = 0; attempt < MAX_UNPROCESSED_ATTEMPTS && requests[tableName]?.length; attempt += 1) {
     if (attempt > 0) {
-      await new Promise((r) => setTimeout(r, Math.min(2000, 100 * 2 ** attempt)));
+      const delay = retryDelayMs ?? Math.min(2000, 100 * 2 ** attempt);
+      if (delay > 0) {
+        await new Promise((r) => setTimeout(r, delay));
+      }
     }
     const res = await dynamo.send(new BatchWriteItemCommand({ RequestItems: requests }));
     requests = (res.UnprocessedItems as typeof requests | undefined) ?? {};
   }
+  const remaining = requests[tableName]?.length ?? 0;
+  if (remaining > 0) {
+    throw new Error(
+      `Failed to delete ${remaining} unprocessed item(s) from ${tableName} after ${MAX_UNPROCESSED_ATTEMPTS} attempts.`,
+    );
+  }
 }
 
 // Empty all items from a single dev DynamoDB table
-export async function emptyDevTable(dynamo: DynamoDBClient, tableName: string): Promise<number> {
+export async function emptyDevTable(
+  dynamo: DynamoDBClient,
+  tableName: string,
+  opts?: { retryDelayMs?: number },
+): Promise<number> {
   if (!isDevTableName(tableName)) {
     throw new Error(`Refusing to clean non-dev table "${tableName}"`);
   }
@@ -99,7 +141,7 @@ export async function emptyDevTable(dynamo: DynamoDBClient, tableName: string): 
       }),
     );
     if (res.Items?.length) {
-      await deleteKeyBatch(dynamo, tableName, res.Items);
+      await deleteKeyBatch(dynamo, tableName, res.Items, opts?.retryDelayMs);
       deleted += res.Items.length;
     }
     startKey = res.LastEvaluatedKey;
@@ -108,15 +150,21 @@ export async function emptyDevTable(dynamo: DynamoDBClient, tableName: string): 
   return deleted;
 }
 
-// Empty all objects from a single dev assets S3 bucket
-export async function emptyDevBucket(s3: S3Client, bucketName: string): Promise<number> {
-  if (!isDevBucketName(bucketName)) {
-    throw new Error(`Refusing to clean non-dev bucket "${bucketName}"`);
+// Empty all objects from a single dev assets S3 bucket after exact account-scoped verification
+export async function emptyDevBucket(
+  s3: S3Client,
+  bucketName: string,
+  accountId: string,
+): Promise<number> {
+  if (!isDevBucketName(bucketName, accountId)) {
+    throw new Error(`Refusing to clean non-dev bucket "${bucketName}" for account "${accountId}"`);
   }
   let deleted = 0;
   let token: string | undefined;
   do {
-    const list = await s3.send(new ListObjectsV2Command({ Bucket: bucketName, ContinuationToken: token }));
+    const list = await s3.send(
+      new ListObjectsV2Command({ Bucket: bucketName, ContinuationToken: token }),
+    );
     const keys = (list.Contents ?? []).map((o) => o.Key).filter((k): k is string => Boolean(k));
     if (keys.length > 0) {
       await s3.send(
@@ -132,11 +180,73 @@ export async function emptyDevBucket(s3: S3Client, bucketName: string): Promise<
   return deleted;
 }
 
-// Empty all VF-Dev-* DynamoDB tables and vf-dev-assets-* S3 buckets
+// Discover dev assets bucket and account ID from environment or SSM /vf/dev/assets/bucket
+async function resolveDevBucketAndAccount(
+  ssm: SSMClient,
+): Promise<{ bucket: string; accountId: string } | null> {
+  let bucket = process.env[EnvKey.DevAssetsBucket];
+  let accountId = process.env[EnvKey.AwsAccountId];
+
+  if (!bucket || !accountId) {
+    try {
+      const res = await ssm.send(new GetParameterCommand({ Name: SSM_ASSETS_BUCKET_PARAM }));
+      bucket ??= res.Parameter?.Value;
+      accountId ??= extractAccountIdFromArn(res.Parameter?.ARN);
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "ParameterNotFound") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  if (!bucket) return null;
+  if (!accountId || !ACCOUNT_ID_PATTERN.test(accountId)) {
+    throw new Error("Unable to verify AWS account ID for dev assets bucket cleanup.");
+  }
+  return { bucket, accountId };
+}
+
+// Delete stale ephemeral E2E Cognito users older than 1 hour from the dev pool
+export async function cleanStaleEphemeralUsers(
+  cognito: CognitoIdentityProviderClient,
+  userPoolId: string,
+  nowMs: number = Date.now(),
+): Promise<number> {
+  let deleted = 0;
+  let paginationToken: string | undefined;
+  do {
+    const res = await cognito.send(
+      new ListUsersCommand({
+        UserPoolId: userPoolId,
+        PaginationToken: paginationToken,
+      }),
+    );
+    for (const user of res.Users ?? []) {
+      const email =
+        user.Attributes?.find((a) => a.Name === "email")?.Value ?? user.Username;
+      if (user.Username && isStaleEphemeralE2eUser(email, user.UserCreateDate, nowMs)) {
+        await cognito.send(
+          new AdminDeleteUserCommand({
+            UserPoolId: userPoolId,
+            Username: user.Username,
+          }),
+        );
+        deleted += 1;
+      }
+    }
+    paginationToken = res.PaginationToken;
+  } while (paginationToken);
+  return deleted;
+}
+
+// Empty all VF-Dev-* DynamoDB tables, the exact vf-dev-assets-<accountId> S3 bucket, and stale E2E users
 export async function cleanDev(stage: string): Promise<void> {
   assertDevStage(stage);
   const dynamo = new DynamoDBClient({ region: REGION });
   const s3 = new S3Client({ region: REGION });
+  const ssm = new SSMClient({ region: REGION });
+  const cognito = new CognitoIdentityProviderClient({ region: REGION });
 
   const tables = await listDevTables(dynamo);
   if (tables.length === 0) {
@@ -148,15 +258,29 @@ export async function cleanDev(stage: string): Promise<void> {
     }
   }
 
-  const bucket = process.env[EnvKey.DevAssetsBucket];
-  if (bucket) {
-    const count = await emptyDevBucket(s3, bucket);
-    process.stdout.write(`Cleaned ${count} objects from ${bucket}\n`);
+  const resolved = await resolveDevBucketAndAccount(ssm);
+  if (resolved) {
+    const count = await emptyDevBucket(s3, resolved.bucket, resolved.accountId);
+    process.stdout.write(`Cleaned ${count} objects from ${resolved.bucket}\n`);
+  }
+
+  try {
+    const poolRes = await ssm.send(new GetParameterCommand({ Name: SSM_USER_POOL_ID_PARAM }));
+    const userPoolId = poolRes.Parameter?.Value;
+    if (userPoolId) {
+      const count = await cleanStaleEphemeralUsers(cognito, userPoolId);
+      process.stdout.write(`Cleaned ${count} stale ephemeral E2E users from ${userPoolId}\n`);
+    }
+  } catch (err: unknown) {
+    if (!(err instanceof Error && err.name === "ParameterNotFound")) {
+      throw err;
+    }
   }
 }
 
 // CLI entry point
-const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
+const isMain =
+  process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("cleanDev.script")) {
   void (async () => {
     try {

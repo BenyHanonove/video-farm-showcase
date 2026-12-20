@@ -1,0 +1,332 @@
+// Node built-in test runner, assertions, and filesystem helpers
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// CI IAM policy and input validation helpers under test
+import {
+  BOUNDARY_POLICY_NAME,
+  CI_ROLE_NAMES,
+  assertValidAccountId,
+  assertValidRepo,
+  boundaryArn,
+  buildDeployStatements,
+  buildPermissionsBoundary,
+  buildTrustPolicy,
+  type IamPolicyStatement,
+} from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = join(__dirname, "..", "..", "..");
+
+const ACCOUNT_ID = "123456789012";
+const REGION = "eu-west-1";
+
+const FORBIDDEN_WILDCARD_ACTIONS = new Set([
+  "*",
+  "iam:*",
+  "s3:*",
+  "ssm:*",
+  "secretsmanager:*",
+  "dynamodb:*",
+  "lambda:*",
+  "sqs:*",
+  "events:*",
+  "states:*",
+  "logs:*",
+  "sns:*",
+  "cloudformation:*",
+  "ec2:*",
+]);
+
+function toList(value: string | string[] | undefined): string[] {
+  if (!value) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+// Find Allow statements with wildcard Resource and any service-wildcard action
+function findWildcardRisks(statements: IamPolicyStatement[]): IamPolicyStatement[] {
+  return statements.filter((stmt) => {
+    if (stmt.Effect !== "Allow") return false;
+    const resources = toList(stmt.Resource);
+    if (!resources.includes("*")) return false;
+    const actions = toList(stmt.Action);
+    return actions.some((action) => FORBIDDEN_WILDCARD_ACTIONS.has(action) || action.endsWith(":*"));
+  });
+}
+
+describe("CI bootstrap input validation", () => {
+  it("assertValidRepo accepts valid owner/repo and rejects wildcards, paths, blanks, and newlines", () => {
+    assert.equal(assertValidRepo("BenyHanonove/video-farm"), "BenyHanonove/video-farm");
+
+    for (const bad of ["owner/*", "owner", "a/b/c", "", undefined, "owner/repo\n"]) {
+      assert.throws(() => assertValidRepo(bad), /GITHUB_REPO/);
+    }
+  });
+
+  it("assertValidAccountId accepts 12 digits and rejects malformed values", () => {
+    assert.equal(assertValidAccountId("123456789012"), "123456789012");
+
+    for (const bad of ["12345678901", "1234567890123", "12345678901a", "", undefined]) {
+      assert.throws(() => assertValidAccountId(bad), /AWS_ACCOUNT_ID/);
+    }
+  });
+});
+
+describe("CI trust policy builder", () => {
+  it("pins production trust policy with StringEquals on aud, sub, and job_workflow_ref without StringLike", () => {
+    const policy = buildTrustPolicy({
+      providerArn: `arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.githubusercontent.com`,
+      repo: "BenyHanonove/video-farm",
+      environment: "production",
+      workflowFile: "deploy.yml",
+    });
+
+    assert.equal(policy.Version, "2012-10-17");
+    assert.equal(policy.Statement.length, 1);
+    assert.equal(JSON.stringify(policy).includes("StringLike"), false);
+
+    const stmt = policy.Statement[0]!;
+    assert.equal(stmt.Effect, "Allow");
+    assert.equal(stmt.Action, "sts:AssumeRoleWithWebIdentity");
+    assert.deepEqual(stmt.Condition?.StringEquals, {
+      "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+      "token.actions.githubusercontent.com:sub": "repo:BenyHanonove/video-farm:environment:production",
+      "token.actions.githubusercontent.com:job_workflow_ref":
+        "BenyHanonove/video-farm/.github/workflows/deploy.yml@refs/heads/main",
+    });
+  });
+
+  it("scopes dev trust policy sub to environment:dev", () => {
+    const policy = buildTrustPolicy({
+      providerArn: { Ref: "GitHubOidcProvider" },
+      repo: "BenyHanonove/video-farm",
+      environment: "dev",
+      workflowFile: "deploy.yml",
+    });
+
+    const stmt = policy.Statement[0]!;
+    const sub = stmt.Condition?.StringEquals?.["token.actions.githubusercontent.com:sub"];
+    assert.equal(sub, "repo:BenyHanonove/video-farm:environment:dev");
+    assert.equal(JSON.stringify(policy).includes("StringLike"), false);
+  });
+});
+
+describe("CI deploy policy and permissions boundary", () => {
+  it("exports expected role names and boundary ARN helper", () => {
+    assert.equal(BOUNDARY_POLICY_NAME, "vf-ci-permissions-boundary");
+    assert.deepEqual(CI_ROLE_NAMES, { dev: "gha-vf-dev", live: "gha-vf-live" });
+    assert.equal(
+      boundaryArn(ACCOUNT_ID),
+      `arn:aws:iam::${ACCOUNT_ID}:policy/vf-ci-permissions-boundary`,
+    );
+  });
+
+  for (const stage of ["dev", "live"] as const) {
+    describe(`stage: ${stage}`, () => {
+      it("no wildcard risks", () => {
+        const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+        assert.deepEqual(findWildcardRisks(statements), []);
+      });
+
+      it("role and policy creation require the permissions boundary", () => {
+        const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+        const expectedBoundary = boundaryArn(ACCOUNT_ID);
+        const roleMutationActions = [
+          "iam:CreateRole",
+          "iam:PutRolePolicy",
+          "iam:AttachRolePolicy",
+          "iam:PutRolePermissionsBoundary",
+        ];
+
+        for (const action of roleMutationActions) {
+          const matching = statements.filter(
+            (s) => s.Effect === "Allow" && toList(s.Action).includes(action),
+          );
+          assert.ok(matching.length > 0, `expected Allow statement for ${action}`);
+          for (const stmt of matching) {
+            assert.equal(
+              stmt.Condition?.StringEquals?.["iam:PermissionsBoundary"],
+              expectedBoundary,
+              `${action} must require iam:PermissionsBoundary`,
+            );
+          }
+        }
+
+        for (const action of ["iam:CreatePolicy", "iam:CreatePolicyVersion"]) {
+          const matching = statements.filter(
+            (s) => s.Effect === "Allow" && toList(s.Action).includes(action),
+          );
+          assert.ok(matching.length > 0, `expected Allow statement for ${action}`);
+          for (const stmt of matching) {
+            const resources = toList(stmt.Resource);
+            assert.ok(resources.length > 0);
+            for (const res of resources) {
+              assert.match(res, new RegExp(`^arn:aws:iam::${ACCOUNT_ID}:policy/vf-`));
+            }
+          }
+        }
+      });
+
+      it("CI roles and boundary are protected by an explicit deny", () => {
+        const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+        const denies = statements.filter((s) => s.Effect === "Deny");
+
+        const protectsCiRoles = denies.some(
+          (s) =>
+            toList(s.Action).includes("iam:*") &&
+            toList(s.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/gha-vf-*`),
+        );
+        const protectsBoundary = denies.some(
+          (s) =>
+            toList(s.Action).includes("iam:*") &&
+            toList(s.Resource).includes(boundaryArn(ACCOUNT_ID)),
+        );
+        const deniesBoundaryRemoval = denies.some(
+          (s) =>
+            toList(s.Action).includes("iam:DeleteRolePermissionsBoundary") &&
+            toList(s.Resource).includes("*"),
+        );
+
+        assert.equal(protectsCiRoles, true, "must deny iam:* on role/gha-vf-*");
+        assert.equal(protectsBoundary, true, "must deny iam:* on permissions boundary policy");
+        assert.equal(deniesBoundaryRemoval, true, "must deny iam:DeleteRolePermissionsBoundary");
+      });
+
+      it("PassRole is limited by PassedToService", () => {
+        const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+        const passRoleStmts = statements.filter(
+          (s) => s.Effect === "Allow" && toList(s.Action).includes("iam:PassRole"),
+        );
+        assert.ok(passRoleStmts.length > 0, "expected Allow statement for iam:PassRole");
+        const expectedServices = [
+          "lambda.amazonaws.com",
+          "states.amazonaws.com",
+          "events.amazonaws.com",
+          "scheduler.amazonaws.com",
+          "ec2.amazonaws.com",
+          "apigateway.amazonaws.com",
+        ];
+
+        for (const stmt of passRoleStmts) {
+          const passedTo = toList(stmt.Condition?.StringEquals?.["iam:PassedToService"]);
+          for (const svc of expectedServices) {
+            assert.ok(passedTo.includes(svc), `PassRole missing service ${svc}`);
+          }
+          for (const res of toList(stmt.Resource)) {
+            assert.notEqual(res, "*", `PassRole must not allow wildcard resource`);
+            assert.match(res, new RegExp(`^arn:aws:iam::${ACCOUNT_ID}:role/(vf-|sst-)`));
+          }
+        }
+      });
+
+      it("instance profile actions are allowed on vf-<stage>-* profiles", () => {
+        const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+        const requiredActions = [
+          "iam:CreateInstanceProfile",
+          "iam:AddRoleToInstanceProfile",
+          "iam:DeleteInstanceProfile",
+          "iam:RemoveRoleFromInstanceProfile",
+          "iam:GetInstanceProfile",
+        ];
+        const expectedArn = `arn:aws:iam::${ACCOUNT_ID}:instance-profile/vf-${stage}-*`;
+        const matching = statements.find(
+          (s) =>
+            s.Effect === "Allow" &&
+            requiredActions.every((a) => toList(s.Action).includes(a)) &&
+            toList(s.Resource).includes(expectedArn),
+        );
+        assert.ok(matching, `expected instance profile grant on ${expectedArn}`);
+      });
+
+      it("deploy statements contain no cloudformation or iam wildcard", () => {
+        const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+        const allows = statements.filter((s) => s.Effect === "Allow");
+        for (const stmt of allows) {
+          const actions = toList(stmt.Action);
+          assert.equal(actions.includes("cloudformation:*"), false, "no Allow cloudformation:*");
+          assert.equal(actions.includes("iam:*"), false, "no Allow iam:*");
+        }
+      });
+
+      it("deploy roles cannot RunInstances or TerminateInstances", () => {
+        const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+        const allows = statements.filter((s) => s.Effect === "Allow");
+        for (const stmt of allows) {
+          const actions = toList(stmt.Action);
+          assert.equal(actions.includes("ec2:RunInstances"), false);
+          assert.equal(actions.includes("ec2:TerminateInstances"), false);
+          assert.equal(actions.includes("ec2:*"), false);
+        }
+      });
+    });
+  }
+
+  it("dev statements never reference live names", () => {
+    const devText = JSON.stringify(buildDeployStatements(ACCOUNT_ID, REGION, "dev"));
+    assert.equal(devText.includes("vf-live"), false, "dev policy must not reference vf-live");
+    assert.equal(devText.includes("/vf/live"), false, "dev policy must not reference /vf/live");
+  });
+
+  it("live role denies dev names", () => {
+    const liveStatements = buildDeployStatements(ACCOUNT_ID, REGION, "live");
+    const liveDeniesText = JSON.stringify(liveStatements.filter((s) => s.Effect === "Deny"));
+    assert.ok(liveDeniesText.includes("vf-dev-*"), "live policy must deny vf-dev-*");
+    assert.ok(liveDeniesText.includes("VF-Dev-*"), "live policy must deny VF-Dev-*");
+    assert.ok(liveDeniesText.includes("/vf/dev/*"), "live policy must deny /vf/dev/*");
+  });
+
+  it("boundary denies iam except worker PassRole", () => {
+    const boundary = buildPermissionsBoundary(ACCOUNT_ID, REGION);
+    assert.equal(boundary.Version, "2012-10-17");
+
+    const allows = boundary.Statement.filter((s) => s.Effect === "Allow");
+    const denies = boundary.Statement.filter((s) => s.Effect === "Deny");
+
+    const iamAllows = allows.filter((s) => toList(s.Action).some((a) => a.startsWith("iam:")));
+    assert.equal(iamAllows.length, 1, "boundary should only allow one scoped iam:PassRole statement");
+    assert.deepEqual(toList(iamAllows[0]!.Action), ["iam:PassRole"]);
+    assert.deepEqual(toList(iamAllows[0]!.Resource), [
+      `arn:aws:iam::${ACCOUNT_ID}:role/vf-*-render-worker-role`,
+    ]);
+
+    const deniesIam = denies.some((s) => toList(s.Action).includes("iam:*"));
+    const deniesOrg = denies.some(
+      (s) => toList(s.Action).includes("organizations:*") && toList(s.Action).includes("account:*"),
+    );
+    assert.equal(deniesIam, true, "boundary must deny iam:* outside worker PassRole");
+    assert.equal(deniesOrg, true, "boundary must deny organizations:* and account:*");
+  });
+
+  it("docs/CI-IAM.md exists, contains required headings, and documents every wildcard-resource Allow statement by Sid", () => {
+    const docPath = join(REPO_ROOT, "docs", "CI-IAM.md");
+    assert.equal(existsSync(docPath), true, "docs/CI-IAM.md must exist");
+    const doc = readFileSync(docPath, "utf8");
+
+    for (const heading of [
+      "## Design",
+      "## Residual risks",
+      "## Owner checklist",
+      "## SST specifics to confirm",
+      "## Recommendation",
+    ]) {
+      assert.ok(doc.includes(heading), `docs/CI-IAM.md missing heading "${heading}"`);
+    }
+
+    for (const stage of ["dev", "live"] as const) {
+      const wildcardAllows = buildDeployStatements(ACCOUNT_ID, REGION, stage).filter(
+        (s) => s.Effect === "Allow" && toList(s.Resource).includes("*"),
+      );
+      assert.ok(wildcardAllows.length > 0, `expected explicit wildcard-resource statements in ${stage}`);
+      for (const stmt of wildcardAllows) {
+        assert.ok(stmt.Sid, `every Resource: "*" Allow statement must have a Sid`);
+        assert.ok(
+          doc.includes(stmt.Sid),
+          `docs/CI-IAM.md must document residual risk for Sid "${stmt.Sid}"`,
+        );
+      }
+    }
+  });
+});
