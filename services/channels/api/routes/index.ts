@@ -1,0 +1,30 @@
+// Runtime route definition type
+import type { RouteDefinition } from "@vf/runtime";
+
+// Individual channels HTTP routes
+import { approveBiblePostRoute } from "@vf/channels/api/routes/src/bibleApprove.post";
+import { commentBiblePostRoute } from "@vf/channels/api/routes/src/bibleComment.post";
+import { generateBiblePostRoute } from "@vf/channels/api/routes/src/bibleGenerate.post";
+import { updateBiblePutRoute } from "@vf/channels/api/routes/src/bible.put";
+import { createChannelPostRoute } from "@vf/channels/api/routes/src/channel.post";
+import { getChannelGetRoute } from "@vf/channels/api/routes/src/channel.get";
+import { listChannelModelsGetRoute } from "@vf/channels/api/routes/src/channelModels.get";
+import { listChannelsGetRoute } from "@vf/channels/api/routes/src/channels.get";
+import { healthGetRoute } from "@vf/channels/api/routes/src/health.get";
+import { listModelsGetRoute } from "@vf/channels/api/routes/src/models.get";
+import { setChannelModelPutRoute } from "@vf/channels/api/routes/src/channelModel.put";
+
+// Ordered list of all HTTP routes for the channels service
+export const channelsRoutes: readonly RouteDefinition[] = [
+  healthGetRoute,
+  createChannelPostRoute,
+  listChannelsGetRoute,
+  listModelsGetRoute,
+  getChannelGetRoute,
+  generateBiblePostRoute,
+  commentBiblePostRoute,
+  updateBiblePutRoute,
+  approveBiblePostRoute,
+  setChannelModelPutRoute,
+  listChannelModelsGetRoute,
+];
