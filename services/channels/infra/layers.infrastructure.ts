@@ -29,7 +29,7 @@ export function createChannelsLayers(
 
   // Infrastructure adapter: owned tables, SSM defaults read, and EventBridge publish
   const infraFn = new sst.aws.Function("ChannelsInfrastructure", {
-    handler: "infrastructure/infrastructure.handler.handler",
+    handler: "infrastructure/index.handler",
     timeout: "120 seconds",
     memory: "1024 MB",
     environment: {

@@ -178,7 +178,7 @@ export function createRenderFleetInfrastructure(
 
   // Lambda consumer that marks dead-lettered render jobs failed and fails their SFN task token
   const dlqHandler = new sst.aws.Function("RenderDlqHandler", {
-    handler: "infrastructure/dlq.handler.handler",
+    handler: "infrastructure/dlq/dlq.handler.handler",
     timeout: "30 seconds",
     memory: "256 MB",
     environment: {

@@ -21,21 +21,21 @@ import {
   releaseJobClaim,
   runFfmpeg,
 } from "@vf/production/worker/worker.handler";
-import { handleDlqMessage } from "@vf/production/infrastructure/dlq.handler";
+import { handleDlqMessage } from "@vf/production/infrastructure/dlq/dlq.handler";
 import {
   decideFleetAction,
   launchRenderWorker,
   launchWithSpotFallback,
-} from "@vf/production/infrastructure/fleet.ops";
+} from "@vf/production/infrastructure/fleet/fleet.ops";
 import {
   DEFAULT_IDLE_MAX_AGE_MS,
   DEFAULT_MAX_AGE_MS,
   runFleetReaper,
-} from "@vf/production/infrastructure/fleetReaper.job";
+} from "@vf/production/infrastructure/jobs/fleetReaper.job";
 import {
   DEFAULT_MAX_RENDER_INSTANCES,
   runFleetScaler,
-} from "@vf/production/infrastructure/fleetScaler.job";
+} from "@vf/production/infrastructure/jobs/fleetScaler.job";
 import { ConfigError } from "@vf/shared";
 
 describe("render worker FFmpeg args", () => {

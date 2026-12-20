@@ -48,7 +48,7 @@ export function createProductionLayers(
 
   // Infrastructure adapter: Video RW, upstream Channel/ModelSetting/Pitch RO, S3 videos/*, SSM defaults, SFN, EventBridge
   const infraFn = new sst.aws.Function("ProductionInfrastructure", {
-    handler: "infrastructure/infrastructure.handler.handler",
+    handler: "infrastructure/index.handler",
     timeout: "300 seconds",
     memory: "1024 MB",
     environment: {

@@ -434,9 +434,9 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
     const rel = normalizeRel(relative(rootDir, file));
 
     // Rule 1: services/*/application/(queries.ts|*.query.ts) must not import write repos or invoke write ops
-    if (/^services\/[^/]+\/application\/(queries|[^/]+\.query)\.ts$/.test(rel)) {
+    if (/^services\/[^/]+\/application\/(queries|[^/]+\.query|queries\/.+)\.ts$/.test(rel)) {
       for (const spec of extractSpecifiers(file)) {
-        if (spec.includes("-write-repo") || spec.includes(".writeRepo")) {
+        if (spec.includes("-write-repo") || spec.includes(".writeRepo") || spec.includes("/write.repository")) {
           violations.add(`[CQRS] CQRS violation: ${rel} must not import write repository "${spec}"`);
         }
       }
@@ -450,7 +450,7 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
     }
 
     // Rule 2: services/*/infrastructure/(*-read-repo.ts|*.readRepo.ts) must not import write commands or DynamoWriteModel
-    if (/^services\/[^/]+\/infrastructure\/[^/]+(-read-repo|\.readRepo)\.ts$/.test(rel)) {
+    if (/^services\/[^/]+\/infrastructure\/(?:[^/]+(-read-repo|\.readRepo)|[^/]+\/read\.repository)\.ts$/.test(rel)) {
       const content = readFileSync(file, "utf8");
       const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
       for (const name of extractImportedNames(sf)) {
@@ -461,7 +461,7 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
     }
 
     // Rule 3: services/*/infrastructure/(*-write-repo.ts|*.writeRepo.ts) must not import ScanCommand
-    if (/^services\/[^/]+\/infrastructure\/[^/]+(-write-repo|\.writeRepo)\.ts$/.test(rel)) {
+    if (/^services\/[^/]+\/infrastructure\/(?:[^/]+(-write-repo|\.writeRepo)|[^/]+\/write\.repository)\.ts$/.test(rel)) {
       const content = readFileSync(file, "utf8");
       const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
       for (const name of extractImportedNames(sf)) {
@@ -541,6 +541,7 @@ const APPROVED_ROLE_SUFFIXES = new Set([
   "domain",
   "readRepo",
   "writeRepo",
+  "repository",
   "ops",
   "job",
   "step",

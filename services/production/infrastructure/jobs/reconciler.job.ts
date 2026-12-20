@@ -9,7 +9,7 @@ import { loadConfig, logger, type JsonObject } from "@vf/shared";
 import type { VideoRecord } from "@vf/production/domain/video.domain";
 
 // Repository helper for conditional queued -> failed transition
-import { markQueuedFailed } from "@vf/production/infrastructure/video.writeRepo";
+import { markQueuedFailed } from "@vf/production/infrastructure/video/write.repository";
 
 export const DEFAULT_STRANDED_MS = 10 * 60 * 1000;
 

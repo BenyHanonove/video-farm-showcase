@@ -32,7 +32,7 @@ export function createInsightsLayers(
 
   // Infrastructure adapter: owned tables RW, upstream Channel/Video RO, EventBridge publish
   const infraFn = new sst.aws.Function("InsightsInfrastructure", {
-    handler: "infrastructure/infrastructure.handler.handler",
+    handler: "infrastructure/index.handler",
     timeout: "120 seconds",
     memory: "1024 MB",
     environment: {

@@ -21,7 +21,7 @@ import { getPitchQuery } from "@vf/pitches/application/queries/pitch/pitch.get";
 import { listPitchesQuery } from "@vf/pitches/application/queries/pitches/pitches.list";
 
 // Infrastructure CQRS read repo under test
-import { listPitches } from "@vf/pitches/infrastructure/pitch.readRepo";
+import { listPitches } from "@vf/pitches/infrastructure/pitch/read.repository";
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";

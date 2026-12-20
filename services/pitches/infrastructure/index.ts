@@ -23,7 +23,7 @@ import {
   getPitchById,
   listPitches,
   listTopicKeys,
-} from "@vf/pitches/infrastructure/pitch.readRepo";
+} from "@vf/pitches/infrastructure/pitch/read.repository";
 import {
   approvePitch,
   createPlaceholders,
@@ -32,7 +32,7 @@ import {
   saveGeneratedPitch,
   savePitchRevision,
   setPitchRevising,
-} from "@vf/pitches/infrastructure/pitch.writeRepo";
+} from "@vf/pitches/infrastructure/pitch/write.repository";
 import {
   aiGenerateConceptThumb,
   aiGeneratePitches,
@@ -40,7 +40,7 @@ import {
   publishPitchEvent,
   readChannelUpstream,
   resolveModelUpstream,
-} from "@vf/pitches/infrastructure/ai.ops";
+} from "@vf/pitches/infrastructure/ai/ai.ops";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));

@@ -19,7 +19,7 @@ import {
   parseScenesResponse,
   parseScriptResponse,
   type BuildDeps,
-} from "@vf/production/infrastructure/build.ops";
+} from "@vf/production/infrastructure/build/build.ops";
 
 const ctx: RequestContext = {
   requestId: "req-stub-1",

@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import { ConfigError, EnvKey, loadConfig } from "@vf/shared";
 
 // Step config parser under test
-import { parseStepConfig } from "@vf/production/infrastructure/build.ops";
+import { parseStepConfig } from "@vf/production/infrastructure/build/build.ops";
 
 // Insights OAuth state creator under test
-import { createOAuthState, type InsightsWriteDeps } from "@vf/insights/infrastructure/insights.writeRepo";
+import { createOAuthState, type InsightsWriteDeps } from "@vf/insights/infrastructure/insights/write.repository";
 
 describe("loadConfig", () => {
   it("throws one ConfigError naming all missing keys", () => {

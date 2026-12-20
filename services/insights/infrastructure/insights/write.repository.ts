@@ -24,7 +24,7 @@ import {
 import type { ChannelMetricRow, VideoMetricRow } from "@vf/insights/domain/metrics.domain";
 
 // Read-repo helper for loading OAuth state prior to conditional consumption
-import { getOAuthState } from "@vf/insights/infrastructure/insights.readRepo";
+import { getOAuthState } from "@vf/insights/infrastructure/insights/read.repository";
 
 // Write-side dependencies for insights mutations and event publishing
 export interface InsightsWriteDeps {
