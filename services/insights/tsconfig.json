@@ -6,8 +6,6 @@
       "@vf/shared/*": ["../../packages/shared/src/*.ts"],
       "@vf/runtime": ["../../packages/runtime/src/index.ts"],
       "@vf/runtime/*": ["../../packages/runtime/src/*.ts"],
-      "@vf/infra": ["../../packages/infra/src/index.ts"],
-      "@vf/infra/*": ["../../packages/infra/src/*.ts"],
       "@vf/insights/*": ["./*.ts"]
     }
   },

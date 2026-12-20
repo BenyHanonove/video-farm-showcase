@@ -8,8 +8,6 @@
       "@vf/runtime/*": ["../../packages/runtime/src/*.ts"],
       "@vf/providers": ["../../packages/providers/src/index.ts"],
       "@vf/providers/*": ["../../packages/providers/src/*.ts"],
-      "@vf/infra": ["../../packages/infra/src/index.ts"],
-      "@vf/infra/*": ["../../packages/infra/src/*.ts"],
       "@vf/channels/*": ["./*.ts"]
     }
   },

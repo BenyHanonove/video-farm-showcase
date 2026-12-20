@@ -1,6 +1,6 @@
 // Shared stage type and HTTP API builder
 import type { Stage } from "@vf/shared";
-import { createServiceHttpApi } from "@vf/infra";
+import { createServiceHttpApi } from "@vf/runtime/infra/index";
 
 // All JWT-protected routes for the channels service
 const PROTECTED_ROUTES = [
