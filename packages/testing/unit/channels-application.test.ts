@@ -12,7 +12,7 @@ import { editBibleCommand } from "@vf/channels/application/commands/src/bible.ed
 import { generateBibleCommand } from "@vf/channels/application/commands/src/bible.generate";
 import { setModelCommand } from "@vf/channels/application/commands/src/model.set";
 import { runGenerateBibleJob } from "@vf/channels/application/jobs/src/generateBible.job";
-import { listChannelsQuery } from "@vf/channels/application/queries/src/listChannels.query";
+import { listChannelsQuery } from "@vf/channels/application/queries/src/channel.list";
 
 const ctx: RequestContext = {
   requestId: "req-1",

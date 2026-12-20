@@ -17,8 +17,8 @@ import { batchPitchesCommand } from "@vf/pitches/application/commands/src/pitche
 import { generatePitchesCommand } from "@vf/pitches/application/commands/src/pitches.generate";
 import { rejectPitchCommand } from "@vf/pitches/application/commands/src/pitch.reject";
 import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/src/generatePitches.job";
-import { getPitchQuery } from "@vf/pitches/application/queries/src/getPitch.query";
-import { listPitchesQuery } from "@vf/pitches/application/queries/src/listPitches.query";
+import { getPitchQuery } from "@vf/pitches/application/queries/src/pitch.get";
+import { listPitchesQuery } from "@vf/pitches/application/queries/src/pitches.list";
 
 // Infrastructure CQRS read repo under test
 import { listPitches } from "@vf/pitches/infrastructure/pitch.readRepo";

@@ -6,9 +6,9 @@ import { completeLinkCommand } from "@vf/insights/application/commands/src/link.
 import { startLinkCommand } from "@vf/insights/application/commands/src/link.start";
 import { syncNowCommand } from "@vf/insights/application/commands/src/youtube.sync";
 import { unlinkCommand } from "@vf/insights/application/commands/src/youtube.unlink";
-import { getChannelMetricsQuery } from "@vf/insights/application/queries/src/getChannelMetrics.query";
-import { getSummaryQuery } from "@vf/insights/application/queries/src/getSummary.query";
-import { getVideoMetricsQuery } from "@vf/insights/application/queries/src/getVideoMetrics.query";
+import { getChannelMetricsQuery } from "@vf/insights/application/queries/src/channelMetrics.get";
+import { getSummaryQuery } from "@vf/insights/application/queries/src/summary.get";
+import { getVideoMetricsQuery } from "@vf/insights/application/queries/src/videoMetrics.get";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

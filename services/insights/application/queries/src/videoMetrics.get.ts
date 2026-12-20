@@ -6,7 +6,7 @@ import type { VideoMetricDto } from "@vf/insights/domain/insights.contract";
 import { toVideoMetricDto, type VideoMetricRow } from "@vf/insights/domain/metrics.domain";
 
 // Internal ownership check helper
-import { assertChannelOwner } from "@vf/insights/application/queries/src/assertChannelOwner.query";
+import { assertChannelOwner } from "@vf/insights/application/queries/src/channelOwner.assert";
 
 export async function getVideoMetricsQuery(
   invoker: Invoker,

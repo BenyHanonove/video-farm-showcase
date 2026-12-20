@@ -13,10 +13,10 @@ import { reviseBibleCommand } from "@vf/channels/application/commands/src/bible.
 import { setModelCommand } from "@vf/channels/application/commands/src/model.set";
 import { runGenerateBibleJob } from "@vf/channels/application/jobs/src/generateBible.job";
 import { runReviseBibleJob } from "@vf/channels/application/jobs/src/reviseBible.job";
-import { getChannelModelsQuery } from "@vf/channels/application/queries/src/getChannelModels.query";
-import { getChannelQuery } from "@vf/channels/application/queries/src/getChannel.query";
-import { listChannelsQuery } from "@vf/channels/application/queries/src/listChannels.query";
-import { listModelsQuery } from "@vf/channels/application/queries/src/listModels.query";
+import { getChannelModelsQuery } from "@vf/channels/application/queries/src/channelModels.get";
+import { getChannelQuery } from "@vf/channels/application/queries/src/channel.get";
+import { listChannelsQuery } from "@vf/channels/application/queries/src/channel.list";
+import { listModelsQuery } from "@vf/channels/application/queries/src/models.list";
 
 // Domain input types
 import type { CreateChannelInput } from "@vf/channels/domain/channel.domain";
