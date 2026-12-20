@@ -10,7 +10,7 @@ import type {
   ProviderResult,
   SpeechProvider,
   SpeechRequest,
-} from "@vf/providers/providers.types";
+} from "@vf/providers/clients/src/types/providers.types";
 
 // Minimal valid 1x1 transparent PNG fixture
 const TINY_PNG = new Uint8Array(

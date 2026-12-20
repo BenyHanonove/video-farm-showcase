@@ -2,7 +2,17 @@
 import { DomainException, type JsonObject } from "@vf/shared";
 import { TimeoutError, withRetry } from "@vf/runtime/retry/index";
 
-// Provider interfaces and injectable fetch type
+// Provider interfaces, injectable fetch type, and OpenRouter constants/types
+import {
+  DEFAULT_ATTEMPT_TIMEOUT_MS,
+  DEFAULT_BASE_DELAY_MS,
+  DEFAULT_MAX_ATTEMPTS,
+  DEFAULT_MAX_DELAY_MS,
+  MAX_RESPONSE_BYTES,
+  NETWORK_ERROR_CODES,
+  OPENROUTER_BASE,
+} from "@vf/providers/clients/src/consts/openrouter.consts";
+import type { OpenRouterResilienceOptions } from "@vf/providers/clients/src/types/openrouter.types";
 import type {
   ChatProvider,
   ChatRequest,
@@ -12,34 +22,7 @@ import type {
   ProviderResult,
   SpeechProvider,
   SpeechRequest,
-} from "@vf/providers/providers.types";
-
-const OPENROUTER_BASE = "https://openrouter.ai/api/v1";
-const MAX_RESPONSE_BYTES = 25 * 1024 * 1024;
-const DEFAULT_MAX_ATTEMPTS = 3;
-const DEFAULT_BASE_DELAY_MS = 500;
-const DEFAULT_MAX_DELAY_MS = 8_000;
-const DEFAULT_ATTEMPT_TIMEOUT_MS = 60_000;
-
-const NETWORK_ERROR_CODES = new Set([
-  "ECONNRESET",
-  "ETIMEDOUT",
-  "ENOTFOUND",
-  "ECONNREFUSED",
-  "EAI_AGAIN",
-  "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_SOCKET",
-]);
-
-export interface OpenRouterResilienceOptions {
-  maxAttempts?: number;
-  baseDelayMs?: number;
-  maxDelayMs?: number;
-  attemptTimeoutMs?: number;
-  fallbackModel?: string;
-  sleep?: (ms: number) => Promise<void>;
-  random?: () => number;
-}
+} from "@vf/providers/clients/src/types/providers.types";
 
 class OpenRouterHttpError extends Error {
   readonly status: number;
