@@ -37,6 +37,7 @@ import {
 } from "@vf/production/infrastructure/video/write.repository";
 import {
   buildCheckArtifacts,
+  verifyPitchApproved,
   buildEnqueueRender,
   buildFinalize,
   buildLoadContext,
@@ -132,11 +133,14 @@ export const handler = createLayerHandler({
   "build.saveManifest": (payload) =>
     buildSaveManifest(deps, payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),
   "build.enqueueRender": (payload) => buildEnqueueRender(deps, payload as { channelId: string; videoId: string }),
+  "pitchRead.verifyApproved": (payload) =>
+    verifyPitchApproved(deps, payload as { channelId: string; pitchId: string }),
   "build.checkArtifacts": (payload) =>
     buildCheckArtifacts(deps, payload as { channelId: string; videoId: string; step: string }),
   "build.verifyRender": (payload) => buildVerifyRender(deps, payload as { channelId: string; videoId: string }),
   "videoRepo.setPackageVideo": (payload) =>
     setPackageVideo(deps.doc, deps.videoTable, payload as { channelId: string; id: string; videoKey: string }),
+  "jobs.dispatch": (payload) => publishProductionEvent(deps.events, deps.busName, "production.job.requested", payload as JsonObject),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue };
     return publishProductionEvent(deps.events, deps.busName, p.detailType, p.detail);

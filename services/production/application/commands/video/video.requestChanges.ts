@@ -1,10 +1,10 @@
 // Shared invoker port, validation helper, and response helpers
-import { err, requireNonEmpty, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
+import { dispatchAsyncJob, err, ok, requireNonEmpty, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain types
 import type { VideoDto } from "@vf/production/domain/video.domain";
 
-// Request changes (metadata/thumbnail revise inline; rebuild restarts workflow)
+// Request changes (metadata/thumbnail revise in an async job; rebuild restarts the workflow)
 export async function requestChangesCommand(
   invoker: Invoker,
   input: { id: string; text: string; scope: "metadata" | "thumbnail" | "rebuild"; timestamp: number },
@@ -42,14 +42,21 @@ export async function requestChangesCommand(
     return updated;
   }
 
-  await invoker.call("infrastructure", "build.finalize", {
-    channelId: updated.data.channelId,
-    videoId: updated.data.id,
-  }, ctx);
-  await invoker.call("infrastructure", "videoRepo.updateStatus", {
-    channelId: updated.data.channelId,
-    id: updated.data.id,
-    status: "awaiting_approval",
-  }, ctx);
-  return invoker.call<VideoDto>("infrastructure", "videoRepo.getById", { id: updated.data.id }, ctx);
+  // Metadata and thumbnail revisions run asynchronously so the request never waits on the model
+  const dispatched = await dispatchAsyncJob(
+    invoker,
+    "production.job.reviseMetadata",
+    { channelId: updated.data.channelId, videoId: updated.data.id, scope: input.scope },
+    ctx,
+  );
+  if (!dispatched.ok) {
+    await invoker.call("infrastructure", "videoRepo.updateStatus", {
+      channelId: updated.data.channelId,
+      id: updated.data.id,
+      status: "awaiting_approval",
+      from: ["changes_requested"],
+    }, ctx);
+    return dispatched;
+  }
+  return ok(updated.data);
 }

@@ -49,6 +49,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       async call(_target, op, payload) {
         calls.push({ op, payload });
         const p = payload as Record<string, string>;
+        if (op === "pitchRead.verifyApproved") return ok({ approved: true }) as never;
         if (op === "videoRepo.createQueued") {
           const pitchId = p.pitchId ?? "";
           const existing = records.get(pitchId);
@@ -127,6 +128,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
     const recordedArns: string[] = [];
     const invoker: Invoker = {
       async call(_target, op, payload) {
+        if (op === "pitchRead.verifyApproved") return ok({ approved: true }) as never;
         if (op === "videoRepo.createQueued") return ok({ created: true }) as never;
         if (op === "workflow.start") {
           const p = payload as { videoId: string; attempt?: number } & JsonObject;
@@ -249,6 +251,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
 
     const invoker: Invoker = {
       async call(_target, op, payload) {
+        if (op === "pitchRead.verifyApproved") return ok({ approved: true }) as never;
         if (op === "videoRepo.createQueued") {
           // Simulates createQueuedVideo reading the failed record (attempt: 1, executionArn: existingArn)
           // and returning attempt: 2
@@ -318,5 +321,21 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       2,
     );
     assert.match(String(updateCmd.input.UpdateExpression), /REMOVE executionArn, failure/);
+  });
+});
+
+describe("pitch approval gate (H5 T11)", () => {
+  it("does not create a video when the pitch is not approved", async () => {
+    const calls: string[] = [];
+    const invoker: Invoker = {
+      async call(_t, op) {
+        calls.push(op);
+        if (op === "pitchRead.verifyApproved") return err("Conflict", "Pitch is not approved");
+        return ok({}) as never;
+      },
+    };
+    const res = await startBuildCommand(invoker, { channelId: "c", pitchId: "p" }, ctx);
+    assert.equal(res.ok, false);
+    assert.deepEqual(calls, ["pitchRead.verifyApproved"]);
   });
 });

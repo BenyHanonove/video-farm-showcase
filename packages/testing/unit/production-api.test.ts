@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
-import { EnvKey, ok, type Invoker } from "@vf/shared";
+import { EnvKey, err, ok, type Invoker, type JsonValue, type LayerResponse } from "@vf/shared";
 
 // DTO contracts under test
 import {
@@ -112,7 +112,7 @@ describe("production API layer", () => {
     );
     assert.equal(
       (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/changes`, { claims: adminClaims, body: { text: "brighter thumb", scope: "thumbnail", timestamp: 1000 } }))).statusCode,
-      200,
+      202,
     );
     assert.equal(
       (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/reject`, { claims: adminClaims, body: { timestamp: 1000, reason: "off topic" } }))).statusCode,
@@ -236,5 +236,56 @@ describe("production API layer", () => {
     assert.equal(VideoTableSchema.rangeKey, "id");
     assert.equal(RenderJobTableSchema.logicalName, "RenderJob");
     assert.equal(RenderJobTableSchema.hashKey, "id");
+  });
+});
+
+describe("pitch.approved trigger and job envelope (H5 T11/T10)", () => {
+  const goodDetail = { channelId: VALID_CHANNEL_ID, pitchId: VALID_PITCH_ID, revision: 1, ownerId: "owner-1" };
+
+  function recorder(result: LayerResponse<JsonValue>) {
+    const ops: string[] = [];
+    const invoker: Invoker = {
+      async call(_t, op) {
+        ops.push(op);
+        return result as never;
+      },
+    };
+    return { ops, handler: createProductionApiHandler(invoker, "dev") };
+  }
+
+  it("ignores events from another source or with malformed ids", async () => {
+    const { ops, handler } = recorder(ok({}));
+    const wrongSource = await handler({ source: "evil", "detail-type": "pitch.approved", detail: goodDetail });
+    const badId = await handler({ source: "vf.pitches", "detail-type": "pitch.approved", detail: { ...goodDetail, pitchId: "../x" } });
+    const noOwner = await handler({ source: "vf.pitches", "detail-type": "pitch.approved", detail: { ...goodDetail, ownerId: undefined } });
+    assert.equal((wrongSource as { statusCode: number }).statusCode, 400);
+    assert.equal((badId as { statusCode: number }).statusCode, 400);
+    assert.equal((noOwner as { statusCode: number }).statusCode, 400);
+    assert.deepEqual(ops, []);
+  });
+
+  it("throws on a transient failure so EventBridge retries and the DLQ applies", async () => {
+    const { handler } = recorder(err("Upstream", "boom"));
+    await assert.rejects(() => handler({ source: "vf.pitches", "detail-type": "pitch.approved", detail: goodDetail }));
+  });
+
+  it("does not retry a pitch that is not approved", async () => {
+    const { handler } = recorder(err("Conflict", "Pitch is not approved"));
+    const res = await handler({ source: "vf.pitches", "detail-type": "pitch.approved", detail: goodDetail });
+    assert.equal((res as { statusCode: number }).statusCode, 200);
+  });
+
+  it("runs an allowed production job and rejects other ops", async () => {
+    const { ops, handler } = recorder(ok({ revised: true }));
+    const job = (op: string): never => ({
+      source: "vf.production",
+      "detail-type": "production.job.requested",
+      detail: { op, payload: { channelId: VALID_CHANNEL_ID, videoId: VALID_PITCH_ID, scope: "metadata" }, ctx: { requestId: "r", ownerId: "owner-1", stage: "dev" } },
+    }) as never;
+    const ok1 = await handler(job("production.job.reviseMetadata"));
+    const bad = await handler(job("production.command.approve"));
+    assert.equal((ok1 as { statusCode: number }).statusCode, 200);
+    assert.equal((bad as { statusCode: number }).statusCode, 400);
+    assert.deepEqual(ops, ["production.job.reviseMetadata"]);
   });
 });

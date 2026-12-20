@@ -11,6 +11,7 @@ import { buildDriveUploadChunks } from "@vf/production/infrastructure/drive/driv
 import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
 import { markPublishedCommand } from "@vf/production/application/commands/video/video.publish";
 import { rejectVideoCommand } from "@vf/production/application/commands/video/video.reject";
+import { runReviseMetadataJob } from "@vf/production/application/jobs/video/video.reviseMetadata.job";
 import { requestChangesCommand } from "@vf/production/application/commands/video/video.requestChanges";
 import { listVideos } from "@vf/production/infrastructure/video/read.repository";
 import { markQueuedFailed } from "@vf/production/infrastructure/video/write.repository";
@@ -52,22 +53,62 @@ describe("production review loop commands", () => {
     assert.deepEqual(calls, ["videoRepo.getById", "build.verifyRender", "videoRepo.approve", "events.publish"]);
   });
 
-  it("handles changes scope metadata by re-running finalize and returning awaiting_approval", async () => {
-    const calls: string[] = [];
+  it("metadata changes dispatch an async job instead of running finalize inline", async () => {
+    const calls: Array<{ op: string; payload: JsonObject }> = [];
     const invoker: Invoker = {
-      async call(_target, op) {
-        calls.push(op);
+      async call(_target, op, payload) {
+        calls.push({ op, payload: payload as JsonObject });
         if (op === "videoRepo.addComment") return ok({ id: "v1", channelId: "c1" }) as never;
-        if (op === "build.finalize") return ok({ thumbKey: "k" }) as never;
-        if (op === "videoRepo.updateStatus") return ok({ ok: true }) as never;
-        if (op === "videoRepo.getById") return ok({ id: "v1", channelId: "c1", status: "awaiting_approval" }) as never;
+        if (op === "jobs.dispatch") return ok({ ok: true }) as never;
         return err("Validation", `unexpected ${op}`);
       },
     };
     const res = await requestChangesCommand(invoker, { id: "v1", text: "brighter thumb", scope: "metadata", timestamp: 10 }, ctx);
     assert.equal(res.ok, true);
-    assert.ok(calls.includes("build.finalize"));
+    assert.equal(calls.some((c) => c.op === "build.finalize"), false);
+    const dispatch = calls.find((c) => c.op === "jobs.dispatch");
+    assert.equal(dispatch?.payload.op, "production.job.reviseMetadata");
+  });
+
+  it("puts the video back in review when the job cannot be dispatched", async () => {
+    const calls: string[] = [];
+    const invoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        if (op === "videoRepo.addComment") return ok({ id: "v1", channelId: "c1" }) as never;
+        if (op === "jobs.dispatch") return err("Upstream", "bus down");
+        if (op === "videoRepo.updateStatus") return ok({ ok: true }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const res = await requestChangesCommand(invoker, { id: "v1", text: "x", scope: "metadata", timestamp: 10 }, ctx);
+    assert.equal(res.ok, false);
     assert.ok(calls.includes("videoRepo.updateStatus"));
+  });
+
+  it("the revise job finalizes once and a duplicate delivery does nothing", async () => {
+    let status = "changes_requested";
+    let finalizeCalls = 0;
+    const invoker: Invoker = {
+      async call(_target, op) {
+        if (op === "videoRepo.getById") return ok({ id: "v1", channelId: "c1", status, timestamp: 1 }) as never;
+        if (op === "build.finalize") {
+          finalizeCalls += 1;
+          return ok({ thumbKey: "k" }) as never;
+        }
+        if (op === "videoRepo.updateStatus") {
+          status = "awaiting_approval";
+          return ok({ ok: true }) as never;
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const input = { channelId: "c1", videoId: "v1", scope: "metadata" };
+    const first = await runReviseMetadataJob(invoker, input, ctx);
+    const second = await runReviseMetadataJob(invoker, input, ctx);
+    assert.equal(first.ok && first.data.revised, true);
+    assert.equal(second.ok && second.data.revised, false);
+    assert.equal(finalizeCalls, 1);
   });
 
   it("handles changes scope rebuild with attempt+1, resumeFrom script, and setQueuedForRetry", async () => {

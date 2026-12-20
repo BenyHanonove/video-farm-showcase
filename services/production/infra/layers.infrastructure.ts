@@ -109,6 +109,7 @@ export function createProductionLayers(
       {
         actions: ["events:PutEvents"],
         resources: [upstream.eventBusArn],
+        conditions: [{ test: "StringEquals", variable: "events:source", values: ["vf.production"] }],
       },
     ],
   });

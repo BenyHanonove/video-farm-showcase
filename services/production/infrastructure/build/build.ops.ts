@@ -80,6 +80,7 @@ const PitchReadTableSchema = defineDynamoTable({
   recordSchema: z
     .object({
       title: z.string().optional(),
+      status: z.string().optional(),
       brief: z.unknown().optional(),
     })
     .passthrough(),
@@ -416,12 +417,29 @@ async function loadChannelAndPitch(
   return ok({ channel: chRes.data, pitch: pitchRes.data });
 }
 
-// Owner feedback from rebuild review comments of this video
-async function loadRebuildFeedback(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<string[]> {
+// Confirm the pitch exists and is approved before any build starts (the event itself is not trusted)
+export async function verifyPitchApproved(
+  deps: Pick<BuildDeps, "doc" | "pitchTable">,
+  input: { channelId: string; pitchId: string },
+): Promise<LayerResponse<{ approved: true }>> {
+  const pitchRead = new DynamoReadModel(deps.doc, deps.pitchTable, PitchReadTableSchema);
+  const res = await pitchRead.get({ channelId: input.channelId, id: input.pitchId });
+  if (!res.ok) return res;
+  if (!res.data) return err("NotFound", "Pitch not found");
+  if (res.data.status !== "approved") return err("Conflict", "Pitch is not approved");
+  return ok({ approved: true });
+}
+
+// Owner feedback from review comments of this video, limited to the given scopes
+async function loadReviewFeedback(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+  scopes: readonly string[],
+): Promise<string[]> {
   const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
   const res = await videoRead.get({ channelId: input.channelId, id: input.videoId });
   if (!res.ok || !res.data) return [];
-  return res.data.reviewComments.filter((c) => c.scope === "rebuild").map((c) => c.text);
+  return res.data.reviewComments.filter((c) => scopes.includes(c.scope)).map((c) => c.text);
 }
 
 // Step 2: research notes -> S3
@@ -581,7 +599,7 @@ export async function buildScript(
     0,
     MAX_RESEARCH_PROMPT_CHARS,
   );
-  const feedback = await loadRebuildFeedback(deps, input);
+  const feedback = await loadReviewFeedback(deps, input, ["rebuild"]);
   const researchJson = feedback.length > 0 ? JSON.stringify({ notes: notesText, ownerFeedback: feedback }) : notesText;
   const bannedTopics = channel.bible?.bannedTopics ?? [];
   const minMinutes = channel.bible?.length?.minMinutes ?? 8;
@@ -800,13 +818,16 @@ export async function buildFinalize(
     workKey(input.channelId, input.videoId, "script.json"),
   );
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
+  const feedback = await loadReviewFeedback(deps, input, ["metadata", "thumbnail"]);
   const metaRes = await metaProviders.chat.complete({
     model: metaSetting.model,
     fallbackModel: metaSetting.fallbackModel,
     task: "metadata",
     messages: buildMetadataPrompt({
       title: pitch.title ?? "Untitled",
-      scriptSummary: `${script.hook} ${script.body}`.slice(0, SCRIPT_SUMMARY_CHARS),
+      scriptSummary: `${`${script.hook} ${script.body}`.slice(0, SCRIPT_SUMMARY_CHARS)}${
+        feedback.length > 0 ? `\nOwner feedback: ${feedback.join(" | ")}` : ""
+      }`,
       chapters: scenes.map((sc) => sc.overlayText).filter(Boolean),
     }),
     json: true,

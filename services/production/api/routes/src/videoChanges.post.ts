@@ -33,6 +33,8 @@ export const videoChangesPostRoute: RouteDefinition = {
     const out = validateOutputDto(VideoDtoSchema, res.data as z.input<typeof VideoDtoSchema>, "VideoDto");
     if (!out.ok) return layerErrorToHttp(out);
 
-    return toHttpResponse(StatusCodes.OK, "Changes processed", out.data);
+    // Metadata and thumbnail revisions are asynchronous; a rebuild is already started
+    const accepted = dto.data.scope !== "rebuild";
+    return toHttpResponse(accepted ? StatusCodes.ACCEPTED : StatusCodes.OK, accepted ? "Revision accepted" : "Rebuild started", out.data);
   },
 };

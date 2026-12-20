@@ -25,6 +25,7 @@ describe("production application CQRS", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         calls.push(op);
+        if (op === "pitchRead.verifyApproved") return ok({ approved: true }) as never;
         if (op === "videoRepo.createQueued") return ok({ created: true, video: { id: "p1", channelId: "c1" } }) as never;
         if (op === "workflow.start") return ok({ executionArn: "arn:aws:states:exec-1" }) as never;
         if (op === "videoRepo.setExecutionArn") return ok({ ok: true }) as never;
@@ -33,7 +34,7 @@ describe("production application CQRS", () => {
     };
     const res = await startBuildCommand(invoker, { channelId: "c1", pitchId: "p1" }, ctx);
     assert.equal(res.ok, true);
-    assert.deepEqual(calls, ["videoRepo.createQueued", "workflow.start", "videoRepo.setExecutionArn"]);
+    assert.deepEqual(calls, ["pitchRead.verifyApproved", "videoRepo.createQueued", "workflow.start", "videoRepo.setExecutionArn"]);
 
     // Duplicate pitch.approved must NOT start a second workflow execution
     const dupCalls: string[] = [];
@@ -45,7 +46,7 @@ describe("production application CQRS", () => {
     };
     const dup = await startBuildCommand(dupInvoker, { channelId: "c1", pitchId: "p1" }, ctx);
     assert.equal(dup.ok, true);
-    assert.deepEqual(dupCalls, ["videoRepo.createQueued"]);
+    assert.deepEqual(dupCalls, ["pitchRead.verifyApproved", "videoRepo.createQueued"]);
   });
 
   it("retries only videos in failed status", async () => {

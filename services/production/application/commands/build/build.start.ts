@@ -7,6 +7,10 @@ export async function startBuildCommand(
   input: { channelId: string; pitchId: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ started: boolean; videoId: string }>> {
+  // Only an approved pitch may start a build
+  const approved = await invoker.call("infrastructure", "pitchRead.verifyApproved", input, ctx);
+  if (!approved.ok) return approved;
+
   const created = await invoker.call<{ created: boolean; attempt?: number }>("infrastructure", "videoRepo.createQueued", input, ctx);
   if (!created.ok) return created;
   if (!created.data.created) return ok({ started: false, videoId: input.pitchId });
