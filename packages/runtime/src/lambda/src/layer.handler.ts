@@ -6,18 +6,10 @@ import {
   type JsonValue,
   type LayerRequest,
   type LayerResponse,
-  type RequestContext,
 } from "@vf/shared";
 
-// Layer operation handler signature
-export type LayerPayload = JsonValue | object;
-
-export type OpHandler<P = LayerPayload, R = LayerPayload | void | undefined> = (
-  payload: P,
-  ctx: RequestContext,
-) => Promise<LayerResponse<R>>;
-
-export type LayerRegistry = Record<string, OpHandler<LayerPayload, LayerPayload | void | undefined>>;
+// Internal Lambda handler types
+import type { LayerPayload, LayerRegistry } from "@vf/runtime/lambda/src/types/lambda.types";
 
 // Runtime guard validating incoming Lambda layer requests
 function isLayerRequest(input: LayerRequest<JsonValue> | JsonValue): input is LayerRequest<JsonValue> {

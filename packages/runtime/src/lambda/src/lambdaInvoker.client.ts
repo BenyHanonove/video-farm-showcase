@@ -15,40 +15,18 @@ import {
   type RequestContext,
 } from "@vf/shared";
 import { isTransientAwsError, withRetry } from "@vf/runtime/retry/index";
-
-// Operations that must not be automatically retried on transient errors
-export const NON_IDEMPOTENT_OPS: ReadonlySet<string> = new Set([
-  "workflow.start",
-  "videoRepo.createQueued",
-]);
-
-const DEFAULT_ATTEMPT_TIMEOUT_MS = 120_000;
-const DEFAULT_MAX_ATTEMPTS = 3;
-const DEFAULT_BASE_DELAY_MS = 200;
-const DEFAULT_MAX_DELAY_MS = 4_000;
-
-export interface LambdaInvokerOptions {
-  attemptTimeoutMs?: number;
-  maxAttempts?: number;
-  baseDelayMs?: number;
-  maxDelayMs?: number;
-  nonIdempotentOps?: ReadonlySet<string>;
-  sleep?: (ms: number) => Promise<void>;
-  random?: () => number;
-}
-
-// Minimal Lambda send interface for testability
-export interface LambdaSendClient {
-  send(
-    command: InvokeCommand,
-    options?: { abortSignal?: AbortSignal },
-  ): Promise<{
-    FunctionError?: string;
-    Payload?: Uint8Array;
-  }>;
-}
-
-export type TargetArnMap = Partial<Record<LayerTarget, string>>;
+import {
+  DEFAULT_ATTEMPT_TIMEOUT_MS,
+  DEFAULT_BASE_DELAY_MS,
+  DEFAULT_MAX_ATTEMPTS,
+  DEFAULT_MAX_DELAY_MS,
+  NON_IDEMPOTENT_OPS,
+} from "@vf/runtime/lambda/src/consts/lambda.consts";
+import type {
+  LambdaInvokerOptions,
+  LambdaSendClient,
+  TargetArnMap,
+} from "@vf/runtime/lambda/src/types/lambda.types";
 
 // Shared client reused across warm Lambda invocations
 const defaultLambdaClient = new LambdaClient({});
