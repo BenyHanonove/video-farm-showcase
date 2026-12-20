@@ -8,8 +8,8 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 
 // Shared layer contract and typed DynamoDB table schema
-import { err, ok, type LayerResponse } from "@vf/shared/layer.contract";
-import type { DynamoTableSchema } from "@vf/shared/dynamo.schema";
+import { err, ok, type LayerResponse } from "@vf/shared/contracts/index";
+import type { DynamoTableSchema } from "@vf/shared/contracts/index";
 
 // Internal DynamoDB types and validation helpers
 import type { DynamoWriteClient } from "@vf/runtime/db/src/types/dynamo.types";

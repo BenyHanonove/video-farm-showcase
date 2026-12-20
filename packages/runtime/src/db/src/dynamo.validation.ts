@@ -2,9 +2,9 @@
 import type { z } from "zod";
 
 // Shared layer contract, DTO helpers, and JSON types
-import { zodIssuesToJson } from "@vf/shared/base.dto";
-import type { JsonValue } from "@vf/shared/json.types";
-import { err, ok, type LayerResponse } from "@vf/shared/layer.contract";
+import { zodIssuesToJson } from "@vf/shared/contracts/index";
+import type { JsonValue } from "@vf/shared/json/index";
+import { err, ok, type LayerResponse } from "@vf/shared/contracts/index";
 
 // Internal DynamoDB types
 import type { DynamoAttributeRecord, DynamoItemValue } from "@vf/runtime/db/src/types/dynamo.types";

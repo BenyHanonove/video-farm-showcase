@@ -9,7 +9,7 @@ import type {
 } from "@aws-sdk/lib-dynamodb";
 
 // Shared JSON types
-import type { JsonValue } from "@vf/shared/json.types";
+import type { JsonValue } from "@vf/shared/json/index";
 
 // Raw DynamoDB attribute map
 export type DynamoAttributeRecord = Record<string, object | string | number | boolean | null>;

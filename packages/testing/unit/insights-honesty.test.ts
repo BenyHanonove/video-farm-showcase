@@ -14,7 +14,7 @@ import {
   type Invoker,
   type RequestContext,
 } from "@vf/shared";
-import type { JsonObject, JsonValue } from "@vf/shared/json.types";
+import type { JsonObject, JsonValue } from "@vf/shared/json/index";
 
 // Runtime CQRS client interfaces
 import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";

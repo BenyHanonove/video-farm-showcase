@@ -1,5 +1,5 @@
 // Shared strict JSON types (no unknown/any)
-import type { JsonObject } from "@vf/shared/json.types";
+import type { JsonObject } from "@vf/shared/json/index";
 
 // Shared fetch signature for injectable HTTP fixtures in unit tests
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

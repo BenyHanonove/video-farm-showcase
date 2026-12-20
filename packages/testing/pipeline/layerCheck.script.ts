@@ -524,6 +524,7 @@ const APPROVED_ROLE_SUFFIXES = new Set([
   "read",
   "write",
   "validation",
+  "utils",
   "http",
   "retry",
   "get",

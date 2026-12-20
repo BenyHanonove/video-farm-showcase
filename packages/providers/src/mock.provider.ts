@@ -1,5 +1,5 @@
 // Shared strict JSON types (no unknown/any)
-import type { JsonValue } from "@vf/shared/json.types";
+import type { JsonValue } from "@vf/shared/json/index";
 
 // Provider interfaces for deterministic mock implementations
 import type {

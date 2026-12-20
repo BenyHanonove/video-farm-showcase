@@ -1,6 +1,6 @@
 // Node built-ins for test runner, assertions, and ephemeral passwords
 import { describe, it, before, after } from "node:test";
-import type { JsonObject } from "@vf/shared/json.types";
+import type { JsonObject } from "@vf/shared/json/index";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 

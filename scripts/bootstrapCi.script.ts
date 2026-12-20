@@ -14,7 +14,7 @@ import { IAMClient, ListOpenIDConnectProvidersCommand } from "@aws-sdk/client-ia
 
 // Shared structured logger
 import { EnvKey, logger } from "@vf/shared";
-import type { JsonObject } from "@vf/shared/json.types";
+import type { JsonObject } from "@vf/shared/json/index";
 
 const STACK_NAME = "vf-ci-bootstrap";
 const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";

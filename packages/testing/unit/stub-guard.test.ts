@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared layer contracts
 import { ok, type Invoker, type RequestContext } from "@vf/shared";
-import type { JsonObject } from "@vf/shared/json.types";
+import type { JsonObject } from "@vf/shared/json/index";
 
 // Production use cases and stub guard constant under test
 import { STUB_MARKER, approveVideoCommand } from "@vf/production/application/production.command";

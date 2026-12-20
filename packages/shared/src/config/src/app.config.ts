@@ -1,5 +1,5 @@
 // Shared JSON value types
-import type { JsonObject } from "@vf/shared/json.types";
+import type { JsonObject } from "@vf/shared/json/index";
 
 // Pipeline step identifiers configurable per channel
 export type ModelStep =

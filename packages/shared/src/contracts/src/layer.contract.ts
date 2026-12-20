@@ -1,5 +1,5 @@
 // Shared JSON value types
-import type { JsonObject, JsonValue } from "@vf/shared/json.types";
+import type { JsonObject, JsonValue } from "@vf/shared/json/index";
 
 // Stage and execution context types shared across all layers
 export type Stage = "dev" | "live";

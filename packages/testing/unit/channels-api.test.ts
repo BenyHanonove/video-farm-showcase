@@ -7,7 +7,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
 import { err, ok, type Invoker } from "@vf/shared";
-import type { JsonValue } from "@vf/shared/json.types";
+import type { JsonValue } from "@vf/shared/json/index";
 
 // API route handler under test
 import { createChannelsApiHandler } from "@vf/channels/api/index";

@@ -2,9 +2,9 @@
 import { z } from "zod";
 
 // Shared JSON value types, layer contract, and ULID helper
-import type { JsonValue } from "@vf/shared/json.types";
-import { err, ok, type LayerResponse } from "@vf/shared/layer.contract";
-import { isValidUlid } from "@vf/shared/ids.helper";
+import type { JsonValue } from "@vf/shared/json/index";
+import { err, ok, type LayerResponse } from "@vf/shared/contracts/index";
+import { isValidUlid } from "@vf/shared/utils/index";
 
 // Crockford base32 ULID schema
 export const UlidSchema: z.ZodString = z.string().refine(isValidUlid, {
