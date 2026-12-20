@@ -6,13 +6,13 @@ import type {
   ChannelMetricDto,
   InsightsSummaryDto,
   VideoMetricDto,
-} from "@vf/insights/domain/contracts";
+} from "@vf/insights/domain/insights.contract";
 import {
   toChannelMetricDto,
   toVideoMetricDto,
   type ChannelMetricRow,
   type VideoMetricRow,
-} from "@vf/insights/domain/metrics";
+} from "@vf/insights/domain/metrics.domain";
 
 // Enforce channel ownership before executing channel-scoped operations
 export async function assertChannelOwner(

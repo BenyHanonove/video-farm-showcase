@@ -7,12 +7,12 @@ import {
   startLinkCommand,
   syncNowCommand,
   unlinkCommand,
-} from "@vf/insights/application/commands";
+} from "@vf/insights/application/insights.command";
 import {
   getChannelMetricsQuery,
   getSummaryQuery,
   getVideoMetricsQuery,
-} from "@vf/insights/application/queries";
+} from "@vf/insights/application/insights.query";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

@@ -2,7 +2,7 @@
 import type { Invoker, JsonValue, LayerResponse, RequestContext } from "@vf/shared";
 
 // Domain types
-import type { CostEntry, VideoDto } from "@vf/production/domain/video";
+import type { CostEntry, VideoDto } from "@vf/production/domain/video.domain";
 
 // List videos with computed totals (read-only)
 export async function listVideosQuery(

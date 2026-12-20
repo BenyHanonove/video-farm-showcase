@@ -32,8 +32,8 @@ import {
 } from "@vf/providers";
 
 // Domain video types and table schemas
-import type { CostEntry, RawScene, VideoPackage } from "@vf/production/domain/video";
-import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/contracts";
+import type { CostEntry, RawScene, VideoPackage } from "@vf/production/domain/video.domain";
+import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
 
 // Lean cross-service read schemas (DynamoReadModel only — never written by production)
 const ChannelReadTableSchema = defineDynamoTable({

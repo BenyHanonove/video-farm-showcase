@@ -5,7 +5,7 @@ import type { Stage } from "@vf/shared";
 import { LambdaInvoker } from "@vf/runtime";
 
 // API route handler factory
-import { createProductionApiHandler } from "@vf/production/api/routes";
+import { createProductionApiHandler } from "@vf/production/api/production.routes";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

@@ -7,7 +7,7 @@ import { ok, type Invoker, type RequestContext } from "@vf/shared";
 import type { JsonObject } from "@vf/shared/json.types";
 
 // Production use cases and stub guard constant under test
-import { STUB_MARKER, approveVideoCommand } from "@vf/production/application/commands";
+import { STUB_MARKER, approveVideoCommand } from "@vf/production/application/production.command";
 
 // Production build operations and response validators under test
 import {
@@ -18,7 +18,7 @@ import {
   parseScenesResponse,
   parseScriptResponse,
   type BuildDeps,
-} from "@vf/production/infrastructure/build-ops";
+} from "@vf/production/infrastructure/build.ops";
 
 const ctx: RequestContext = {
   requestId: "req-stub-1",

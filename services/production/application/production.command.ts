@@ -2,7 +2,7 @@
 import { err, ok, parseJsonValue, type Invoker, type JsonValue, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain types
-import type { RawScene, VideoDto } from "@vf/production/domain/video";
+import type { RawScene, VideoDto } from "@vf/production/domain/video.domain";
 
 export interface BuildInput {
   channelId: string;

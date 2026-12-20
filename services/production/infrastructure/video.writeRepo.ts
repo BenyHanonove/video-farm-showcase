@@ -9,13 +9,13 @@ import {
 } from "@vf/runtime";
 
 // Domain video types, DTO projection, and table schema
-import { toVideoDto, type VideoDto, type VideoRecord, type VideoStatus } from "@vf/production/domain/video";
-import { VideoTableSchema, type VideoRecordContract } from "@vf/production/domain/contracts";
+import { toVideoDto, type VideoDto, type VideoRecord, type VideoStatus } from "@vf/production/domain/video.domain";
+import { VideoTableSchema, type VideoRecordContract } from "@vf/production/domain/production.contract";
 import {
   findVideoRecord,
   getVideoRecordByKey,
   type VideoScanClient,
-} from "@vf/production/infrastructure/video-read-repo";
+} from "@vf/production/infrastructure/video.readRepo";
 
 // Conditionally create a queued Video record (id = pitchId) for idempotent EventBridge consumption
 export async function createQueuedVideo(

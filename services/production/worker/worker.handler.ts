@@ -16,13 +16,13 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 // Shared logger, config loader, retry helpers, and worker helpers
 import { TimeoutError } from "@vf/runtime";
 import { loadConfig, logger, type JsonValue } from "@vf/shared";
-import { buildFfmpegArgs } from "@vf/production/worker/ffmpeg-args";
+import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import {
   runWorkerLoop,
   type RawQueueMessage,
   type RenderQueueMessage,
   type WorkerDeps,
-} from "@vf/production/worker/worker-loop";
+} from "@vf/production/worker/workerLoop.worker";
 
 const IMDS_TOKEN_URL = "http://169.254.169.254/latest/api/token";
 const IMDS_SPOT_ACTION_URL = "http://169.254.169.254/latest/meta-data/spot/instance-action";

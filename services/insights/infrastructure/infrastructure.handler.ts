@@ -17,7 +17,7 @@ import {
   listVideoMetrics,
   type DateRange,
   type InsightsReadDeps,
-} from "@vf/insights/infrastructure/insights-read-repo";
+} from "@vf/insights/infrastructure/insights.readRepo";
 import {
   consumeOAuthState,
   createOAuthState,
@@ -25,7 +25,7 @@ import {
   syncChannelMetrics,
   unlinkYoutube,
   type InsightsWriteDeps,
-} from "@vf/insights/infrastructure/insights-write-repo";
+} from "@vf/insights/infrastructure/insights.writeRepo";
 
 // Validate required runtime environment at cold start
 const insightsConfig = loadConfig(process.env, {

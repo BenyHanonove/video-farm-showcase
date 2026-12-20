@@ -20,11 +20,11 @@ import {
   OAuthStateTableSchema,
   VideoMetricDailyTableSchema,
   YoutubeLinkTableSchema,
-} from "@vf/insights/domain/contracts";
-import type { ChannelMetricRow, VideoMetricRow } from "@vf/insights/domain/metrics";
+} from "@vf/insights/domain/insights.contract";
+import type { ChannelMetricRow, VideoMetricRow } from "@vf/insights/domain/metrics.domain";
 
 // Read-repo helper for loading OAuth state prior to conditional consumption
-import { getOAuthState } from "@vf/insights/infrastructure/insights-read-repo";
+import { getOAuthState } from "@vf/insights/infrastructure/insights.readRepo";
 
 // Write-side dependencies for insights mutations and event publishing
 export interface InsightsWriteDeps {

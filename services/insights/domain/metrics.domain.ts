@@ -1,5 +1,5 @@
 // Domain metric DTO types
-import type { ChannelMetricDto, InsightsSummaryDto, VideoMetricDto } from "@vf/insights/domain/contracts";
+import type { ChannelMetricDto, InsightsSummaryDto, VideoMetricDto } from "@vf/insights/domain/insights.contract";
 
 // Daily channel metric row stored in ChannelMetricDaily
 export interface ChannelMetricRow {

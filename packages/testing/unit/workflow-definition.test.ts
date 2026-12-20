@@ -13,8 +13,8 @@ import {
   type StateDefinition,
   type TaskStateDefinition,
 } from "@vf/production/infra/workflow.infrastructure";
-import { stepMarkFailed } from "@vf/production/application/commands";
-import { buildEnqueueRender } from "@vf/production/infrastructure/build-ops";
+import { stepMarkFailed } from "@vf/production/application/production.command";
+import { buildEnqueueRender } from "@vf/production/infrastructure/build.ops";
 
 const ctx: RequestContext = {
   requestId: "req-wf-1",

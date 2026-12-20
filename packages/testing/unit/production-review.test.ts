@@ -7,15 +7,15 @@ import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import type { JsonObject } from "@vf/shared/json.types";
 
 // Drive chunk helper, review loop commands, and read/write repos under test
-import { buildDriveUploadChunks } from "@vf/production/infrastructure/drive-ops";
+import { buildDriveUploadChunks } from "@vf/production/infrastructure/drive.ops";
 import {
   approveVideoCommand,
   markPublishedCommand,
   rejectVideoCommand,
   requestChangesCommand,
-} from "@vf/production/application/commands";
-import { listVideos } from "@vf/production/infrastructure/video-read-repo";
-import { markQueuedFailed } from "@vf/production/infrastructure/video-write-repo";
+} from "@vf/production/application/production.command";
+import { listVideos } from "@vf/production/infrastructure/video.readRepo";
+import { markQueuedFailed } from "@vf/production/infrastructure/video.writeRepo";
 import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 
 const ctx: RequestContext = {

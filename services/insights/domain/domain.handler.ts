@@ -10,7 +10,7 @@ import {
   summarizeInsights,
   type ChannelMetricRow,
   type VideoMetricRow,
-} from "@vf/insights/domain/metrics";
+} from "@vf/insights/domain/metrics.domain";
 
 // Composition root for vf-[dev-]insights-domain (no AWS permissions)
 export const handler = createLayerHandler({

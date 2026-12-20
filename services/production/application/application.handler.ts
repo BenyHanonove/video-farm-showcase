@@ -7,7 +7,7 @@ import {
   getFleetQuery,
   getVideoQuery,
   listVideosQuery,
-} from "@vf/production/application/queries";
+} from "@vf/production/application/production.query";
 import {
   approveVideoCommand,
   markPublishedCommand,
@@ -26,7 +26,7 @@ import {
   stepResearch,
   stepScript,
   type BuildInput,
-} from "@vf/production/application/commands";
+} from "@vf/production/application/production.command";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

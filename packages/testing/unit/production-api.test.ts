@@ -9,12 +9,12 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { ok, type Invoker } from "@vf/shared";
 
 // API route handler and DTO contracts under test
-import { createProductionApiHandler } from "@vf/production/api/routes";
+import { createProductionApiHandler } from "@vf/production/api/production.routes";
 import {
   RenderJobTableSchema,
   VideoDtoSchema,
   VideoTableSchema,
-} from "@vf/production/domain/contracts";
+} from "@vf/production/domain/production.contract";
 
 const VALID_VIDEO_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";

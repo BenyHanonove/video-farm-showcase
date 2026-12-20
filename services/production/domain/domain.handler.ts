@@ -15,7 +15,7 @@ import {
   type ManifestSceneInput,
   type RawScene,
   type VideoStatus,
-} from "@vf/production/domain/video";
+} from "@vf/production/domain/video.domain";
 
 // Composition root for vf-[dev-]production-domain (no AWS permissions)
 export const handler = createLayerHandler({

@@ -14,8 +14,8 @@ import {
   OAuthStateTableSchema,
   VideoMetricDailyTableSchema,
   type OAuthStateRecord,
-} from "@vf/insights/domain/contracts";
-import type { ChannelMetricRow, VideoMetricRow } from "@vf/insights/domain/metrics";
+} from "@vf/insights/domain/insights.contract";
+import type { ChannelMetricRow, VideoMetricRow } from "@vf/insights/domain/metrics.domain";
 
 // Strict read-only dependencies for insights queries and ownership checks
 export interface InsightsReadDeps {

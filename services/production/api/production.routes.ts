@@ -29,7 +29,7 @@ import {
   MarkPublishedRequestSchema,
   RetryVideoRequestSchema,
   VideoDtoSchema,
-} from "@vf/production/domain/contracts";
+} from "@vf/production/domain/production.contract";
 
 const VideoDtoListSchema = z.array(VideoDtoSchema);
 

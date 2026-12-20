@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {
   buildYoutubeConsentUrl,
   summarizeInsights,
-} from "@vf/insights/domain/metrics";
+} from "@vf/insights/domain/metrics.domain";
 import {
   ChannelMetricDailyTableSchema,
   ChannelMetricDtoSchema,
@@ -17,7 +17,7 @@ import {
   VideoMetricDailyTableSchema,
   VideoMetricDtoSchema,
   YoutubeLinkTableSchema,
-} from "@vf/insights/domain/contracts";
+} from "@vf/insights/domain/insights.contract";
 
 describe("insights domain", () => {
   it("builds Google OAuth consent URL with required offline scopes", () => {

@@ -12,7 +12,7 @@ import {
   getRenderQueueCounts,
   listRenderWorkerInstances,
   type RenderWorkerInstance,
-} from "@vf/production/infrastructure/fleet-ops";
+} from "@vf/production/infrastructure/fleet.ops";
 
 export const DEFAULT_MAX_AGE_MS = 3 * 60 * 60 * 1000;
 export const DEFAULT_IDLE_MAX_AGE_MS = 15 * 60 * 1000;

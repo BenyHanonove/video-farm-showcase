@@ -14,14 +14,14 @@ import { err, NotImplementedError, type JsonObject, type JsonValue, type Stage }
 import { createLayerHandler } from "@vf/runtime";
 
 // Domain video types
-import type { RawScene, VideoStatus } from "@vf/production/domain/video";
+import type { RawScene, VideoStatus } from "@vf/production/domain/video.domain";
 
 // Infrastructure CQRS repositories and build step operations
 import {
   getVideoById,
   listCostEntries,
   listVideos,
-} from "@vf/production/infrastructure/video-read-repo";
+} from "@vf/production/infrastructure/video.readRepo";
 import {
   addReviewComment,
   approveVideo,
@@ -33,7 +33,7 @@ import {
   setExecutionArn,
   setQueuedForRetry,
   updateVideoStatus,
-} from "@vf/production/infrastructure/video-write-repo";
+} from "@vf/production/infrastructure/video.writeRepo";
 import {
   buildEnqueueRender,
   buildFinalize,
@@ -48,9 +48,9 @@ import {
   publishProductionEvent,
   startWorkflow,
   type BuildDeps,
-} from "@vf/production/infrastructure/build-ops";
-import { getFleetStatus } from "@vf/production/infrastructure/fleet-ops";
-import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive-ops";
+} from "@vf/production/infrastructure/build.ops";
+import { getFleetStatus } from "@vf/production/infrastructure/fleet.ops";
+import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive.ops";
 
 const sqs = new SQSClient({});
 const renderJobTable = process.env.RENDER_JOB_TABLE_NAME ?? "";

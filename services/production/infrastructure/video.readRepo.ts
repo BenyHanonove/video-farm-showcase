@@ -14,8 +14,8 @@ import { err, ok, zodIssuesToJson, type LayerResponse, type RequestContext } fro
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 
 // Domain video types, DTO projection, and table schema
-import { toVideoDto, type CostEntry, type VideoDto, type VideoRecord } from "@vf/production/domain/video";
-import { VideoTableSchema, type VideoRecordContract } from "@vf/production/domain/contracts";
+import { toVideoDto, type CostEntry, type VideoDto, type VideoRecord } from "@vf/production/domain/video.domain";
+import { VideoTableSchema, type VideoRecordContract } from "@vf/production/domain/production.contract";
 
 type DynamoAttributeRecord = Record<string, object | string | number | boolean | null>;
 

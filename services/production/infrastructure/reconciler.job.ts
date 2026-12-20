@@ -6,10 +6,10 @@ import { DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { loadConfig, logger, type JsonObject } from "@vf/shared";
 
 // Domain video record type
-import type { VideoRecord } from "@vf/production/domain/video";
+import type { VideoRecord } from "@vf/production/domain/video.domain";
 
 // Repository helper for conditional queued -> failed transition
-import { markQueuedFailed } from "@vf/production/infrastructure/video-write-repo";
+import { markQueuedFailed } from "@vf/production/infrastructure/video.writeRepo";
 
 export const DEFAULT_STRANDED_MS = 10 * 60 * 1000;
 

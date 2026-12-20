@@ -27,7 +27,7 @@ import {
   MetricsQuerySchema,
   SummaryQuerySchema,
   VideoMetricDtoSchema,
-} from "@vf/insights/domain/contracts";
+} from "@vf/insights/domain/insights.contract";
 
 const ChannelMetricDtoListSchema = z.array(ChannelMetricDtoSchema);
 const VideoMetricDtoListSchema = z.array(VideoMetricDtoSchema);

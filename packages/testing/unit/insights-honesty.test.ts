@@ -25,22 +25,22 @@ import {
   startLinkCommand,
   syncNowCommand,
   unlinkCommand,
-} from "@vf/insights/application/commands";
+} from "@vf/insights/application/insights.command";
 import {
   getChannelMetricsQuery,
   getSummaryQuery,
   getVideoMetricsQuery,
-} from "@vf/insights/application/queries";
+} from "@vf/insights/application/insights.query";
 import {
   getChannel,
   type InsightsReadDeps,
-} from "@vf/insights/infrastructure/insights-read-repo";
+} from "@vf/insights/infrastructure/insights.readRepo";
 import {
   consumeOAuthState,
   syncChannelMetrics,
   type InsightsWriteDeps,
-} from "@vf/insights/infrastructure/insights-write-repo";
-import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive-ops";
+} from "@vf/insights/infrastructure/insights.writeRepo";
+import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive.ops";
 
 function makeCtx(stage: "dev" | "live", ownerId = "owner-1"): RequestContext {
   return { requestId: "req-1", ownerId, stage };

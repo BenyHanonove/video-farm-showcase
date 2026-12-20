@@ -13,7 +13,7 @@ import {
   listVideoMetrics,
   queryAll,
   type InsightsReadDeps,
-} from "@vf/insights/infrastructure/insights-read-repo";
+} from "@vf/insights/infrastructure/insights.readRepo";
 
 function makeDeps(send: (cmd: object) => Promise<object>): InsightsReadDeps {
   return {
