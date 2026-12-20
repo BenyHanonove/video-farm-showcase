@@ -1,49 +1,62 @@
 # `vf-insights` Service Workflow
 
-`services/insights` manages YouTube channel linking state, ownership-checked analytics queries, and paginated DynamoDB reads, using Zod DTOs (`domain/contracts.ts`), typed DynamoDB ORM models for all 4 tables, and strict CQRS read/write separation. Unimplemented real Google OAuth token exchange and YouTube sync fail loudly with `501 NOT_IMPLEMENTED` in `live`.
+`services/insights` manages YouTube channel linking state, ownership-checked analytics queries, and paginated DynamoDB reads. Unimplemented real Google OAuth token exchange and YouTube sync return `501 NOT_IMPLEMENTED` in `live`.
+
+## 1. Request & Ownership Check Flow
 
 ```mermaid
-flowchart TD
-    Public["Public Browser Redirect"] --> CB["GET /youtube/oauth/callback\n(API Gateway throttled;\nCQRS allowlist: OAuth 2.0 redirect)"]
-    Admin["Admin User (Cognito JWT, ADMIN)"] --> API["insights API Lambda\n(parseInputDto / validateOutputDto)"]
-    CB --> API
+flowchart LR
+    Admin(["Admin JWT"]) --> API["api/index.ts\n(routes/src/*.ts)"]
+    Browser(["Browser Redirect"]) -- "public, throttled" --> API
 
-    subgraph Routes["HTTP Routes (Zod Request/Response DTOs)"]
-        R1["POST /channels/{channelId}/youtube/link\n(LinkYoutubeRequestSchema)"]
-        R2["DELETE /channels/{channelId}/youtube/link"]
-        R3["POST /channels/{channelId}/youtube/sync"]
-        R4["GET /channels/{channelId}/metrics?from&to\n(MetricsQuerySchema -> ChannelMetricDtoSchema)"]
-        R5["GET /videos/{videoId}/metrics?channelId&from&to\n(MetricsQuerySchema -> VideoMetricDtoSchema)"]
-        R6["GET /insights/summary?days&channelIds\n(SummaryQuerySchema -> InsightsSummaryDtoSchema)"]
-    end
+    API -- "GET" --> Q["application/queries/\nchannel/ summary/ video/"]
+    API -- "POST / DELETE" --> C["application/commands/\nlink/ youtube/"]
 
-    API --> R1 & R2 & R3 & R4 & R5 & R6
-    R4 & R5 & R6 --> AppQ["application/queries.ts\n(read-only)"]
-    R1 & R2 & R3 & CB --> AppC["application/commands.ts"]
+    Q & C --> Own{"channelOwner.assert\n(read-only Channel Table)"}
+    Own -- "mismatch" --> F403(["403 Forbidden"])
+    Own -- "match" --> Repo["infrastructure/insights/\n{read,write}.repository.ts"]
+    Repo --> DB[("DynamoDB\nYoutubeLink, OAuthState,\nChannelMetricDaily, VideoMetricDaily")]
 
-    AppQ & AppC --> Owner{"assertChannelOwner\n(DynamoReadModel ONLY,\nCHANNEL_TABLE_NAME)"}
-    Owner -- "mismatch" --> Forbidden["403 Forbidden"]
-    Owner -- "match" --> InfR["infrastructure/insights-read-repo.ts\n(DynamoReadModel)"]
-    AppC --> InfW["infrastructure/insights-write-repo.ts\n(DynamoWriteModel)"]
-
-    subgraph Honesty["Stage Behavior (live vs dev fixture)"]
-        CB --> LiveCheck{"STAGE === live?"}
-        LiveCheck -- "yes" --> NotImpl1["501 NOT_IMPLEMENTED\n(OAuth state NOT consumed)"]
-        LiveCheck -- "no (dev fixture)" --> Consume["Validate -> Write (source: fixture)\n-> Delete OAuth state"]
-
-        R3 --> SyncCheck{"fixture mode?"}
-        SyncCheck -- "no" --> NotImpl2["501 NOT_IMPLEMENTED"]
-        SyncCheck -- "yes" --> SyncDev["Fixture sync"]
-    end
-
-    subgraph Storage["DynamoDB ORM Schemas (Paginated Query, No Scans)"]
-        ChTbl[("Channel Table (read-only)\n(PK: owner, SK: id)")]
-        LinkTbl[("YoutubeLink Table\n(YoutubeLinkTableSchema: channelId)")]
-        StateTbl[("OAuth State Table\n(OAuthStateTableSchema: state, TTL expiresAt)")]
-        MetTbl[("ChannelMetricDaily & VideoMetricDaily\nGSIs: byChannelDate, byVideoDate\n(queryModelAll + BETWEEN from/to)")]
-    end
-
-    Owner --> ChTbl
-    Consume --> InfW --> StateTbl & LinkTbl
-    R4 & R5 & R6 --> InfR --> MetTbl
+    classDef api fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef app fill:#065f46,stroke:#34d399,color:#fff
+    classDef inf fill:#78350f,stroke:#fbbf24,color:#fff
+    classDef bad fill:#7f1d1d,stroke:#f87171,color:#fff
+    class Admin,Browser,API api
+    class Q,C app
+    class Repo,DB inf
+    class F403 bad
 ```
+
+---
+
+## 2. Live vs Dev Fixture Honesty Guard
+
+```mermaid
+flowchart LR
+    CB["GET /youtube/oauth/callback"] --> S1{"STAGE === live?"}
+    S1 -- "yes" --> E1(["501 NOT_IMPLEMENTED\n(state NOT consumed)"])
+    S1 -- "no (dev)" --> D1["Write fixture link\n+ delete OAuth state"]
+
+    Sync["POST /channels/:id/youtube/sync"] --> S2{"fixture mode?"}
+    S2 -- "no" --> E2(["501 NOT_IMPLEMENTED"])
+    S2 -- "yes (dev)" --> D2["Write fixture metrics"]
+
+    classDef ok fill:#065f46,stroke:#34d399,color:#fff
+    classDef bad fill:#7f1d1d,stroke:#f87171,color:#fff
+    class D1,D2 ok
+    class E1,E2 bad
+```
+
+---
+
+## 3. HTTP Routes & Handlers
+
+| Method & Path | Route File (`api/routes/src/`) | Application Handler |
+| --- | --- | --- |
+| `GET /youtube/oauth/callback` | `youtubeOauthCallback.get.ts` (public) | `commands/link/link.complete.ts` |
+| `POST /channels/:channelId/youtube/link` | `youtubeLink.post.ts` | `commands/link/link.start.ts` |
+| `DELETE /channels/:channelId/youtube/link` | `youtubeLink.delete.ts` | `commands/youtube/youtube.unlink.ts` |
+| `POST /channels/:channelId/youtube/sync` | `youtubeSync.post.ts` | `commands/youtube/youtube.sync.ts` |
+| `GET /channels/:channelId/metrics` | `channelMetrics.get.ts` | `queries/channel/channelMetrics.get.ts` |
+| `GET /videos/:videoId/metrics` | `videoMetrics.get.ts` | `queries/video/videoMetrics.get.ts` |
+| `GET /insights/summary` | `insightsSummary.get.ts` | `queries/summary/summary.get.ts` |

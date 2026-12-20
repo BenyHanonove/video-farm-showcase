@@ -1,105 +1,100 @@
 # `vf-production` Service Workflow
 
-`services/production` orchestrates the end-to-end video build pipeline using Step Functions, an on-demand EC2 FFmpeg render fleet, SQS (`waitForTaskToken`), DLQ handling, the human review loop, Zod DTOs (`domain/contracts.ts`), typed DynamoDB ORM models (`VideoTableSchema`, `RenderJobTableSchema`), and strict CQRS read/write separation.
+`services/production` builds videos end-to-end via Step Functions, renders them on an auto-scaled EC2 FFmpeg worker fleet, and manages the human review loop.
 
-## 1. API, Triggers & Scheduled Jobs
-
-```mermaid
-flowchart TD
-    EB["EventBridge: pitch.approved"] --> API["production API Lambda\n(parseInputDto / validateOutputDto)"]
-    Admin["Admin User (Cognito JWT, ADMIN)"] --> API
-
-    subgraph Routes["HTTP Routes (Zod Request/Response DTOs)"]
-        R1["GET /videos, GET /videos/{id}\nGET /costs, GET /render/fleet\n(VideoDtoSchema.strict)"]
-        R2["POST /videos/{id}/retry\n(RetryVideoRequestSchema)"]
-        R3["POST /videos/{id}/approve\n(ApproveRejectVideoRequestSchema)"]
-        R4["POST /videos/{id}/changes\n(ChangesRequestSchema)"]
-        R5["POST /videos/{id}/reject\nPOST /videos/{id}/mark-published\n(MarkPublishedRequestSchema)"]
-    end
-
-    API --> R1 & R2 & R3 & R4 & R5
-    R1 --> AppQ["application/queries.ts\n(read-only)"]
-    R2 & R3 & R4 & R5 --> AppC["application/commands.ts"]
-    AppQ --> InfR["infrastructure/video-read-repo.ts\n(DynamoReadModel)"]
-    AppC --> InfW["infrastructure/video-write-repo.ts\n(DynamoWriteModel + build-ops)"]
-
-    InfW -- "StartExecution\nname = videoId-attempt" --> SFN["Step Functions:\nBuildVideoStateMachine"]
-    InfR -. "read (validated)" .-> VDB[("DynamoDB: Video Table\n(VideoTableSchema: channelId, id)")]
-    InfW -. "write (validated pre-write)" .-> VDB
-    InfW -. "owned writes" .-> JDB[("DynamoDB: RenderJob Table\n(RenderJobTableSchema: id)")]
-    InfW -. "read-only cross-service\n(DynamoReadModel)" .-> CrossDB[("VF-Channel / VF-Pitch")]
-    InfW -- "Drive archive in live:\n501 NotImplementedError" --> Drive["drive-ops\n(uploadFromS3Fixture)"]
-
-    subgraph Schedules["Scheduled Guardrail Lambdas"]
-        Rec["BuildReconciler\n(rate 10 min)\nmarks stranded queued videos\n> 10m with no executionArn failed"]
-        Scaler["FleetScaler\n(rate 1 min)\nreads SQS depth & EC2 tags;\nenforces MAX_RENDER_INSTANCES;\nemits RunningRenderInstances metric"]
-        Reaper["FleetReaper\n(rate 5 min)\nterminates tagged workers\n> 3h or idle > 15m"]
-    end
-
-    Rec --> VDB
-    Scaler --> SQS["RenderQueue"]
-    Scaler --> EC2["EC2 Render Fleet"]
-    Reaper --> SQS
-    Reaper --> JDB
-    Reaper --> EC2
-```
-
-## 2. Step Functions Build Pipeline (`TimeoutSeconds: 21600` / 6h)
-
-Every Task state uses `TimeoutSeconds = Lambda timeout + 30s`, `LAMBDA_RETRY` (`FULL` jitter, transient AWS errors only — never `States.TaskFailed` / `States.ALL`), and `Catch States.ALL -> MarkFailed`. `MarkFailed` has its own retry and catches into `MarkFailedTerminated` (`Fail`).
+## 1. Entry Points, CQRS & Scheduled Jobs
 
 ```mermaid
-flowchart TD
-    Start(["StartExecution\n(videoId-attempt)"]) --> Router{"ResumeRouter\n(Choice on $.resumeFrom)"}
+flowchart LR
+    EB["EventBridge\npitch.approved"] --> API["api/index.ts\n(routes/src/*.ts)"]
+    Admin(["Admin JWT"]) --> API
 
-    Router -- "default / missing" --> LoadContext
-    Router -- "research" --> Research
-    Router -- "script" --> Script
-    Router -- "planScenes" --> PlanScenes
-    Router -- "assets" --> Assets
-    Router -- "finalize" --> Finalize
-    Router -- "manifest" --> BuildManifest
-    Router -- "render" --> PrepareRender
+    API -- "GET" --> Q["application/queries/\ncosts/ fleet/ video/"]
+    API -- "POST" --> C["application/commands/\nbuild/ video/"]
 
-    LoadContext --> Research
-    Research --> Script
-    Script --> PlanScenes
-    PlanScenes --> Assets["Assets\n(HeadObject skip if exists,\nconcurrency 3, keyed cost upsert)"]
-    Assets --> Finalize
-    Finalize --> BuildManifest
-    BuildManifest --> PrepareRender["PrepareRender\n(creates queued RenderJob;\nResultSelector -> $.render.jobId/manifestKey)"]
-    PrepareRender --> Render["Render\n(sqs:sendMessage.waitForTaskToken\nTimeout 7200s, Heartbeat 300s)"]
-    Render -- "SendTaskSuccess" --> MarkReady["MarkReady"]
-    MarkReady --> Done(["SUCCEEDED"])
+    Q --> R["infrastructure/video/\nread.repository.ts"]
+    C --> W["infrastructure/video/\nwrite.repository.ts + build/"]
 
-    LoadContext & Research & Script & PlanScenes & Assets & Finalize & BuildManifest & PrepareRender & Render & MarkReady -. "Catch States.ALL" .-> MarkFailed["MarkFailed\n(sanitizes cause, max 1000 chars,\nno stack traces)"]
-    MarkFailed --> FailedEnd(["Job marked failed"])
-    MarkFailed -. "Catch States.ALL" .-> Term["MarkFailedTerminated\n(Fail state)"]
+    R & W --> DB[("DynamoDB\nVideo & RenderJob")]
+    W -- "StartExecution" --> SFN["Step Functions\nBuildVideoStateMachine"]
+
+    classDef api fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef app fill:#065f46,stroke:#34d399,color:#fff
+    classDef inf fill:#78350f,stroke:#fbbf24,color:#fff
+    class EB,Admin,API api
+    class Q,C app
+    class R,W,DB,SFN inf
 ```
+
+**Scheduled guardrail Lambdas (`infrastructure/jobs/`):**
+- `reconciler.job.ts` (`rate 10m`): marks stranded queued videos (`> 10m` with no `executionArn`) failed.
+- `fleetScaler.job.ts` (`rate 1m`): launches EC2 render workers based on SQS depth, capped by `MAX_RENDER_INSTANCES`.
+- `fleetReaper.job.ts` (`rate 5m`): terminates workers older than 3h or idle `> 15m`.
+
+---
+
+## 2. Step Functions Build Pipeline (6h Timeout)
+
+Every task retries transient AWS errors with `FULL` jitter and catches all failures into `MarkFailed`.
+
+```mermaid
+flowchart LR
+    Start(["Start\nvideoId-attempt"]) --> Router{"ResumeRouter\n($.resumeFrom)"}
+    Router --> S1["1. LoadContext"]
+    S1 --> S2["2. Research"]
+    S2 --> S3["3. Script"]
+    S3 --> S4["4. PlanScenes"]
+    S4 --> S5["5. Assets\n(idempotent S3)"]
+    S5 --> S6["6. Finalize"]
+    S6 --> S7["7. BuildManifest"]
+    S7 --> S8["8. PrepareRender"]
+    S8 --> S9["9. Render\n(SQS TaskToken)"]
+    S9 --> S10["10. MarkReady"]
+    S10 --> Done(["SUCCEEDED"])
+
+    S1 & S5 & S9 -. "on any error" .-> Fail["MarkFailed\n(sanitized <= 1000 chars)"]
+
+    classDef step fill:#1f2937,stroke:#60a5fa,color:#fff
+    classDef ok fill:#065f46,stroke:#34d399,color:#fff
+    classDef bad fill:#7f1d1d,stroke:#f87171,color:#fff
+    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10 step
+    class Done ok
+    class Fail bad
+```
+
+---
 
 ## 3. EC2 Render Worker & DLQ Lifecycle
 
 ```mermaid
-flowchart TD
-    SQS["RenderQueue (SQS)"] -- "receiveMessage\n(withRetry, cap 30s)" --> Parse{"parseRenderMessage"}
-    Parse -- "invalid JSON / missing fields" --> DelBad["log error + deleteMessage"]
-    Parse -- "valid" --> Claim{"markJobRunning\n(conditional: queued OR\nrunning by same workerId)"}
+flowchart LR
+    SQS["RenderQueue\n(SQS)"] --> Claim{"Claim Job\n(RenderJob)"}
+    Claim -- "claimed" --> Run["FFmpeg Render\n+ 60s Heartbeat"]
+    Run -- "ok" --> Up["Stream to S3\n+ SendTaskSuccess"]
+    Run -- "Spot / SIGTERM" --> Req["Release Claim\n+ Requeue"]
+    Run -- "error / timeout" --> Err["markFailed\n+ SendTaskFailure"]
+    SQS -- "max receives" --> DLQ["Render DLQ"] --> DLQFn["dlq/dlq.handler.ts\n(RenderDeadLettered)"]
 
-    Claim -- "claimed: false" --> Skip["skip without deleting"]
-    Claim -- "claimed: true" --> HB["Heartbeat loop (60s):\nSendTaskHeartbeat +\nChangeMessageVisibility(900s)"]
-
-    HB --> FFmpeg["runFfmpeg\n(RENDER_MAX_SECONDS=5400,\nSIGTERM -> 5s -> SIGKILL)"]
-    FFmpeg -- "success" --> Upload["Streamed S3 Upload\n(@aws-sdk/lib-storage)"]
-    Upload --> MarkDone["markDone"]
-    MarkDone --> TaskOK["SendTaskSuccess\n(swallows terminal token errors;\nnever flips done -> failed)"]
-    TaskOK --> DelOK["deleteMessage"]
-
-    FFmpeg -- "SIGTERM / IMDSv2 Spot Interrupt" --> Release["releaseJobClaim\n(status=queued, REMOVE workerId)"]
-    Release --> Requeue["requeueMessage\n(visibility = 0)"]
-
-    FFmpeg -- "error / TimeoutError" --> FailPath["markFailed +\nSendTaskFailure +\ndeleteMessage\n(each wrapped in try/catch)"]
-
-    SQS -- "max receives exceeded" --> DLQ["Render DLQ"]
-    DLQ --> DLQAlarm["CloudWatch Alarm -> vf-alerts"]
-    DLQ --> DLQLambda["dlq-handler Lambda\n(markFailed + SendTaskFailure:\nRenderDeadLettered)"]
+    classDef ok fill:#065f46,stroke:#34d399,color:#fff
+    classDef warn fill:#78350f,stroke:#fbbf24,color:#fff
+    classDef bad fill:#7f1d1d,stroke:#f87171,color:#fff
+    class Up ok
+    class Req warn
+    class Err,DLQ,DLQFn bad
 ```
+
+---
+
+## 4. HTTP Routes & Handlers
+
+| Method & Path | Route File (`api/routes/src/`) | Application Handler |
+| --- | --- | --- |
+| `GET /videos` | `videos.get.ts` | `queries/video/videos.list.ts` |
+| `GET /videos/:id` | `video.get.ts` | `queries/video/video.get.ts` |
+| `GET /costs` | `costs.get.ts` | `queries/costs/costs.get.ts` |
+| `GET /render/fleet` | `renderFleet.get.ts` | `queries/fleet/fleet.get.ts` |
+| `POST /videos/:id/retry` | `videoRetry.post.ts` | `commands/video/video.retry.ts` |
+| `POST /videos/:id/approve` | `videoApprove.post.ts` | `commands/video/video.approve.ts` |
+| `POST /videos/:id/changes` | `videoChanges.post.ts` | `commands/video/video.requestChanges.ts` |
+| `POST /videos/:id/reject` | `videoReject.post.ts` | `commands/video/video.reject.ts` |
+| `POST /videos/:id/mark-published` | `videoMarkPublished.post.ts` | `commands/video/video.publish.ts` |

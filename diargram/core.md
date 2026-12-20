@@ -1,46 +1,60 @@
 # `vf-core` Service Workflow
 
-`services/core` provisions shared foundation resources that all other services read via SSM Parameter Store.
+`services/core` deploys first and provisions shared AWS resources exported via SSM Parameter Store (`/vf/<stage>/...`).
+
+## 1. Shared Foundation Map
 
 ```mermaid
-flowchart TD
-    subgraph Deploy["Deploy Order: First (vf-core)"]
-        SSM["SSM Parameter Store\n(/vf/stage/...)"]
-    end
+flowchart LR
+    Core["services/core/sst.config.ts"]
 
-    subgraph Auth["Authentication (auth.infrastructure.ts)"]
-        Cognito["Cognito User Pool + Client"]
-        PreSignUp["auth-guard: PreSignUp\n(blocks self-signup;\nallows AdminCreateUser only)"]
-        PreAuth["auth-guard: PreAuthentication\n(allows only emails in\nallowed list, case-insensitive)"]
-        Cognito --> PreSignUp
-        Cognito --> PreAuth
-    end
+    Core --> Auth["auth.infrastructure.ts\nCognito User Pool + auth-guard"]
+    Core --> S3["storage.infrastructure.ts\nPrivate S3 Assets Bucket"]
+    Core --> Bus["events.infrastructure.ts\nEventBridge Bus + 30d Archive"]
+    Core --> Alerts["alarms + budget.infrastructure.ts\nSNS vf-alerts + Spend Budget"]
+    Core --> Defaults["defaults.infrastructure.ts\nDefault AI Model Steps (SSM)"]
 
-    subgraph Storage["Storage (storage.infrastructure.ts)"]
-        S3["S3 Assets Bucket\n(images, audio, manifests, final.mp4)"]
-    end
+    Auth & S3 & Bus & Alerts & Defaults --> SSM[("SSM Parameter Store\n/vf/stage/...")]
+    SSM -. "consumed by" .-> Svcs["channels / pitches /\nproduction / insights"]
 
-    subgraph Events["Messaging (events.infrastructure.ts)"]
-        Bus["EventBridge Custom Bus\n(channels, pitches, production events)"]
-    end
-
-    subgraph Obs["Alerts & Budget (alarms / budget.infrastructure.ts)"]
-        AlertsTopic["SNS Topic: vf-alerts\n(email sub via ALERT_EMAIL;\nrequired on live)"]
-        Budget["AWS Budget Alerts\n(email sub via ALERT_EMAIL;\nrequired on live)"]
-    end
-
-    subgraph Defaults["Defaults (defaults.infrastructure.ts)"]
-        Params["Default SSM params\n(model/stage defaults)"]
-    end
-
-    Cognito --> SSM
-    S3 --> SSM
-    Bus --> SSM
-    AlertsTopic --> SSM
-    Defaults --> SSM
-
-    Services["vf-channels / vf-pitches /\nvf-production / vf-insights"] -. "read config/ARNs" .-> SSM
-    Services -. "publish & subscribe" .-> Bus
-    Services -. "CloudWatch alarm actions" .-> AlertsTopic
-    Production["vf-production + Render Worker"] -. "read/write assets" .-> S3
+    classDef core fill:#312e81,stroke:#a78bfa,color:#fff
+    classDef res fill:#1f2937,stroke:#60a5fa,color:#fff
+    classDef ssm fill:#065f46,stroke:#34d399,color:#fff
+    class Core core
+    class Auth,S3,Bus,Alerts,Defaults res
+    class SSM,Svcs ssm
 ```
+
+---
+
+## 2. Cognito `auth-guard` Flow
+
+```mermaid
+flowchart LR
+    SignUp(["PreSignUp Trigger"]) --> AdminCheck{"AdminCreateUser?"}
+    AdminCheck -- "yes" --> Allow1(["Allow"])
+    AdminCheck -- "no (self-signup)" --> Block1(["Reject"])
+
+    SignIn(["PreAuthentication Trigger"]) --> EmailCheck{"Email in SSM\nallowed-emails?"}
+    EmailCheck -- "yes (case-insensitive)" --> Allow2(["Allow"])
+    EmailCheck -- "no / empty" --> Block2(["Reject"])
+
+    classDef ok fill:#065f46,stroke:#34d399,color:#fff
+    classDef bad fill:#7f1d1d,stroke:#f87171,color:#fff
+    class Allow1,Allow2 ok
+    class Block1,Block2 bad
+```
+
+---
+
+## Files
+
+| File | Responsibility |
+| --- | --- |
+| `auth-guard/index.ts` | Blocks self-signup; enforces allowed email list from SSM |
+| `infra/auth.infrastructure.ts` | Cognito User Pool, `ADMIN` group, app client, auth-guard trigger |
+| `infra/storage.infrastructure.ts` | Private S3 assets bucket + lifecycle rules |
+| `infra/events.infrastructure.ts` | Shared EventBridge bus + 30-day archive |
+| `infra/alarms.infrastructure.ts` | Shared SNS `vf-alerts` topic + email subscription |
+| `infra/budget.infrastructure.ts` | Monthly AWS spend ceiling alarm |
+| `infra/defaults.infrastructure.ts` | Seeds default model params using `MODEL_STEP_VALUES` |

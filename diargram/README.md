@@ -1,88 +1,97 @@
-# Video Farm — Service Workflow Diagrams
+# Video Farm — Architecture Diagrams
 
-This folder contains Mermaid workflow diagrams for the entire Video Farm backend and each of its 5 SST microservices. Open any `.md` file in VS Code, GitHub, or any Mermaid-compatible viewer to see the rendered diagrams.
+Human-readable workflow diagrams for the Video Farm monorepo and its 5 SST microservices.
 
-## Diagram Index
+## Service Index
 
-| File | Service | What it covers |
-|---|---|---|
-| [core.md](./core.md) | `vf-core` | Shared Cognito auth guard, S3 assets bucket, EventBridge bus, SNS `vf-alerts`, budget alerts, SSM defaults |
-| [channels.md](./channels.md) | `vf-channels` | Channel CRUD, async EventBridge bible generation/revision, bible approval, per-step model registry |
-| [pitches.md](./pitches.md) | `vf-pitches` | Pitch generation, comment revision loop, batch/approve/reject, `pitch.approved` trigger |
-| [production.md](./production.md) | `vf-production` | Step Functions build pipeline (`ResumeRouter` → `Render` → `MarkReady`/`MarkFailed`), EC2 render fleet (`FleetScaler`, `FleetReaper`, `DLQ`), reconciler, review loop |
-| [insights.md](./insights.md) | `vf-insights` | YouTube OAuth link/callback (501 in `live`), ownership checks, paginated DynamoDB metric queries |
+| Diagram | Service | Responsibility |
+| --- | --- | --- |
+| [core.md](./core.md) | `vf-core` | Shared Cognito auth, S3 assets bucket, EventBridge bus, SNS alerts, budgets, SSM defaults |
+| [channels.md](./channels.md) | `vf-channels` | Channels CRUD, async AI channel bible generation/revision, per-step model settings |
+| [pitches.md](./pitches.md) | `vf-pitches` | AI pitch generation, comment revision loop, batch decisions, `pitch.approved` trigger |
+| [production.md](./production.md) | `vf-production` | Step Functions video build pipeline, EC2 FFmpeg render fleet, SQS/DLQ, human review loop |
+| [insights.md](./insights.md) | `vf-insights` | YouTube OAuth link/callback, ownership checks, paginated analytics queries |
 
-## End-to-End Architecture
+---
+
+## 1. System Overview
 
 ```mermaid
 flowchart LR
-    Admin["Admin User (JWT / Cognito ADMIN)"]
+    User(["Admin User\n(Cognito JWT)"])
 
-    subgraph Core["vf-core (Shared Foundation)"]
-        Cognito["Cognito User Pool + auth-guard"]
+    subgraph Services["Feature Microservices (Separate SST Apps + HTTP APIs)"]
+        direction TB
+        Ch["vf-channels"]
+        Pi["vf-pitches"]
+        Pr["vf-production"]
+        In["vf-insights"]
+    end
+
+    subgraph Shared["vf-core (Shared AWS Foundation)"]
+        direction TB
+        Auth["Cognito + auth-guard"]
         Bus["EventBridge Bus"]
-        S3["S3 Assets Bucket"]
-        Alerts["SNS vf-alerts + Budget Alerts"]
-        SSM["SSM Parameter Store (/vf/stage/...)"]
+        S3[("S3 Assets Bucket")]
+        SSM["SSM Parameter Store"]
+        Alerts["SNS vf-alerts"]
     end
 
-    subgraph Channels["vf-channels"]
-        ChAPI["Channels API"]
-    end
+    User --> Auth
+    User --> Ch & Pi & Pr & In
 
-    subgraph Pitches["vf-pitches"]
-        PiAPI["Pitches API"]
-    end
+    Ch -- "channel.bible.approved" --> Bus
+    Pi -- "pitch.approved" --> Bus
+    Bus -- "triggers build" --> Pr
+    Pr -- "video.* events" --> Bus
+    Pr <--> S3
+    Services -. "reads config & ARNs" .-> SSM
+    Services -. "CloudWatch alarms" .-> Alerts
 
-    subgraph Production["vf-production"]
-        PrAPI["Production API"]
-        SFN["Step Functions Build Workflow"]
-        SQS["RenderQueue + DLQ"]
-        EC2["EC2 Render Worker Fleet"]
-    end
-
-    subgraph Insights["vf-insights"]
-        InAPI["Insights API"]
-    end
-
-    Admin --> Cognito
-    Admin --> ChAPI
-    Admin --> PiAPI
-    Admin --> PrAPI
-    Admin --> InAPI
-
-    ChAPI -- "channels.job.requested" --> Bus
-    Bus -- "async invoke" --> ChAPI
-    ChAPI -- "channel.bible.approved" --> Bus
-
-    PiAPI -- "pitches.job.requested" --> Bus
-    Bus -- "async invoke" --> PiAPI
-    PiAPI -- "pitch.approved" --> Bus
-    Bus -- "starts build" --> PrAPI
-
-    PrAPI --> SFN
-    SFN -- "waitForTaskToken" --> SQS
-    SQS --> EC2
-    EC2 --> S3
-    SFN --> S3
-    PrAPI -- "video.ready / failed / approved / published" --> Bus
-
-    ChAPI & PiAPI & PrAPI & InAPI -. "alarms (Errors, Throttles, DLQ, SFN, Instances)" .-> Alerts
-    Core -. "exports ARNs/names via SSM" .-> Channels & Pitches & Production & Insights
+    classDef user fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef svc fill:#1f2937,stroke:#34d399,color:#fff
+    classDef core fill:#312e81,stroke:#a78bfa,color:#fff
+    class User user
+    class Ch,Pi,Pr,In svc
+    class Auth,Bus,S3,SSM,Alerts core
 ```
 
-## Standard 4-Layer + CQRS + DTO/ORM Pattern (All Feature Services)
+---
 
-Every feature service (`channels`, `pitches`, `production`, `insights`) enforces strict 4-layer isolation **and** strict CQRS read/write separation via `npm run layer-check` (`layerCheck.script.ts`), runtime Zod v4 DTO validation on API boundaries (`@vf/shared/base.dto`), typed DynamoDB table-model ORM validation (`@vf/shared/dynamo.schema` + `@vf/runtime/dynamo.orm`) verified against IaC by `dynamo-schema-parity.test.ts` (9/9 tables), and camelCase role-suffix filenames (`<name>.<role>.ts`, zero hyphens; only `index.ts` bare). Repo-wide ESLint (`eslint.config.mjs`) bans `any` everywhere and restricts `unknown` strictly to `catch` clause parameters (`@vf/shared/json.types` provides `JsonValue`/`JsonObject`).
+## 2. Standard 4-Layer + CQRS Architecture
+
+Every feature service (`channels`, `pitches`, `production`, `insights`) follows the same 4-layer Lambda isolation enforced by `npm run layer-check`:
 
 ```mermaid
 flowchart LR
-    Caller["API Gateway / EventBridge / Step Functions"] --> API["api.handler.ts Lambda\n(auth, *.routes.ts,\nparseInputDto / validateOutputDto)"]
-    API -- "GET -> query\nPOST/PUT/DELETE -> command" --> APP_Q["application/*.query.ts\n(read-only ops)"]
-    API -- "mutations / async jobs" --> APP_C["application/*.command.ts\n(write ops)"]
-    APP_Q & APP_C -- "LambdaInvoker" --> DOM["domain.handler.ts Lambda\n(*.contract.ts Zod DTOs,\n*TableSchema, *.domain.ts rules)"]
-    APP_Q -- "reads only\n(layer-check enforced)" --> INF_R["infrastructure/*.readRepo.ts\n(DynamoReadClient / DynamoReadModel)"]
-    APP_C -- "reads + writes" --> INF_W["infrastructure/*.writeRepo.ts\n(DynamoWriteClient / DynamoWriteModel)"]
-    INF_R -. "GetItem / Query\n(Zod validated)" .-> DDB[("DynamoDB Tables\n(9/9 IaC parity tested)")]
-    INF_W -. "Put / Update / Delete / TransactWrite\n(Zod validated pre-write)" .-> DDB
+    HTTP(["HTTP / EventBridge / SFN"]) --> API["api/index.ts\n(createHttpRouter +\nroutes/src/*.ts)"]
+
+    API -- "GET" --> Q["application/queries/\n(read-only)"]
+    API -- "POST / PUT / DELETE" --> C["application/commands/\n(mutations + jobs)"]
+
+    Q & C --> DOM["domain/\n(Zod schemas + pure rules)"]
+    Q --> R["infrastructure/\n*/read.repository.ts"]
+    C --> W["infrastructure/\n*/write.repository.ts"]
+
+    R -. "Get / Query" .-> DB[("DynamoDB\n(Zod validated)")]
+    W -. "Put / Update / Delete" .-> DB
+
+    classDef entry fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef app fill:#065f46,stroke:#34d399,color:#fff
+    classDef dom fill:#581c87,stroke:#c084fc,color:#fff
+    classDef inf fill:#78350f,stroke:#fbbf24,color:#fff
+    class HTTP,API entry
+    class Q,C app
+    class DOM dom
+    class R,W,DB inf
 ```
+
+---
+
+## 3. Shared Workspace Packages
+
+| Package | Subjects | Purpose |
+| --- | --- | --- |
+| `@vf/shared` | `config`, `contracts`, `errors`, `json`, `observability`, `utils` | Zero-AWS shared types, Zod primitives, `EnvKey`, `MODEL_STEP_VALUES`, logger, `dispatchAsyncJob`, `publishEvent` |
+| `@vf/runtime` | `auth`, `db`, `http`, `infra`, `lambda`, `retry` | `RolesGuard` + `UserRole`, `DynamoReadModel`/`DynamoWriteModel`, `createHttpRouter`, `createServiceHttpApi`, `LambdaInvoker`, `withRetry` |
+| `@vf/providers` | `clients`, `prompts` | OpenRouter & Mock chat/image/speech providers, `ModelsCache`, prompt builders |
