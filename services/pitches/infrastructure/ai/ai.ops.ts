@@ -5,11 +5,31 @@ import { PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared helpers, provider factory, stage policy, and prompt templates
-import { DomainException, EnvKey, err, ok, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
-import { assertProviderAllowed, buildPitchPrompt, buildPitchRevisionPrompt, createProviders } from "@vf/providers";
+import { ConfigError, DomainException, err, ok, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import { assertProviderAllowed, buildPitchPrompt, buildPitchRevisionPrompt, createProviders, type ProviderBundle } from "@vf/providers";
 
 // Domain pitch types
 import type { PitchBrief, PitchCandidate } from "@vf/pitches/domain/pitch.domain";
+
+export type ProviderKeyResolver = (provider: ProviderName) => Promise<string | undefined>;
+export type ProviderFactory = (provider: ProviderName, apiKey?: string) => ProviderBundle;
+
+// Resolve OpenRouter API key via SSM reader seam and instantiate providers
+async function loadProviders(
+  provider: ProviderName,
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory,
+): Promise<LayerResponse<ProviderBundle>> {
+  try {
+    const apiKey = provider === "mock" ? undefined : await resolveKey(provider);
+    return ok(factory(provider, apiKey));
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      return err("Upstream", "OpenRouter API key is not configured for this stage");
+    }
+    throw error;
+  }
+}
 
 // Read upstream Channel record (read-only IAM)
 export async function readChannelUpstream(
@@ -61,14 +81,20 @@ export async function resolveModelUpstream(
 }
 
 // Generate candidate pitches using configured chat provider
-export async function aiGeneratePitches(input: {
-  bible: JsonValue | object;
-  existingTopics: string[];
-  count: number;
-  hint?: string;
-  setting: ModelStepConfig;
-}): Promise<LayerResponse<{ candidates: PitchCandidate[] }>> {
-  const providers = createProviders(input.setting.provider, process.env[EnvKey.OpenRouterApiKey]);
+export async function aiGeneratePitches(
+  input: {
+    bible: JsonValue | object;
+    existingTopics: string[];
+    count: number;
+    hint?: string;
+    setting: ModelStepConfig;
+  },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
+): Promise<LayerResponse<{ candidates: PitchCandidate[] }>> {
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
+  const providers = loaded.data;
   const messages = buildPitchPrompt({
     bibleSummary: JSON.stringify(input.bible),
     existingTopics: input.existingTopics,
@@ -92,13 +118,19 @@ export async function aiGeneratePitches(input: {
 }
 
 // Revise a single pitch using configured chat provider
-export async function aiRevisePitch(input: {
-  title: string;
-  brief: PitchBrief;
-  comment: string;
-  setting: ModelStepConfig;
-}): Promise<LayerResponse<{ title: string; brief: PitchBrief }>> {
-  const providers = createProviders(input.setting.provider, process.env[EnvKey.OpenRouterApiKey]);
+export async function aiRevisePitch(
+  input: {
+    title: string;
+    brief: PitchBrief;
+    comment: string;
+    setting: ModelStepConfig;
+  },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
+): Promise<LayerResponse<{ title: string; brief: PitchBrief }>> {
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
+  const providers = loaded.data;
   const messages = buildPitchRevisionPrompt({
     title: input.title,
     briefJson: JSON.stringify(input.brief),
@@ -124,10 +156,15 @@ export async function aiGenerateConceptThumb(
   s3: S3Client,
   bucket: string,
   input: { channelId: string; pitchId: string; revision: number; prompt: string; setting: ModelStepConfig },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
 ): Promise<LayerResponse<{ key: string }>> {
-  const providers = createProviders(input.setting.provider, process.env[EnvKey.OpenRouterApiKey]);
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
+  const providers = loaded.data;
   const img = await providers.image.generate({
     model: input.setting.model,
+    fallbackModel: input.setting.fallbackModel,
     prompt: input.prompt,
     size: "1024x576",
     params: input.setting.params,

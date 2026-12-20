@@ -6,11 +6,14 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type JsonValue, type ModelStep, type ModelStepConfig, type ProviderName, type Stage } from "@vf/shared";
 
-// Runtime layer handler wrapper and CQRS DynamoDB client interfaces
+// Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
+  createCachedReader,
   createLayerHandler,
+  createSsmSecureReader,
+  resolveProviderKey,
   type DynamoReadClient,
   type DynamoWriteClient,
 } from "@vf/runtime";
@@ -56,6 +59,8 @@ const modelTable = process.env[EnvKey.ModelTableName] ?? "";
 const assetsBucket = process.env[EnvKey.AssetsBucket] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
+const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
+const resolveKey = (provider: ProviderName) => resolveProviderKey(provider, stage, cachedSecretReader);
 
 // Composition root for vf-[dev-]pitches-infrastructure
 export const handler = createLayerHandler({
@@ -96,14 +101,18 @@ export const handler = createLayerHandler({
   "pitchRepo.reject": (payload, ctx) =>
     rejectPitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp?: number; reason?: string }, ctx),
   "ai.generatePitches": (payload) =>
-    aiGeneratePitches(payload as { bible: JsonValue | object; existingTopics: string[]; count: number; hint?: string; setting: ModelStepConfig }),
+    aiGeneratePitches(
+      payload as { bible: JsonValue | object; existingTopics: string[]; count: number; hint?: string; setting: ModelStepConfig },
+      resolveKey,
+    ),
   "ai.revisePitch": (payload) =>
-    aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; setting: ModelStepConfig }),
+    aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; setting: ModelStepConfig }, resolveKey),
   "ai.generateConceptThumb": (payload) =>
     aiGenerateConceptThumb(
       s3,
       assetsBucket,
       payload as { channelId: string; pitchId: string; revision: number; prompt: string; setting: ModelStepConfig },
+      resolveKey,
     ),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue | object };

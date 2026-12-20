@@ -2,8 +2,9 @@
 import * as aws from "@pulumi/aws";
 import type { Output } from "@pulumi/pulumi";
 
-// Shared stage type and SSM ARN builder
+// Shared stage type, SSM ARN builder, and OpenRouter secret parameter path
 import { buildSsmParameterArn, type Stage } from "@vf/shared";
+import { openRouterKeyParam } from "@vf/runtime";
 
 export interface PitchesUpstreamConfig {
   accountId: string;
@@ -26,6 +27,9 @@ export function createPitchesLayers(
   const region = aws.getRegionOutput().region;
   const defaultsParamArn = region.apply((r) =>
     buildSsmParameterArn(r, upstream.accountId, `/vf/${stage}/defaults/*`),
+  );
+  const openRouterKeyArn = region.apply((r) =>
+    buildSsmParameterArn(r, upstream.accountId, openRouterKeyParam(stage)),
   );
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
@@ -68,7 +72,7 @@ export function createPitchesLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn],
+        resources: [defaultsParamArn, openRouterKeyArn],
       },
       {
         actions: ["events:PutEvents"],

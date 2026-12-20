@@ -5,11 +5,14 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelStep, type ModelStepConfig, type ProviderName, type Stage } from "@vf/shared";
 
-// Runtime layer handler wrapper and CQRS DynamoDB client interfaces
+// Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
+  createCachedReader,
   createLayerHandler,
+  createSsmSecureReader,
+  resolveProviderKey,
   type DynamoReadClient,
   type DynamoWriteClient,
 } from "@vf/runtime";
@@ -53,6 +56,8 @@ const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
 const modelTable = process.env[EnvKey.ModelTableName] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
+const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
+const resolveKey = (provider: ProviderName) => resolveProviderKey(provider, stage, cachedSecretReader);
 
 // Composition root for vf-[dev-]channels-infrastructure
 export const handler = createLayerHandler({
@@ -82,9 +87,9 @@ export const handler = createLayerHandler({
   "modelRepo.isModelValid": (payload) =>
     aiIsModelValid(payload as { provider: "mock" | "openrouter"; model: string }),
   "ai.generateBible": (payload) =>
-    aiGenerateBible(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }),
+    aiGenerateBible(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }, resolveKey),
   "ai.reviseBible": (payload) =>
-    aiReviseBible(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }),
+    aiReviseBible(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }, resolveKey),
   "ai.listModels": (payload) => aiListModels((payload ?? {}) as { output?: string }),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue | object };

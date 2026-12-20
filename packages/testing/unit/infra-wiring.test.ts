@@ -205,4 +205,35 @@ describe("infra hardcoded region and coupling guards", () => {
     scanDir(join(REPO_ROOT, "services"));
     assert.deepEqual(offenders, [], `Found fail-open STAGE ternary in: ${offenders.join(", ")}`);
   });
+
+  it("channels and pitches infrastructure Lambdas may read only the OpenRouter key parameter", () => {
+    for (const svc of ["channels", "pitches"]) {
+      const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
+      const src = readFileSync(file, "utf8");
+      assert.match(src, /openRouterKeyParam\(/, `services/${svc}/infra/layers.infrastructure.ts must wire openRouterKeyParam`);
+    }
+  });
+
+  it("no service reads process.env.OPENROUTER_API_KEY in channels or pitches", () => {
+    const skipDirs = new Set(["node_modules", ".sst", "dist"]);
+    const offenders: string[] = [];
+    const scanDir = (dir: string): void => {
+      for (const entry of readdirSync(dir)) {
+        if (skipDirs.has(entry)) continue;
+        const full = join(dir, entry);
+        const st = statSync(full);
+        if (st.isDirectory()) {
+          scanDir(full);
+        } else if (entry.endsWith(".ts") && !entry.endsWith(".d.ts")) {
+          const src = readFileSync(full, "utf8");
+          if (src.includes("OPENROUTER_API_KEY") || src.includes("EnvKey.OpenRouterApiKey")) {
+            offenders.push(full.slice(REPO_ROOT.length + 1));
+          }
+        }
+      }
+    };
+    scanDir(join(REPO_ROOT, "services", "channels"));
+    scanDir(join(REPO_ROOT, "services", "pitches"));
+    assert.deepEqual(offenders, [], `Found OPENROUTER_API_KEY env reads in: ${offenders.join(", ")}`);
+  });
 });

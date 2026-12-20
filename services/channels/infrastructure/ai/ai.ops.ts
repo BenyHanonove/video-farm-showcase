@@ -2,7 +2,7 @@
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
 // Shared helpers, provider factory, cache, and prompt templates
-import { EnvKey, err, ok, type JsonValue, type LayerResponse, type ModelStepConfig } from "@vf/shared";
+import { ConfigError, err, ok, type JsonValue, type LayerResponse, type ModelStepConfig, type ProviderName } from "@vf/shared";
 import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
@@ -10,6 +10,7 @@ import {
   ModelsCache,
   type OpenRouterModel,
   type OutputModality,
+  type ProviderBundle,
 } from "@vf/providers";
 
 // Domain bible types
@@ -18,14 +19,39 @@ import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
 const modelsCache = new ModelsCache();
 
+export type ProviderKeyResolver = (provider: ProviderName) => Promise<string | undefined>;
+export type ProviderFactory = (provider: ProviderName, apiKey?: string) => ProviderBundle;
+
+// Resolve OpenRouter API key via SSM reader seam and instantiate providers
+async function loadProviders(
+  provider: ProviderName,
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory,
+): Promise<LayerResponse<ProviderBundle>> {
+  try {
+    const apiKey = provider === "mock" ? undefined : await resolveKey(provider);
+    return ok(factory(provider, apiKey));
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      return err("Upstream", "OpenRouter API key is not configured for this stage");
+    }
+    throw error;
+  }
+}
+
 // Generate a channel bible using the resolved provider and model
-export async function aiGenerateBible(input: {
-  channel: ChannelDto;
-  hint?: string;
-  setting: ModelStepConfig;
-}): Promise<LayerResponse<{ bible: ChannelBible }>> {
-  const apiKey = process.env[EnvKey.OpenRouterApiKey];
-  const providers = createProviders(input.setting.provider, apiKey);
+export async function aiGenerateBible(
+  input: {
+    channel: ChannelDto;
+    hint?: string;
+    setting: ModelStepConfig;
+  },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
+): Promise<LayerResponse<{ bible: ChannelBible }>> {
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
+  const providers = loaded.data;
   const messages = buildBiblePrompt({
     name: input.channel.name,
     nicheSeed: input.channel.nicheSeed,
@@ -48,13 +74,18 @@ export async function aiGenerateBible(input: {
 }
 
 // Revise an existing channel bible using the resolved provider and model
-export async function aiReviseBible(input: {
-  currentBible: ChannelBible;
-  comment: string;
-  setting: ModelStepConfig;
-}): Promise<LayerResponse<{ bible: ChannelBible }>> {
-  const apiKey = process.env[EnvKey.OpenRouterApiKey];
-  const providers = createProviders(input.setting.provider, apiKey);
+export async function aiReviseBible(
+  input: {
+    currentBible: ChannelBible;
+    comment: string;
+    setting: ModelStepConfig;
+  },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
+): Promise<LayerResponse<{ bible: ChannelBible }>> {
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
+  const providers = loaded.data;
   const messages = buildBibleRevisionPrompt({
     currentBibleJson: JSON.stringify(input.currentBible),
     comment: input.comment,
