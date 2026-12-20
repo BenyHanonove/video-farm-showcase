@@ -5,7 +5,7 @@ import { z } from "zod";
 import { TimestampSchema } from "@vf/shared";
 
 // Allowed bible lifecycle statuses
-export const BibleStatusSchema = z.enum(["none", "generating", "ready", "approved"]);
+export const BibleStatusSchema = z.enum(["none", "generating", "ready", "approved", "failed"]);
 
 // Channel bible Zod schema per 04-data-and-events.md
 export const ChannelBibleArtStyleSchema = z.object({

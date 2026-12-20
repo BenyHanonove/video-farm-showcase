@@ -33,7 +33,17 @@ export async function generatePitchesCommand(
     { channelId: input.channelId, pitchIds: ids.data, count, hint: input.hint },
     ctx,
   );
-  if (!dispatched.ok) return dispatched;
+  if (!dispatched.ok) {
+    for (const pitchId of ids.data) {
+      await invoker.call("infrastructure", "pitchRepo.markFailed", {
+        channelId: input.channelId,
+        id: pitchId,
+        step: "dispatch",
+        message: dispatched.error.message,
+      }, ctx);
+    }
+    return dispatched;
+  }
 
   return ok({ ids: ids.data });
 }

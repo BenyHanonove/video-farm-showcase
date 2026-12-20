@@ -1,3 +1,7 @@
+// External Pulumi AWS provider and output combinators
+import * as aws from "@pulumi/aws";
+import { all } from "@pulumi/pulumi";
+
 // Shared stage type and HTTP API builder
 import type { Stage } from "@vf/shared";
 import { createServiceHttpApi } from "@vf/runtime/infra/index";
@@ -16,7 +20,7 @@ const PROTECTED_ROUTES = [
   "GET /models",
 ] as const;
 
-// Provision HTTP API v2, EventBridge job rule, and publish api-url to SSM
+// Provision HTTP API v2, EventBridge job rule with DLQ/retry, Lambda failure destination, and SSM api-url
 export function createChannelsApi(
   stage: Stage,
   apiFn: sst.aws.Function,
@@ -24,7 +28,7 @@ export function createChannelsApi(
   clientId: string,
   eventBusName: string,
 ) {
-  return createServiceHttpApi({
+  const { api } = createServiceHttpApi({
     service: "channels",
     resourcePrefix: "Channels",
     stage,
@@ -33,14 +37,85 @@ export function createChannelsApi(
     clientId,
     protectedRoutes: PROTECTED_ROUTES,
     publicRoutes: [{ resourceName: "RouteHealth", routeKey: "GET /health" }],
-    eventRule: {
-      ruleResourceName: "ChannelsJobRule",
-      targetResourceName: "ChannelsJobTarget",
-      permissionResourceName: "AllowEventBridgeInvokeChannelsApi",
-      ruleNamePrefix: "channels-jobs",
-      source: "vf.channels",
-      detailType: "channels.job.requested",
-      eventBusName,
+  });
+
+  // SQS dead-letter queue (14-day retention) for failed async job deliveries and executions
+  const jobsDlq = new aws.sqs.Queue("ChannelsJobsDlq", {
+    name: `vf-${stage}-channels-jobs-dlq`,
+    messageRetentionSeconds: 1_209_600,
+  });
+
+  const rule = new aws.cloudwatch.EventRule("ChannelsJobRule", {
+    name: stage === "live" ? "vf-channels-jobs" : "vf-dev-channels-jobs",
+    eventBusName,
+    eventPattern: JSON.stringify({
+      source: ["vf.channels"],
+      "detail-type": ["channels.job.requested"],
+    }),
+  });
+
+  new aws.sqs.QueuePolicy("ChannelsJobsDlqPolicy", {
+    queueUrl: jobsDlq.url,
+    policy: all([jobsDlq.arn, rule.arn]).apply(([queueArn, ruleArn]) =>
+      JSON.stringify({
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Principal: { Service: "events.amazonaws.com" },
+            Action: "sqs:SendMessage",
+            Resource: queueArn,
+            Condition: { ArnEquals: { "aws:SourceArn": ruleArn } },
+          },
+        ],
+      }),
+    ),
+  });
+
+  new aws.cloudwatch.EventTarget("ChannelsJobTarget", {
+    rule: rule.name,
+    eventBusName,
+    arn: apiFn.arn,
+    deadLetterConfig: { arn: jobsDlq.arn },
+    retryPolicy: {
+      maximumRetryAttempts: 2,
+      maximumEventAgeInSeconds: 3600,
     },
   });
+
+  new aws.lambda.Permission("AllowEventBridgeInvokeChannelsApi", {
+    action: "lambda:InvokeFunction",
+    function: apiFn.name,
+    principal: "events.amazonaws.com",
+    sourceArn: rule.arn,
+  });
+
+  // Grant API Lambda role permission to deliver failed async invocations to the DLQ
+  new aws.iam.RolePolicy("ChannelsApiDlqSendPolicy", {
+    role: apiFn.nodes.role.name,
+    policy: jobsDlq.arn.apply((queueArn) =>
+      JSON.stringify({
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Action: ["sqs:SendMessage"],
+            Resource: queueArn,
+          },
+        ],
+      }),
+    ),
+  });
+
+  new aws.lambda.FunctionEventInvokeConfig("ChannelsApiEventInvokeConfig", {
+    functionName: apiFn.name,
+    maximumRetryAttempts: 1,
+    destinationConfig: {
+      onFailure: {
+        destination: jobsDlq.arn,
+      },
+    },
+  });
+
+  return { api, jobsDlq };
 }

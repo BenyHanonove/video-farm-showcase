@@ -5,7 +5,7 @@ import { PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared helpers, provider factory, stage policy, and prompt templates
-import { ConfigError, DomainException, err, ok, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import { ConfigError, DomainException, err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
 import { assertProviderAllowed, buildPitchPrompt, buildPitchRevisionPrompt, createProviders, type ProviderBundle } from "@vf/providers";
 
 // Domain pitch types
@@ -110,7 +110,7 @@ export async function aiGeneratePitches(
     params: input.setting.params,
   });
   try {
-    const parsed = JSON.parse(res.data) as { candidates?: PitchCandidate[] };
+    const parsed = parseModelJson(res.data) as { candidates?: PitchCandidate[] };
     return ok({ candidates: parsed.candidates ?? [] });
   } catch {
     return err("Upstream", "Model returned invalid pitch JSON");
@@ -145,7 +145,7 @@ export async function aiRevisePitch(
     params: input.setting.params,
   });
   try {
-    return ok(JSON.parse(res.data) as { title: string; brief: PitchBrief });
+    return ok(parseModelJson(res.data) as object as { title: string; brief: PitchBrief });
   } catch {
     return err("Upstream", "Model returned invalid revised pitch JSON");
   }

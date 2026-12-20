@@ -197,3 +197,36 @@ export async function approveBible(
   }
   return ok(toChannelDto(res.data));
 }
+
+// Mark bibleStatus as failed conditionally from generating so failed jobs never leave channels stuck
+export async function markBibleFailed(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  input: { id: string; message: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<ChannelDto>> {
+  const now = Date.now();
+  const model = new DynamoWriteModel(writeClient, tableName, ChannelTableSchema);
+
+  const res = await model.update(
+    { owner: ctx.ownerId, id: input.id },
+    {
+      UpdateExpression: "SET bibleStatus = :failed, bibleError = :msg, #ts = :now, lastEditor = :ed",
+      ConditionExpression: "attribute_exists(id) AND bibleStatus = :generating",
+      ExpressionAttributeNames: { "#ts": "timestamp" },
+      ExpressionAttributeValues: {
+        ":failed": "failed",
+        ":generating": "generating",
+        ":msg": input.message.slice(0, 1000),
+        ":now": now,
+        ":ed": "workflow" satisfies LastEditor,
+      },
+      ReturnValues: "ALL_NEW",
+    },
+  );
+  if (!res.ok) return res;
+  if (res.data === null) {
+    return err("Upstream", "Channel update did not return updated item");
+  }
+  return ok(toChannelDto(res.data));
+}

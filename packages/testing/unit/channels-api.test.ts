@@ -256,7 +256,20 @@ describe("channels API layer", () => {
         ctx: { requestId: "r1", ownerId: "owner-1", stage: "dev" },
       },
     };
-    await handler(event as object as APIGatewayProxyEventV2WithJWTAuthorizer);
+    const okRes = await handler(event as object as APIGatewayProxyEventV2WithJWTAuthorizer);
+    assert.equal(okRes.statusCode, 200);
     assert.equal(forwardedOp, "channels.job.generateBible");
+
+    // Failing job must reject (throw) so Lambda async retry and DLQ trigger
+    const failingInvoker: Invoker = {
+      async call() {
+        return err("Upstream", "LLM down");
+      },
+    };
+    const failingHandler = createChannelsApiHandler(failingInvoker, "dev");
+    await assert.rejects(
+      () => failingHandler(event as object as APIGatewayProxyEventV2WithJWTAuthorizer),
+      /Upstream: LLM down/,
+    );
   });
 });

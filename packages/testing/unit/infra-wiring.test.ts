@@ -236,4 +236,14 @@ describe("infra hardcoded region and coupling guards", () => {
     scanDir(join(REPO_ROOT, "services", "pitches"));
     assert.deepEqual(offenders, [], `Found OPENROUTER_API_KEY env reads in: ${offenders.join(", ")}`);
   });
+
+  it("channels and pitches api infra configure async job DLQ, EventBridge deadLetterConfig, and FunctionEventInvokeConfig", () => {
+    for (const svc of ["channels", "pitches"]) {
+      const file = join(REPO_ROOT, "services", svc, "infra", "api.infrastructure.ts");
+      const src = readFileSync(file, "utf8");
+      assert.match(src, /FunctionEventInvokeConfig/, `services/${svc}/infra/api.infrastructure.ts missing FunctionEventInvokeConfig`);
+      assert.match(src, /deadLetterConfig/, `services/${svc}/infra/api.infrastructure.ts missing deadLetterConfig`);
+      assert.match(src, /jobs-dlq/, `services/${svc}/infra/api.infrastructure.ts missing jobs-dlq`);
+    }
+  });
 });

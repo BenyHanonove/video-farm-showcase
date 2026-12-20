@@ -2,7 +2,7 @@
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
 // Shared helpers, provider factory, cache, and prompt templates
-import { ConfigError, err, ok, type JsonValue, type LayerResponse, type ModelStepConfig, type ProviderName } from "@vf/shared";
+import { ConfigError, err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStepConfig, type ProviderName } from "@vf/shared";
 import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
@@ -67,7 +67,7 @@ export async function aiGenerateBible(
     params: input.setting.params,
   });
   try {
-    return ok({ bible: JSON.parse(res.data) as ChannelBible });
+    return ok({ bible: parseModelJson(res.data) as object as ChannelBible });
   } catch {
     return err("Upstream", "Model returned invalid bible JSON");
   }
@@ -99,7 +99,7 @@ export async function aiReviseBible(
     params: input.setting.params,
   });
   try {
-    return ok({ bible: JSON.parse(res.data) as ChannelBible });
+    return ok({ bible: parseModelJson(res.data) as object as ChannelBible });
   } catch {
     return err("Upstream", "Model returned invalid revised bible JSON");
   }
@@ -128,7 +128,7 @@ export async function publishChannelEvent(
   detailType: string,
   detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
-  await events.send(
+  const res = await events.send(
     new PutEventsCommand({
       Entries: [
         {
@@ -140,5 +140,8 @@ export async function publishChannelEvent(
       ],
     }),
   );
+  if ((res.FailedEntryCount ?? 0) > 0) {
+    return err("Upstream", `Failed to publish channel event "${detailType}"`);
+  }
   return ok({ published: true });
 }

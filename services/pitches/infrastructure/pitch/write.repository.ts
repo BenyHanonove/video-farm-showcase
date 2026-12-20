@@ -348,3 +348,40 @@ export async function rejectPitch(
   if (!res.ok) return res;
   return ok(toPitchDto(res.data));
 }
+
+// Revert a revising pitch back to pending_review when dispatch or revision fails
+export async function revertRevising(
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
+  tableName: string,
+  input: { id: string; channelId?: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<PitchDto>> {
+  let existing: PitchRecordContract | null = null;
+  if (input.channelId) {
+    const rec = await getPitchRecordByKey(readClient, tableName, input.channelId, input.id);
+    if (!rec.ok) return rec;
+    existing = rec.data;
+  } else {
+    const found = await findPitchById(readClient, tableName, input.id, ctx);
+    if (!found.ok) return found;
+    existing = found.data;
+  }
+  if (!existing) return err("NotFound", `Pitch "${input.id}" not found`);
+
+  const res = await transitionPitch(
+    writeClient,
+    tableName,
+    { channelId: existing.channelId, id: existing.id },
+    {
+      from: ["revising"],
+      to: "pending_review",
+      set: {
+        statusCreatedAt: `pending_review#${existing.createdAt}`,
+        lastEditor: "workflow",
+      },
+    },
+  );
+  if (!res.ok) return res;
+  return ok(toPitchDto(res.data));
+}

@@ -41,6 +41,7 @@ export const ChannelDtoSchema = z
     nicheSeed: z.string().min(1),
     status: ChannelStatusSchema,
     bibleStatus: BibleStatusSchema,
+    bibleError: z.string().max(1000).optional(),
     bible: ChannelBibleSchema.optional(),
     bibleRevisions: z.array(BibleRevisionSchema).optional(),
     youtubeLinked: z.boolean(),

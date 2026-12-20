@@ -22,6 +22,12 @@ export async function reviseBibleCommand(
   if (!updated.ok) return updated;
 
   const dispatched = await dispatchAsyncJob(invoker, "channels.job.reviseBible", input, ctx);
-  if (!dispatched.ok) return dispatched;
+  if (!dispatched.ok) {
+    await invoker.call("infrastructure", "channelRepo.markBibleFailed", {
+      id: input.id,
+      message: dispatched.error.message,
+    }, ctx);
+    return dispatched;
+  }
   return updated;
 }

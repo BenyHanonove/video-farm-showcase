@@ -13,17 +13,34 @@ export async function runGeneratePitchesJob(
   input: { channelId: string; pitchIds: string[]; count: number; hint?: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ saved: number }>> {
+  const remaining = new Set(input.pitchIds);
+
+  const failRemaining = async <T>(step: string, res: LayerResponse<T>): Promise<LayerResponse<{ saved: number }>> => {
+    if (!res.ok) {
+      for (const pitchId of remaining) {
+        await invoker.call("infrastructure", "pitchRepo.markFailed", {
+          channelId: input.channelId,
+          id: pitchId,
+          step,
+          message: res.error.message,
+        }, ctx);
+      }
+      return res;
+    }
+    return ok({ saved: 0 });
+  };
+
   const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
-  if (!channel.ok) return channel;
+  if (!channel.ok) return failRemaining("channelRead.get", channel);
 
   const existingTopics = await invoker.call<string[]>("infrastructure", "pitchRepo.listTopics", { channelId: input.channelId }, ctx);
-  if (!existingTopics.ok) return existingTopics;
+  if (!existingTopics.ok) return failRemaining("pitchRepo.listTopics", existingTopics);
 
   const pitchModel = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "pitch" }, ctx);
-  if (!pitchModel.ok) return pitchModel;
+  if (!pitchModel.ok) return failRemaining("modelRead.resolveStep", pitchModel);
 
   const imageModel = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "image" }, ctx);
-  if (!imageModel.ok) return imageModel;
+  if (!imageModel.ok) return failRemaining("modelRead.resolveStep", imageModel);
 
   const generated = await invoker.call<{ candidates: PitchCandidate[] }>("infrastructure", "ai.generatePitches", {
     bible: channel.data.bible ?? {},
@@ -32,7 +49,7 @@ export async function runGeneratePitchesJob(
     hint: input.hint,
     setting: pitchModel.data,
   }, ctx);
-  if (!generated.ok) return generated;
+  if (!generated.ok) return failRemaining("ai.generatePitches", generated);
 
   const deduped = await invoker.call<AcceptedPitchCandidate[]>("domain", "pitch.dedupe", {
     candidates: generated.data.candidates,
@@ -40,13 +57,14 @@ export async function runGeneratePitchesJob(
     bannedTopics: channel.data.bible?.bannedTopics ?? [],
     count: input.count,
   }, ctx);
-  if (!deduped.ok) return deduped;
+  if (!deduped.ok) return failRemaining("pitch.dedupe", deduped);
 
   let saved = 0;
   for (let i = 0; i < input.pitchIds.length; i += 1) {
     const pitchId = input.pitchIds[i]!;
     const candidate = deduped.data[i];
     if (!candidate) {
+      remaining.delete(pitchId);
       await invoker.call("infrastructure", "pitchRepo.markFailed", {
         channelId: input.channelId,
         id: pitchId,
@@ -63,7 +81,7 @@ export async function runGeneratePitchesJob(
       prompt: `${channel.data.bible?.artStyle?.basePrompt ?? ""} ${candidate.title}`.trim(),
       setting: imageModel.data,
     }, ctx);
-    if (!thumb.ok) return thumb;
+    if (!thumb.ok) return failRemaining("ai.generateConceptThumb", thumb);
 
     const stored = await invoker.call("infrastructure", "pitchRepo.saveGenerated", {
       channelId: input.channelId,
@@ -73,7 +91,8 @@ export async function runGeneratePitchesJob(
       topicKey: candidate.topicKey,
       conceptThumbKey: thumb.data.key,
     }, ctx);
-    if (!stored.ok) return stored;
+    if (!stored.ok) return failRemaining("pitchRepo.saveGenerated", stored);
+    remaining.delete(pitchId);
     saved += 1;
   }
 

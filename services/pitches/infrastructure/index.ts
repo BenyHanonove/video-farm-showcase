@@ -32,6 +32,7 @@ import {
   createPlaceholders,
   markPitchFailed,
   rejectPitch,
+  revertRevising,
   saveGeneratedPitch,
   savePitchRevision,
   setPitchRevising,
@@ -89,6 +90,8 @@ export const handler = createLayerHandler({
     markPitchFailed(writeClient, pitchTable, payload as { channelId: string; id: string; step: string; message: string }),
   "pitchRepo.setRevising": (payload, ctx) =>
     setPitchRevising(writeClient, readClient, pitchTable, payload as { id: string; timestamp: number }, ctx),
+  "pitchRepo.revertRevising": (payload, ctx) =>
+    revertRevising(writeClient, readClient, pitchTable, payload as { id: string; channelId?: string }, ctx),
   "pitchRepo.saveRevision": (payload) =>
     savePitchRevision(
       writeClient,

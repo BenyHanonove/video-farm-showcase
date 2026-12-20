@@ -1,5 +1,5 @@
 // Bible lifecycle status
-export type BibleStatus = "none" | "generating" | "ready" | "approved";
+export type BibleStatus = "none" | "generating" | "ready" | "approved" | "failed";
 
 // Channel bible shape per 04-data-and-events.md
 export interface ChannelBible {

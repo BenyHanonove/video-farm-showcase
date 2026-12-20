@@ -130,4 +130,26 @@ describe("AI ops OpenRouter key resolution", () => {
       assert.equal(revPitch.error.message.includes("/vf/"), false);
     }
   });
+
+  it("aiGenerateBible parses markdown-fenced model JSON via parseModelJson", async () => {
+    const fencedFactory = (): ProviderBundle => ({
+      chat: {
+        async complete() {
+          return {
+            data: '```json\n{"niche":"x"}\n```',
+            usage: { usd: 0 },
+          };
+        },
+      },
+      image: new MockImageProvider(),
+      speech: new MockSpeechProvider(),
+    });
+    const res = await aiGenerateBible(
+      { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },
+      async () => undefined,
+      fencedFactory,
+    );
+    assert.equal(res.ok, true);
+    if (res.ok) assert.equal(res.data.bible.niche, "x");
+  });
 });

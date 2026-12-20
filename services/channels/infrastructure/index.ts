@@ -28,6 +28,7 @@ import {
 } from "@vf/channels/infrastructure/channel/read.repository";
 import {
   approveBible,
+  markBibleFailed,
   putChannel,
   saveBible,
   setBibleGenerating,
@@ -76,6 +77,8 @@ export const handler = createLayerHandler({
     ),
   "channelRepo.approveBible": (payload, ctx) =>
     approveBible(writeClient, channelTable, payload as { id: string; timestamp: number }, ctx),
+  "channelRepo.markBibleFailed": (payload, ctx) =>
+    markBibleFailed(writeClient, channelTable, payload as { id: string; message: string }, ctx),
   "modelRepo.put": (payload) =>
     putModelSetting(writeClient, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig),
   "modelRepo.resolveStep": (payload) => {

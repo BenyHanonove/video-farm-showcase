@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
-import { EnvKey, ok, type Invoker } from "@vf/shared";
+import { EnvKey, err, ok, type Invoker } from "@vf/shared";
 
 // Load API composition root with explicit STAGE (fail-closed cold start)
 const prevStage = process.env[EnvKey.Stage];
@@ -172,5 +172,27 @@ describe("pitches API layer", () => {
 
     assert.equal((await handler(makeEvent("GET", `/pitches/${VALID_PITCH_ID}`, { claims: adminClaims }))).statusCode, 502);
     assert.equal((await handler(makeEvent("GET", "/pitches", { claims: adminClaims }))).statusCode, 502);
+  });
+
+  it("throws when an async job application call fails so Lambda retries and dead-letters", async () => {
+    const failingInvoker: Invoker = {
+      async call() {
+        return err("Upstream", "model failed");
+      },
+    };
+    const handler = createPitchesApiHandler(failingInvoker, "dev");
+    await assert.rejects(
+      () =>
+        handler({
+          source: "vf.pitches",
+          "detail-type": "pitches.job.requested",
+          detail: {
+            op: "pitches.job.generate",
+            payload: { channelId: VALID_CHANNEL_ID },
+            ctx: { requestId: "r1", ownerId: "o1", stage: "dev" },
+          },
+        }),
+      /Upstream: model failed/,
+    );
   });
 });

@@ -22,7 +22,13 @@ export async function commentPitchCommand(
     { id: input.id, channelId: updated.data.channelId, text: input.text },
     ctx,
   );
-  if (!dispatched.ok) return dispatched;
+  if (!dispatched.ok) {
+    await invoker.call("infrastructure", "pitchRepo.revertRevising", {
+      id: input.id,
+      channelId: updated.data.channelId,
+    }, ctx);
+    return dispatched;
+  }
 
   return updated;
 }
