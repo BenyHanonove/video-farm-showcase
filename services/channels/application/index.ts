@@ -5,12 +5,12 @@ import type { JsonValue } from "@vf/shared";
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
 // Application commands, jobs, and queries
-import { approveBibleCommand } from "@vf/channels/application/commands/src/approveBible.command";
-import { createChannelCommand } from "@vf/channels/application/commands/src/createChannel.command";
-import { editBibleCommand } from "@vf/channels/application/commands/src/editBible.command";
-import { generateBibleCommand } from "@vf/channels/application/commands/src/generateBible.command";
-import { reviseBibleCommand } from "@vf/channels/application/commands/src/reviseBible.command";
-import { setModelCommand } from "@vf/channels/application/commands/src/setModel.command";
+import { approveBibleCommand } from "@vf/channels/application/commands/src/bible.approve";
+import { createChannelCommand } from "@vf/channels/application/commands/src/channel.create";
+import { editBibleCommand } from "@vf/channels/application/commands/src/bible.edit";
+import { generateBibleCommand } from "@vf/channels/application/commands/src/bible.generate";
+import { reviseBibleCommand } from "@vf/channels/application/commands/src/bible.revise";
+import { setModelCommand } from "@vf/channels/application/commands/src/model.set";
 import { runGenerateBibleJob } from "@vf/channels/application/jobs/src/generateBible.job";
 import { runReviseBibleJob } from "@vf/channels/application/jobs/src/reviseBible.job";
 import { getChannelModelsQuery } from "@vf/channels/application/queries/src/getChannelModels.query";

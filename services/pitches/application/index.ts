@@ -2,11 +2,11 @@
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
 // Application commands, jobs, and queries
-import { approvePitchCommand } from "@vf/pitches/application/commands/src/approvePitch.command";
-import { batchPitchesCommand } from "@vf/pitches/application/commands/src/batchPitches.command";
-import { commentPitchCommand } from "@vf/pitches/application/commands/src/commentPitch.command";
-import { generatePitchesCommand } from "@vf/pitches/application/commands/src/generatePitches.command";
-import { rejectPitchCommand } from "@vf/pitches/application/commands/src/rejectPitch.command";
+import { approvePitchCommand } from "@vf/pitches/application/commands/src/pitch.approve";
+import { batchPitchesCommand } from "@vf/pitches/application/commands/src/pitches.batch";
+import { commentPitchCommand } from "@vf/pitches/application/commands/src/pitch.comment";
+import { generatePitchesCommand } from "@vf/pitches/application/commands/src/pitches.generate";
+import { rejectPitchCommand } from "@vf/pitches/application/commands/src/pitch.reject";
 import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/src/generatePitches.job";
 import { runRevisePitchJob } from "@vf/pitches/application/jobs/src/revisePitch.job";
 import { getPitchQuery } from "@vf/pitches/application/queries/src/getPitch.query";

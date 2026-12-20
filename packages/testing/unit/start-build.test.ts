@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { err, ok, type Invoker, type JsonObject, type JsonValue, type RequestContext } from "@vf/shared";
 
 // Production application use cases and infrastructure under test
-import { retryVideoCommand } from "@vf/production/application/commands/src/retryVideo.command";
-import { startBuildCommand } from "@vf/production/application/commands/src/startBuild.command";
+import { retryVideoCommand } from "@vf/production/application/commands/src/video.retry";
+import { startBuildCommand } from "@vf/production/application/commands/src/build.start";
 import { startWorkflow, type BuildDeps } from "@vf/production/infrastructure/build.ops";
 import { reconcileStrandedVideos } from "@vf/production/infrastructure/reconciler.job";
 import { createQueuedVideo } from "@vf/production/infrastructure/video.writeRepo";

@@ -2,12 +2,12 @@
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
 // Application commands, queries, and workflow steps
-import { approveVideoCommand } from "@vf/production/application/commands/src/approveVideo.command";
-import { markPublishedCommand } from "@vf/production/application/commands/src/markPublished.command";
-import { rejectVideoCommand } from "@vf/production/application/commands/src/rejectVideo.command";
-import { requestChangesCommand } from "@vf/production/application/commands/src/requestChanges.command";
-import { retryVideoCommand } from "@vf/production/application/commands/src/retryVideo.command";
-import { startBuildCommand } from "@vf/production/application/commands/src/startBuild.command";
+import { approveVideoCommand } from "@vf/production/application/commands/src/video.approve";
+import { markPublishedCommand } from "@vf/production/application/commands/src/video.publish";
+import { rejectVideoCommand } from "@vf/production/application/commands/src/video.reject";
+import { requestChangesCommand } from "@vf/production/application/commands/src/video.requestChanges";
+import { retryVideoCommand } from "@vf/production/application/commands/src/video.retry";
+import { startBuildCommand } from "@vf/production/application/commands/src/build.start";
 import { getCostsQuery } from "@vf/production/application/queries/src/getCosts.query";
 import { getFleetQuery } from "@vf/production/application/queries/src/getFleet.query";
 import { getVideoQuery } from "@vf/production/application/queries/src/getVideo.query";
