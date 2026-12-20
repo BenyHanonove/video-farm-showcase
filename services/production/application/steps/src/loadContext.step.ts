@@ -1,0 +1,20 @@
+// Shared invoker port and response helpers
+import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
+
+// Internal build input type
+import type { BuildInput } from "@vf/production/application/types/production.types";
+
+// Step 1: validate channel is active and bible approved
+export async function stepLoadContext(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
+  const ch = await invoker.call<{ status: string; bibleStatus: string }>("infrastructure", "build.loadContext", input, ctx);
+  if (!ch.ok) return ch;
+  if (ch.data.status !== "active" || ch.data.bibleStatus !== "approved") {
+    return err("Policy", "Channel must be active with an approved bible");
+  }
+  await invoker.call("infrastructure", "videoRepo.updateStatus", {
+    channelId: input.channelId,
+    id: input.videoId,
+    status: "preparing",
+  }, ctx);
+  return ok(input);
+}

@@ -6,16 +6,12 @@ import assert from "node:assert/strict";
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 
 // Application commands and queries under test
-import {
-  retryVideoCommand,
-  startBuildCommand,
-} from "@vf/production/application/production.command";
-import {
-  getCostsQuery,
-  getFleetQuery,
-  getVideoQuery,
-  listVideosQuery,
-} from "@vf/production/application/production.query";
+import { retryVideoCommand } from "@vf/production/application/commands/src/retryVideo.command";
+import { startBuildCommand } from "@vf/production/application/commands/src/startBuild.command";
+import { getCostsQuery } from "@vf/production/application/queries/src/getCosts.query";
+import { getFleetQuery } from "@vf/production/application/queries/src/getFleet.query";
+import { getVideoQuery } from "@vf/production/application/queries/src/getVideo.query";
+import { listVideosQuery } from "@vf/production/application/queries/src/listVideos.query";
 
 const ctx: RequestContext = {
   requestId: "req-1",

@@ -1,0 +1,49 @@
+// Shared invoker port, response types, and config types
+import type { Invoker, LayerResponse, ModelStepConfig, RequestContext } from "@vf/shared";
+
+// Domain pitch types
+import type { PitchBrief, PitchDto } from "@vf/pitches/domain/pitch.domain";
+
+// Background job: revise pitch title/brief/thumbnail and return to pending_review
+export async function runRevisePitchJob(
+  invoker: Invoker,
+  input: { id: string; channelId: string; text: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<PitchDto>> {
+  const pitch = await invoker.call<PitchDto>("infrastructure", "pitchRepo.getById", { id: input.id }, ctx);
+  if (!pitch.ok) return pitch;
+
+  const setting = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "revision" }, ctx);
+  if (!setting.ok) return setting;
+
+  const revised = await invoker.call<{ title: string; brief: PitchBrief }>("infrastructure", "ai.revisePitch", {
+    title: pitch.data.title ?? "",
+    brief: pitch.data.brief ?? { hook: "", story: "", angle: "", ending: "" },
+    comment: input.text,
+    setting: setting.data,
+  }, ctx);
+  if (!revised.ok) return revised;
+
+  const imageModel = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "image" }, ctx);
+  if (!imageModel.ok) return imageModel;
+
+  const nextRev = pitch.data.revision + 1;
+  const thumb = await invoker.call<{ key: string }>("infrastructure", "ai.generateConceptThumb", {
+    channelId: input.channelId,
+    pitchId: input.id,
+    revision: nextRev,
+    prompt: revised.data.title,
+    setting: imageModel.data,
+  }, ctx);
+  if (!thumb.ok) return thumb;
+
+  return invoker.call<PitchDto>("infrastructure", "pitchRepo.saveRevision", {
+    channelId: input.channelId,
+    id: input.id,
+    revision: nextRev,
+    title: revised.data.title,
+    brief: revised.data.brief,
+    conceptThumbKey: thumb.data.key,
+    comment: input.text,
+  }, ctx);
+}

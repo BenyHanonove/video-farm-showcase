@@ -1,20 +1,16 @@
 // Runtime layer handler and Lambda invoker
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
-// Application CQRS queries and commands
-import {
-  getPitchQuery,
-  listPitchesQuery,
-} from "@vf/pitches/application/pitches.query";
-import {
-  approvePitchCommand,
-  batchPitchesCommand,
-  commentPitchCommand,
-  generatePitchesCommand,
-  rejectPitchCommand,
-  runGeneratePitchesJob,
-  runRevisePitchJob,
-} from "@vf/pitches/application/pitches.command";
+// Application commands, jobs, and queries
+import { approvePitchCommand } from "@vf/pitches/application/commands/src/approvePitch.command";
+import { batchPitchesCommand } from "@vf/pitches/application/commands/src/batchPitches.command";
+import { commentPitchCommand } from "@vf/pitches/application/commands/src/commentPitch.command";
+import { generatePitchesCommand } from "@vf/pitches/application/commands/src/generatePitches.command";
+import { rejectPitchCommand } from "@vf/pitches/application/commands/src/rejectPitch.command";
+import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/src/generatePitches.job";
+import { runRevisePitchJob } from "@vf/pitches/application/jobs/src/revisePitch.job";
+import { getPitchQuery } from "@vf/pitches/application/queries/src/getPitch.query";
+import { listPitchesQuery } from "@vf/pitches/application/queries/src/listPitches.query";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

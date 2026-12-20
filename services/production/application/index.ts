@@ -1,32 +1,28 @@
 // Runtime layer handler and Lambda invoker
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
-// Application CQRS queries and commands
-import {
-  getCostsQuery,
-  getFleetQuery,
-  getVideoQuery,
-  listVideosQuery,
-} from "@vf/production/application/production.query";
-import {
-  approveVideoCommand,
-  markPublishedCommand,
-  rejectVideoCommand,
-  requestChangesCommand,
-  retryVideoCommand,
-  startBuildCommand,
-  stepAssets,
-  stepBuildManifest,
-  stepEnqueueRender,
-  stepFinalize,
-  stepLoadContext,
-  stepMarkFailed,
-  stepMarkReady,
-  stepPlanScenes,
-  stepResearch,
-  stepScript,
-  type BuildInput,
-} from "@vf/production/application/production.command";
+// Application commands, queries, and workflow steps
+import { approveVideoCommand } from "@vf/production/application/commands/src/approveVideo.command";
+import { markPublishedCommand } from "@vf/production/application/commands/src/markPublished.command";
+import { rejectVideoCommand } from "@vf/production/application/commands/src/rejectVideo.command";
+import { requestChangesCommand } from "@vf/production/application/commands/src/requestChanges.command";
+import { retryVideoCommand } from "@vf/production/application/commands/src/retryVideo.command";
+import { startBuildCommand } from "@vf/production/application/commands/src/startBuild.command";
+import { getCostsQuery } from "@vf/production/application/queries/src/getCosts.query";
+import { getFleetQuery } from "@vf/production/application/queries/src/getFleet.query";
+import { getVideoQuery } from "@vf/production/application/queries/src/getVideo.query";
+import { listVideosQuery } from "@vf/production/application/queries/src/listVideos.query";
+import { stepAssets } from "@vf/production/application/steps/src/assets.step";
+import { stepBuildManifest } from "@vf/production/application/steps/src/buildManifest.step";
+import { stepEnqueueRender } from "@vf/production/application/steps/src/enqueueRender.step";
+import { stepFinalize } from "@vf/production/application/steps/src/finalize.step";
+import { stepLoadContext } from "@vf/production/application/steps/src/loadContext.step";
+import { stepMarkFailed } from "@vf/production/application/steps/src/markFailed.step";
+import { stepMarkReady } from "@vf/production/application/steps/src/markReady.step";
+import { stepPlanScenes } from "@vf/production/application/steps/src/planScenes.step";
+import { stepResearch } from "@vf/production/application/steps/src/research.step";
+import { stepScript } from "@vf/production/application/steps/src/script.step";
+import type { BuildInput } from "@vf/production/application/types/production.types";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

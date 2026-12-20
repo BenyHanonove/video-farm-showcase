@@ -1,0 +1,19 @@
+// Shared invoker port, async job dispatcher, and response types
+import { dispatchAsyncJob, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
+
+// Domain DTO type
+import type { ChannelDto } from "@vf/channels/domain/channel.domain";
+
+// Transition channel to bibleStatus=generating and enqueue async generation job
+export async function generateBibleCommand(
+  invoker: Invoker,
+  input: { id: string; hint?: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<ChannelDto>> {
+  const updated = await invoker.call<ChannelDto>("infrastructure", "channelRepo.setBibleGenerating", { id: input.id }, ctx);
+  if (!updated.ok) return updated;
+
+  const dispatched = await dispatchAsyncJob(invoker, "channels.job.generateBible", input, ctx);
+  if (!dispatched.ok) return dispatched;
+  return updated;
+}

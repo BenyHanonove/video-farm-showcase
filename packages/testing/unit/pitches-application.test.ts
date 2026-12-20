@@ -11,15 +11,14 @@ import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 // Runtime read client interface
 import type { DynamoReadClient } from "@vf/runtime";
 
-// Application commands and queries under test
-import {
-  approvePitchCommand,
-  batchPitchesCommand,
-  generatePitchesCommand,
-  rejectPitchCommand,
-  runGeneratePitchesJob,
-} from "@vf/pitches/application/pitches.command";
-import { getPitchQuery, listPitchesQuery } from "@vf/pitches/application/pitches.query";
+// Application commands, jobs, and queries under test
+import { approvePitchCommand } from "@vf/pitches/application/commands/src/approvePitch.command";
+import { batchPitchesCommand } from "@vf/pitches/application/commands/src/batchPitches.command";
+import { generatePitchesCommand } from "@vf/pitches/application/commands/src/generatePitches.command";
+import { rejectPitchCommand } from "@vf/pitches/application/commands/src/rejectPitch.command";
+import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/src/generatePitches.job";
+import { getPitchQuery } from "@vf/pitches/application/queries/src/getPitch.query";
+import { listPitchesQuery } from "@vf/pitches/application/queries/src/listPitches.query";
 
 // Infrastructure CQRS read repo under test
 import { listPitches } from "@vf/pitches/infrastructure/pitch.readRepo";
