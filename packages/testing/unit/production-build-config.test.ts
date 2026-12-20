@@ -64,7 +64,7 @@ describe("provider key resolution (H5 T2)", () => {
     const deps = makeDeps(async () => {
       throw new ConfigError("OpenRouter API key parameter /vf/dev/openrouter/api-key is missing", ["OPENROUTER_API_KEY"]);
     }, []);
-    const res = await buildScript(deps, { channelId: "c1", videoId: "v1" });
+    const res = await buildScript(deps, { channelId: "c1", videoId: "v1" }, { requestId: "r", ownerId: "o", stage: "dev" });
     assert.equal(res.ok, false);
     if (!res.ok) {
       assert.equal(res.error.type, "Upstream");

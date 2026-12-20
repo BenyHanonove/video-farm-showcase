@@ -113,14 +113,15 @@ export const handler = createLayerHandler({
     return startWorkflow(deps, p, p.attempt ?? 1);
   },
   "build.loadContext": (payload, ctx) => buildLoadContext(deps, payload as { channelId: string }, ctx),
-  "build.research": (payload) => buildResearch(deps, payload as { channelId: string; videoId: string; pitchId: string }),
-  "build.script": (payload) => buildScript(deps, payload as { channelId: string; videoId: string }),
+  "build.research": (payload, ctx) =>
+    buildResearch(deps, payload as { channelId: string; videoId: string; pitchId: string }, ctx),
+  "build.script": (payload, ctx) => buildScript(deps, payload as { channelId: string; videoId: string }, ctx),
   "build.planScenesDraft": (payload, ctx) =>
     buildPlanScenesDraft(deps, payload as { channelId: string; videoId: string }, ctx),
   "build.saveScenes": (payload) =>
     buildSaveScenes(deps, payload as { channelId: string; videoId: string; scenes: RawScene[] }),
-  "build.generateAssets": (payload) => buildGenerateAssets(deps, payload as { channelId: string; videoId: string }),
-  "build.finalize": (payload) => buildFinalize(deps, payload as { channelId: string; videoId: string }),
+  "build.generateAssets": (payload, ctx) => buildGenerateAssets(deps, payload as { channelId: string; videoId: string }, ctx),
+  "build.finalize": (payload, ctx) => buildFinalize(deps, payload as { channelId: string; videoId: string }, ctx),
   "build.loadManifestInputs": (payload) => buildLoadManifestInputs(deps, payload as { channelId: string; videoId: string }),
   "build.saveManifest": (payload) =>
     buildSaveManifest(deps, payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),

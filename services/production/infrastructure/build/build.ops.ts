@@ -15,6 +15,7 @@ import {
   newId,
   ok,
   parseJsonValue,
+  parseModelJson,
   requireStage,
   type JsonObject,
   type JsonValue,
@@ -52,6 +53,10 @@ const ChannelReadTableSchema = defineDynamoTable({
       bibleStatus: z.string().optional(),
       bible: z
         .object({
+          tone: z.string().optional(),
+          bannedTopics: z.array(z.string()).optional(),
+          length: z.object({ minMinutes: z.number().optional(), maxMinutes: z.number().optional() }).passthrough().optional(),
+          narrator: z.object({ voiceId: z.string().optional() }).passthrough().optional(),
           artStyle: z
             .object({
               basePrompt: z.string().optional(),
@@ -414,28 +419,74 @@ export async function buildLoadContext(
   return ok({ status: res.data.status ?? "", bibleStatus: res.data.bibleStatus ?? "" });
 }
 
+// Largest research notes text forwarded into later prompts
+export const MAX_RESEARCH_PROMPT_CHARS = 12_000;
+const MAX_THUMB_PROMPT_CHARS = 400;
+const SCRIPT_SUMMARY_CHARS = 600;
+
+type ChannelRecord = z.output<typeof ChannelReadTableSchema.recordSchema>;
+type PitchRecord = z.output<typeof PitchReadTableSchema.recordSchema>;
+
+// Load the owner's channel and the pitch of that channel; a mismatched channel reads as NotFound
+async function loadChannelAndPitch(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<{ channel: ChannelRecord; pitch: PitchRecord }>> {
+  const channelRead = new DynamoReadModel(deps.doc, deps.channelTable, ChannelReadTableSchema);
+  const chRes = await channelRead.get({ owner: ctx.ownerId, id: input.channelId });
+  if (!chRes.ok) return chRes;
+  if (!chRes.data) return err("NotFound", `Channel "${input.channelId}" not found`);
+  const pitchRead = new DynamoReadModel(deps.doc, deps.pitchTable, PitchReadTableSchema);
+  const pitchRes = await pitchRead.get({ channelId: input.channelId, id: input.videoId });
+  if (!pitchRes.ok) return pitchRes;
+  if (!pitchRes.data) return err("NotFound", `Pitch "${input.videoId}" not found`);
+  return ok({ channel: chRes.data, pitch: pitchRes.data });
+}
+
+// Owner feedback from rebuild review comments of this video
+async function loadRebuildFeedback(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<string[]> {
+  const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
+  const res = await videoRead.get({ channelId: input.channelId, id: input.videoId });
+  if (!res.ok || !res.data) return [];
+  return res.data.reviewComments.filter((c) => c.scope === "rebuild").map((c) => c.text);
+}
+
 // Step 2: research notes -> S3
 export async function buildResearch(
   deps: BuildDeps,
   input: { channelId: string; videoId: string; pitchId: string },
+  ctx: RequestContext,
 ): Promise<LayerResponse<{ researchKey: string }>> {
   const prep = await prepareStep(deps, input.channelId, "research");
   if (!prep.ok) return prep;
   const { setting, providers } = prep.data;
   const cap = await assertWithinCap(deps, input.channelId, input.videoId);
   if (!cap.ok) return cap;
-  const pitchRead = new DynamoReadModel(deps.doc, deps.pitchTable, PitchReadTableSchema);
-  const pitchRes = await pitchRead.get({ channelId: input.channelId, id: input.pitchId });
-  const pitch = pitchRes.ok ? pitchRes.data : null;
+  const loaded = await loadChannelAndPitch(deps, input, ctx);
+  if (!loaded.ok) return loaded;
+  const { channel, pitch } = loaded.data;
+  const title = pitch.title ?? "Untitled";
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
-    messages: buildResearchPrompt({ title: pitch?.title ?? "Untitled", briefJson: JSON.stringify(pitch?.brief ?? {}), tone: "calm" }),
+    task: "research",
+    messages: buildResearchPrompt({
+      title,
+      briefJson: JSON.stringify(pitch.brief ?? {}),
+      tone: channel.bible?.tone ?? "calm",
+    }),
     json: true,
     params: setting.params,
   });
+  let notes: JsonValue;
+  try {
+    notes = parseModelJson(res.data);
+  } catch {
+    notes = res.data;
+  }
   const key = workKey(input.channelId, input.videoId, "research.json");
-  await putJson(deps.s3, deps.assetsBucket, key, { raw: res.data });
+  await putJson(deps.s3, deps.assetsBucket, key, { title, notes });
   await recordStepCost(deps, {
     channelId: input.channelId,
     videoId: input.videoId,
@@ -453,7 +504,7 @@ export async function buildResearch(
 export function parseScriptResponse(raw: string): LayerResponse<{ hook: string; body: string }> {
   let parsed: JsonValue;
   try {
-    parsed = parseJsonValue(raw);
+    parsed = parseModelJson(raw);
   } catch {
     return err("Upstream", "Malformed script response from model: invalid JSON");
   }
@@ -473,7 +524,7 @@ export function parseScriptResponse(raw: string): LayerResponse<{ hook: string; 
 export function parseScenesResponse(raw: string): LayerResponse<RawScene[]> {
   let parsed: JsonValue;
   try {
-    parsed = parseJsonValue(raw);
+    parsed = parseModelJson(raw);
   } catch {
     return err("Upstream", "Malformed scenes response from model: invalid JSON");
   }
@@ -511,7 +562,7 @@ export function parseFinalizeResponse(
 ): LayerResponse<{ title: string; description: string; tags: string[]; thumbText: string }> {
   let parsed: JsonValue;
   try {
-    parsed = parseJsonValue(raw);
+    parsed = parseModelJson(raw);
   } catch {
     return err("Upstream", "Malformed metadata response from model: invalid JSON");
   }
@@ -539,16 +590,35 @@ export function parseFinalizeResponse(
 export async function buildScript(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
-): Promise<LayerResponse<{ hook: string; body: string; bannedTopics: string[] }>> {
+  ctx: RequestContext,
+): Promise<LayerResponse<{ hook: string; body: string; bannedTopics: string[]; minWords: number; maxWords: number }>> {
   const prep = await prepareStep(deps, input.channelId, "script");
   if (!prep.ok) return prep;
   const { setting, providers } = prep.data;
   const cap = await assertWithinCap(deps, input.channelId, input.videoId);
   if (!cap.ok) return cap;
+  const loaded = await loadChannelAndPitch(deps, input, ctx);
+  if (!loaded.ok) return loaded;
+  const { channel, pitch } = loaded.data;
+  const research = await getJson<{ title?: string; notes?: JsonValue }>(
+    deps.s3,
+    deps.assetsBucket,
+    workKey(input.channelId, input.videoId, "research.json"),
+  );
+  const notesText = (typeof research.notes === "string" ? research.notes : JSON.stringify(research.notes ?? {})).slice(
+    0,
+    MAX_RESEARCH_PROMPT_CHARS,
+  );
+  const feedback = await loadRebuildFeedback(deps, input);
+  const researchJson = feedback.length > 0 ? JSON.stringify({ notes: notesText, ownerFeedback: feedback }) : notesText;
+  const bannedTopics = channel.bible?.bannedTopics ?? [];
+  const minMinutes = channel.bible?.length?.minMinutes ?? 8;
+  const maxMinutes = channel.bible?.length?.maxMinutes ?? 12;
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
-    messages: buildScriptPrompt({ title: input.videoId, researchJson: "{}", minMinutes: 8, maxMinutes: 12, bannedTopics: [] }),
+    task: "script",
+    messages: buildScriptPrompt({ title: pitch.title ?? "Untitled", researchJson, minMinutes, maxMinutes, bannedTopics }),
     json: true,
     params: setting.params,
   });
@@ -568,7 +638,15 @@ export async function buildScript(
     units: (res.usage.inputTokens ?? 0) + (res.usage.outputTokens ?? 0),
     extraSet: { expr: "scriptKey = :sk", values: { ":sk": key } },
   });
-  return ok({ hook, body, bannedTopics: [] });
+  // About 150 spoken words per minute; the mock provider returns short placeholders so it keeps a lenient range
+  const mock = setting.provider === "mock";
+  return ok({
+    hook,
+    body,
+    bannedTopics,
+    minWords: mock ? 10 : Math.round(minMinutes * 150 * 0.6),
+    maxWords: mock ? 5000 : Math.round(maxMinutes * 150 * 1.4),
+  });
 }
 
 // Step 4: draft scenes for domain prompt assembly
@@ -584,11 +662,19 @@ export async function buildPlanScenesDraft(
   if (!cap.ok) return cap;
   const channelRead = new DynamoReadModel(deps.doc, deps.channelTable, ChannelReadTableSchema);
   const chRes = await channelRead.get({ owner: ctx.ownerId, id: input.channelId });
-  const ch = chRes.ok ? chRes.data : null;
+  if (!chRes.ok) return chRes;
+  if (!chRes.data) return err("NotFound", `Channel "${input.channelId}" not found`);
+  const ch = chRes.data;
+  const script = await getJson<{ hook: string; body: string }>(
+    deps.s3,
+    deps.assetsBucket,
+    workKey(input.channelId, input.videoId, "script.json"),
+  );
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
-    messages: buildScenesPrompt({ scriptJson: "{}", basePrompt: ch?.bible?.artStyle?.basePrompt ?? "" }),
+    task: "scenes",
+    messages: buildScenesPrompt({ scriptJson: JSON.stringify(script), basePrompt: ch.bible?.artStyle?.basePrompt ?? "" }),
     json: true,
     params: setting.params,
   });
@@ -608,9 +694,9 @@ export async function buildPlanScenesDraft(
 
   return ok({
     rawScenes,
-    basePrompt: ch?.bible?.artStyle?.basePrompt ?? "",
-    motifSnippets: (ch?.bible?.motifs ?? []).map((m) => m.promptSnippet ?? "").filter(Boolean),
-    negativePrompt: ch?.bible?.artStyle?.negativePrompt ?? "",
+    basePrompt: ch.bible?.artStyle?.basePrompt ?? "",
+    motifSnippets: (ch.bible?.motifs ?? []).map((m) => m.promptSnippet ?? "").filter(Boolean),
+    negativePrompt: ch.bible?.artStyle?.negativePrompt ?? "",
   });
 }
 
@@ -638,6 +724,7 @@ export async function buildSaveScenes(
 export async function buildGenerateAssets(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
+  ctx?: RequestContext,
 ): Promise<LayerResponse<{ count: number }>> {
   const scenesKey = workKey(input.channelId, input.videoId, "scenes.json");
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, scenesKey);
@@ -647,6 +734,14 @@ export async function buildGenerateAssets(
   if (!voicePrep.ok) return voicePrep;
   const { setting: imageSetting, providers: imgProviders } = imagePrep.data;
   const { setting: voiceSetting, providers: voiceProviders } = voicePrep.data;
+  let voiceId = "onyx";
+  if (ctx) {
+    const chRes = await new DynamoReadModel(deps.doc, deps.channelTable, ChannelReadTableSchema).get({
+      owner: ctx.ownerId,
+      id: input.channelId,
+    });
+    if (chRes.ok && chRes.data?.bible?.narrator?.voiceId) voiceId = chRes.data.bible.narrator.voiceId;
+  }
 
   const errors = await runWithConcurrency(scenes, ASSET_GENERATION_CONCURRENCY, async (scene) => {
     const imgKey = sceneAssetKey(input.channelId, input.videoId, scene, "image");
@@ -687,7 +782,7 @@ export async function buildGenerateAssets(
       const audio = await voiceProviders.speech.synthesize({
         model: voiceSetting.model,
         fallbackModel: voiceSetting.fallbackModel,
-        voice: "onyx",
+        voice: voiceId,
         text: scene.narration,
       });
       await deps.s3.send(
@@ -725,6 +820,7 @@ export async function buildGenerateAssets(
 export async function buildFinalize(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
+  ctx: RequestContext,
 ): Promise<LayerResponse<{ thumbKey: string }>> {
   const metaPrep = await prepareStep(deps, input.channelId, "metadata");
   if (!metaPrep.ok) return metaPrep;
@@ -735,10 +831,24 @@ export async function buildFinalize(
   const cap = await assertWithinCap(deps, input.channelId, input.videoId);
   if (!cap.ok) return cap;
 
+  const loaded = await loadChannelAndPitch(deps, input, ctx);
+  if (!loaded.ok) return loaded;
+  const { channel, pitch } = loaded.data;
+  const script = await getJson<{ hook: string; body: string }>(
+    deps.s3,
+    deps.assetsBucket,
+    workKey(input.channelId, input.videoId, "script.json"),
+  );
+  const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
   const metaRes = await metaProviders.chat.complete({
     model: metaSetting.model,
     fallbackModel: metaSetting.fallbackModel,
-    messages: buildMetadataPrompt({ title: input.videoId, scriptSummary: "", chapters: [] }),
+    task: "metadata",
+    messages: buildMetadataPrompt({
+      title: pitch.title ?? "Untitled",
+      scriptSummary: `${script.hook} ${script.body}`.slice(0, SCRIPT_SUMMARY_CHARS),
+      chapters: scenes.map((sc) => sc.overlayText).filter(Boolean),
+    }),
     json: true,
   });
   const parsed = parseFinalizeResponse(metaRes.data);
@@ -748,7 +858,9 @@ export async function buildFinalize(
   const thumb = await thumbProviders.image.generate({
     model: thumbSetting.model,
     fallbackModel: thumbSetting.fallbackModel,
-    prompt: parsed.data.thumbText || parsed.data.title,
+    prompt: `${channel.bible?.artStyle?.basePrompt ?? ""}, ${parsed.data.thumbText || parsed.data.title}`
+      .replace(/^, /, "")
+      .slice(0, MAX_THUMB_PROMPT_CHARS),
     size: "1280x720",
   });
   const thumbKey = thumbObjectKey(input.channelId, input.videoId);
