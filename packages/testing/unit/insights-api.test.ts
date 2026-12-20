@@ -9,7 +9,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { ok, type Invoker } from "@vf/shared";
 
 // API route handler under test
-import { createInsightsApiHandler } from "@vf/insights/api/insights.routes";
+import { createInsightsApiHandler } from "@vf/insights/api/index";
 
 function makeEvent(
   method: string,

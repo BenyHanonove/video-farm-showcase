@@ -9,7 +9,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { ok, type Invoker } from "@vf/shared";
 
 // API route handler under test
-import { createPitchesApiHandler } from "@vf/pitches/api/pitches.routes";
+import { createPitchesApiHandler } from "@vf/pitches/api/index";
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";

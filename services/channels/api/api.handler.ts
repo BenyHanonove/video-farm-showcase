@@ -5,7 +5,7 @@ import { EnvKey, type Stage } from "@vf/shared";
 import { LambdaInvoker } from "@vf/runtime";
 
 // API route handler factory
-import { createChannelsApiHandler } from "@vf/channels/api/channels.routes";
+import { createChannelsApiHandler } from "@vf/channels/api/index";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();
