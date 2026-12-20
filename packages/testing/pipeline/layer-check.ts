@@ -140,7 +140,8 @@ function isAllowedInternal(from: ServiceLayerInfo, target: ServiceLayerInfo): bo
       target.layer === "application" ||
       target.layer === "domain" ||
       target.layer === "providers" ||
-      target.layer === "shared"
+      target.layer === "shared" ||
+      target.layer === "runtime"
     );
   }
   if (from.layer === "api") {

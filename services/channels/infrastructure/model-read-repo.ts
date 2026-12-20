@@ -1,18 +1,15 @@
-// External AWS DynamoDB and SSM SDK clients
-import { GetCommand, PutCommand, QueryCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+// External AWS SSM SDK client for default model settings
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared types and helpers
 import { err, ok, type LayerResponse, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
 
-// Domain model step list
-import { MODEL_STEPS } from "@vf/channels/domain/channel";
+// Runtime CQRS read model enforcing ModelSettingTableSchema validation
+import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 
-export interface ModelSettingRecord extends ModelStepConfig {
-  channelId: string;
-  step: ModelStep;
-  timestamp: number;
-}
+// Domain model step list and table schema
+import { MODEL_STEPS } from "@vf/channels/domain/channel";
+import { ModelSettingTableSchema, type ModelSettingRecordContract } from "@vf/channels/domain/contracts";
 
 export interface EffectiveModelSetting extends ModelStepConfig {
   step: ModelStep;
@@ -20,47 +17,26 @@ export interface EffectiveModelSetting extends ModelStepConfig {
   timestamp?: number;
 }
 
-// Save a per-channel model override in the ModelSetting table
-export async function putModelSetting(
-  doc: DynamoDBDocumentClient,
-  tableName: string,
-  input: { channelId: string; step: ModelStep } & ModelStepConfig,
-): Promise<LayerResponse<ModelSettingRecord>> {
-  const record: ModelSettingRecord = {
-    channelId: input.channelId,
-    step: input.step,
-    provider: input.provider,
-    model: input.model,
-    params: input.params ?? {},
-    ...(input.fallbackModel ? { fallbackModel: input.fallbackModel } : {}),
-    timestamp: Date.now(),
-  };
-  await doc.send(new PutCommand({ TableName: tableName, Item: record }));
-  return ok(record);
-}
-
 // Resolve a single step's effective model config (channel override else SSM default)
 export async function resolveModelStep(
-  doc: DynamoDBDocumentClient,
+  client: DynamoReadClient,
   ssm: SSMClient,
   tableName: string,
   stage: Stage,
   channelId: string,
   step: ModelStep,
 ): Promise<LayerResponse<EffectiveModelSetting>> {
-  const item = await doc.send(
-    new GetCommand({
-      TableName: tableName,
-      Key: { channelId, step },
-    }),
-  );
-  if (item.Item) {
-    const rec = item.Item as ModelSettingRecord;
+  const model = new DynamoReadModel(client, tableName, ModelSettingTableSchema);
+  const res = await model.get({ channelId, step });
+  if (!res.ok) return res;
+
+  if (res.data !== null) {
+    const rec = res.data;
     return ok({
       step,
       provider: rec.provider,
       model: rec.model,
-      params: rec.params ?? {},
+      params: rec.params,
       ...(rec.fallbackModel ? { fallbackModel: rec.fallbackModel } : {}),
       source: "channel",
       timestamp: rec.timestamp,
@@ -90,21 +66,21 @@ export async function resolveModelStep(
 
 // List effective settings for all 11 model steps
 export async function listEffectiveModels(
-  doc: DynamoDBDocumentClient,
+  client: DynamoReadClient,
   ssm: SSMClient,
   tableName: string,
   stage: Stage,
   channelId: string,
 ): Promise<LayerResponse<EffectiveModelSetting[]>> {
-  const q = await doc.send(
-    new QueryCommand({
-      TableName: tableName,
-      KeyConditionExpression: "channelId = :cid",
-      ExpressionAttributeValues: { ":cid": channelId },
-    }),
-  );
-  const overrides = new Map<ModelStep, ModelSettingRecord>();
-  for (const row of (q.Items ?? []) as ModelSettingRecord[]) {
+  const model = new DynamoReadModel(client, tableName, ModelSettingTableSchema);
+  const q = await model.query({
+    KeyConditionExpression: "channelId = :cid",
+    ExpressionAttributeValues: { ":cid": channelId },
+  });
+  if (!q.ok) return q;
+
+  const overrides = new Map<ModelStep, ModelSettingRecordContract>();
+  for (const row of q.data.items) {
     overrides.set(row.step, row);
   }
 
@@ -116,14 +92,14 @@ export async function listEffectiveModels(
         step,
         provider: hit.provider,
         model: hit.model,
-        params: hit.params ?? {},
+        params: hit.params,
         ...(hit.fallbackModel ? { fallbackModel: hit.fallbackModel } : {}),
         source: "channel",
         timestamp: hit.timestamp,
       });
       continue;
     }
-    const resolved = await resolveModelStep(doc, ssm, tableName, stage, channelId, step);
+    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step);
     if (resolved.ok) results.push(resolved.data);
   }
   return ok(results);

@@ -7,26 +7,32 @@ import { SSMClient } from "@aws-sdk/client-ssm";
 // Shared types
 import type { LastEditor, ModelStep, ModelStepConfig, Stage } from "@vf/shared";
 
-// Runtime layer handler wrapper
-import { createLayerHandler } from "@vf/runtime";
+// Runtime layer handler wrapper and CQRS DynamoDB client interfaces
+import {
+  createLayerHandler,
+  type DynamoReadClient,
+  type DynamoWriteClient,
+} from "@vf/runtime";
 
 // Domain types
 import type { ChannelBible, ChannelDto, ValidatedCreateChannel } from "@vf/channels/domain/channel";
 
-// Infrastructure repository and AI operations
+// Infrastructure CQRS read/write repositories and AI operations
 import {
-  approveBible,
   getChannel,
   listChannels,
+} from "@vf/channels/infrastructure/channel-read-repo";
+import {
+  approveBible,
   putChannel,
   saveBible,
   setBibleGenerating,
-} from "@vf/channels/infrastructure/channel-repo";
+} from "@vf/channels/infrastructure/channel-write-repo";
 import {
   listEffectiveModels,
-  putModelSetting,
   resolveModelStep,
-} from "@vf/channels/infrastructure/model-repo";
+} from "@vf/channels/infrastructure/model-read-repo";
+import { putModelSetting } from "@vf/channels/infrastructure/model-write-repo";
 import {
   aiGenerateBible,
   aiIsModelValid,
@@ -37,6 +43,8 @@ import {
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const readClient = doc as unknown as DynamoReadClient;
+const writeClient = doc as unknown as DynamoWriteClient;
 const ssm = new SSMClient({});
 const events = new EventBridgeClient({});
 
@@ -47,28 +55,29 @@ const stage: Stage = process.env.STAGE === "live" ? "live" : "dev";
 
 // Composition root for vf-[dev-]channels-infrastructure
 export const handler = createLayerHandler({
-  "channelRepo.put": (payload, ctx) => putChannel(doc, channelTable, payload as ValidatedCreateChannel, ctx),
-  "channelRepo.get": (payload, ctx) => getChannel(doc, channelTable, (payload as { id: string }).id, ctx),
-  "channelRepo.list": (_payload, ctx) => listChannels(doc, channelTable, ctx),
+  "channelRepo.put": (payload, ctx) => putChannel(writeClient, channelTable, payload as ValidatedCreateChannel, ctx),
+  "channelRepo.get": (payload, ctx) => getChannel(readClient, channelTable, (payload as { id: string }).id, ctx),
+  "channelRepo.list": (_payload, ctx) => listChannels(readClient, channelTable, ctx),
   "channelRepo.setBibleGenerating": (payload, ctx) =>
-    setBibleGenerating(doc, channelTable, payload as { id: string; timestamp?: number }, ctx),
+    setBibleGenerating(writeClient, channelTable, payload as { id: string; timestamp?: number }, ctx),
   "channelRepo.saveBible": (payload, ctx) =>
     saveBible(
-      doc,
+      writeClient,
+      readClient,
       channelTable,
       payload as { id: string; bible: ChannelBible; comment?: string; timestamp?: number; lastEditor: LastEditor },
       ctx,
     ),
   "channelRepo.approveBible": (payload, ctx) =>
-    approveBible(doc, channelTable, payload as { id: string; timestamp: number }, ctx),
+    approveBible(writeClient, channelTable, payload as { id: string; timestamp: number }, ctx),
   "modelRepo.put": (payload) =>
-    putModelSetting(doc, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig),
+    putModelSetting(writeClient, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig),
   "modelRepo.resolveStep": (payload) => {
     const p = payload as { channelId: string; step: ModelStep };
-    return resolveModelStep(doc, ssm, modelTable, stage, p.channelId, p.step);
+    return resolveModelStep(readClient, ssm, modelTable, stage, p.channelId, p.step);
   },
   "modelRepo.listEffective": (payload) =>
-    listEffectiveModels(doc, ssm, modelTable, stage, (payload as { channelId: string }).channelId),
+    listEffectiveModels(readClient, ssm, modelTable, stage, (payload as { channelId: string }).channelId),
   "modelRepo.isModelValid": (payload) =>
     aiIsModelValid(payload as { provider: "mock" | "openrouter"; model: string }),
   "ai.generateBible": (payload) =>

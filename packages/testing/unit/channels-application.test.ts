@@ -5,16 +5,16 @@ import assert from "node:assert/strict";
 // Shared layer contracts and error helpers
 import { err, ok, type Invoker, type LayerTarget, type RequestContext } from "@vf/shared";
 
-// Application use cases under test
+// Application CQRS handlers under test
 import {
-  approveBibleUseCase,
-  createChannelUseCase,
-  editBibleUseCase,
-  generateBibleUseCase,
-  listChannelsUseCase,
+  approveBibleCommand,
+  createChannelCommand,
+  editBibleCommand,
+  generateBibleCommand,
   runGenerateBibleJob,
-  setModelUseCase,
-} from "@vf/channels/application/use-cases";
+  setModelCommand,
+} from "@vf/channels/application/commands";
+import { listChannelsQuery } from "@vf/channels/application/queries";
 
 const ctx: RequestContext = {
   requestId: "req-1",
@@ -34,7 +34,7 @@ const sampleChannel = {
   timestamp: 200,
 };
 
-describe("channels application use cases", () => {
+describe("channels application CQRS commands & queries", () => {
   it("calls domain validate then infrastructure put on create", async () => {
     const calls: Array<{ target: LayerTarget; op: string }> = [];
     const fakeInvoker: Invoker = {
@@ -47,7 +47,7 @@ describe("channels application use cases", () => {
       },
     };
 
-    const res = await createChannelUseCase(fakeInvoker, { name: "Lost Probes", nicheSeed: "space" }, ctx);
+    const res = await createChannelCommand(fakeInvoker, { name: "Lost Probes", nicheSeed: "space" }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, [
       { target: "domain", op: "channel.validateCreate" },
@@ -64,7 +64,7 @@ describe("channels application use cases", () => {
       },
     };
 
-    const res = await createChannelUseCase(fakeInvoker, { name: "", nicheSeed: "space" }, ctx);
+    const res = await createChannelCommand(fakeInvoker, { name: "", nicheSeed: "space" }, ctx);
     assert.equal(res.ok, false);
     assert.deepEqual(calls, ["channel.validateCreate"]);
   });
@@ -80,7 +80,7 @@ describe("channels application use cases", () => {
       },
     };
 
-    const res = await generateBibleUseCase(fakeInvoker, { id: sampleChannel.id, hint: "dramatic" }, ctx);
+    const res = await generateBibleCommand(fakeInvoker, { id: sampleChannel.id, hint: "dramatic" }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, ["channelRepo.setBibleGenerating", "jobs.dispatch"]);
   });
@@ -119,7 +119,7 @@ describe("channels application use cases", () => {
       },
     };
 
-    const res = await editBibleUseCase(fakeInvoker, { id: sampleChannel.id, bible: {}, timestamp: 200 }, ctx);
+    const res = await editBibleCommand(fakeInvoker, { id: sampleChannel.id, bible: {}, timestamp: 200 }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, ["channel.validateBible", "channelRepo.saveBible"]);
   });
@@ -135,7 +135,7 @@ describe("channels application use cases", () => {
       },
     };
 
-    const res = await approveBibleUseCase(fakeInvoker, { id: sampleChannel.id, timestamp: 200 }, ctx);
+    const res = await approveBibleCommand(fakeInvoker, { id: sampleChannel.id, timestamp: 200 }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, ["channelRepo.approveBible", "events.publish"]);
   });
@@ -152,12 +152,12 @@ describe("channels application use cases", () => {
       },
     };
 
-    const res = await setModelUseCase(fakeInvoker, { channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock" }, ctx);
+    const res = await setModelCommand(fakeInvoker, { channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock" }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, ["channel.validateSetModel", "modelRepo.isModelValid", "modelRepo.put"]);
   });
 
-  it("delegates listChannels to infrastructure channelRepo.list", async () => {
+  it("delegates listChannelsQuery to infrastructure channelRepo.list", async () => {
     const calls: Array<{ target: LayerTarget; op: string }> = [];
     const fakeInvoker: Invoker = {
       async call(target, op) {
@@ -166,7 +166,7 @@ describe("channels application use cases", () => {
       },
     };
 
-    const res = await listChannelsUseCase(fakeInvoker, ctx);
+    const res = await listChannelsQuery(fakeInvoker, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, [{ target: "infrastructure", op: "channelRepo.list" }]);
   });
