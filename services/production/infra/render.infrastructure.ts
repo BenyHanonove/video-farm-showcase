@@ -255,7 +255,7 @@ export function createRenderFleetInfrastructure(
     stateMachineArn,
   };
 
-  return { renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate, renderResources };
+  return { dlqHandler, renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate, renderResources };
 }
 
 // Structural reference for SST Function ARN so this module avoids ambient sst globals

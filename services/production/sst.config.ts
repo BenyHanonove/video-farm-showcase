@@ -27,7 +27,7 @@ export default $config({
     const aws = await import("@pulumi/aws");
     const { buildStateMachineArn } = await import("@vf/shared");
     const { createProductionTables } = await import("@vf/production/infra/tables.infrastructure");
-    const { createProductionLayers } = await import("@vf/production/infra/layers.infrastructure");
+    const { createOpsLambdaAlarm, createProductionLayers } = await import("@vf/production/infra/layers.infrastructure");
     const { createBuildWorkflow } = await import("@vf/production/infra/workflow.infrastructure");
     const {
       attachFleetReaperSchedule,
@@ -76,7 +76,7 @@ export default $config({
       accountId,
       isLive ? "vf-build-video" : "vf-dev-build-video",
     );
-    const { renderJobTable, renderQueue, workerRole, launchTemplate, renderResources } =
+    const { dlqHandler, renderJobTable, renderQueue, workerRole, launchTemplate, renderResources } =
       createRenderFleetInfrastructure(
         stage,
         isLive,
@@ -110,11 +110,17 @@ export default $config({
       },
       permissions: [
         {
-          actions: ["dynamodb:Scan", "dynamodb:UpdateItem"],
+          actions: ["dynamodb:Scan", "dynamodb:Query", "dynamodb:UpdateItem"],
           resources: [videoTable.arn],
+        },
+        {
+          actions: ["states:DescribeExecution"],
+          resources: [`arn:aws:states:${region}:${accountId}:execution:${isLive ? "vf-build-video" : "vf-dev-build-video"}:*`],
         },
       ],
     });
+    createOpsLambdaAlarm(stage, "build-reconciler", "BuildReconciler", reconcilerFn, alertsTopicArn);
+    createOpsLambdaAlarm(stage, "render-dlq-handler", "RenderDlqHandler", dlqHandler, alertsTopicArn);
     const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn, renderQueue, alertsTopicArn);
     const reaperFn = new sst.aws.Function("FleetReaper", {
       handler: "infrastructure/jobs/fleetReaper.job.handler",
@@ -151,6 +157,7 @@ export default $config({
         },
       ],
     });
+    createOpsLambdaAlarm(stage, "fleet-reaper", "FleetReaper", reaperFn, alertsTopicArn);
     attachFleetReaperSchedule(stage, reaperFn);
     const scalerFn = new sst.aws.Function("FleetScaler", {
       handler: "infrastructure/jobs/fleetScaler.job.handler",
@@ -228,6 +235,7 @@ export default $config({
         },
       ],
     });
+    createOpsLambdaAlarm(stage, "fleet-scaler", "FleetScaler", scalerFn, alertsTopicArn);
     attachFleetScalerSchedule(stage, scalerFn);
     const { api } = createProductionApi(stage, apiFn, userPoolId, clientId, eventBusName);
 

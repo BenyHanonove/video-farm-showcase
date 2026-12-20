@@ -190,3 +190,27 @@ export function createProductionLayers(
 
   return { domainFn, infraFn, appFn, apiFn };
 }
+
+// Errors > 0 alarm for an ops Lambda (scaler, reaper, DLQ handler, reconciler)
+export function createOpsLambdaAlarm(
+  stage: Stage,
+  slug: string,
+  label: string,
+  fn: { name: Output<string> },
+  alertsTopicArn?: string,
+) {
+  return new aws.cloudwatch.MetricAlarm(`Production${label}ErrorsAlarm`, {
+    name: `vf-${stage}-production-${slug}-errors`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "Errors",
+    namespace: "AWS/Lambda",
+    period: 300,
+    statistic: "Sum",
+    threshold: 0,
+    treatMissingData: "notBreaching",
+    dimensions: { FunctionName: fn.name },
+    alarmDescription: `Production ${label} Lambda errors > 0`,
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
+}

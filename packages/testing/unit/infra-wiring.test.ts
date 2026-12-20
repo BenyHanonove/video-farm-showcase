@@ -343,3 +343,12 @@ describe("production OpenRouter key access (H5 T2)", () => {
     assert.ok(src.includes("defaultsParamArn, openRouterKeyArn"));
   });
 });
+
+describe("ops Lambda alarms (H5 T12)", () => {
+  it("sst.config.ts defines an errors alarm for scaler, reaper, DLQ handler and reconciler", () => {
+    const text = readFileSync(join(REPO_ROOT, "services/production/sst.config.ts"), "utf8");
+    for (const slug of ["fleet-scaler", "fleet-reaper", "render-dlq-handler", "build-reconciler"]) {
+      assert.match(text, new RegExp(`createOpsLambdaAlarm\\(stage, "${slug}"`), slug);
+    }
+  });
+});

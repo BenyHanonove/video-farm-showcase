@@ -1,6 +1,7 @@
 // External AWS SDK clients
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { DescribeExecutionCommand, ExecutionDoesNotExist, SFNClient } from "@aws-sdk/client-sfn";
 
 // Shared config loader, JSON types, and structured logger
 import { loadConfig, logger, type JsonObject } from "@vf/shared";
@@ -8,10 +9,16 @@ import { loadConfig, logger, type JsonObject } from "@vf/shared";
 // Domain video record type
 import type { VideoRecord } from "@vf/production/domain/video.domain";
 
-// Repository helper for conditional queued -> failed transition
-import { markQueuedFailed } from "@vf/production/infrastructure/video/write.repository";
+// Repository helpers for conditional failed transitions
+import { markQueuedFailed, markVideoFailed } from "@vf/production/infrastructure/video/write.repository";
 
 export const DEFAULT_STRANDED_MS = 10 * 60 * 1000;
+// The workflow times out after 6 h, so an active video older than 7 h is stuck whatever its execution says
+export const DEFAULT_ACTIVE_MS = 7 * 60 * 60 * 1000;
+// Grace before a missing or finished execution counts as a failure (status writes may lag the workflow)
+export const EXECUTION_GRACE_MS = 5 * 60 * 1000;
+
+export type ExecutionState = "RUNNING" | "SUCCEEDED" | "FAILED" | "TIMED_OUT" | "ABORTED" | "NOT_FOUND";
 
 export interface StrandedVideoRef {
   channelId: string;
@@ -19,26 +26,35 @@ export interface StrandedVideoRef {
   status: string;
   executionArn?: string;
   createdAt: number;
+  attempt?: number;
+  timestamp?: number;
 }
 
 export interface ReconcilerDeps {
   listQueuedWithoutExecution(): Promise<StrandedVideoRef[]>;
   markQueuedFailed(input: { channelId: string; id: string; reason: string }): Promise<void>;
+  listActive(): Promise<StrandedVideoRef[]>;
+  describeExecution(arn: string): Promise<ExecutionState>;
+  // Returns false when the video already moved on (Conflict)
+  markFailed(input: { channelId: string; id: string; step: string; message: string; attempt?: number }): Promise<boolean>;
 }
 
-// Find queued videos with no executionArn older than olderThanMs and mark them failed
+// Fail queued videos that never got an execution, and active videos whose execution is gone, finished or overdue
 export async function reconcileStrandedVideos(
   deps: ReconcilerDeps,
   nowMs: number,
-  olderThanMs: number = DEFAULT_STRANDED_MS,
-): Promise<{ failed: string[] }> {
-  const candidates = await deps.listQueuedWithoutExecution();
+  thresholds: { queuedMs?: number; activeMs?: number } | number = {},
+): Promise<{ failed: string[]; executionsChecked: number }> {
+  const limits = typeof thresholds === "number" ? { queuedMs: thresholds } : thresholds;
+  const queuedMs = limits.queuedMs ?? DEFAULT_STRANDED_MS;
+  const activeMs = limits.activeMs ?? DEFAULT_ACTIVE_MS;
   const failed: string[] = [];
+  let executionsChecked = 0;
 
-  for (const video of candidates) {
+  for (const video of await deps.listQueuedWithoutExecution()) {
     if (video.status !== "queued") continue;
     if (video.executionArn) continue;
-    if (nowMs - video.createdAt <= olderThanMs) continue;
+    if (nowMs - video.createdAt <= queuedMs) continue;
 
     await deps.markQueuedFailed({
       channelId: video.channelId,
@@ -48,7 +64,32 @@ export async function reconcileStrandedVideos(
     failed.push(video.id);
   }
 
-  return { failed };
+  for (const video of await deps.listActive()) {
+    const ageMs = nowMs - (video.timestamp ?? video.createdAt);
+    let message: string | undefined;
+    if (ageMs > activeMs) {
+      message = "Video stayed in an active state past the workflow timeout";
+    } else if (ageMs > EXECUTION_GRACE_MS) {
+      if (!video.executionArn) {
+        message = "Active video has no execution";
+      } else {
+        executionsChecked += 1;
+        const state = await deps.describeExecution(video.executionArn);
+        if (state !== "RUNNING") message = `Workflow execution ended as ${state} without updating the video`;
+      }
+    }
+    if (!message) continue;
+    const marked = await deps.markFailed({
+      channelId: video.channelId,
+      id: video.id,
+      step: "reconciler",
+      message,
+      ...(video.attempt !== undefined ? { attempt: video.attempt } : {}),
+    });
+    if (marked) failed.push(video.id);
+  }
+
+  return { failed, executionsChecked };
 }
 
 let cachedDeps: ReconcilerDeps | undefined;
@@ -61,7 +102,52 @@ function getDefaultDeps(): ReconcilerDeps {
   });
   const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: config.AWS_REGION }));
 
+  const sfn = new SFNClient({ region: config.AWS_REGION });
+  const toRef = (r: VideoRecord): StrandedVideoRef => ({
+    channelId: r.channelId,
+    id: r.id,
+    status: r.status,
+    executionArn: r.executionArn,
+    createdAt: r.createdAt,
+    attempt: r.attempt,
+    timestamp: r.timestamp,
+  });
+
   cachedDeps = {
+    async listActive() {
+      const items: StrandedVideoRef[] = [];
+      let lastKey: JsonObject | undefined;
+      do {
+        const res = await doc.send(
+          new ScanCommand({
+            TableName: config.VIDEO_TABLE_NAME,
+            FilterExpression: "#st IN (:p, :r, :a)",
+            ProjectionExpression: "channelId, id, #st, executionArn, attempt, createdAt, #ts",
+            ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+            ExpressionAttributeValues: { ":p": "preparing", ":r": "rendering", ":a": "archiving" },
+            ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
+          }),
+        );
+        for (const r of (res.Items ?? []) as VideoRecord[]) items.push(toRef(r));
+        lastKey = res.LastEvaluatedKey as JsonObject | undefined;
+      } while (lastKey);
+      return items;
+    },
+    async describeExecution(arn) {
+      try {
+        const res = await sfn.send(new DescribeExecutionCommand({ executionArn: arn }));
+        return (res.status ?? "NOT_FOUND") as ExecutionState;
+      } catch (e) {
+        if (e instanceof ExecutionDoesNotExist) return "NOT_FOUND";
+        throw e;
+      }
+    },
+    async markFailed(input) {
+      const res = await markVideoFailed(doc, config.VIDEO_TABLE_NAME, input);
+      if (res.ok) return true;
+      if (res.error.type === "Conflict") return false;
+      throw new Error(`${res.error.type}: ${res.error.message}`);
+    },
     async listQueuedWithoutExecution() {
       const items: StrandedVideoRef[] = [];
       let lastKey: JsonObject | undefined;
@@ -75,15 +161,7 @@ function getDefaultDeps(): ReconcilerDeps {
             ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
           }),
         );
-        for (const r of (res.Items ?? []) as VideoRecord[]) {
-          items.push({
-            channelId: r.channelId,
-            id: r.id,
-            status: r.status,
-            executionArn: r.executionArn,
-            createdAt: r.createdAt,
-          });
-        }
+        for (const r of (res.Items ?? []) as VideoRecord[]) items.push(toRef(r));
         lastKey = res.LastEvaluatedKey as JsonObject | undefined;
       } while (lastKey);
       return items;
@@ -96,11 +174,11 @@ function getDefaultDeps(): ReconcilerDeps {
 }
 
 // Scheduled Lambda handler invoked by EventBridge every 10 minutes
-export async function handler(): Promise<{ failed: string[] }> {
+export async function handler(): Promise<{ failed: string[]; executionsChecked: number }> {
   const deps = getDefaultDeps();
-  const result = await reconcileStrandedVideos(deps, Date.now(), DEFAULT_STRANDED_MS);
+  const result = await reconcileStrandedVideos(deps, Date.now());
   if (result.failed.length > 0) {
-    logger.warn("Reconciled stranded queued videos", { failed: result.failed, count: result.failed.length });
+    logger.warn("Reconciled stranded videos", { failed: result.failed, count: result.failed.length });
   }
   return result;
 }

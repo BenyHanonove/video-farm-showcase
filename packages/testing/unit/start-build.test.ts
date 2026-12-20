@@ -217,6 +217,15 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
         async markQueuedFailed(input) {
           failedCalls.push(input);
         },
+        async listActive() {
+          return [];
+        },
+        async describeExecution() {
+          return "RUNNING";
+        },
+        async markFailed() {
+          return true;
+        },
       },
       nowMs,
       tenMinMs,
