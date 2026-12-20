@@ -1,5 +1,5 @@
-// Shared invoker port, async job dispatcher, validation helper, and response types
-import { dispatchAsyncJob, requireNonEmpty, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
+// Shared invoker port, async job dispatcher, error helper, and response types
+import { dispatchAsyncJob, err, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain pitch DTO type
 import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
@@ -10,8 +10,13 @@ export async function commentPitchCommand(
   input: { id: string; text: string; timestamp: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
-  const missing = requireNonEmpty(input.text, "Comment text is required");
-  if (missing) return missing;
+  if (typeof input.text !== "string") {
+    return err("Validation", "text must be a string");
+  }
+  const trimmedText = input.text.trim();
+  if (trimmedText.length === 0 || trimmedText.length > 2000) {
+    return err("Validation", "Comment text must be between 1 and 2000 characters");
+  }
 
   const updated = await invoker.call<PitchDto>("infrastructure", "pitchRepo.setRevising", input, ctx);
   if (!updated.ok) return updated;

@@ -63,6 +63,15 @@ describe("channels domain", () => {
     const bad2 = validateCreateChannel({ name: "Space", nicheSeed: "" });
     assert.equal(bad2.ok, false);
     if (!bad2.ok) assert.equal(bad2.error.type, "Validation");
+
+    // Name > 100 chars and nicheSeed > 500 chars rejected
+    const longName = validateCreateChannel({ name: "A".repeat(101), nicheSeed: "space" });
+    assert.equal(longName.ok, false);
+    if (!longName.ok) assert.equal(longName.error.type, "Validation");
+
+    const longSeed = validateCreateChannel({ name: "Space", nicheSeed: "s".repeat(501) });
+    assert.equal(longSeed.ok, false);
+    if (!longSeed.ok) assert.equal(longSeed.error.type, "Validation");
   });
 
   it("validates ChannelBible shape and rejects missing hookPatterns", () => {
@@ -70,6 +79,11 @@ describe("channels domain", () => {
     const bad = validateBible({ ...validBible, hookPatterns: ["only-one"] });
     assert.equal(bad.ok, false);
     if (!bad.ok) assert.equal(bad.error.type, "Validation");
+
+    // Oversized bible (>30,000 serialized chars) rejected
+    const huge = validateBible({ ...validBible, niche: "x".repeat(31_000) });
+    assert.equal(huge.ok, false);
+    if (!huge.ok) assert.equal(huge.error.type, "Validation");
   });
 
   it("caps bible revisions to the last 10 entries", () => {

@@ -47,13 +47,13 @@ export const PitchFailureSchema = z.object({
 export const GeneratePitchesRequestSchema = z
   .object({
     count: z.number().int().min(1).max(10),
-    hint: z.string().trim().min(1).optional(),
+    hint: z.string().trim().min(1).max(2000, "hint must be at most 2000 characters").optional(),
   })
   .strict();
 
 export const CommentPitchRequestSchema = z
   .object({
-    text: z.string().trim().min(1, "Comment text is required"),
+    text: z.string().trim().min(1, "Comment text is required").max(2000, "text must be at most 2000 characters"),
     timestamp: TimestampSchema,
   })
   .strict();
@@ -61,7 +61,7 @@ export const CommentPitchRequestSchema = z
 export const ApproveRejectPitchRequestSchema = z
   .object({
     timestamp: TimestampSchema,
-    reason: z.string().trim().min(1).optional(),
+    reason: z.string().trim().min(1).max(2000, "reason must be at most 2000 characters").optional(),
   })
   .strict();
 

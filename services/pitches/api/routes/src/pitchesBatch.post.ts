@@ -16,7 +16,7 @@ export const pitchesBatchPostRoute: RouteDefinition = {
   path: "/pitches/batch",
   async handler({ event, invoker, ctx }) {
     const parsed = parseJsonBody(event.body);
-    if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+    if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, parsed.message, null);
 
     const dto = parseInputDto(BatchPitchesRequestSchema, parsed.data, "BatchPitchesRequest");
     if (!dto.ok) return layerErrorToHttp(dto);

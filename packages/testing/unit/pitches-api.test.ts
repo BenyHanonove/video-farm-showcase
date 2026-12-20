@@ -257,4 +257,41 @@ describe("pitches API layer", () => {
     assert.equal(called, true);
     assert.deepEqual(Object.keys(capturedCtx ?? {}).sort(), ["ownerId", "requestId", "stage"]);
   });
+
+  it("validates path ids, required timestamps, query limits, and body bounds on pitch routes", async () => {
+    let called = false;
+    const invoker: Invoker = {
+      async call() {
+        called = true;
+        return ok(validPitchDto) as never;
+      },
+    };
+    const handler = createPitchesApiHandler(invoker, "dev");
+
+    // Non-ULID path ids rejected
+    assert.equal((await handler(makeEvent("GET", "/pitches/name%23foo", { claims: adminClaims }))).statusCode, 400);
+    assert.equal((await handler(makeEvent("POST", "/channels/bad-id/pitches/generate", { claims: adminClaims, body: { count: 1 } }))).statusCode, 400);
+
+    // Missing timestamp on approve/reject rejected with 400 naming timestamp
+    const noTs = await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/approve`, { claims: adminClaims, body: {} }));
+    assert.equal(noTs.statusCode, 400);
+    assert.match(noTs.body ?? "", /timestamp/i);
+
+    // Invalid limits rejected with 400
+    for (const badLimit of ["0", "-1", "1e9", "abc", "101"]) {
+      assert.equal(
+        (await handler(makeEvent("GET", "/pitches", { claims: adminClaims, query: { limit: badLimit } }))).statusCode,
+        400,
+        `Expected 400 for limit=${badLimit}`,
+      );
+    }
+
+    // Array body and oversized body rejected with 400
+    assert.equal((await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/approve`, { claims: adminClaims, body: [] }))).statusCode, 400);
+    const big = makeEvent("POST", `/pitches/${VALID_PITCH_ID}/comment`, { claims: adminClaims });
+    big.body = JSON.stringify({ text: "x".repeat(70_000), timestamp: 1 });
+    assert.equal((await handler(big)).statusCode, 400);
+
+    assert.equal(called, false);
+  });
 });

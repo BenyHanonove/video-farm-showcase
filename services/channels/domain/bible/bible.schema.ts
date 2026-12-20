@@ -62,13 +62,13 @@ export const BibleRevisionSchema = z.object({
 
 export const GenerateBibleRequestSchema = z
   .object({
-    hint: z.string().trim().min(1).optional(),
+    hint: z.string().trim().min(1).max(2000, "hint must be at most 2000 characters").optional(),
   })
   .strict();
 
 export const ReviseBibleRequestSchema = z
   .object({
-    text: z.string().trim().min(1, "Revision comment text is required"),
+    text: z.string().trim().min(1, "Revision comment text is required").max(2000, "text must be at most 2000 characters"),
     timestamp: TimestampSchema,
   })
   .strict();

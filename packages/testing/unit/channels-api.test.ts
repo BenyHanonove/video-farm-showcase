@@ -217,13 +217,13 @@ describe("channels API layer", () => {
     };
     const handler = createChannelsApiHandler(invoker, "dev");
 
-    assert.equal((await handler(makeEvent("GET", "/channels/c1", { claims: adminClaims }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("POST", "/channels/c1/bible/generate", { claims: adminClaims, body: { hint: "dark" } }))).statusCode, 202);
-    assert.equal((await handler(makeEvent("POST", "/channels/c1/bible/comment", { claims: adminClaims, body: { text: "shorter", timestamp: 1 } }))).statusCode, 202);
-    assert.equal((await handler(makeEvent("PUT", "/channels/c1/bible", { claims: adminClaims, body: { bible: validBible, timestamp: 1 } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("POST", "/channels/c1/bible/approve", { claims: adminClaims, body: { timestamp: 1 } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("PUT", "/channels/c1/models/bible", { claims: adminClaims, body: { provider: "mock", model: "mock" } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("GET", "/channels/c1/models", { claims: adminClaims }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("GET", `/channels/${VALID_ULID}`, { claims: adminClaims }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("POST", `/channels/${VALID_ULID}/bible/generate`, { claims: adminClaims, body: { hint: "dark" } }))).statusCode, 202);
+    assert.equal((await handler(makeEvent("POST", `/channels/${VALID_ULID}/bible/comment`, { claims: adminClaims, body: { text: "shorter", timestamp: 1 } }))).statusCode, 202);
+    assert.equal((await handler(makeEvent("PUT", `/channels/${VALID_ULID}/bible`, { claims: adminClaims, body: { bible: validBible, timestamp: 1 } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("POST", `/channels/${VALID_ULID}/bible/approve`, { claims: adminClaims, body: { timestamp: 1 } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("PUT", `/channels/${VALID_ULID}/models/bible`, { claims: adminClaims, body: { provider: "mock", model: "mock" } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("GET", `/channels/${VALID_ULID}/models`, { claims: adminClaims }))).statusCode, 200);
     assert.equal((await handler(makeEvent("GET", "/models", { claims: adminClaims, query: { output: "text" } }))).statusCode, 200);
 
     assert.deepEqual(ops, [
@@ -337,5 +337,34 @@ describe("channels API layer", () => {
     assert.equal(good.statusCode, 200);
     assert.equal(called, true);
     assert.deepEqual(Object.keys(capturedCtx ?? {}).sort(), ["ownerId", "requestId", "stage"]);
+  });
+
+  it("rejects invalid path ids, array or oversized bodies, and body id spoofing", async () => {
+    let called = false;
+    const invoker: Invoker = {
+      async call() {
+        called = true;
+        return ok(validChannelDto) as never;
+      },
+    };
+    const handler = createChannelsApiHandler(invoker, "dev");
+
+    // Non-ULID / guard-key path id rejected with 400
+    assert.equal((await handler(makeEvent("GET", "/channels/name%23foo", { claims: adminClaims }))).statusCode, 400);
+    assert.equal((await handler(makeEvent("POST", "/channels/not-a-ulid/bible/generate", { claims: adminClaims, body: {} }))).statusCode, 400);
+
+    // Array body and >64 KiB body rejected with 400
+    assert.equal((await handler(makeEvent("POST", "/channels", { claims: adminClaims, body: [] }))).statusCode, 400);
+    const bigEvent = makeEvent("POST", "/channels", { claims: adminClaims });
+    bigEvent.body = JSON.stringify({ name: "A", nicheSeed: "x".repeat(70_000) });
+    assert.equal((await handler(bigEvent)).statusCode, 400);
+
+    // Spoofed id in body cannot override path id (strict DTO rejects extra id with 400)
+    assert.equal(
+      (await handler(makeEvent("POST", `/channels/${VALID_ULID}/bible/generate`, { claims: adminClaims, body: { id: "01J00000000000000000000099" } }))).statusCode,
+      400,
+    );
+
+    assert.equal(called, false);
   });
 });

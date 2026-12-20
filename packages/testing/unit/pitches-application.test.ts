@@ -347,4 +347,47 @@ describe("pitches application commands and queries", () => {
     assert.equal(revFail.ok, false);
     assert.ok(revCalls.includes("pitchRepo.revertRevising"));
   });
+
+  it("rejects non-string or over-length text/hint/reason with Validation without throwing", async () => {
+    let called = false;
+    const invoker: Invoker = {
+      async call() {
+        called = true;
+        return ok({}) as never;
+      },
+    };
+    const badComment = await commentPitchCommand(
+      invoker,
+      { id: VALID_PITCH_ID, text: 5 as never, timestamp: 100 },
+      ctx,
+    );
+    assert.equal(badComment.ok, false);
+    if (!badComment.ok) assert.equal(badComment.error.type, "Validation");
+
+    const longComment = await commentPitchCommand(
+      invoker,
+      { id: VALID_PITCH_ID, text: "a".repeat(2001), timestamp: 100 },
+      ctx,
+    );
+    assert.equal(longComment.ok, false);
+    if (!longComment.ok) assert.equal(longComment.error.type, "Validation");
+
+    const badHint = await generatePitchesCommand(
+      invoker,
+      { channelId: VALID_CHANNEL_ID, count: 1, hint: "a".repeat(2001) },
+      ctx,
+    );
+    assert.equal(badHint.ok, false);
+    if (!badHint.ok) assert.equal(badHint.error.type, "Validation");
+
+    const badReason = await rejectPitchCommand(
+      invoker,
+      { id: VALID_PITCH_ID, timestamp: 100, reason: 42 as never },
+      ctx,
+    );
+    assert.equal(badReason.ok, false);
+    if (!badReason.ok) assert.equal(badReason.error.type, "Validation");
+
+    assert.equal(called, false);
+  });
 });

@@ -14,6 +14,11 @@ export async function generatePitchesCommand(
   if (!Number.isFinite(count) || count < 1 || count > 10) {
     return err("Validation", "count must be an integer between 1 and 10");
   }
+  if (input.hint !== undefined) {
+    if (typeof input.hint !== "string" || input.hint.trim().length > 2000) {
+      return err("Validation", "hint must be a string of at most 2000 characters");
+    }
+  }
 
   const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
   if (!channel.ok) return channel;
