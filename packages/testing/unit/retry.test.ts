@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
   withRetry,
   withTimeout,
+  isThrottleError,
   isTransientAwsError,
   TimeoutError,
 } from "@vf/runtime";
@@ -224,5 +225,33 @@ describe("isTransientAwsError", () => {
     assert.equal(isTransientAwsError(Object.assign(new Error("503"), { $metadata: { httpStatusCode: 503 } })), true);
     assert.equal(isTransientAwsError(Object.assign(new Error("400"), { $metadata: { httpStatusCode: 400 } })), false);
     assert.equal(isTransientAwsError(Object.assign(new Error("404"), { $metadata: { httpStatusCode: 404 } })), false);
+  });
+});
+
+describe("isThrottleError", () => {
+  it("classifies throttle names and HTTP 429 true, and timeouts/5xx/4xx false", () => {
+    const throttleErrors = [
+      Object.assign(new Error("t1"), { name: "ThrottlingException" }),
+      Object.assign(new Error("t2"), { name: "TooManyRequestsException" }),
+      Object.assign(new Error("t3"), { name: "ProvisionedThroughputExceededException" }),
+      Object.assign(new Error("t4"), { $metadata: { httpStatusCode: 429 } }),
+    ];
+    for (const e of throttleErrors) {
+      assert.equal(isThrottleError(e), true, e.message);
+    }
+
+    const nonThrottleErrors = [
+      new TimeoutError("timed out"),
+      Object.assign(new Error("svc"), { name: "ServiceException" }),
+      Object.assign(new Error("500"), { $metadata: { httpStatusCode: 500 } }),
+      Object.assign(new Error("503"), { $metadata: { httpStatusCode: 503 } }),
+      Object.assign(new Error("val"), { name: "ValidationException" }),
+      null,
+      undefined,
+      "string error",
+    ];
+    for (const e of nonThrottleErrors) {
+      assert.equal(isThrottleError(e), false, String(e));
+    }
   });
 });

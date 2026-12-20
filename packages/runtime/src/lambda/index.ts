@@ -4,9 +4,8 @@ import {
   DEFAULT_BASE_DELAY_MS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_DELAY_MS,
-  NON_IDEMPOTENT_OPS,
 } from "@vf/runtime/lambda/src/consts/lambda.consts";
-import { createLayerClients, LambdaInvoker } from "@vf/runtime/lambda/src/lambdaInvoker.client";
+import { createLayerClients, isIdempotentOp, LambdaInvoker } from "@vf/runtime/lambda/src/lambdaInvoker.client";
 import { createLayerHandler } from "@vf/runtime/lambda/src/layer.handler";
 import type {
   LambdaInvokerOptions,
@@ -24,8 +23,8 @@ export {
   DEFAULT_BASE_DELAY_MS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_DELAY_MS,
+  isIdempotentOp,
   LambdaInvoker,
-  NON_IDEMPOTENT_OPS,
 };
 export type {
   LambdaInvokerOptions,

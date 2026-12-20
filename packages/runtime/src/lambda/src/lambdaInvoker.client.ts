@@ -16,13 +16,12 @@ import {
   type LogMeta,
   type RequestContext,
 } from "@vf/shared";
-import { isTransientAwsError, withRetry } from "@vf/runtime/retry/index";
+import { isThrottleError, isTransientAwsError, withRetry } from "@vf/runtime/retry/index";
 import {
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   DEFAULT_BASE_DELAY_MS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_DELAY_MS,
-  NON_IDEMPOTENT_OPS,
 } from "@vf/runtime/lambda/src/consts/lambda.consts";
 import type {
   LambdaInvokerOptions,
@@ -42,12 +41,25 @@ function defaultArnsFromEnv(): TargetArnMap {
   };
 }
 
-// Invokes downstream layer Lambdas via AWS SDK with timeout and jittered transient retries
+// Op name suffix allowlist safe to retry after uncertain failures (timeout/5xx)
+const IDEMPOTENT_OP_SEGMENT_RE =
+  /^(get|getById|list[A-Za-z]*|resolveStep|status|isModelValid|compute|validate[A-Za-z]*|models)$/;
+
+// Check whether an operation name is idempotent by allowlisted suffix or explicit set
+export function isIdempotentOp(op: string, extra?: ReadonlySet<string>): boolean {
+  if (extra?.has(op)) {
+    return true;
+  }
+  const lastSegment = op.split(".").pop() ?? "";
+  return IDEMPOTENT_OP_SEGMENT_RE.test(lastSegment);
+}
+
+// Invokes downstream layer Lambdas via AWS SDK with idempotency-aware retries
 export class LambdaInvoker implements Invoker {
   private readonly client: LambdaSendClient;
   private readonly arns: TargetArnMap;
   private readonly options: LambdaInvokerOptions;
-  private readonly nonIdempotentOps: ReadonlySet<string>;
+  private readonly idempotentOps?: ReadonlySet<string>;
 
   constructor(
     client: LambdaSendClient = defaultLambdaClient,
@@ -57,7 +69,7 @@ export class LambdaInvoker implements Invoker {
     this.client = client;
     this.arns = arns;
     this.options = options;
-    this.nonIdempotentOps = options.nonIdempotentOps ?? NON_IDEMPOTENT_OPS;
+    this.idempotentOps = options.idempotentOps;
   }
 
   // Call a target layer operation and return a typed LayerResponse
@@ -79,9 +91,9 @@ export class LambdaInvoker implements Invoker {
       Payload: Buffer.from(JSON.stringify(request)),
     });
 
-    const maxAttempts = this.nonIdempotentOps.has(op)
-      ? 1
-      : (this.options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
+    const idempotent = target === "domain" || isIdempotentOp(op, this.idempotentOps);
+    const maxAttempts = this.options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+    const isRetryable = idempotent ? isTransientAwsError : isThrottleError;
 
     let result: { FunctionError?: string; Payload?: Uint8Array };
     try {
@@ -92,7 +104,7 @@ export class LambdaInvoker implements Invoker {
           baseDelayMs: this.options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS,
           maxDelayMs: this.options.maxDelayMs ?? DEFAULT_MAX_DELAY_MS,
           attemptTimeoutMs,
-          isRetryable: isTransientAwsError,
+          isRetryable,
           sleep: this.options.sleep,
           random: this.options.random,
         },
