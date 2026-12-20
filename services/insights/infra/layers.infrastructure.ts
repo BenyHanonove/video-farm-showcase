@@ -1,5 +1,6 @@
-// External Pulumi AWS provider
+// External Pulumi AWS provider and core types
 import * as aws from "@pulumi/aws";
+import type { Output } from "@pulumi/pulumi";
 
 // Shared stage type
 import type { Stage } from "@vf/shared";
@@ -20,7 +21,7 @@ export function createInsightsLayers(
     eventBusName: string;
     eventBusArn: string;
   },
-  alertsTopicArn?: aws.Output<string> | string,
+  alertsTopicArn?: Output<string> | string,
 ) {
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("InsightsDomain", {
