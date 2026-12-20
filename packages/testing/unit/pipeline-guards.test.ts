@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { isDevTableName, isDevBucketName, assertDevStage } from "@vf/testing/pipeline/cleanDev.script";
 import { validateAllowedEmailsCount } from "@vf/testing/pipeline/smokeLive.script";
 import { isTokenExpired, parseCliArgs } from "@vf/testing/cli/vf.cli";
-import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi.script";
+import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/index";
 
 describe("clean-dev guards", () => {
   it("allows only VF-Dev-* tables and vf-dev-assets-* buckets", () => {

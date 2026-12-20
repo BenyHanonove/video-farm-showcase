@@ -11,11 +11,18 @@ import {
   ListUsersCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 
-// Shared structured logger
+// Shared env keys and logger
 import { EnvKey, logger } from "@vf/shared";
 
+// Internal admin constants
+import {
+  ADMIN_GROUP_NAME,
+  EMAIL_REGEX,
+  MIN_PASSWORD_LENGTH,
+} from "@vf/scripts/createAdmin/src/consts/createAdmin.consts";
+
 // Run once per stage by the owner. Password is typed hidden into the terminal.
-// AWS_PROFILE=benjamin AWS_REGION=eu-west-1 USER_POOL_ID=<id> npx tsx scripts/createAdmin.script.ts
+// AWS_PROFILE=benjamin AWS_REGION=eu-west-1 USER_POOL_ID=<id> npx tsx scripts/createAdmin/index.ts
 const userPoolId = process.env[EnvKey.UserPoolId];
 if (!userPoolId) {
   process.stderr.write("Set USER_POOL_ID (from SSM /vf/<stage>/cognito/user-pool-id).\n");
@@ -50,7 +57,9 @@ const main = async (): Promise<void> => {
   // Refuse if the pool already contains a user
   const existing = await cognito.send(new ListUsersCommand({ UserPoolId: userPoolId, Limit: 1 }));
   if ((existing.Users ?? []).length > 0) {
-    process.stderr.write("This pool already has a user. Only one admin is allowed; nothing was changed.\n");
+    process.stderr.write(
+      "This pool already has a user. Only one admin is allowed; nothing was changed.\n",
+    );
     return;
   }
 
@@ -59,7 +68,7 @@ const main = async (): Promise<void> => {
   const again = await ask("Repeat password: ", true);
 
   // Validate email format and password complexity
-  if (!/^\S+@\S+\.\S+$/.test(email)) {
+  if (!EMAIL_REGEX.test(email)) {
     process.stderr.write("That does not look like an email address.\n");
     return;
   }
@@ -67,8 +76,15 @@ const main = async (): Promise<void> => {
     process.stderr.write("The passwords do not match.\n");
     return;
   }
-  if (password.length < 12 || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password)) {
-    process.stderr.write("Password must be at least 12 characters with upper case, lower case and a number.\n");
+  if (
+    password.length < MIN_PASSWORD_LENGTH ||
+    !/[a-z]/.test(password) ||
+    !/[A-Z]/.test(password) ||
+    !/\d/.test(password)
+  ) {
+    process.stderr.write(
+      `Password must be at least ${MIN_PASSWORD_LENGTH} characters with upper case, lower case and a number.\n`,
+    );
     return;
   }
 
@@ -96,11 +112,11 @@ const main = async (): Promise<void> => {
     new AdminAddUserToGroupCommand({
       UserPoolId: userPoolId,
       Username: email,
-      GroupName: "ADMIN",
+      GroupName: ADMIN_GROUP_NAME,
     }),
   );
 
-  process.stdout.write(`Admin ${email} created and added to group ADMIN.\n`);
+  process.stdout.write(`Admin ${email} created and added to group ${ADMIN_GROUP_NAME}.\n`);
   process.stdout.write(`Next: update /vf/<stage>/auth/allowed-emails in SSM with "${email}".\n`);
 };
 
