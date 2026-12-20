@@ -49,8 +49,12 @@ export function createRenderFleetInfrastructure(
   });
 
   // Least-privilege IAM role for EC2 render workers (no OpenRouter/Google credentials)
+  const caller = aws.getCallerIdentityOutput({});
   const workerRole = new aws.iam.Role("RenderWorkerRole", {
     name: `vf-${stage}-render-worker-role`,
+    permissionsBoundary: caller.accountId.apply(
+      (id) => `arn:aws:iam::${id}:policy/vf-ci-permissions-boundary`,
+    ),
     assumeRolePolicy: JSON.stringify({
       Version: "2012-10-17",
       Statement: [

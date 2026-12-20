@@ -2,8 +2,13 @@
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const AWS_ACCOUNT_ID_PATTERN = /^\d{12}$/;
 
-// Allowed GitHub Actions deployment environments
+// CI permissions boundary and role name constants (decision D3)
+export const BOUNDARY_POLICY_NAME = "vf-ci-permissions-boundary";
+export const CI_ROLE_NAMES = { dev: "gha-vf-dev", live: "gha-vf-live" } as const;
+
+// Allowed GitHub Actions deployment environments and stages
 export type CiEnvironment = "dev" | "production";
+export type CiStage = "dev" | "live";
 
 // Strict IAM policy JSON shapes (JsonObject-compatible without unknown/any)
 export type IamConditionMap = {
@@ -18,6 +23,7 @@ export type IamPolicyStatement = {
   Principal?: { Federated: string | { Ref: string } };
   Action: string | string[];
   Resource?: string | string[];
+  NotResource?: string | string[];
   Condition?: IamConditionMap;
 };
 
@@ -32,6 +38,16 @@ export type TrustPolicyInput = {
   environment: CiEnvironment;
   workflowFile: string;
 };
+
+// AWS service principals that CI roles may pass workload IAM roles to
+const ALLOWED_PASS_ROLE_SERVICES = [
+  "lambda.amazonaws.com",
+  "states.amazonaws.com",
+  "events.amazonaws.com",
+  "scheduler.amazonaws.com",
+  "ec2.amazonaws.com",
+  "apigateway.amazonaws.com",
+];
 
 // Validate GITHUB_REPO as owner/repo without wildcards or control characters
 export function assertValidRepo(repo: string | undefined): string {
@@ -49,6 +65,12 @@ export function assertValidAccountId(id: string | undefined): string {
     throw new Error("Invalid AWS_ACCOUNT_ID: expected a 12-digit numeric AWS account ID.");
   }
   return id;
+}
+
+// Construct the permissions boundary managed policy ARN for the target account
+export function boundaryArn(accountId: string): string {
+  const validAccountId = assertValidAccountId(accountId);
+  return `arn:aws:iam::${validAccountId}:policy/${BOUNDARY_POLICY_NAME}`;
 }
 
 // Build a pinned GitHub OIDC trust policy using exact StringEquals conditions
@@ -71,4 +93,680 @@ export function buildTrustPolicy(input: TrustPolicyInput): IamPolicyDocument {
       },
     ],
   };
+}
+
+// Build the permissions boundary attached to every workload role created by CI
+export function buildPermissionsBoundary(accountId: string, region: string): IamPolicyDocument {
+  const acct = assertValidAccountId(accountId);
+  const workerRoleArn = `arn:aws:iam::${acct}:role/vf-*-render-worker-role`;
+
+  return {
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Sid: "AllowRuntimeDataAndMessaging",
+        Effect: "Allow",
+        Action: [
+          "dynamodb:GetItem",
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem",
+          "dynamodb:DeleteItem",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:BatchGetItem",
+          "dynamodb:BatchWriteItem",
+          "dynamodb:ConditionCheckItem",
+          "s3:GetObject",
+          "s3:PutObject",
+          "s3:DeleteObject",
+          "s3:ListBucket",
+          "s3:AbortMultipartUpload",
+          "sqs:SendMessage",
+          "sqs:ReceiveMessage",
+          "sqs:DeleteMessage",
+          "sqs:ChangeMessageVisibility",
+          "sqs:GetQueueAttributes",
+          "sns:Publish",
+          "events:PutEvents",
+          "states:StartExecution",
+          "states:DescribeExecution",
+          "lambda:InvokeFunction",
+          "ssm:GetParameter",
+          "ssm:GetParameters",
+          "ssm:GetParametersByPath",
+          "secretsmanager:GetSecretValue",
+        ],
+        Resource: [
+          `arn:aws:dynamodb:${region}:${acct}:table/VF-*`,
+          `arn:aws:dynamodb:${region}:${acct}:table/VF-*/index/*`,
+          `arn:aws:s3:::vf-*-assets-${acct}`,
+          `arn:aws:s3:::vf-*-assets-${acct}/*`,
+          `arn:aws:sqs:${region}:${acct}:vf-*`,
+          `arn:aws:sns:${region}:${acct}:vf-*`,
+          `arn:aws:events:${region}:${acct}:event-bus/vf-*`,
+          `arn:aws:states:${region}:${acct}:stateMachine:vf-*`,
+          `arn:aws:states:${region}:${acct}:execution:vf-*:*`,
+          `arn:aws:lambda:${region}:${acct}:function:vf-*`,
+          `arn:aws:ssm:${region}:${acct}:parameter/vf/*`,
+          `arn:aws:secretsmanager:${region}:${acct}:secret:vf/*`,
+        ],
+      },
+      {
+        Sid: "AllowRuntimeLogsMetricsAndFleet",
+        Effect: "Allow",
+        Action: [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:PutLogEvents",
+          "logs:CreateLogDelivery",
+          "logs:GetLogDelivery",
+          "logs:UpdateLogDelivery",
+          "logs:DeleteLogDelivery",
+          "logs:ListLogDeliveries",
+          "logs:PutResourcePolicy",
+          "logs:DescribeResourcePolicies",
+          "logs:DescribeLogGroups",
+          "cloudwatch:PutMetricData",
+          "states:SendTaskSuccess",
+          "states:SendTaskFailure",
+          "states:SendTaskHeartbeat",
+          "ec2:DescribeInstances",
+          "ec2:RunInstances",
+          "ec2:TerminateInstances",
+          "ec2:CreateTags",
+        ],
+        Resource: "*",
+      },
+      {
+        Sid: "AllowWorkerPassRole",
+        Effect: "Allow",
+        Action: ["iam:PassRole"],
+        Resource: [workerRoleArn],
+        Condition: {
+          StringEquals: {
+            "iam:PassedToService": "ec2.amazonaws.com",
+          },
+        },
+      },
+      {
+        Sid: "DenyIamExceptWorkerPassRole",
+        Effect: "Deny",
+        Action: ["iam:*"],
+        NotResource: workerRoleArn,
+      },
+      {
+        Sid: "DenyWorkerRoleMutation",
+        Effect: "Deny",
+        Action: [
+          "iam:PutRolePolicy",
+          "iam:AttachRolePolicy",
+          "iam:UpdateAssumeRolePolicy",
+          "iam:DeleteRolePermissionsBoundary",
+          "iam:PutRolePermissionsBoundary",
+          "iam:DeleteRole",
+        ],
+        Resource: workerRoleArn,
+      },
+      {
+        Sid: "DenyOrgAndAccount",
+        Effect: "Deny",
+        Action: ["organizations:*", "account:*"],
+        Resource: "*",
+      },
+    ],
+  };
+}
+
+// Build stage-scoped, least-privilege IAM deploy policy statements for CI roles
+export function buildDeployStatements(
+  accountId: string,
+  region: string,
+  stage: CiStage,
+): IamPolicyStatement[] {
+  const acct = assertValidAccountId(accountId);
+  const boundary = boundaryArn(acct);
+  const isDev = stage === "dev";
+
+  const lambdaArns = isDev
+    ? [`arn:aws:lambda:${region}:${acct}:function:vf-dev-*`]
+    : [
+        `arn:aws:lambda:${region}:${acct}:function:vf-core-*`,
+        `arn:aws:lambda:${region}:${acct}:function:vf-channels-*`,
+        `arn:aws:lambda:${region}:${acct}:function:vf-pitches-*`,
+        `arn:aws:lambda:${region}:${acct}:function:vf-production-*`,
+        `arn:aws:lambda:${region}:${acct}:function:vf-insights-*`,
+      ];
+
+  const logGroupArns = isDev
+    ? [
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-dev-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-dev-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-dev-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-dev-*:*`,
+      ]
+    : [
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-core-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-core-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-channels-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-channels-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-pitches-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-pitches-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-production-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-production-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-insights-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-insights-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-*:*`,
+      ];
+
+  const tablePrefix = isDev ? "VF-Dev-*" : "VF-*";
+  const stageRolePrefix = isDev ? "role/vf-dev-*" : "role/vf-*";
+  const stagePolicyPrefix = isDev ? "policy/vf-dev-*" : "policy/vf-*";
+  const ssmStagePrefix = isDev ? "/vf/dev/*" : "/vf/live/*";
+  const secretStagePrefix = isDev ? "vf/dev/*" : "vf/live/*";
+  const assetsBucketArn = `arn:aws:s3:::vf-${stage}-assets-${acct}`;
+
+  const statements: IamPolicyStatement[] = [
+    // Unscoped read-only caller identity check required by SST/Pulumi
+    {
+      Sid: "ReadCallerIdentity",
+      Effect: "Allow",
+      Action: ["sts:GetCallerIdentity"],
+      Resource: "*",
+    },
+    // Scoped Lambda management for stage-named functions
+    {
+      Sid: "ScopedLambdaDeploy",
+      Effect: "Allow",
+      Action: [
+        "lambda:CreateFunction",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:DeleteFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:AddPermission",
+        "lambda:RemovePermission",
+        "lambda:GetPolicy",
+        "lambda:ListVersionsByFunction",
+        "lambda:PublishVersion",
+        "lambda:PutFunctionConcurrency",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:PutFunctionEventInvokeConfig",
+        "lambda:UpdateFunctionEventInvokeConfig",
+        "lambda:DeleteFunctionEventInvokeConfig",
+        "lambda:GetFunctionEventInvokeConfig",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:ListTags",
+      ],
+      Resource: lambdaArns,
+    },
+    // Event source mappings cannot be pre-scoped by UUID at creation time
+    {
+      Sid: "UnscopedLambdaEventSourceMappings",
+      Effect: "Allow",
+      Action: [
+        "lambda:CreateEventSourceMapping",
+        "lambda:GetEventSourceMapping",
+        "lambda:UpdateEventSourceMapping",
+        "lambda:DeleteEventSourceMapping",
+        "lambda:ListEventSourceMappings",
+      ],
+      Resource: "*",
+    },
+    // API Gateway v2 HTTP API management (AWS assigns random API IDs)
+    {
+      Sid: "ScopedApiGatewayV2",
+      Effect: "Allow",
+      Action: [
+        "apigateway:GET",
+        "apigateway:POST",
+        "apigateway:PUT",
+        "apigateway:PATCH",
+        "apigateway:DELETE",
+      ],
+      Resource: `arn:aws:apigateway:${region}::/*`,
+    },
+    // Cognito user pool IaC actions (CreateUserPool assigns random pool IDs)
+    {
+      Sid: "UnscopedCognitoUserPoolIaC",
+      Effect: "Allow",
+      Action: [
+        "cognito-idp:CreateUserPool",
+        "cognito-idp:UpdateUserPool",
+        "cognito-idp:DeleteUserPool",
+        "cognito-idp:DescribeUserPool",
+        "cognito-idp:GetUserPoolMfaConfig",
+        "cognito-idp:SetUserPoolMfaConfig",
+        "cognito-idp:CreateGroup",
+        "cognito-idp:UpdateGroup",
+        "cognito-idp:DeleteGroup",
+        "cognito-idp:GetGroup",
+        "cognito-idp:CreateUserPoolClient",
+        "cognito-idp:UpdateUserPoolClient",
+        "cognito-idp:DeleteUserPoolClient",
+        "cognito-idp:DescribeUserPoolClient",
+        "cognito-idp:TagResource",
+        "cognito-idp:UntagResource",
+        "cognito-idp:ListTagsForResource",
+      ],
+      Resource: "*",
+    },
+    // Stage-scoped DynamoDB tables and secondary indexes
+    {
+      Sid: "ScopedDynamoDb",
+      Effect: "Allow",
+      Action: [
+        "dynamodb:CreateTable",
+        "dynamodb:UpdateTable",
+        "dynamodb:DeleteTable",
+        "dynamodb:DescribeTable",
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:UpdateContinuousBackups",
+        "dynamodb:DescribeTimeToLive",
+        "dynamodb:UpdateTimeToLive",
+        "dynamodb:TagResource",
+        "dynamodb:UntagResource",
+        "dynamodb:ListTagsOfResource",
+        ...(isDev
+          ? [
+              "dynamodb:Scan",
+              "dynamodb:Query",
+              "dynamodb:GetItem",
+              "dynamodb:PutItem",
+              "dynamodb:UpdateItem",
+              "dynamodb:DeleteItem",
+              "dynamodb:BatchWriteItem",
+            ]
+          : []),
+      ],
+      Resource: [
+        `arn:aws:dynamodb:${region}:${acct}:table/${tablePrefix}`,
+        `arn:aws:dynamodb:${region}:${acct}:table/${tablePrefix}/index/*`,
+      ],
+    },
+    ...(isDev
+      ? [
+          {
+            Sid: "UnscopedDynamoDbListTablesForDevClean",
+            Effect: "Allow" as const,
+            Action: ["dynamodb:ListTables"],
+            Resource: "*",
+          },
+          {
+            Sid: "ScopedDevCognitoE2eUsers",
+            Effect: "Allow" as const,
+            Action: [
+              "cognito-idp:AdminCreateUser",
+              "cognito-idp:AdminSetUserPassword",
+              "cognito-idp:AdminAddUserToGroup",
+              "cognito-idp:AdminDeleteUser",
+              "cognito-idp:AdminInitiateAuth",
+              "cognito-idp:ListUsers",
+            ],
+            Resource: `arn:aws:cognito-idp:${region}:${acct}:userpool/*`,
+            Condition: {
+              StringEquals: {
+                "aws:ResourceTag/vf:stage": "dev",
+              },
+            },
+          },
+        ]
+      : []),
+    // Stage-scoped SSM parameters and SST bootstrap parameters
+    {
+      Sid: "ScopedSsmParameters",
+      Effect: "Allow",
+      Action: [
+        "ssm:GetParameter",
+        "ssm:GetParameters",
+        "ssm:GetParametersByPath",
+        "ssm:PutParameter",
+        "ssm:DeleteParameter",
+        "ssm:AddTagsToResource",
+        "ssm:RemoveTagsFromResource",
+        "ssm:ListTagsForResource",
+      ],
+      Resource: [
+        `arn:aws:ssm:${region}:${acct}:parameter${ssmStagePrefix}`,
+        `arn:aws:ssm:${region}:${acct}:parameter/sst/*`,
+      ],
+    },
+    // Stage-scoped Secrets Manager entries
+    {
+      Sid: "ScopedSecretsManager",
+      Effect: "Allow",
+      Action: [
+        "secretsmanager:CreateSecret",
+        "secretsmanager:PutSecretValue",
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:DeleteSecret",
+        "secretsmanager:TagResource",
+      ],
+      Resource: [`arn:aws:secretsmanager:${region}:${acct}:secret:${secretStagePrefix}`],
+    },
+    // Stage assets bucket and SST state/asset buckets (F06)
+    {
+      Sid: "ScopedS3Buckets",
+      Effect: "Allow",
+      Action: [
+        "s3:CreateBucket",
+        "s3:DeleteBucket",
+        "s3:HeadBucket",
+        "s3:ListBucket",
+        "s3:GetBucketLocation",
+        "s3:GetBucketVersioning",
+        "s3:PutBucketVersioning",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:GetEncryptionConfiguration",
+        "s3:PutEncryptionConfiguration",
+        "s3:GetLifecycleConfiguration",
+        "s3:PutLifecycleConfiguration",
+        "s3:GetBucketPolicy",
+        "s3:PutBucketPolicy",
+        "s3:DeleteBucketPolicy",
+        "s3:GetBucketTagging",
+        "s3:PutBucketTagging",
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:ListBucketMultipartUploads",
+        "s3:AbortMultipartUpload",
+      ],
+      Resource: [
+        assetsBucketArn,
+        `${assetsBucketArn}/*`,
+        `arn:aws:s3:::vf-${stage}-*`,
+        `arn:aws:s3:::vf-${stage}-*/*`,
+        "arn:aws:s3:::sst-state-*",
+        "arn:aws:s3:::sst-state-*/*",
+        "arn:aws:s3:::sst-asset-*",
+        "arn:aws:s3:::sst-asset-*/*",
+      ],
+    },
+    // Stage-scoped SQS queues, SNS topics, EventBridge, Step Functions
+    {
+      Sid: "ScopedMessagingAndWorkflows",
+      Effect: "Allow",
+      Action: [
+        "sqs:CreateQueue",
+        "sqs:DeleteQueue",
+        "sqs:GetQueueAttributes",
+        "sqs:SetQueueAttributes",
+        "sqs:GetQueueUrl",
+        "sqs:ListQueueTags",
+        "sqs:TagQueue",
+        "sqs:UntagQueue",
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:Subscribe",
+        "sns:Unsubscribe",
+        "sns:GetSubscriptionAttributes",
+        "sns:TagResource",
+        "sns:UntagResource",
+        "sns:ListTagsForResource",
+        "events:CreateEventBus",
+        "events:DeleteEventBus",
+        "events:DescribeEventBus",
+        "events:CreateArchive",
+        "events:UpdateArchive",
+        "events:DeleteArchive",
+        "events:DescribeArchive",
+        "events:PutRule",
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:ListTargetsByRule",
+        "events:TagResource",
+        "events:UntagResource",
+        "events:ListTagsForResource",
+        "states:CreateStateMachine",
+        "states:UpdateStateMachine",
+        "states:DeleteStateMachine",
+        "states:DescribeStateMachine",
+        "states:TagResource",
+        "states:UntagResource",
+        "states:ListTagsForResource",
+      ],
+      Resource: [
+        `arn:aws:sqs:${region}:${acct}:vf-${stage}-*`,
+        `arn:aws:sns:${region}:${acct}:vf-${stage}-*`,
+        `arn:aws:events:${region}:${acct}:event-bus/vf-${stage}-*`,
+        `arn:aws:events:${region}:${acct}:archive/vf-${stage}-*`,
+        `arn:aws:events:${region}:${acct}:rule/vf-${stage}-*`,
+        `arn:aws:events:${region}:${acct}:rule/vf-${stage}-*/*`,
+        `arn:aws:states:${region}:${acct}:stateMachine:${isDev ? "vf-dev-*" : "vf-*"}`,
+      ],
+    },
+    // Stage-scoped CloudWatch Logs groups
+    {
+      Sid: "ScopedCloudWatchLogs",
+      Effect: "Allow",
+      Action: [
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:DeleteRetentionPolicy",
+        "logs:TagResource",
+        "logs:UntagResource",
+        "logs:ListTagsForResource",
+      ],
+      Resource: logGroupArns,
+    },
+    // Unscoped CloudWatch Logs and Alarms discovery/configuration calls
+    {
+      Sid: "UnscopedCloudWatchObservability",
+      Effect: "Allow",
+      Action: [
+        "logs:DescribeLogGroups",
+        "logs:DescribeResourcePolicies",
+        "logs:PutResourcePolicy",
+        "cloudwatch:PutMetricAlarm",
+        "cloudwatch:DeleteAlarms",
+        "cloudwatch:DescribeAlarms",
+        "cloudwatch:TagResource",
+        "cloudwatch:UntagResource",
+        "cloudwatch:ListTagsForResource",
+      ],
+      Resource: "*",
+    },
+    // AWS Budgets configuration (account-level billing API)
+    {
+      Sid: "UnscopedBudgetsIaC",
+      Effect: "Allow",
+      Action: [
+        "budgets:ViewBudget",
+        "budgets:ModifyBudget",
+        "budgets:CreateBudget",
+        "budgets:DeleteBudget",
+        "budgets:DescribeBudget",
+      ],
+      Resource: "*",
+    },
+    // Explicit EC2 IaC and read-only inspection actions (never RunInstances or TerminateInstances)
+    {
+      Sid: "UnscopedEc2LaunchTemplatesAndDescribe",
+      Effect: "Allow",
+      Action: [
+        "ec2:CreateLaunchTemplate",
+        "ec2:CreateLaunchTemplateVersion",
+        "ec2:DeleteLaunchTemplate",
+        "ec2:DeleteLaunchTemplateVersions",
+        "ec2:DescribeLaunchTemplates",
+        "ec2:DescribeLaunchTemplateVersions",
+        "ec2:ModifyLaunchTemplate",
+        "ec2:CreateSecurityGroup",
+        "ec2:DeleteSecurityGroup",
+        "ec2:AuthorizeSecurityGroupEgress",
+        "ec2:RevokeSecurityGroupEgress",
+        "ec2:DescribeSecurityGroups",
+        "ec2:DescribeVpcs",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeImages",
+        "ec2:DescribeInstances",
+      ],
+      Resource: "*",
+    },
+    // EC2 tagging restricted strictly to launch template and security group creation
+    {
+      Sid: "ScopedEc2CreateTags",
+      Effect: "Allow",
+      Action: ["ec2:CreateTags"],
+      Resource: [
+        `arn:aws:ec2:${region}:${acct}:launch-template/*`,
+        `arn:aws:ec2:${region}:${acct}:security-group/*`,
+      ],
+      Condition: {
+        StringEquals: {
+          "ec2:CreateAction": ["CreateLaunchTemplate", "CreateSecurityGroup"],
+        },
+      },
+    },
+    // IAM role creation and mutation strictly require the permissions boundary
+    {
+      Sid: "ScopedIamRoleMutations",
+      Effect: "Allow",
+      Action: [
+        "iam:CreateRole",
+        "iam:PutRolePolicy",
+        "iam:AttachRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
+      ],
+      Resource: [
+        `arn:aws:iam::${acct}:${stageRolePrefix}`,
+        `arn:aws:iam::${acct}:role/sst-*`,
+      ],
+      Condition: {
+        StringEquals: {
+          "iam:PermissionsBoundary": boundary,
+        },
+      },
+    },
+    // Read-only IAM role and policy inspection for Pulumi refresh/diff
+    {
+      Sid: "ScopedIamReadOnly",
+      Effect: "Allow",
+      Action: [
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:ListPolicyVersions",
+      ],
+      Resource: [
+        `arn:aws:iam::${acct}:${stageRolePrefix}`,
+        `arn:aws:iam::${acct}:role/sst-*`,
+        `arn:aws:iam::${acct}:${stagePolicyPrefix}`,
+        `arn:aws:iam::${acct}:policy/sst-*`,
+      ],
+    },
+    // IAM managed policy creation restricted to vf-* prefix
+    {
+      Sid: "ScopedIamPolicyMutations",
+      Effect: "Allow",
+      Action: [
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:TagPolicy",
+        "iam:UntagPolicy",
+      ],
+      Resource: [`arn:aws:iam::${acct}:${stagePolicyPrefix}`],
+    },
+    // Instance profile management for EC2 render workers (F06)
+    {
+      Sid: "ScopedIamInstanceProfiles",
+      Effect: "Allow",
+      Action: [
+        "iam:CreateInstanceProfile",
+        "iam:AddRoleToInstanceProfile",
+        "iam:DeleteInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:GetInstanceProfile",
+        "iam:TagInstanceProfile",
+      ],
+      Resource: [`arn:aws:iam::${acct}:instance-profile/vf-${stage}-*`],
+    },
+    // PassRole constrained to stage workload roles and allowed AWS services
+    {
+      Sid: "ScopedIamPassRole",
+      Effect: "Allow",
+      Action: ["iam:PassRole"],
+      Resource: [
+        `arn:aws:iam::${acct}:${stageRolePrefix}`,
+        `arn:aws:iam::${acct}:role/sst-*`,
+      ],
+      Condition: {
+        StringEquals: {
+          "iam:PassedToService": ALLOWED_PASS_ROLE_SERVICES,
+        },
+      },
+    },
+    // Explicit Deny protecting CI roles and the permissions boundary policy (F01)
+    {
+      Sid: "ProtectCiRolesAndBoundary",
+      Effect: "Deny",
+      Action: ["iam:*"],
+      Resource: [`arn:aws:iam::${acct}:role/gha-vf-*`, boundary],
+    },
+    // Explicit Deny preventing removal of permissions boundaries on any role (F01)
+    {
+      Sid: "DenyBoundaryRemoval",
+      Effect: "Deny",
+      Action: ["iam:DeleteRolePermissionsBoundary", "iam:DeleteUserPermissionsBoundary"],
+      Resource: "*",
+    },
+    // Explicit Deny protecting the CI bootstrap CloudFormation stack (F01)
+    {
+      Sid: "DenyBootstrapStackModification",
+      Effect: "Deny",
+      Action: ["cloudformation:*"],
+      Resource: `arn:aws:cloudformation:${region}:${acct}:stack/vf-ci-bootstrap/*`,
+    },
+  ];
+
+  // Live role uses broad vf-* / VF-* prefixes so it explicitly denies dev-named resources (F02)
+  if (!isDev) {
+    statements.push({
+      Sid: "DenyDevResourcesInLive",
+      Effect: "Deny",
+      Action: "*",
+      Resource: [
+        `arn:aws:lambda:${region}:${acct}:function:vf-dev-*`,
+        `arn:aws:dynamodb:${region}:${acct}:table/VF-Dev-*`,
+        `arn:aws:dynamodb:${region}:${acct}:table/VF-Dev-*/index/*`,
+        `arn:aws:ssm:${region}:${acct}:parameter/vf/dev/*`,
+        `arn:aws:secretsmanager:${region}:${acct}:secret:vf/dev/*`,
+        "arn:aws:s3:::vf-dev-*",
+        "arn:aws:s3:::vf-dev-*/*",
+        `arn:aws:sqs:${region}:${acct}:vf-dev-*`,
+        `arn:aws:sns:${region}:${acct}:vf-dev-*`,
+        `arn:aws:events:${region}:${acct}:event-bus/vf-dev-*`,
+        `arn:aws:events:${region}:${acct}:rule/vf-dev-*`,
+        `arn:aws:states:${region}:${acct}:stateMachine:vf-dev-*`,
+        `arn:aws:iam::${acct}:role/vf-dev-*`,
+        `arn:aws:iam::${acct}:policy/vf-dev-*`,
+        `arn:aws:iam::${acct}:instance-profile/vf-dev-*`,
+      ],
+    });
+  }
+
+  return statements;
 }

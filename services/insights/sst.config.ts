@@ -24,6 +24,14 @@ export default $config({
     const stage = $app.stage;
     const isLive = stage === "live";
 
+    const aws = await import("@pulumi/aws");
+    const { createInsightsTables } = await import("@vf/insights/infra/tables.infrastructure");
+    const { createInsightsLayers } = await import("@vf/insights/infra/layers.infrastructure");
+    const { createInsightsApi } = await import("@vf/insights/infra/api.infrastructure");
+
+    const accountId = (await aws.getCallerIdentity({})).accountId;
+
+    // Apply standard Node 24, arm64, log retention, naming, and CI permissions boundary
     $transform(sst.aws.Function, (args: sst.aws.FunctionArgs, _opts: object, name: string) => {
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
@@ -32,12 +40,13 @@ export default $config({
       };
       const layer = name.replace(/^Insights/, "").toLowerCase();
       args.name ??= isLive ? `vf-insights-${layer}` : `vf-dev-insights-${layer}`;
+      args.transform = {
+        ...args.transform,
+        role: (role) => {
+          role.permissionsBoundary = `arn:aws:iam::${accountId}:policy/vf-ci-permissions-boundary`;
+        },
+      };
     });
-
-    const aws = await import("@pulumi/aws");
-    const { createInsightsTables } = await import("@vf/insights/infra/tables.infrastructure");
-    const { createInsightsLayers } = await import("@vf/insights/infra/layers.infrastructure");
-    const { createInsightsApi } = await import("@vf/insights/infra/api.infrastructure");
 
     const param = async (name: string) => (await aws.ssm.getParameter({ name })).value;
     const userPoolId = await param(`/vf/${stage}/cognito/user-pool-id`);

@@ -43,9 +43,11 @@ describe("bootstrap-ci template", () => {
     const text = JSON.stringify(template);
     assert.match(text, /repo:BenyHanonove\/video-farm:environment:dev/);
     assert.match(text, /repo:BenyHanonove\/video-farm:environment:production/);
-    assert.match(text, /vf-gha-dev/);
-    assert.match(text, /vf-gha-live/);
+    assert.match(text, /gha-vf-dev/);
+    assert.match(text, /gha-vf-live/);
     assert.match(text, /GitHubOidcProvider/);
+    assert.equal("CiPermissionsBoundary" in template.Resources, true);
+    assert.equal("BoundaryPolicyArn" in template.Outputs, true);
   });
 
   it("omits OIDC provider when reusing an existing one", () => {

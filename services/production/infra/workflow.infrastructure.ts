@@ -275,8 +275,12 @@ export function createBuildWorkflow(
   renderQueue?: { url: FunctionArn; arn: FunctionArn },
   alertsTopicArn?: FunctionArn | string,
 ) {
+  const caller = aws.getCallerIdentityOutput({});
   const role = new aws.iam.Role("BuildWorkflowRole", {
     name: stage === "live" ? "vf-production-sfn-role" : "vf-dev-production-sfn-role",
+    permissionsBoundary: caller.accountId.apply(
+      (id) => `arn:aws:iam::${id}:policy/vf-ci-permissions-boundary`,
+    ),
     assumeRolePolicy: JSON.stringify({
       Version: "2012-10-17",
       Statement: [

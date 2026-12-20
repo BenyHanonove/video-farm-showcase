@@ -22,6 +22,10 @@ import {
   REGION,
   STACK_NAME,
 } from "@vf/scripts/bootstrapCi/src/consts/bootstrapCi.consts";
+import {
+  assertValidAccountId,
+  assertValidRepo,
+} from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
 import type {
   BootstrapTemplateInput,
@@ -41,12 +45,8 @@ async function oidcProviderExists(iam: IAMClient): Promise<boolean> {
 
 // Deploy or update the vf-ci-bootstrap CloudFormation stack
 async function main(): Promise<void> {
-  const repo = process.env[EnvKey.GithubRepo];
-  const accountId = process.env[EnvKey.AwsAccountId];
-  if (!repo || !accountId) {
-    process.stderr.write("Set GITHUB_REPO=<owner/repo> and AWS_ACCOUNT_ID=<12-digit id>.\n");
-    process.exit(1);
-  }
+  const repo = assertValidRepo(process.env[EnvKey.GithubRepo]);
+  const accountId = assertValidAccountId(process.env[EnvKey.AwsAccountId]);
 
   const iam = new IAMClient({ region: REGION });
   const cfn = new CloudFormationClient({ region: REGION });
@@ -90,9 +90,14 @@ async function main(): Promise<void> {
 
   const described = await cfn.send(new DescribeStacksCommand({ StackName: STACK_NAME }));
   const outputs = described.Stacks?.[0]?.Outputs ?? [];
+  const outputLabels: Record<string, string> = {
+    DevRoleArn: "AWS_ROLE_DEV",
+    LiveRoleArn: "AWS_ROLE_LIVE",
+    BoundaryPolicyArn: "VF_CI_BOUNDARY_POLICY_ARN",
+  };
   for (const out of outputs) {
-    const varName = out.OutputKey === "DevRoleArn" ? "AWS_ROLE_DEV" : "AWS_ROLE_LIVE";
-    process.stdout.write(`${varName}=${out.OutputValue}\n`);
+    const label = (out.OutputKey && outputLabels[out.OutputKey]) ?? out.OutputKey ?? "OUTPUT";
+    process.stdout.write(`${label}=${out.OutputValue}\n`);
   }
 }
 
