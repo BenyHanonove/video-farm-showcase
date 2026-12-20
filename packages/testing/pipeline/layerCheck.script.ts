@@ -501,15 +501,89 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
   return Array.from(violations).sort();
 }
 
+// Approved H9 role suffixes for camelCase source filenames (<camelCaseBase>.<role>.ts)
+const APPROVED_ROLE_SUFFIXES = new Set([
+  "dto",
+  "contract",
+  "schema",
+  "orm",
+  "types",
+  "config",
+  "helper",
+  "error",
+  "logger",
+  "guard",
+  "handler",
+  "client",
+  "provider",
+  "cache",
+  "factory",
+  "prompt",
+  "routes",
+  "query",
+  "command",
+  "domain",
+  "readRepo",
+  "writeRepo",
+  "ops",
+  "job",
+  "worker",
+  "cli",
+  "script",
+  "infrastructure",
+]);
+
+const NAMING_SKIP_DIR_RE = /(?:^|\/)(?:node_modules|\.sst|dist|\.git|\.worktrees)(?:\/|$)/;
+const NAMING_SCOPE_RE = /^(?:packages|services|scripts)\//;
+const NAMING_PATTERN_RE = /^([a-z][a-zA-Z0-9]*)\.([a-zA-Z][a-zA-Z0-9]*)\.ts$/;
+
+// Enforce H9 camelCase role-suffix naming and no-hyphen rule across packages/, services/, and scripts/
+export function checkFileNaming(files: string[]): string[] {
+  const violations = new Set<string>();
+
+  for (const rawPath of files) {
+    const p = normalizeRel(rawPath);
+    if (!NAMING_SCOPE_RE.test(p)) continue;
+    if (NAMING_SKIP_DIR_RE.test(p)) continue;
+    if (!p.endsWith(".ts") || p.endsWith(".d.ts") || p.endsWith(".test.ts")) continue;
+
+    const base = posix.basename(p);
+    if (base === "index.ts" || base === "sst.config.ts") continue;
+
+    const match = base.match(NAMING_PATTERN_RE);
+    if (!match) {
+      if (base.includes("-")) {
+        violations.add(`[NAMING] ${p}: filename must be camelCase with no hyphens (<camelCaseBase>.<role>.ts)`);
+      } else {
+        violations.add(`[NAMING] ${p}: filename must match <camelCaseBase>.<role>.ts`);
+      }
+      continue;
+    }
+
+    const role = match[2]!;
+    if (!APPROVED_ROLE_SUFFIXES.has(role)) {
+      violations.add(`[NAMING] ${p}: unapproved role suffix ".${role}"`);
+    }
+  }
+
+  return Array.from(violations).sort();
+}
+
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("layerCheck.script")) {
   const importViolations = checkLayers(DEFAULT_ROOT);
   const iamViolations = checkIacIam(DEFAULT_ROOT);
   const cqrsViolations = checkCqrs(DEFAULT_ROOT);
-  const all = [...importViolations, ...iamViolations, ...cqrsViolations];
+  const namingFiles = [
+    ...walkTs(join(DEFAULT_ROOT, "packages")),
+    ...walkTs(join(DEFAULT_ROOT, "services")),
+    ...walkTs(join(DEFAULT_ROOT, "scripts")),
+  ].map((f) => normalizeRel(relative(DEFAULT_ROOT, f)));
+  const namingViolations = checkFileNaming(namingFiles);
+  const all = [...importViolations, ...iamViolations, ...cqrsViolations, ...namingViolations];
   if (all.length > 0) {
-    console.error(`Found ${all.length} layer/IAM/CQRS violation(s):`);
+    console.error(`Found ${all.length} layer/IAM/CQRS/naming violation(s):`);
     for (const v of all) console.error(`  - ${v}`);
     process.exit(1);
   }

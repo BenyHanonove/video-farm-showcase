@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 // Subject under test
-import { checkLayers, checkIacIam, checkCqrs } from "@vf/testing/pipeline/layerCheck.script";
+import { checkLayers, checkIacIam, checkCqrs, checkFileNaming } from "@vf/testing/pipeline/layerCheck.script";
 
 // Execute callback inside an isolated temporary repo directory
 function withTempRepo(fn: (dir: string) => void): void {
@@ -238,5 +238,39 @@ export { ScanCommand };`,
       assert.equal(violations.length, 1);
       assert.ok(violations[0]!.includes("CQRS violation"));
     });
+  });
+});
+
+describe("layer-check file naming rules", () => {
+  it("allows index.ts, valid camelCase role suffixes, and exempt files", () => {
+    const allowed = [
+      "packages/shared/src/index.ts",
+      "packages/shared/src/awsArn.helper.ts",
+      "services/channels/infrastructure/channel.readRepo.ts",
+      "services/channels/sst.config.ts",
+      "services/channels/sst-env.d.ts",
+      "packages/testing/unit/dto-validation.test.ts",
+    ];
+    assert.deepEqual(checkFileNaming(allowed), []);
+  });
+
+  it("rejects bare filename without role suffix", () => {
+    const violations = checkFileNaming(["packages/shared/src/utils.ts"]);
+    assert.equal(violations.length, 1);
+    assert.match(violations[0]!, /packages\/shared\/src\/utils\.ts/);
+  });
+
+  it("rejects hyphenated filename", () => {
+    const violations = checkFileNaming(["packages/shared/src/aws-arn.helper.ts"]);
+    assert.equal(violations.length, 1);
+    assert.match(violations[0]!, /packages\/shared\/src\/aws-arn\.helper\.ts/);
+    assert.match(violations[0]!, /hyphen/i);
+  });
+
+  it("rejects unknown role suffix", () => {
+    const violations = checkFileNaming(["packages/shared/src/foo.misc.ts"]);
+    assert.equal(violations.length, 1);
+    assert.match(violations[0]!, /packages\/shared\/src\/foo\.misc\.ts/);
+    assert.match(violations[0]!, /\.misc/);
   });
 });
