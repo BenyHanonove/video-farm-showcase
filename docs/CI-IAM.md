@@ -1,0 +1,110 @@
+# CI/CD IAM Architecture, Residual Risks, and Owner Verification Checklist
+
+This document describes the least-privilege AWS IAM model for GitHub Actions deployments (`scripts/bootstrapCi/src/ciPolicy.utils.ts`), the residual risks for AWS actions that cannot be resource-scoped, and the ordered owner verification steps required before enabling automated deployments.
+
+## Design
+
+- **Single-account stage isolation (decision D2):** Both `dev` and `live` currently run in one AWS account (`eu-west-1`). Isolation is enforced via four overlapping controls:
+  1. **Role naming outside workload prefixes (decision D3):** The CI roles are named `gha-vf-dev` and `gha-vf-live` (replacing the old `vf-gha-*` names) so they do not match `role/vf-*` or `role/sst-*` patterns that deploy roles manage.
+  2. **Pinned OIDC trust policies (`StringEquals` only):** Each role trusts only `token.actions.githubusercontent.com` with `aud = sts.amazonaws.com`, `sub = repo:<owner>/<repo>:environment:<dev|production>`, and `job_workflow_ref = <owner>/<repo>/.github/workflows/deploy.yml@refs/heads/main`. `MaxSessionDuration` is capped at 3600 seconds.
+  3. **Mandatory permissions boundary (`vf-ci-permissions-boundary`):** Every workload role created or modified by CI (`iam:CreateRole`, `PutRolePolicy`, `AttachRolePolicy`, `PutRolePermissionsBoundary`, `UpdateAssumeRolePolicy`) requires `Condition: StringEquals { "iam:PermissionsBoundary": arn:aws:iam::<accountId>:policy/vf-ci-permissions-boundary }`. All five `services/*/sst.config.ts` `$transform(sst.aws.Function, ...)` blocks and all explicit `aws.iam.Role` resources (`RenderWorkerRole`, `BuildWorkflowRole`) attach this boundary. The boundary allows only runtime workload services, restricts `iam:PassRole` to `role/vf-*-render-worker-role` (`ec2.amazonaws.com`), and explicitly denies all other `iam:*`, `organizations:*`, and `account:*`.
+  4. **Explicit Denies and stage scoping:**
+     - Both CI roles explicitly deny `iam:*` on `role/gha-vf-*` and `policy/vf-ci-permissions-boundary`, `iam:DeleteRolePermissionsBoundary` / `iam:DeleteUserPermissionsBoundary` on `*`, and `cloudformation:*` on stack `vf-ci-bootstrap/*`.
+     - `gha-vf-dev` allows only `vf-dev-*`, `VF-Dev-*`, `/vf/dev/*`, `vf-dev-assets-<accountId>`, and `instance-profile/vf-dev-*` resources (never referencing `vf-live` or `/vf/live`).
+     - `gha-vf-live` allows `vf-live-*`, `VF-*`, `/vf/live/*`, and live Lambda prefixes (`vf-core-*`, `vf-channels-*`, `vf-pitches-*`, `vf-production-*`, `vf-insights-*`), and carries an explicit **Deny** (`DenyDevResourcesInLive`) across all `vf-dev-*`, `VF-Dev-*`, and `/vf/dev/*` resources.
+     - `iam:PassRole` is restricted to stage workload roles (`role/vf-dev-*` / `role/vf-*` and `role/sst-*`) and six explicit service principals (`lambda`, `states`, `events`, `scheduler`, `ec2`, `apigateway`).
+     - Deploy roles never receive `iam:*`, `cloudformation:*`, `ec2:RunInstances`, or `ec2:TerminateInstances`.
+- **Bootstrap safety:** `scripts/bootstrapCi/index.ts` validates `GITHUB_REPO` and `AWS_ACCOUNT_ID` before any AWS call, determines OIDC provider ownership from the existing CloudFormation template (`decideOidcOwnership`) so re-runs never delete a stack-owned provider, marks `GitHubOidcProvider` with `DeletionPolicy: Retain`, enables stack termination protection on create, and treats `No updates are to be performed` as a clean no-op.
+- **Workflow supply-chain controls:** `.github/workflows/ci.yml` and `.github/workflows/deploy.yml` declare top-level `permissions: { contents: read }`, grant `id-token: write` only inside `deploy-dev` and `deploy-live` (both gated on `if: github.ref == 'refs/heads/main'`), pin every `uses:` action to a 40-character commit SHA, disable `persist-credentials`, and run `npm ci --ignore-scripts`.
+
+## Residual risks
+
+Every `Effect: "Allow"` statement in `buildDeployStatements` that uses `Resource: "*"` is listed below by statement `Sid`. None of these statements uses a service wildcard (`service:*`).
+
+| Sid | Actions | Why AWS cannot scope `Resource` | Compensating control |
+|---|---|---|---|
+| `ReadCallerIdentity` | `sts:GetCallerIdentity` | STS identity inspection does not support resource-level ARNs. | Read-only, zero state mutation, required by SST/Pulumi startup. |
+| `UnscopedLambdaEventSourceMappings` | `lambda:CreateEventSourceMapping`, `GetEventSourceMapping`, `UpdateEventSourceMapping`, `DeleteEventSourceMapping`, `ListEventSourceMappings` | AWS assigns a random UUID to event source mappings at creation time; pre-scoping by mapping ARN is impossible before creation. | Attaching a mapping requires stage-scoped SQS/Lambda permissions; `gha-vf-dev` cannot touch live Lambdas or queues. |
+| `UnscopedCognitoUserPoolIaC` | `cognito-idp:CreateUserPool`, `UpdateUserPool`, `DeleteUserPool`, `DescribeUserPool`, `GetUserPoolMfaConfig`, `SetUserPoolMfaConfig`, `CreateGroup`, `UpdateGroup`, `DeleteGroup`, `GetGroup`, `CreateUserPoolClient`, `UpdateUserPoolClient`, `DeleteUserPoolClient`, `DescribeUserPoolClient`, `TagResource`, `UntagResource`, `ListTagsForResource` | `CreateUserPool` cannot be resource-scoped and AWS generates random pool IDs (`eu-west-1_<random>`). | Deliberately excludes `AdminCreateUser`, `AdminSetUserPassword`, and `AdminAddUserToGroup` on `*`. Dev E2E user management (`ScopedDevCognitoE2eUsers`) is conditioned on `aws:ResourceTag/vf:stage = dev`; `gha-vf-live` has no admin user-creation rights at all. Live pool has `deletionProtection: ACTIVE`. |
+| `UnscopedDynamoDbListTablesForDevClean` | `dynamodb:ListTables` (dev only) | `ListTables` is an account/region-level listing API with no resource ARN support. | Read-only table name listing used by `npm run clean:dev`; actual table writes/deletes remain strictly scoped to `table/VF-Dev-*`. |
+| `UnscopedCloudWatchObservability` | `logs:DescribeLogGroups`, `logs:DescribeResourcePolicies`, `logs:PutResourcePolicy`, `cloudwatch:PutMetricAlarm`, `DeleteAlarms`, `DescribeAlarms`, `TagResource`, `UntagResource`, `ListTagsForResource` | `logs:DescribeLogGroups`, `logs:*ResourcePolicy`, and CloudWatch `DescribeAlarms` do not support resource-level ARNs; alarm names vary across services. | Log group creation/deletion/retention is scoped by `ScopedCloudWatchLogs`; alarms cannot alter runtime auth, data, or IAM. |
+| `UnscopedBudgetsIaC` | `budgets:ViewBudget`, `ModifyBudget`, `CreateBudget`, `DeleteBudget`, `DescribeBudget` | AWS Budgets is an account-level billing API; Pulumi reads/updates budgets at the account scope. | Scoped to billing alarms only; cannot modify workloads, data, or IAM. |
+| `UnscopedEc2LaunchTemplatesAndDescribe` | `ec2:CreateLaunchTemplate`, `CreateLaunchTemplateVersion`, `DeleteLaunchTemplate`, `DeleteLaunchTemplateVersions`, `DescribeLaunchTemplates`, `DescribeLaunchTemplateVersions`, `ModifyLaunchTemplate`, `CreateSecurityGroup`, `DeleteSecurityGroup`, `AuthorizeSecurityGroupEgress`, `RevokeSecurityGroupEgress`, `DescribeSecurityGroups`, `DescribeVpcs`, `DescribeSubnets`, `DescribeImages`, `DescribeInstances` | Launch templates and security groups receive AWS-generated IDs (`lt-*`, `sg-*`) on creation, and `Describe*` calls require `*`. | Explicitly excludes `ec2:RunInstances` and `ec2:TerminateInstances`; `ec2:CreateTags` is restricted to `ec2:CreateAction` in `[CreateLaunchTemplate, CreateSecurityGroup]`. |
+
+Note also that `ScopedApiGatewayV2` uses `arn:aws:apigateway:<region>::/*` because AWS assigns random HTTP API IDs at creation time (compensated by stage-scoped Lambda invoke permissions and live `protect: true`), and `ScopedS3Buckets` / `ScopedSsmParameters` temporarily allow `sst-state-*`, `sst-asset-*`, and `/sst/*` until the owner confirms exact SST v4 key prefixes below.
+
+## Owner checklist
+
+Execute these steps in order using your own local admin AWS profile (never from an AI agent session):
+
+1. **Bootstrap IAM OIDC, permissions boundary, and CI roles:**
+   ```bash
+   AWS_PROFILE=<your-admin-profile> AWS_REGION=eu-west-1 \
+     GITHUB_REPO=BenyHanonove/video-farm AWS_ACCOUNT_ID=<12-digit-account-id> \
+     npx tsx scripts/bootstrapCi/index.ts
+   ```
+   If the `vf-ci-bootstrap` stack already existed under the old `vf-gha-*` role names, CloudFormation will replace them with `gha-vf-dev` and `gha-vf-live`. Re-run the command a second time to verify it logs `bootstrap already up to date` and does not touch `GitHubOidcProvider`.
+2. **Set GitHub repository variables** (Settings -> Secrets and variables -> Actions -> Variables):
+   - `AWS_ROLE_DEV` = printed `gha-vf-dev` role ARN
+   - `AWS_ROLE_LIVE` = printed `gha-vf-live` role ARN
+   - `ALERT_EMAIL` = owner alert email address (required by `vf-core` live alarms and budget)
+   - Remove legacy `E2E_EMAIL` / `E2E_PASSWORD` repository secrets if previously created; scope any future dev-only secrets strictly to the `dev` GitHub environment.
+3. **Configure GitHub environments and branch protection:**
+   - Environment `dev`: Deployment branches = **Selected branches -> `main` only**; no required reviewers.
+   - Environment `production`: Deployment branches = **Selected branches -> `main` only**; required reviewers = owner ("prevent self-review" off).
+   - Branch protection on `main`: require status check `CI / verify` and CODEOWNERS review (`.github/CODEOWNERS`).
+4. **First dev deploy (validates SST v4 + permissions boundary end-to-end):**
+   - Merge hardening changes to `main` or run locally with your admin profile first to verify `vf-core` tags the dev Cognito pool (`vf:stage=dev`) and `npm run deploy:stage -- --stage dev` succeeds.
+   - Then trigger a `main` push / workflow run to verify `deploy-dev` succeeds under `gha-vf-dev`.
+5. **Security verification commands (all must fail closed / deny):**
+   - **Non-`main` branch OIDC denial:** Manually dispatch `.github/workflows/deploy.yml` against a non-`main` branch (or inspect a test workflow). Confirm `deploy-dev` is skipped by `if: github.ref == 'refs/heads/main'` and, if OIDC is tested directly from a non-`main` ref, STS `AssumeRoleWithWebIdentity` fails because `token.actions.githubusercontent.com:job_workflow_ref` requires `@refs/heads/main`. (If AWS rejects `job_workflow_ref` even on `main`, STS fails closed; document the exact STS error and adjust the trust policy condition before enabling `production`.)
+   - **IAM Policy Simulator checks against `gha-vf-dev`** (every command must report `implicitDeny` or `explicitDeny`):
+     ```bash
+     # 1. Dev role must not update a live Lambda
+     aws iam simulate-principal-policy \
+       --profile <your-admin-profile> \
+       --policy-source-arn arn:aws:iam::<account-id>:role/gha-vf-dev \
+       --action-names lambda:UpdateFunctionCode \
+       --resource-arns arn:aws:lambda:eu-west-1:<account-id>:function:vf-channels-api
+
+     # 2. Dev role must not create an admin in the live Cognito user pool
+     aws iam simulate-principal-policy \
+       --profile <your-admin-profile> \
+       --policy-source-arn arn:aws:iam::<account-id>:role/gha-vf-dev \
+       --action-names cognito-idp:AdminCreateUser \
+       --resource-arns arn:aws:cognito-idp:eu-west-1:<account-id>:userpool/<live-user-pool-id>
+
+     # 3. Dev role must not attach policies to itself (or gha-vf-live)
+     aws iam simulate-principal-policy \
+       --profile <your-admin-profile> \
+       --policy-source-arn arn:aws:iam::<account-id>:role/gha-vf-dev \
+       --action-names iam:AttachRolePolicy \
+       --resource-arns arn:aws:iam::<account-id>:role/gha-vf-dev
+     ```
+   - **CloudTrail missing-action pass (completes F06 verification):** After running `deploy-dev` under `gha-vf-dev`, inspect CloudTrail for any `AccessDenied` events generated by SST v4 or Pulumi:
+     ```bash
+     aws cloudtrail lookup-events \
+       --profile <your-admin-profile> \
+       --region eu-west-1 \
+       --lookup-attributes AttributeKey=Username,AttributeValue=GitHubActions \
+       --start-time "$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)" \
+       --query 'Events[?contains(CloudTrailEvent, `AccessDenied`)].[EventTime,EventName,Resources[0].ResourceName]' \
+       --output table
+     ```
+     For each legitimate missing action SST v4 needs, add the narrowest resource-scoped action to `buildDeployStatements` in `scripts/bootstrapCi/src/ciPolicy.utils.ts`, add a unit test in `packages/testing/unit/ci-policy.test.ts`, re-run `scripts/bootstrapCi/index.ts`, and re-test `deploy-dev`.
+
+## SST specifics to confirm
+
+During the first real `dev` deploy under `gha-vf-dev`, confirm these SST v4 implementation details and tighten the policy accordingly:
+
+1. **SST state and asset bucket key layout:** Inspect the exact object keys SST v4 writes under `sst-state-*` and `sst-asset-*` (for example `<app>/<stage>/*`). Once confirmed, narrow `ScopedS3Buckets` in `buildDeployStatements` from `arn:aws:s3:::sst-state-*/*` to the stage-specific key prefix so `gha-vf-dev` cannot read or overwrite `live` Pulumi state.
+2. **SST bootstrap SSM parameters (`/sst/*`):** Confirm which exact `/sst/*` keys SST v4 reads/writes (e.g., `/sst/bootstrap`, `/sst/passphrase/<app>/<stage>`) and narrow `ScopedSsmParameters` from `/sst/*` to those exact paths.
+3. **Automatic stage tagging (`vf:stage`):** Confirm whether SST v4 / Pulumi default tags can stamp `vf:stage = dev|live` onto Cognito pools, API Gateways, Launch Templates, and IAM roles. Where AWS supports ABAC tag conditions, add `aws:ResourceTag/vf:stage` and `aws:RequestTag/vf:stage` conditions to replace or supplement name-prefix scoping (especially for `UnscopedCognitoUserPoolIaC`, `ScopedDevCognitoE2eUsers`, and `UnscopedEc2LaunchTemplatesAndDescribe`).
+
+## Recommendation
+
+When the project moves past initial single-owner validation, split `dev` and `live` into **separate AWS accounts** under AWS Organizations:
+
+- Account-level isolation eliminates every remaining shared-account residual risk (shared SST state buckets, random-ID Cognito/API Gateway/EC2 resources, and account-wide CloudWatch/Budgets APIs).
+- Attach an AWS Organizations Service Control Policy (SCP) to the `dev` account capping spend/regions and denying production cross-account role assumptions.
+- Keep the same OIDC trust pinning, permissions boundary, and `deploy.yml` environment rules in each account.

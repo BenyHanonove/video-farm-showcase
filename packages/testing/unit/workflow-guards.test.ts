@@ -144,4 +144,19 @@ describe("GitHub Actions workflow security guards", () => {
     assert.match(dependabot, /package-ecosystem:\s*["']?github-actions["']?/);
     assert.match(dependabot, /package-ecosystem:\s*["']?npm["']?/);
   });
+
+  it("ci.yml runs npm audit --omit=dev --audit-level=high", () => {
+    const ci = readWorkflow("ci.yml");
+    assert.match(ci, /npm audit --omit=dev --audit-level=high/);
+  });
+
+  it("package.json aligns @aws-sdk/client-lambda with @aws-sdk/client-dynamodb", () => {
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    assert.equal(
+      pkg.dependencies["@aws-sdk/client-lambda"],
+      pkg.dependencies["@aws-sdk/client-dynamodb"],
+    );
+  });
 });

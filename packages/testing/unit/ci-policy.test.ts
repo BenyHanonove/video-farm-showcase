@@ -1,6 +1,9 @@
-// Node built-in test runner and assertions
+// Node built-in test runner, assertions, and filesystem helpers
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // CI IAM policy and input validation helpers under test
 import {
@@ -14,6 +17,9 @@ import {
   buildTrustPolicy,
   type IamPolicyStatement,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = join(__dirname, "..", "..", "..");
 
 const ACCOUNT_ID = "123456789012";
 const REGION = "eu-west-1";
@@ -292,5 +298,35 @@ describe("CI deploy policy and permissions boundary", () => {
     );
     assert.equal(deniesIam, true, "boundary must deny iam:* outside worker PassRole");
     assert.equal(deniesOrg, true, "boundary must deny organizations:* and account:*");
+  });
+
+  it("docs/CI-IAM.md exists, contains required headings, and documents every wildcard-resource Allow statement by Sid", () => {
+    const docPath = join(REPO_ROOT, "docs", "CI-IAM.md");
+    assert.equal(existsSync(docPath), true, "docs/CI-IAM.md must exist");
+    const doc = readFileSync(docPath, "utf8");
+
+    for (const heading of [
+      "## Design",
+      "## Residual risks",
+      "## Owner checklist",
+      "## SST specifics to confirm",
+      "## Recommendation",
+    ]) {
+      assert.ok(doc.includes(heading), `docs/CI-IAM.md missing heading "${heading}"`);
+    }
+
+    for (const stage of ["dev", "live"] as const) {
+      const wildcardAllows = buildDeployStatements(ACCOUNT_ID, REGION, stage).filter(
+        (s) => s.Effect === "Allow" && toList(s.Resource).includes("*"),
+      );
+      assert.ok(wildcardAllows.length > 0, `expected explicit wildcard-resource statements in ${stage}`);
+      for (const stmt of wildcardAllows) {
+        assert.ok(stmt.Sid, `every Resource: "*" Allow statement must have a Sid`);
+        assert.ok(
+          doc.includes(stmt.Sid),
+          `docs/CI-IAM.md must document residual risk for Sid "${stmt.Sid}"`,
+        );
+      }
+    }
   });
 });

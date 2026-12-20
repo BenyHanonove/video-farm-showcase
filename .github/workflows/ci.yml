@@ -26,3 +26,4 @@ jobs:
       - run: npm run layer-check
       - run: npm test
       - run: npm run secret-scan
+      - run: npm audit --omit=dev --audit-level=high
