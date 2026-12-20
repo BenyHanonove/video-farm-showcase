@@ -6,7 +6,7 @@ import type { ChannelMetricDto } from "@vf/insights/domain/insights.contract";
 import { toChannelMetricDto, type ChannelMetricRow } from "@vf/insights/domain/metrics.domain";
 
 // Internal ownership check helper
-import { assertChannelOwner } from "@vf/insights/application/queries/channelOwner.assert";
+import { assertChannelOwner } from "@vf/insights/application/queries/channel/channelOwner.assert";
 
 export async function getChannelMetricsQuery(
   invoker: Invoker,

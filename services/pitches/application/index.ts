@@ -9,8 +9,8 @@ import { generatePitchesCommand } from "@vf/pitches/application/commands/pitches
 import { rejectPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.reject";
 import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/generatePitches.job";
 import { runRevisePitchJob } from "@vf/pitches/application/jobs/revisePitch.job";
-import { getPitchQuery } from "@vf/pitches/application/queries/pitch.get";
-import { listPitchesQuery } from "@vf/pitches/application/queries/pitches.list";
+import { getPitchQuery } from "@vf/pitches/application/queries/pitch/pitch.get";
+import { listPitchesQuery } from "@vf/pitches/application/queries/pitches/pitches.list";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();
