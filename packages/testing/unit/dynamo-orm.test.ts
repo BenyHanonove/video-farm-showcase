@@ -14,13 +14,13 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 
 // Subjects under test
-import { defineDynamoTable } from "@vf/shared/dynamo-schema";
+import { defineDynamoTable } from "@vf/shared/dynamo.schema";
 import {
   DynamoReadModel,
   DynamoWriteModel,
   type DynamoReadClient,
   type DynamoWriteClient,
-} from "@vf/runtime/dynamo-orm";
+} from "@vf/runtime/dynamo.orm";
 
 const TestRecordSchema = z
   .object({

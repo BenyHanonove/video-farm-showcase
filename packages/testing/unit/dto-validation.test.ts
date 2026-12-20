@@ -13,7 +13,7 @@ import {
   LastEditorSchema,
   parseInputDto,
   validateOutputDto,
-} from "@vf/shared/dto";
+} from "@vf/shared/base.dto";
 
 describe("shared DTO schemas", () => {
   it("UlidSchema accepts valid ULIDs and rejects invalid values", () => {

@@ -21,14 +21,14 @@ export function createChannelsLayers(
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ChannelsDomain", {
-    handler: "domain/main.handler",
+    handler: "domain/domain.handler.handler",
     timeout: "10 seconds",
     memory: "256 MB",
   });
 
   // Infrastructure adapter: owned tables, SSM defaults read, and EventBridge publish
   const infraFn = new sst.aws.Function("ChannelsInfrastructure", {
-    handler: "infrastructure/main.handler",
+    handler: "infrastructure/infrastructure.handler.handler",
     timeout: "120 seconds",
     memory: "1024 MB",
     environment: {
@@ -60,7 +60,7 @@ export function createChannelsLayers(
 
   // Application orchestration: invokes only its own infrastructure and domain Lambdas
   const appFn = new sst.aws.Function("ChannelsApplication", {
-    handler: "application/main.handler",
+    handler: "application/application.handler.handler",
     timeout: "330 seconds",
     memory: "512 MB",
     environment: {
@@ -77,7 +77,7 @@ export function createChannelsLayers(
 
   // API entry point: invokes only its own application Lambda
   const apiFn = new sst.aws.Function("ChannelsApi", {
-    handler: "api/main.handler",
+    handler: "api/api.handler.handler",
     timeout: "360 seconds",
     memory: "256 MB",
     environment: {

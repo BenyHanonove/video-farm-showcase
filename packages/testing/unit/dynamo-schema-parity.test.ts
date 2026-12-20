@@ -14,18 +14,18 @@ import type { GsiDefinition } from "@vf/shared";
 import {
   ChannelTableSchema,
   ModelSettingTableSchema,
-} from "@vf/channels/domain/contracts";
-import { PitchTableSchema } from "@vf/pitches/domain/contracts";
+} from "@vf/channels/domain/channels.contract";
+import { PitchTableSchema } from "@vf/pitches/domain/pitches.contract";
 import {
   RenderJobTableSchema,
   VideoTableSchema,
-} from "@vf/production/domain/contracts";
+} from "@vf/production/domain/production.contract";
 import {
   ChannelMetricDailyTableSchema,
   OAuthStateTableSchema,
   VideoMetricDailyTableSchema,
   YoutubeLinkTableSchema,
-} from "@vf/insights/domain/contracts";
+} from "@vf/insights/domain/insights.contract";
 
 interface NormalizedTableShape {
   readonly logicalName: string;

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 // Subject under test
-import { scanSecrets } from "@vf/testing/pipeline/secret-scan";
+import { scanSecrets } from "@vf/testing/pipeline/secretScan.script";
 
 // Execute callback inside an isolated temporary directory
 function withTempDir(fn: (dir: string) => void): void {

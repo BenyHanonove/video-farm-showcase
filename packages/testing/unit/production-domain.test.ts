@@ -9,7 +9,7 @@ import {
   computeCostSummary,
   planScenes,
   validateScript,
-} from "@vf/production/domain/video";
+} from "@vf/production/domain/video.domain";
 
 describe("production domain", () => {
   it("enforces allowed Video status transitions", () => {

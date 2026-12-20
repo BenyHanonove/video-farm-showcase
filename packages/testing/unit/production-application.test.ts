@@ -9,13 +9,13 @@ import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import {
   retryVideoCommand,
   startBuildCommand,
-} from "@vf/production/application/commands";
+} from "@vf/production/application/production.command";
 import {
   getCostsQuery,
   getFleetQuery,
   getVideoQuery,
   listVideosQuery,
-} from "@vf/production/application/queries";
+} from "@vf/production/application/production.query";
 
 const ctx: RequestContext = {
   requestId: "req-1",

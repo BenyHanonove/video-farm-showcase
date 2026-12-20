@@ -13,16 +13,16 @@ import {
   validateSetModel,
   type ChannelBible,
   type ChannelRecord,
-} from "@vf/channels/domain/channel";
+} from "@vf/channels/domain/channel.domain";
 import {
   ChannelDtoSchema,
   ChannelTableSchema,
   CreateChannelRequestSchema,
   ModelSettingDtoSchema,
   ModelSettingTableSchema,
-} from "@vf/channels/domain/contracts";
+} from "@vf/channels/domain/channels.contract";
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
-import { listChannels } from "@vf/channels/infrastructure/channel-read-repo";
+import { listChannels } from "@vf/channels/infrastructure/channel.readRepo";
 
 const validBible: ChannelBible = {
   niche: "Space disasters",

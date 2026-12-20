@@ -7,10 +7,10 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
 import { err, ok, type Invoker } from "@vf/shared";
-import type { JsonValue } from "@vf/shared/json-types";
+import type { JsonValue } from "@vf/shared/json.types";
 
 // API route handler under test
-import { createChannelsApiHandler } from "@vf/channels/api/routes";
+import { createChannelsApiHandler } from "@vf/channels/api/channels.routes";
 
 const VALID_ULID = "01J00000000000000000000001";
 

@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 
 // Worker and fleet helpers under test
 import { TimeoutError } from "@vf/runtime";
-import type { JsonObject, JsonValue } from "@vf/shared/json-types";
-import { buildFfmpegArgs } from "@vf/production/worker/ffmpeg-args";
+import type { JsonObject, JsonValue } from "@vf/shared/json.types";
+import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import {
   parseRenderMessage,
   processRenderMessage,
@@ -13,29 +13,29 @@ import {
   type RawQueueMessage,
   type RenderQueueMessage,
   type WorkerDeps,
-} from "@vf/production/worker/worker-loop";
+} from "@vf/production/worker/workerLoop.worker";
 import {
   DEFAULT_RENDER_MAX_SECONDS,
   createRenderDeadlineSignal,
   markJobRunning,
   releaseJobClaim,
   runFfmpeg,
-} from "@vf/production/worker/main";
-import { handleDlqMessage } from "@vf/production/infrastructure/dlq-handler";
+} from "@vf/production/worker/worker.handler";
+import { handleDlqMessage } from "@vf/production/infrastructure/dlq.handler";
 import {
   decideFleetAction,
   launchRenderWorker,
   launchWithSpotFallback,
-} from "@vf/production/infrastructure/fleet-ops";
+} from "@vf/production/infrastructure/fleet.ops";
 import {
   DEFAULT_IDLE_MAX_AGE_MS,
   DEFAULT_MAX_AGE_MS,
   runFleetReaper,
-} from "@vf/production/infrastructure/fleet-reaper";
+} from "@vf/production/infrastructure/fleetReaper.job";
 import {
   DEFAULT_MAX_RENDER_INSTANCES,
   runFleetScaler,
-} from "@vf/production/infrastructure/fleet-scaler";
+} from "@vf/production/infrastructure/fleetScaler.job";
 import { ConfigError } from "@vf/shared";
 
 describe("render worker FFmpeg args", () => {

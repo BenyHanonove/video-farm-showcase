@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 // External AWS SDK commands
 import { QueryCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoReadClient } from "@vf/runtime";
-import type { JsonObject } from "@vf/shared/json-types";
+import type { JsonObject } from "@vf/shared/json.types";
 
 // Units under test
 import {
@@ -13,7 +13,7 @@ import {
   listVideoMetrics,
   queryAll,
   type InsightsReadDeps,
-} from "@vf/insights/infrastructure/insights-read-repo";
+} from "@vf/insights/infrastructure/insights.readRepo";
 
 function makeDeps(send: (cmd: object) => Promise<object>): InsightsReadDeps {
   return {

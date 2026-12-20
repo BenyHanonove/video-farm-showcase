@@ -18,11 +18,11 @@ import {
   generatePitchesCommand,
   rejectPitchCommand,
   runGeneratePitchesJob,
-} from "@vf/pitches/application/commands";
-import { getPitchQuery, listPitchesQuery } from "@vf/pitches/application/queries";
+} from "@vf/pitches/application/pitches.command";
+import { getPitchQuery, listPitchesQuery } from "@vf/pitches/application/pitches.query";
 
 // Infrastructure CQRS read repo under test
-import { listPitches } from "@vf/pitches/infrastructure/pitch-read-repo";
+import { listPitches } from "@vf/pitches/infrastructure/pitch.readRepo";
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared layer contracts and helpers
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
-import type { JsonObject } from "@vf/shared/json-types";
+import type { JsonObject } from "@vf/shared/json.types";
 
 // Workflow builder and application step under test
 import {
@@ -13,8 +13,8 @@ import {
   type StateDefinition,
   type TaskStateDefinition,
 } from "@vf/production/infra/workflow.infrastructure";
-import { stepMarkFailed } from "@vf/production/application/commands";
-import { buildEnqueueRender } from "@vf/production/infrastructure/build-ops";
+import { stepMarkFailed } from "@vf/production/application/production.command";
+import { buildEnqueueRender } from "@vf/production/infrastructure/build.ops";
 
 const ctx: RequestContext = {
   requestId: "req-wf-1",

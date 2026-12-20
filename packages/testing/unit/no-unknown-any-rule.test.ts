@@ -7,7 +7,7 @@ import { ESLint } from "eslint";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../../..");
 const ESLINT_CONFIG_PATH = path.resolve(REPO_ROOT, "eslint.config.mjs");
-const TARGET_FILE = "packages/shared/src/json-types.ts";
+const TARGET_FILE = "packages/shared/src/json.types.ts";
 
 const ANY_MESSAGE =
   "Do not use 'any'. Use a concrete type (or 'unknown' only in catch blocks).";

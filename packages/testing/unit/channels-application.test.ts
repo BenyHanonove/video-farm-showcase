@@ -13,8 +13,8 @@ import {
   generateBibleCommand,
   runGenerateBibleJob,
   setModelCommand,
-} from "@vf/channels/application/commands";
-import { listChannelsQuery } from "@vf/channels/application/queries";
+} from "@vf/channels/application/channels.command";
+import { listChannelsQuery } from "@vf/channels/application/channels.query";
 
 const ctx: RequestContext = {
   requestId: "req-1",

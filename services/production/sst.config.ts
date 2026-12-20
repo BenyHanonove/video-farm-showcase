@@ -95,7 +95,7 @@ export default $config({
       alertsTopicArn,
     );
     const reconcilerFn = new sst.aws.Function("BuildReconciler", {
-      handler: "infrastructure/reconciler.handler",
+      handler: "infrastructure/reconciler.job.handler",
       timeout: "60 seconds",
       memory: "256 MB",
       environment: {
@@ -110,7 +110,7 @@ export default $config({
     });
     const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn, renderQueue, alertsTopicArn);
     const reaperFn = new sst.aws.Function("FleetReaper", {
-      handler: "infrastructure/fleet-reaper.handler",
+      handler: "infrastructure/fleetReaper.job.handler",
       timeout: "60 seconds",
       memory: "256 MB",
       environment: {
@@ -146,7 +146,7 @@ export default $config({
     });
     attachFleetReaperSchedule(stage, reaperFn);
     const scalerFn = new sst.aws.Function("FleetScaler", {
-      handler: "infrastructure/fleet-scaler.handler",
+      handler: "infrastructure/fleetScaler.job.handler",
       timeout: "60 seconds",
       memory: "256 MB",
       environment: {
