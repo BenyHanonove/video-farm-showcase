@@ -130,7 +130,7 @@ describe("infra hardcoded region and coupling guards", () => {
     try {
       let alarmsErr: Error | undefined;
       try {
-        createAlarmsInfrastructure("live");
+        createAlarmsInfrastructure("live", "111122223333");
       } catch (err: unknown) {
         if (err instanceof Error) alarmsErr = err;
       }
@@ -138,7 +138,7 @@ describe("infra hardcoded region and coupling guards", () => {
 
       let budgetErr: Error | undefined;
       try {
-        createBudgetInfrastructure("live", true);
+        createBudgetInfrastructure("live", true, "111122223333");
       } catch (err: unknown) {
         if (err instanceof Error) budgetErr = err;
       }

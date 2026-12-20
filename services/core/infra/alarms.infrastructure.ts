@@ -4,8 +4,11 @@ import * as aws from "@pulumi/aws";
 // Shared config loader and stage type
 import { loadConfig, type Stage } from "@vf/shared";
 
+// Core SNS topic policy builder
+import { buildTopicPolicy } from "@vf/core/infra/budgetSettings.infrastructure";
+
 // Provision shared vf-alerts SNS topic, ALERT_EMAIL subscription (required on live), and SSM param
-export function createAlarmsInfrastructure(stage: Stage) {
+export function createAlarmsInfrastructure(stage: Stage, accountId: string) {
   // Require ALERT_EMAIL on live so alert topics never deploy with zero subscribers
   const { ALERT_EMAIL } = loadConfig(process.env, {
     ALERT_EMAIL: { required: stage === "live" },
@@ -16,22 +19,17 @@ export function createAlarmsInfrastructure(stage: Stage) {
     name: `vf-${stage}-alerts`,
   });
 
-  // Permit CloudWatch alarms to publish to the alerts topic
+  // Permit CloudWatch alarms in this account to publish to the alerts topic
   new aws.sns.TopicPolicy("AlertsTopicPolicy", {
     arn: alertsTopic.arn,
     policy: alertsTopic.arn.apply((arn) =>
-      JSON.stringify({
-        Version: "2012-10-17",
-        Statement: [
-          {
-            Sid: "AllowCloudWatchAlarmsPublish",
-            Effect: "Allow",
-            Principal: { Service: "cloudwatch.amazonaws.com" },
-            Action: "SNS:Publish",
-            Resource: arn,
-          },
-        ],
-      }),
+      JSON.stringify(
+        buildTopicPolicy({
+          topicArn: arn,
+          service: "cloudwatch.amazonaws.com",
+          accountId,
+        }),
+      ),
     ),
   });
 

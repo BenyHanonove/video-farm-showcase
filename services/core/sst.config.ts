@@ -51,8 +51,8 @@ export default $config({
     const auth = createAuthInfrastructure(stage, isLive, accountId);
     const storage = createStorageInfrastructure(stage, isLive, accountId);
     const events = createEventsInfrastructure(stage);
-    const alarms = createAlarmsInfrastructure(stage);
-    const budget = createBudgetInfrastructure(stage, isLive);
+    const alarms = createAlarmsInfrastructure(stage, accountId);
+    const budget = createBudgetInfrastructure(stage, isLive, accountId);
     createDefaultsInfrastructure(stage);
 
     return {
