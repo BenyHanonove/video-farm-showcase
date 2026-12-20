@@ -520,6 +520,7 @@ const APPROVED_ROLE_SUFFIXES = new Set([
   "factory",
   "prompt",
   "auth",
+  "db",
   "http",
   "retry",
   "get",
