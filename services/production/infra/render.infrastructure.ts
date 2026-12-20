@@ -1,17 +1,18 @@
-// External Pulumi AWS provider
+// External Pulumi AWS provider and core types
 import * as aws from "@pulumi/aws";
+import type { Output } from "@pulumi/pulumi";
 
 // Shared stage type
 import type { Stage } from "@vf/shared";
 
 /** Resolved render fleet outputs consumed by production layers and workflow wiring. */
 export interface RenderResources {
-  queueUrl: aws.Output<string> | string;
-  queueArn: aws.Output<string> | string;
-  dlqArn: aws.Output<string> | string;
-  jobTableName: aws.Output<string> | string;
-  jobTableArn?: aws.Output<string> | string;
-  stateMachineArn: aws.Output<string> | string;
+  queueUrl: Output<string> | string;
+  queueArn: Output<string> | string;
+  dlqArn: Output<string> | string;
+  jobTableName: Output<string> | string;
+  jobTableArn?: Output<string> | string;
+  stateMachineArn: Output<string> | string;
 }
 
 // Provision RenderJob table, SQS queue + DLQ, worker IAM profile, launch template, alarms, and SSM config
@@ -19,8 +20,8 @@ export function createRenderFleetInfrastructure(
   stage: Stage,
   isLive: boolean,
   assetsBucket: string,
-  stateMachineArn: aws.Output<string> | string,
-  alertsTopicArn?: aws.Output<string> | string,
+  stateMachineArn: Output<string> | string,
+  alertsTopicArn?: Output<string> | string,
   maxRenderInstances = 2,
 ) {
   const renderJobTable = new aws.dynamodb.Table("RenderJobTable", {

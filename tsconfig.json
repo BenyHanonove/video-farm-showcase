@@ -29,7 +29,6 @@
     ".sst",
     "dist",
     "services/*/sst.config.ts",
-    "services/*/infra/**",
-    "packages/infra/**"
+    "services/*/infra/**"
   ]
 }

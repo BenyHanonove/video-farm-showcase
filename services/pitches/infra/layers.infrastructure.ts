@@ -1,5 +1,6 @@
-// External Pulumi AWS provider
+// External Pulumi AWS provider and core types
 import * as aws from "@pulumi/aws";
+import type { Output } from "@pulumi/pulumi";
 
 // Shared stage type and SSM ARN builder
 import { buildSsmParameterArn, type Stage } from "@vf/shared";
@@ -20,7 +21,7 @@ export function createPitchesLayers(
   stage: Stage,
   pitchTable: aws.dynamodb.Table,
   upstream: PitchesUpstreamConfig,
-  alertsTopicArn?: aws.Output<string> | string,
+  alertsTopicArn?: Output<string> | string,
 ) {
   const region = aws.getRegionOutput().region;
   const defaultsParamArn = region.apply((r) =>

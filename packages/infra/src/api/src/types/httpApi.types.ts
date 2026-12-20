@@ -1,5 +1,5 @@
-// External Pulumi AWS types
-import type * as aws from "@pulumi/aws";
+// External Pulumi types
+import type { Input } from "@pulumi/pulumi";
 
 // Shared stage type
 import type { Stage } from "@vf/shared";
@@ -31,8 +31,8 @@ export interface ServiceHttpApiConfig {
   resourcePrefix: string;
   stage: Stage;
   apiFn: {
-    arn: aws.Input<string>;
-    name: aws.Input<string>;
+    arn: Input<string>;
+    name: Input<string>;
   };
   userPoolId: string;
   clientId: string;

@@ -1,5 +1,6 @@
-// External Pulumi AWS provider
+// External Pulumi AWS provider and core types
 import * as aws from "@pulumi/aws";
+import type { Output } from "@pulumi/pulumi";
 
 // Shared stage type and ARN builders
 import { buildDynamoTableArn, buildSsmParameterArn, type Stage } from "@vf/shared";
@@ -25,7 +26,7 @@ export function createProductionLayers(
   videoTable: aws.dynamodb.Table,
   upstream: ProductionUpstreamConfig,
   renderResources: RenderResources,
-  alertsTopicArn?: aws.Output<string> | string,
+  alertsTopicArn?: Output<string> | string,
 ) {
   const region = aws.getRegionOutput().region;
   const accountId = aws.getCallerIdentityOutput().accountId;

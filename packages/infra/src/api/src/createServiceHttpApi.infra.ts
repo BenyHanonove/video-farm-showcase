@@ -1,5 +1,6 @@
-// External Pulumi AWS provider
+// External Pulumi AWS and core SDK providers
 import * as aws from "@pulumi/aws";
+import { interpolate } from "@pulumi/pulumi";
 
 // Shared Cognito issuer helper
 import { buildCognitoIssuer } from "@vf/shared";
@@ -46,7 +47,7 @@ export function createServiceHttpApi(config: ServiceHttpApiConfig) {
     new aws.apigatewayv2.Route(pub.resourceName, {
       apiId: api.id,
       routeKey: pub.routeKey,
-      target: $interpolate`integrations/${integration.id}`,
+      target: interpolate`integrations/${integration.id}`,
     });
     if (pub.throttling) {
       routeSettings.push({
@@ -65,7 +66,7 @@ export function createServiceHttpApi(config: ServiceHttpApiConfig) {
       routeKey,
       authorizationType: "JWT",
       authorizerId: authorizer.id,
-      target: $interpolate`integrations/${integration.id}`,
+      target: interpolate`integrations/${integration.id}`,
     });
   }
 
@@ -80,7 +81,7 @@ export function createServiceHttpApi(config: ServiceHttpApiConfig) {
     action: "lambda:InvokeFunction",
     function: apiFn.name,
     principal: "apigateway.amazonaws.com",
-    sourceArn: $interpolate`${api.executionArn}/*/*`,
+    sourceArn: interpolate`${api.executionArn}/*/*`,
   });
 
   // Optional EventBridge rule routing events back into the API Lambda
