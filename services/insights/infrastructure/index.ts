@@ -2,18 +2,26 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
+import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared config loader and env keys
 import { EnvKey, loadConfig, type JsonValue } from "@vf/shared";
 
-// Runtime layer handler wrapper and CQRS client types
-import { createLayerHandler, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
+// Runtime layer handler wrapper, cached SSM reader, and CQRS client types
+import {
+  createCachedReader,
+  createLayerHandler,
+  type DynamoReadClient,
+  type DynamoWriteClient,
+  type SecureReader,
+} from "@vf/runtime";
 
 // Infrastructure CQRS read/write operations
 import {
   getChannel,
   listAllMetrics,
   listChannelMetrics,
+  listOwnerChannelIds,
   listVideoMetrics,
   type DateRange,
   type InsightsReadDeps,
@@ -41,6 +49,20 @@ const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const readClient = doc as object as DynamoReadClient;
 const writeClient = doc as object as DynamoWriteClient;
 const events = new EventBridgeClient({});
+const ssm = new SSMClient({});
+
+// Cached plain-string SSM reader for non-secret runtime configuration
+const readSsmString: SecureReader = createCachedReader(async (name: string) => {
+  try {
+    const res = await ssm.send(new GetParameterCommand({ Name: name }));
+    return res.Parameter?.Value;
+  } catch (error) {
+    if (error instanceof Error && error.name === "ParameterNotFound") {
+      return undefined;
+    }
+    throw error;
+  }
+});
 
 const readDeps: InsightsReadDeps = {
   doc: readClient,
@@ -59,15 +81,18 @@ const writeDeps: InsightsWriteDeps = {
   channelMetricTable: insightsConfig.CHANNEL_METRIC_TABLE_NAME,
   videoMetricTable: insightsConfig.VIDEO_METRIC_TABLE_NAME,
   busName: insightsConfig.EVENT_BUS_NAME,
-  apiBaseUrl: process.env[EnvKey.InsightsApiUrl],
   fixtureMode: process.env[EnvKey.YoutubeFixture] === "1",
+  readParam: readSsmString,
 };
 
 // Composition root for vf-[dev-]insights-infrastructure
 export const handler = createLayerHandler({
   "channel.get": (payload, ctx) =>
     getChannel(readDeps, (payload as { channelId: string }).channelId, ctx.ownerId),
-  "oauth.createState": (payload) => createOAuthState(writeDeps, (payload as { channelId: string }).channelId),
+  "channel.listIds": (payload, ctx) =>
+    listOwnerChannelIds(readDeps, ctx.ownerId, (payload as { limit?: number } | undefined)?.limit),
+  "oauth.createState": (payload, ctx) =>
+    createOAuthState(writeDeps, payload as { channelId: string; redirectUri: string }, ctx),
   "oauth.consumeState": (payload) => consumeOAuthState(writeDeps, (payload as { state: string }).state),
   "youtube.unlink": (payload) => unlinkYoutube(writeDeps, (payload as { channelId: string }).channelId),
   "youtube.syncChannel": (payload) => syncChannelMetrics(writeDeps, (payload as { channelId: string }).channelId),

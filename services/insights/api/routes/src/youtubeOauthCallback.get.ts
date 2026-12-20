@@ -13,9 +13,10 @@ export const youtubeOauthCallbackGetRoute: RouteDefinition = {
   path: "/youtube/oauth/callback",
   auth: false,
   async handler({ event, query, invoker, stage }) {
+    // Public callback: ownerId is resolved inside completeLink from the consumed single-use OAuth state
     const ctx: RequestContext = {
       requestId: event.requestContext.requestId,
-      ownerId: "oauth-callback",
+      ownerId: "",
       stage,
     };
     const res = await invoker.call(

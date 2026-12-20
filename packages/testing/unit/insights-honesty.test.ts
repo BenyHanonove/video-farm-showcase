@@ -67,7 +67,6 @@ function makeWriteDeps(opts: {
     channelMetricTable: "ch-metrics",
     videoMetricTable: "vid-metrics",
     busName: "vf-bus",
-    apiBaseUrl: "https://api.example.com",
     fixtureMode: opts.fixtureMode,
   };
 }
@@ -92,7 +91,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     const res = await completeLinkCommand(
       invoker,
       { code: "abc", state: "state-1" },
-      makeCtx("live", "oauth-callback"),
+      makeCtx("live", ""),
     );
 
     assert.equal(res.ok, false);
@@ -132,17 +131,19 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     assert.equal(commands.some((c) => c instanceof PutCommand), false);
   });
 
-  it("state is not consumed when later work throws", async () => {
+  it("consumeOAuthState atomically deletes state before writing link and propagates write failures", async () => {
     const commands: object[] = [];
     const deps = makeWriteDeps({
       fixtureMode: true,
       send: async (cmd) => {
         commands.push(cmd);
-        if (cmd instanceof GetCommand) {
+        if (cmd instanceof DeleteCommand) {
           return {
-            Item: {
+            Attributes: {
               state: "st-2",
-              channelId: "ch-1",
+              ownerId: "owner-1",
+              channelId: "01J123456789ABCDEFGHJKMNPQ",
+              codeVerifier: "verifier-2",
               expiresAt: Math.floor(Date.now() / 1000) + 300,
             },
           };
@@ -155,21 +156,23 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     });
 
     await assert.rejects(() => consumeOAuthState(deps, "st-2"), /DynamoDB write failed/);
-    assert.equal(commands.some((c) => c instanceof DeleteCommand), false);
+    assert.equal(commands.some((c) => c instanceof DeleteCommand), true);
   });
 
-  it("marks fixture youtube link record with source: 'fixture' and deletes state after write", async () => {
+  it("marks fixture youtube link record with source: 'fixture' and consumes state atomically before write", async () => {
     const order: string[] = [];
     let writtenItem: JsonObject | undefined;
     const deps = makeWriteDeps({
       fixtureMode: true,
       send: async (cmd) => {
-        if (cmd instanceof GetCommand) {
-          order.push("get");
+        if (cmd instanceof DeleteCommand) {
+          order.push("delete");
           return {
-            Item: {
+            Attributes: {
               state: "st-3",
-              channelId: "ch-1",
+              ownerId: "owner-1",
+              channelId: "01J123456789ABCDEFGHJKMNPQ",
+              codeVerifier: "verifier-3",
               expiresAt: Math.floor(Date.now() / 1000) + 300,
             },
           };
@@ -179,17 +182,13 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
           writtenItem = cmd.input.Item as JsonObject;
           return {};
         }
-        if (cmd instanceof DeleteCommand) {
-          order.push("delete");
-          return {};
-        }
         return {};
       },
     });
 
     const res = await consumeOAuthState(deps, "st-3");
     assert.equal(res.ok, true);
-    assert.deepEqual(order, ["get", "put", "delete"]);
+    assert.deepEqual(order, ["delete", "put"]);
     assert.equal(writtenItem?.source, "fixture");
   });
 
@@ -238,7 +237,11 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     };
     const ctx = makeCtx("dev", "owner-1");
 
-    const startRes = await startLinkCommand(invoker, { channelId: "ch-other" }, ctx);
+    const startRes = await startLinkCommand(
+      invoker,
+      { channelId: "ch-other", redirectUri: "https://api.example.com/youtube/oauth/callback" },
+      ctx,
+    );
     const unlinkRes = await unlinkCommand(invoker, { channelId: "ch-other" }, ctx);
     const syncRes = await syncNowCommand(invoker, { channelId: "ch-other" }, ctx);
     const metricsRes = await getChannelMetricsQuery(invoker, { channelId: "ch-other" }, ctx);
@@ -321,8 +324,12 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
   it("getSummaryQuery translates days and channelIds into { channelIds, from, to }", async () => {
     const listAllPayloads: (JsonValue | object)[] = [];
     let summarizePayload: JsonValue | object | undefined;
+    const channelUlid = "01J123456789ABCDEFGHJKMNPQ";
     const invoker: Invoker = {
       async call(_target, op, payload) {
+        if (op === "channel.listIds") {
+          return ok([]) as never;
+        }
         if (op === "channel.get") {
           const p = payload as { channelId: string };
           return ok({ channelId: p.channelId, ownerId: "owner-1" }) as never;
@@ -345,11 +352,11 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     assert.equal(listAllPayloads.length, 0);
     assert.deepEqual(summarizePayload, { channelRows: [], videoRows: [] });
 
-    const res = await getSummaryQuery(invoker, { days: 7, channelIds: ["ch-1"] }, ctx);
+    const res = await getSummaryQuery(invoker, { days: 7, channelIds: [channelUlid] }, ctx);
     assert.equal(res.ok, true);
     assert.equal(listAllPayloads.length, 1);
     const p = listAllPayloads[0] as { channelIds: string[]; from: string; to: string };
-    assert.deepEqual(p.channelIds, ["ch-1"]);
+    assert.deepEqual(p.channelIds, [channelUlid]);
     assert.match(p.from, /^\d{4}-\d{2}-\d{2}$/);
     assert.match(p.to, /^\d{4}-\d{2}-\d{2}$/);
     assert.equal(

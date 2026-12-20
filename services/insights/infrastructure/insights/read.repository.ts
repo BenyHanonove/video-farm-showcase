@@ -123,6 +123,46 @@ export async function getChannel(
   return ok({ channelId: res.data.id, ownerId: res.data.owner });
 }
 
+// List up to `limit` (max 50) channel IDs owned by `ownerId`, skipping name# guard items
+export async function listOwnerChannelIds(
+  deps: Pick<InsightsReadDeps, "doc" | "channelTable">,
+  ownerId: string,
+  limit = 50,
+): Promise<LayerResponse<string[]>> {
+  if (!deps.channelTable) {
+    return err("Upstream", "Channel table is not configured");
+  }
+  const cap = Math.max(1, Math.min(50, Math.floor(limit)));
+  const ids: string[] = [];
+  let lastKey: Record<string, string | number> | undefined;
+
+  do {
+    const res = await deps.doc.send(
+      new QueryCommand({
+        TableName: deps.channelTable,
+        KeyConditionExpression: "#owner = :owner",
+        FilterExpression: "NOT begins_with(id, :namePrefix)",
+        ProjectionExpression: "id",
+        ExpressionAttributeNames: { "#owner": "owner" },
+        ExpressionAttributeValues: { ":owner": ownerId, ":namePrefix": "name#" },
+        ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
+      }),
+    );
+    for (const item of res.Items ?? []) {
+      const id = item.id;
+      if (typeof id === "string" && id.length > 0 && !id.startsWith("name#")) {
+        ids.push(id);
+        if (ids.length >= cap) {
+          return ok(ids);
+        }
+      }
+    }
+    lastKey = res.LastEvaluatedKey;
+  } while (lastKey);
+
+  return ok(ids);
+}
+
 // Load a single OAuth state token using DynamoReadModel
 export async function getOAuthState(
   deps: Pick<InsightsReadDeps, "doc" | "oauthStateTable">,

@@ -2,8 +2,8 @@
 import * as aws from "@pulumi/aws";
 import type { Output } from "@pulumi/pulumi";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and SSM ARN builder
+import { buildSsmParameterArn, type Stage } from "@vf/shared";
 
 // Provision the 4 layer Lambdas for insights with strict IAM boundaries
 export function createInsightsLayers(
@@ -23,6 +23,12 @@ export function createInsightsLayers(
   },
   alertsTopicArn?: Output<string> | string,
 ) {
+  const region = aws.getRegionOutput().region;
+  const accountId = aws.getCallerIdentityOutput().accountId;
+  const googleClientIdParamArn = $util
+    .all([region, accountId])
+    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/google/oauth-client-id`));
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("InsightsDomain", {
     handler: "domain/domain.handler.handler",
@@ -59,6 +65,10 @@ export function createInsightsLayers(
       {
         actions: ["dynamodb:GetItem", "dynamodb:Query"],
         resources: [upstream.channelTableArn, upstream.videoTableArn],
+      },
+      {
+        actions: ["ssm:GetParameter"],
+        resources: [googleClientIdParamArn],
       },
     ],
   });

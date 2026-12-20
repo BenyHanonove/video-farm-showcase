@@ -15,23 +15,35 @@ export async function completeLinkCommand(
     });
   }
 
-  const consumed = await invoker.call<{ channelId: string }>(
-    "infrastructure",
-    "oauth.consumeState",
-    { state: input.state },
-    ctx,
-  );
+  const consumed = await invoker.call<{
+    ownerId: string;
+    channelId: string;
+    codeVerifier: string;
+    source?: "fixture";
+  }>("infrastructure", "oauth.consumeState", { state: input.state }, ctx);
   if (!consumed.ok) return consumed;
 
-  await publishEvent(
+  if (!consumed.data.ownerId) {
+    return err("Validation", "Invalid or expired state");
+  }
+
+  // Run downstream application work under the owner stored in the consumed OAuth state
+  const ownerCtx: RequestContext = {
+    ...ctx,
+    ownerId: consumed.data.ownerId,
+  };
+
+  const published = await publishEvent(
     invoker,
     "youtube.linked",
     {
       channelId: consumed.data.channelId,
+      ownerId: consumed.data.ownerId,
       ytChannelId: `yt-${consumed.data.channelId}`,
       source: "fixture",
     },
-    ctx,
+    ownerCtx,
   );
+  if (!published.ok) return published;
   return ok({ linked: true, source: "fixture" });
 }

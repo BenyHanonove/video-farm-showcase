@@ -1,30 +1,38 @@
-// Node built-in crypto for single-use OAuth state tokens
-import { randomBytes } from "node:crypto";
+// Node built-in crypto for single-use OAuth state tokens and PKCE
+import { createHash, randomBytes } from "node:crypto";
 
-// External AWS EventBridge client
+// External AWS EventBridge and DynamoDB write commands
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
+import { DeleteCommand } from "@aws-sdk/lib-dynamodb";
 
-// Shared helpers
-import { err, loadConfig, ok, type JsonValue, type LayerResponse } from "@vf/shared";
+// Shared helpers and config error
+import {
+  ConfigError,
+  err,
+  ok,
+  type JsonValue,
+  type LayerResponse,
+  type RequestContext,
+  type Stage,
+} from "@vf/shared";
 
-// Runtime strict CQRS write model and client interfaces
+// Runtime strict CQRS write model, secret reader type, and client interfaces
 import {
   DynamoWriteModel,
   type DynamoReadClient,
   type DynamoWriteClient,
+  type SecureReader,
 } from "@vf/runtime";
 
 // Domain table schemas and metric row types
 import {
   ChannelMetricDailyTableSchema,
+  OAuthStateRecordSchema,
   OAuthStateTableSchema,
   VideoMetricDailyTableSchema,
   YoutubeLinkTableSchema,
 } from "@vf/insights/domain/insights.contract";
 import type { ChannelMetricRow, VideoMetricRow } from "@vf/insights/domain/metrics.domain";
-
-// Read-repo helper for loading OAuth state prior to conditional consumption
-import { getOAuthState } from "@vf/insights/infrastructure/insights/read.repository";
 
 // Write-side dependencies for insights mutations and event publishing
 export interface InsightsWriteDeps {
@@ -36,75 +44,127 @@ export interface InsightsWriteDeps {
   channelMetricTable: string;
   videoMetricTable: string;
   busName: string;
-  apiBaseUrl?: string;
   fixtureMode: boolean;
+  readParam?: SecureReader;
 }
 
-// Create a single-use OAuth state item with 10-minute TTL
+// Canonical SSM parameter path for Google OAuth client ID
+export function googleOAuthClientIdParam(stage: Stage): string {
+  return `/vf/${stage}/google/oauth-client-id`;
+}
+
+// Detect DynamoDB ConditionalCheckFailedException across SDK errors and test doubles
+function isConditionFailed(error: Error | { name?: string } | null | undefined): boolean {
+  return Boolean(error && error.name === "ConditionalCheckFailedException");
+}
+
+// Create a single-use, owner-bound OAuth state item with PKCE verifier and 10-minute TTL
 export async function createOAuthState(
-  deps: Pick<InsightsWriteDeps, "writeDoc" | "oauthStateTable" | "apiBaseUrl">,
-  channelId: string,
-): Promise<LayerResponse<{ state: string; clientId: string; redirectUri: string }>> {
-  const { GOOGLE_OAUTH_CLIENT_ID, INSIGHTS_API_URL } = loadConfig(
-    {
-      ...process.env,
-      ...(deps.apiBaseUrl !== undefined ? { INSIGHTS_API_URL: deps.apiBaseUrl } : {}),
-    },
-    {
-      GOOGLE_OAUTH_CLIENT_ID: { required: true },
-      INSIGHTS_API_URL: { required: true },
-    },
-  );
-  const state = randomBytes(24).toString("hex");
+  deps: Pick<InsightsWriteDeps, "writeDoc" | "oauthStateTable" | "fixtureMode" | "readParam">,
+  input: { channelId: string; redirectUri: string },
+  ctx: Pick<RequestContext, "ownerId" | "stage">,
+): Promise<
+  LayerResponse<{ state: string; clientId: string; redirectUri: string; codeChallenge: string }>
+> {
+  if (!input.redirectUri?.trim()) {
+    return err("Validation", "redirectUri is required");
+  }
+  const stage: Stage = ctx.stage;
+  const paramName = googleOAuthClientIdParam(stage);
+  const rawClientId = deps.readParam ? await deps.readParam(paramName) : undefined;
+  const clientId = rawClientId?.trim();
+  if (!clientId) {
+    if (!deps.fixtureMode) {
+      return err("NotImplemented", "Google OAuth client id is not configured", {
+        code: "NOT_IMPLEMENTED",
+      });
+    }
+    const configErr = new ConfigError(
+      `Missing Google OAuth client id parameter: ${paramName}`,
+      [paramName],
+    );
+    return err("Upstream", configErr.message, { error: configErr.name, keys: configErr.keys });
+  }
+
+  const state = randomBytes(24).toString("base64url");
+  const codeVerifier = randomBytes(32).toString("base64url");
+  const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
   const expiresAt = Math.floor(Date.now() / 1000) + 600;
+
   const model = new DynamoWriteModel(deps.writeDoc, deps.oauthStateTable, OAuthStateTableSchema);
-  const putRes = await model.put({ state, channelId, kind: "youtube", expiresAt });
+  const putRes = await model.put({
+    state,
+    ownerId: ctx.ownerId,
+    channelId: input.channelId,
+    codeVerifier,
+    kind: "youtube",
+    expiresAt,
+  });
   if (!putRes.ok) return putRes;
 
   return ok({
     state,
-    clientId: GOOGLE_OAUTH_CLIENT_ID,
-    redirectUri: `${INSIGHTS_API_URL}/youtube/oauth/callback`,
+    clientId,
+    redirectUri: input.redirectUri,
+    codeChallenge,
   });
 }
 
-// Validate state, perform work, then delete state so a failed callback does not burn it
+// Atomically consume a single-use, unexpired OAuth state via one conditional DeleteCommand
 export async function consumeOAuthState(
-  deps: Pick<InsightsWriteDeps, "readDoc" | "writeDoc" | "oauthStateTable" | "youtubeLinkTable" | "fixtureMode">,
+  deps: Pick<InsightsWriteDeps, "writeDoc" | "oauthStateTable" | "youtubeLinkTable" | "fixtureMode">,
   state: string,
-): Promise<LayerResponse<{ channelId: string; source: "fixture" }>> {
-  const existing = await getOAuthState(
-    { doc: deps.readDoc, oauthStateTable: deps.oauthStateTable },
-    state,
-  );
-  if (!existing.ok) return existing;
-  const item = existing.data;
-  if (!item?.channelId) return err("Validation", "Invalid or already-used OAuth state");
-  if (item.expiresAt < Math.floor(Date.now() / 1000)) {
-    return err("Validation", "OAuth state expired");
-  }
-
+  now = Math.floor(Date.now() / 1000),
+): Promise<
+  LayerResponse<{ ownerId: string; channelId: string; codeVerifier: string; source: "fixture" }>
+> {
   if (!deps.fixtureMode) {
     return err("NotImplemented", "YouTube OAuth token exchange is not implemented", {
       code: "NOT_IMPLEMENTED",
     });
   }
 
+  let deletedAttributes: object | undefined;
+  try {
+    const delRes = await deps.writeDoc.send(
+      new DeleteCommand({
+        TableName: deps.oauthStateTable,
+        Key: { state },
+        ConditionExpression: "attribute_exists(#s) AND expiresAt > :now",
+        ExpressionAttributeNames: { "#s": "state" },
+        ExpressionAttributeValues: { ":now": now },
+        ReturnValues: "ALL_OLD",
+      }),
+    );
+    deletedAttributes = delRes.Attributes;
+  } catch (cause) {
+    if (isConditionFailed(cause as Error | { name?: string } | null | undefined)) {
+      return err("Validation", "Invalid or expired state");
+    }
+    throw cause;
+  }
+
+  const parsed = OAuthStateRecordSchema.safeParse(deletedAttributes);
+  if (!parsed.success) {
+    return err("Validation", "Invalid or expired state");
+  }
+
   const linkModel = new DynamoWriteModel(deps.writeDoc, deps.youtubeLinkTable, YoutubeLinkTableSchema);
   const putRes = await linkModel.put({
-    channelId: item.channelId,
-    ytChannelId: `yt-${item.channelId}`,
+    channelId: parsed.data.channelId,
+    ytChannelId: `yt-${parsed.data.channelId}`,
     status: "linked",
     source: "fixture",
     linkedAt: Date.now(),
   });
   if (!putRes.ok) return putRes;
 
-  const stateModel = new DynamoWriteModel(deps.writeDoc, deps.oauthStateTable, OAuthStateTableSchema);
-  const delRes = await stateModel.delete({ state });
-  if (!delRes.ok) return delRes;
-
-  return ok({ channelId: item.channelId, source: "fixture" });
+  return ok({
+    ownerId: parsed.data.ownerId,
+    channelId: parsed.data.channelId,
+    codeVerifier: parsed.data.codeVerifier,
+    source: "fixture",
+  });
 }
 
 // Mark a YouTube channel link as revoked
@@ -173,14 +233,14 @@ export async function syncChannelMetrics(
   return ok({ synced: true, rows: 2 });
 }
 
-// Publish an insights domain event to EventBridge
+// Publish an insights domain event to EventBridge and verify delivery acceptance
 export async function publishInsightsEvent(
   events: EventBridgeClient,
   busName: string,
   detailType: string,
   detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
-  await events.send(
+  const res = await events.send(
     new PutEventsCommand({
       Entries: [
         {
@@ -192,5 +252,8 @@ export async function publishInsightsEvent(
       ],
     }),
   );
+  if (res.FailedEntryCount && res.FailedEntryCount > 0) {
+    return err("Upstream", `EventBridge rejected ${detailType} event (${res.FailedEntryCount} failed)`);
+  }
   return ok({ published: true });
 }

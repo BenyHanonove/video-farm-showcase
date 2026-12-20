@@ -6,7 +6,12 @@ import assert from "node:assert/strict";
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
-import { EnvKey, ok, type Invoker } from "@vf/shared";
+import { EnvKey, ok, type Invoker, type RequestContext } from "@vf/shared";
+
+// Insights application commands/queries for end-to-end API wiring tests
+import { completeLinkCommand } from "@vf/insights/application/commands/link/link.complete";
+import { getSummaryQuery } from "@vf/insights/application/queries/summary/summary.get";
+import { summarizeInsights } from "@vf/insights/domain/metrics.domain";
 
 // Load API composition root with explicit STAGE (fail-closed cold start)
 const prevStage = process.env[EnvKey.Stage];
@@ -128,9 +133,140 @@ describe("insights API layer", () => {
       400,
     );
     assert.equal(
+      (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { days: "1e9" } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { days: "abc" } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { days: "1.5" } }))).statusCode,
+      400,
+    );
+    assert.equal(
       (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { channelIds: "c1,,c2" } }))).statusCode,
       400,
     );
+    assert.equal(
+      (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { channelIds: "not-a-ulid" } }))).statusCode,
+      400,
+    );
+    const fiftyOneUlids = Array.from({ length: 51 }, () => "01J123456789ABCDEFGHJKMNPQ").join(",");
+    assert.equal(
+      (await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { channelIds: fiftyOneUlids } }))).statusCode,
+      400,
+    );
+  });
+
+  it("POST /channels/:id/youtube/link passes redirectUri derived from request domainName", async () => {
+    let capturedPayload: object | undefined;
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "insights.command.startLink") {
+          capturedPayload = payload as object;
+          return ok({ url: "https://accounts.google.com/o/oauth2/v2/auth?state=s" }) as never;
+        }
+        return ok({}) as never;
+      },
+    };
+    const handler = createInsightsApiHandler(invoker, "dev");
+
+    const res = await handler(makeEvent("POST", "/channels/01J123456789ABCDEFGHJKMNPQ/youtube/link", { claims: adminClaims }));
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(capturedPayload, {
+      channelId: "01J123456789ABCDEFGHJKMNPQ",
+      redirectUri: "https://example.com/youtube/oauth/callback",
+    });
+  });
+
+  it("OAuth callback does not use oauth-callback sentinel and runs application with stored ownerId", async () => {
+    let apiPassedOwner: string | undefined;
+    let publishCtx: RequestContext | undefined;
+
+    const appInvoker: Invoker = {
+      async call(_target, op, _payload, ctx) {
+        if (op === "oauth.consumeState") {
+          return ok({
+            ownerId: "owner-stored-42",
+            channelId: "01J123456789ABCDEFGHJKMNPQ",
+            codeVerifier: "verifier-abc",
+            source: "fixture",
+          }) as never;
+        }
+        if (op === "events.publish") {
+          publishCtx = ctx;
+          return ok({ published: true }) as never;
+        }
+        throw new Error(`Unexpected op: ${op}`);
+      },
+    };
+
+    const apiInvoker: Invoker = {
+      async call(_target, op, payload, ctx) {
+        if (op === "insights.command.completeLink") {
+          apiPassedOwner = ctx.ownerId;
+          return completeLinkCommand(appInvoker, payload as { code?: string; state?: string }, ctx) as never;
+        }
+        throw new Error(`Unexpected api op: ${op}`);
+      },
+    };
+
+    const handler = createInsightsApiHandler(apiInvoker, "dev");
+    const res = await handler(makeEvent("GET", "/youtube/oauth/callback", { query: { code: "code-1", state: "state-1" } }));
+    assert.equal(res.statusCode, 200);
+    assert.notEqual(apiPassedOwner, "oauth-callback");
+    assert.equal(publishCtx?.ownerId, "owner-stored-42");
+  });
+
+  it("GET /insights/summary without channelIds defaults to the owner's channels and returns their rows", async () => {
+    const channelId = "01J123456789ABCDEFGHJKMNPQ";
+    const appInvoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "channel.listIds") {
+          return ok([channelId]) as never;
+        }
+        if (op === "metrics.listAll") {
+          const p = payload as { channelIds: string[] };
+          assert.deepEqual(p.channelIds, [channelId]);
+          return ok({
+            channelRows: [
+              {
+                channelId,
+                date: "2026-12-19",
+                views: 420,
+                estimatedMinutesWatched: 1680,
+                subscribersGained: 14,
+                subscribersLost: 2,
+                impressions: 5200,
+                impressionsCtr: 0.062,
+                estimatedRevenueUsd: 6.4,
+              },
+            ],
+            videoRows: [],
+          }) as never;
+        }
+        if (op === "insights.summarize") {
+          return ok(summarizeInsights(payload as never)) as never;
+        }
+        throw new Error(`Unexpected op: ${op}`);
+      },
+    };
+
+    const apiInvoker: Invoker = {
+      async call(_target, op, payload, ctx) {
+        if (op === "insights.query.summary") {
+          return getSummaryQuery(appInvoker, payload as { days?: number; channelIds?: string[] }, ctx) as never;
+        }
+        throw new Error(`Unexpected api op: ${op}`);
+      },
+    };
+
+    const handler = createInsightsApiHandler(apiInvoker, "dev");
+    const res = await handler(makeEvent("GET", "/insights/summary", { claims: adminClaims, query: { days: "28" } }));
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body ?? "{}") as { data: { channels: Record<string, { views: number }> } };
+    assert.equal(body.data.channels[channelId]?.views, 420);
   });
 
   it("returns 502 when outbound video metrics leak storage-only channelVideo key", async () => {

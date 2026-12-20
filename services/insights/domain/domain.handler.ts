@@ -15,7 +15,11 @@ import {
 // Composition root for vf-[dev-]insights-domain (no AWS permissions)
 export const handler = createLayerHandler({
   "insights.buildConsentUrl": async (payload) =>
-    ok(buildYoutubeConsentUrl(payload as { clientId: string; redirectUri: string; state: string })),
+    ok(
+      buildYoutubeConsentUrl(
+        payload as { clientId: string; redirectUri: string; state: string; codeChallenge: string },
+      ),
+    ),
   "insights.summarize": async (payload) =>
     ok(summarizeInsights(payload as { channelRows: ChannelMetricRow[]; videoRows: VideoMetricRow[] })),
 });

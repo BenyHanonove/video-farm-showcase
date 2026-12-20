@@ -11,7 +11,7 @@ import { unlinkCommand } from "@vf/insights/application/commands/youtube/youtube
 export function insightsCommands(invoker: Invoker): LayerRegistry {
   return {
     "insights.command.startLink": (payload, ctx) =>
-      startLinkCommand(invoker, payload as { channelId: string }, ctx),
+      startLinkCommand(invoker, payload as { channelId: string; redirectUri: string }, ctx),
     "insights.command.completeLink": (payload, ctx) =>
       completeLinkCommand(invoker, payload as { code?: string; state?: string }, ctx),
     "insights.command.unlink": (payload, ctx) =>

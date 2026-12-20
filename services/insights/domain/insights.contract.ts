@@ -2,7 +2,7 @@
 import { z } from "zod";
 
 // Shared DTO primitives and DynamoDB table schema helper
-import { defineDynamoTable, TimestampSchema } from "@vf/shared";
+import { defineDynamoTable, TimestampSchema, UlidSchema } from "@vf/shared";
 
 // Strict calendar date string schema requiring YYYY-MM-DD format
 export const IsoDateSchema = z
@@ -38,7 +38,7 @@ export const MetricsQuerySchema = z
 export const SummaryQuerySchema = z
   .object({
     days: z.number().int().min(1, "days must be between 1 and 365").max(365, "days must be between 1 and 365").default(28),
-    channelIds: z.array(z.string().trim().min(1, "channelId must not be empty")).optional(),
+    channelIds: z.array(UlidSchema).max(50, "At most 50 channelIds allowed").optional(),
   })
   .strict();
 
@@ -126,7 +126,9 @@ export const YoutubeLinkTableSchema = defineDynamoTable({
 export const OAuthStateRecordSchema = z
   .object({
     state: z.string().min(1),
+    ownerId: z.string().min(1),
     channelId: z.string().min(1),
+    codeVerifier: z.string().min(1),
     kind: z.string().min(1).optional(),
     expiresAt: TimestampSchema,
   })

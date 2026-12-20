@@ -175,9 +175,7 @@ describe("parseStepConfig", () => {
 });
 
 describe("createOAuthState config validation", () => {
-  it("throws ConfigError before writing state when GOOGLE_OAUTH_CLIENT_ID is missing", async () => {
-    const prev = process.env[EnvKey.GoogleOAuthClientId];
-    delete process.env[EnvKey.GoogleOAuthClientId];
+  it("returns Upstream before writing state when SSM Google OAuth client id is missing in fixture mode", async () => {
     let sendCalled = false;
     const deps = {
       writeDoc: {
@@ -187,30 +185,24 @@ describe("createOAuthState config validation", () => {
         },
       },
       oauthStateTable: "oauth-state-table",
-      apiBaseUrl: "https://example.com",
+      fixtureMode: true,
+      readParam: async () => undefined,
     } as object as InsightsWriteDeps;
 
-    try {
-      let caught: Error | undefined;
-      try {
-        await createOAuthState(deps, "ch-1");
-      } catch (err: unknown) {
-        if (err instanceof Error) caught = err;
-      }
-      assert.ok(caught instanceof ConfigError);
-      assert.match(caught.message, /GOOGLE_OAUTH_CLIENT_ID/);
-      assert.equal(sendCalled, false);
-    } finally {
-      if (prev === undefined) delete process.env[EnvKey.GoogleOAuthClientId];
-      else process.env[EnvKey.GoogleOAuthClientId] = prev;
+    const res = await createOAuthState(
+      deps,
+      { channelId: "ch-1", redirectUri: "https://example.com/youtube/oauth/callback" },
+      { ownerId: "owner-1", stage: "dev" },
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.error.type, "Upstream");
+      assert.match(res.error.message, /\/vf\/dev\/google\/oauth-client-id/);
     }
+    assert.equal(sendCalled, false);
   });
 
-  it("throws ConfigError before writing state when INSIGHTS_API_URL is missing", async () => {
-    const prevClientId = process.env[EnvKey.GoogleOAuthClientId];
-    const prevApiUrl = process.env[EnvKey.InsightsApiUrl];
-    process.env[EnvKey.GoogleOAuthClientId] = "client-id-123";
-    delete process.env[EnvKey.InsightsApiUrl];
+  it("rejects empty redirectUri before writing state", async () => {
     let sendCalled = false;
     const deps = {
       writeDoc: {
@@ -220,23 +212,20 @@ describe("createOAuthState config validation", () => {
         },
       },
       oauthStateTable: "oauth-state-table",
+      fixtureMode: true,
+      readParam: async () => "client-id-123",
     } as object as InsightsWriteDeps;
 
-    try {
-      let caught: Error | undefined;
-      try {
-        await createOAuthState(deps, "ch-1");
-      } catch (err: unknown) {
-        if (err instanceof Error) caught = err;
-      }
-      assert.ok(caught instanceof ConfigError);
-      assert.match(caught.message, /INSIGHTS_API_URL/);
-      assert.equal(sendCalled, false);
-    } finally {
-      if (prevClientId === undefined) delete process.env[EnvKey.GoogleOAuthClientId];
-      else process.env[EnvKey.GoogleOAuthClientId] = prevClientId;
-      if (prevApiUrl === undefined) delete process.env[EnvKey.InsightsApiUrl];
-      else process.env[EnvKey.InsightsApiUrl] = prevApiUrl;
+    const res = await createOAuthState(
+      deps,
+      { channelId: "ch-1", redirectUri: "" },
+      { ownerId: "owner-1", stage: "dev" },
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.error.type, "Validation");
+      assert.match(res.error.message, /redirectUri/);
     }
+    assert.equal(sendCalled, false);
   });
 });
