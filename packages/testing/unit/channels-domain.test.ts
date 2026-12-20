@@ -86,6 +86,40 @@ describe("channels domain", () => {
     if (!huge.ok) assert.equal(huge.error.type, "Validation");
   });
 
+  it("strictly validates ChannelBible bounds, strips unknown keys, and rejects invalid shapes", () => {
+    const invalidCases: Array<[string, object | null | Array<object>]> = [
+      ["null", null],
+      ["array", []],
+      ["empty object", {}],
+      ["missing length", { ...validBible, length: undefined }],
+      ["min > max", { ...validBible, length: { minMinutes: 20, maxMinutes: 5 } }],
+      ["huge minutes", { ...validBible, length: { minMinutes: 1, maxMinutes: 1e9 } }],
+      ["non-int minutes", { ...validBible, length: { minMinutes: 5.5, maxMinutes: 10 } }],
+      ["bad hex palette", { ...validBible, artStyle: { ...validBible.artStyle, palette: ["red"] } }],
+      ["empty palette", { ...validBible, artStyle: { ...validBible.artStyle, palette: [] } }],
+      ["31 bannedTopics", { ...validBible, bannedTopics: Array.from({ length: 31 }, (_, i) => `t${i}`) }],
+      ["40000-char niche", { ...validBible, niche: "n".repeat(40_000) }],
+      ["bad aspect ratio", { ...validBible, artStyle: { ...validBible.artStyle, aspectRatio: "4:3" } }],
+    ];
+    for (const [label, input] of invalidCases) {
+      const res = validateBible(input as never);
+      assert.equal(res.ok, false, `Expected failure for ${label}`);
+      if (!res.ok) assert.equal(res.error.type, "Validation");
+    }
+
+    // Extra keys are stripped and valid bible round-trips
+    const withExtra = validateBible({ ...validBible, isAdmin: true } as never);
+    assert.equal(withExtra.ok, true);
+    if (withExtra.ok) {
+      assert.equal("isAdmin" in withExtra.data, false);
+      assert.deepEqual(withExtra.data, validBible);
+    }
+
+    // Supports 9:16 and 1:1 aspect ratios
+    assert.equal(validateBible({ ...validBible, artStyle: { ...validBible.artStyle, aspectRatio: "9:16" } }).ok, true);
+    assert.equal(validateBible({ ...validBible, artStyle: { ...validBible.artStyle, aspectRatio: "1:1" } }).ok, true);
+  });
+
   it("caps bible revisions to the last 10 entries", () => {
     let revisions = [] as ReturnType<typeof appendBibleRevision>;
     for (let i = 1; i <= 12; i += 1) {

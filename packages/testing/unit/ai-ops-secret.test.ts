@@ -131,12 +131,42 @@ describe("AI ops OpenRouter key resolution", () => {
     }
   });
 
-  it("aiGenerateBible parses markdown-fenced model JSON via parseModelJson", async () => {
-    const fencedFactory = (): ProviderBundle => ({
+  it("aiGenerateBible parses markdown-fenced model JSON via parseModelJson and re-asks once on invalid bible", async () => {
+    const validBible = {
+      niche: "Space history",
+      angle: "Forensic storytelling",
+      audience: "Science viewers",
+      tone: "Calm",
+      artStyle: {
+        name: "Oil",
+        description: "Painterly",
+        basePrompt: "retro space oil",
+        negativePrompt: "watermark",
+        palette: ["#0b132b", "#e0fbfc"],
+        aspectRatio: "16:9",
+      },
+      motifs: [],
+      narrator: { voiceId: "onyx", style: "measured", pace: "normal" },
+      hookPatterns: ["h1", "h2", "h3", "h4", "h5"],
+      titleRules: ["Under 70 chars"],
+      thumbnailRules: ["Max 5 words"],
+      bannedTopics: ["conspiracies"],
+      length: { minMinutes: 8, maxMinutes: 12 },
+    };
+
+    // First reply invalid (missing fields), second reply valid fenced JSON -> succeeds after 1 re-ask
+    let attempts = 0;
+    let secondPrompt = "";
+    const reaskFactory = (): ProviderBundle => ({
       chat: {
-        async complete() {
+        async complete(req) {
+          attempts += 1;
+          if (attempts === 1) {
+            return { data: '{"niche":"only-niche"}', usage: { usd: 0 } };
+          }
+          secondPrompt = req.messages[req.messages.length - 1]?.content ?? "";
           return {
-            data: '```json\n{"niche":"x"}\n```',
+            data: `\`\`\`json\n${JSON.stringify({ ...validBible, isAdmin: true })}\n\`\`\``,
             usage: { usd: 0 },
           };
         },
@@ -144,12 +174,39 @@ describe("AI ops OpenRouter key resolution", () => {
       image: new MockImageProvider(),
       speech: new MockSpeechProvider(),
     });
-    const res = await aiGenerateBible(
+
+    const okRes = await aiGenerateBible(
       { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },
       async () => undefined,
-      fencedFactory,
+      reaskFactory,
     );
-    assert.equal(res.ok, true);
-    if (res.ok) assert.equal(res.data.bible.niche, "x");
+    assert.equal(okRes.ok, true);
+    assert.equal(attempts, 2);
+    assert.match(secondPrompt, /Your previous reply was invalid:/);
+    if (okRes.ok) {
+      assert.equal(okRes.data.bible.niche, "Space history");
+      assert.equal("isAdmin" in okRes.data.bible, false);
+    }
+
+    // Invalid twice -> returns Upstream error after exactly 2 attempts
+    let failAttempts = 0;
+    const alwaysInvalidFactory = (): ProviderBundle => ({
+      chat: {
+        async complete() {
+          failAttempts += 1;
+          return { data: "null", usage: { usd: 0 } };
+        },
+      },
+      image: new MockImageProvider(),
+      speech: new MockSpeechProvider(),
+    });
+    const failRes = await aiGenerateBible(
+      { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },
+      async () => undefined,
+      alwaysInvalidFactory,
+    );
+    assert.equal(failRes.ok, false);
+    assert.equal(failAttempts, 2);
+    if (!failRes.ok) assert.equal(failRes.error.type, "Upstream");
   });
 });

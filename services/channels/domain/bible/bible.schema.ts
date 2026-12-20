@@ -7,49 +7,51 @@ import { TimestampSchema } from "@vf/shared";
 // Allowed bible lifecycle statuses
 export const BibleStatusSchema = z.enum(["none", "generating", "ready", "approved", "failed"]);
 
-// Channel bible Zod schema per 04-data-and-events.md
+// Channel bible Zod schema per 04-data-and-events.md and H4 F34 bounds
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
 export const ChannelBibleArtStyleSchema = z.object({
-  name: z.string(),
-  description: z.string(),
-  basePrompt: z.string().min(1),
-  negativePrompt: z.string(),
-  palette: z.array(z.string()),
-  aspectRatio: z.literal("16:9"),
+  name: z.string().trim().max(600),
+  description: z.string().trim().max(600),
+  basePrompt: z.string().trim().min(1).max(600),
+  negativePrompt: z.string().trim().max(600),
+  palette: z.array(z.string().regex(HEX_COLOR_RE, "palette entries must be #RRGGBB hex colors")).min(1).max(8),
+  aspectRatio: z.enum(["16:9", "9:16", "1:1"]),
 });
 
 export const ChannelBibleMotifSchema = z.object({
-  name: z.string(),
-  description: z.string(),
-  promptSnippet: z.string(),
+  name: z.string().trim().max(200),
+  description: z.string().trim().max(200),
+  promptSnippet: z.string().trim().max(200),
 });
 
 export const ChannelBibleNarratorSchema = z.object({
-  voiceId: z.string().min(1),
-  style: z.string(),
+  voiceId: z.string().trim().min(1).max(64),
+  style: z.string().trim().max(200),
   pace: z.enum(["slow", "normal", "fast"]),
 });
 
 export const ChannelBibleLengthSchema = z
   .object({
-    minMinutes: z.number().positive(),
-    maxMinutes: z.number().positive(),
+    minMinutes: z.number().int().min(1).max(60),
+    maxMinutes: z.number().int().min(1).max(60),
   })
   .refine((v) => v.maxMinutes >= v.minMinutes, {
     message: "maxMinutes must be greater than or equal to minMinutes",
   });
 
 export const ChannelBibleSchema = z.object({
-  niche: z.string().trim().min(1),
-  angle: z.string().trim().min(1),
-  audience: z.string().trim().min(1),
-  tone: z.string().trim().min(1),
+  niche: z.string().trim().min(1).max(300),
+  angle: z.string().trim().min(1).max(300),
+  audience: z.string().trim().min(1).max(300),
+  tone: z.string().trim().min(1).max(300),
   artStyle: ChannelBibleArtStyleSchema,
-  motifs: z.array(ChannelBibleMotifSchema),
+  motifs: z.array(ChannelBibleMotifSchema).max(30),
   narrator: ChannelBibleNarratorSchema,
-  hookPatterns: z.array(z.string()).min(5, "Bible requires at least 5 hookPatterns"),
-  titleRules: z.array(z.string()),
-  thumbnailRules: z.array(z.string()),
-  bannedTopics: z.array(z.string()),
+  hookPatterns: z.array(z.string().trim().max(200)).min(5, "Bible requires at least 5 hookPatterns").max(30),
+  titleRules: z.array(z.string().trim().max(200)).max(30),
+  thumbnailRules: z.array(z.string().trim().max(200)).max(30),
+  bannedTopics: z.array(z.string().trim().max(200)).max(30),
   length: ChannelBibleLengthSchema,
 });
 

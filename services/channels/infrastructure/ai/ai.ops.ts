@@ -8,12 +8,15 @@ import {
   buildBibleRevisionPrompt,
   createProviders,
   ModelsCache,
+  type ChatMessage,
+  type ChatTask,
   type OpenRouterModel,
   type OutputModality,
   type ProviderBundle,
 } from "@vf/providers";
 
-// Domain bible types
+// Domain bible types and strict validator
+import { validateBible } from "@vf/channels/domain/bible/bible.rules";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
@@ -39,6 +42,55 @@ async function loadProviders(
   }
 }
 
+// Complete a chat prompt, parse and validate JSON, and re-ask once on failure
+async function completeValidated<T>(
+  providers: ProviderBundle,
+  setting: ModelStepConfig,
+  task: ChatTask,
+  messages: ChatMessage[],
+  validator: (raw: JsonValue) => LayerResponse<T>,
+  label: string,
+): Promise<LayerResponse<T>> {
+  let currentMessages = messages;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await providers.chat.complete({
+      model: setting.model,
+      fallbackModel: setting.fallbackModel,
+      task,
+      messages: currentMessages,
+      json: true,
+      params: setting.params,
+    });
+
+    let parsed: JsonValue;
+    try {
+      parsed = parseModelJson(res.data);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Invalid JSON";
+      if (attempt === 0) {
+        currentMessages = [
+          ...messages,
+          { role: "user", content: `Your previous reply was invalid: ${msg}. Return only the corrected JSON.` },
+        ];
+        continue;
+      }
+      return err("Upstream", `Model returned an invalid ${label}`);
+    }
+
+    const validated = validator(parsed);
+    if (validated.ok) return validated;
+    if (attempt === 0) {
+      currentMessages = [
+        ...messages,
+        { role: "user", content: `Your previous reply was invalid: ${validated.error.message}. Return only the corrected JSON.` },
+      ];
+      continue;
+    }
+    return err("Upstream", `Model returned an invalid ${label}`);
+  }
+  return err("Upstream", `Model returned an invalid ${label}`);
+}
+
 // Generate a channel bible using the resolved provider and model
 export async function aiGenerateBible(
   input: {
@@ -51,26 +103,22 @@ export async function aiGenerateBible(
 ): Promise<LayerResponse<{ bible: ChannelBible }>> {
   const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
   if (!loaded.ok) return loaded;
-  const providers = loaded.data;
   const messages = buildBiblePrompt({
     name: input.channel.name,
     nicheSeed: input.channel.nicheSeed,
     language: input.channel.language,
     hint: input.hint,
   });
-  const res = await providers.chat.complete({
-    model: input.setting.model,
-    fallbackModel: input.setting.fallbackModel,
-    task: "bible",
+  const validated = await completeValidated(
+    loaded.data,
+    input.setting,
+    "bible",
     messages,
-    json: true,
-    params: input.setting.params,
-  });
-  try {
-    return ok({ bible: parseModelJson(res.data) as object as ChannelBible });
-  } catch {
-    return err("Upstream", "Model returned invalid bible JSON");
-  }
+    (raw) => validateBible(raw),
+    "bible",
+  );
+  if (!validated.ok) return validated;
+  return ok({ bible: validated.data });
 }
 
 // Revise an existing channel bible using the resolved provider and model
@@ -85,24 +133,20 @@ export async function aiReviseBible(
 ): Promise<LayerResponse<{ bible: ChannelBible }>> {
   const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
   if (!loaded.ok) return loaded;
-  const providers = loaded.data;
   const messages = buildBibleRevisionPrompt({
     currentBibleJson: JSON.stringify(input.currentBible),
     comment: input.comment,
   });
-  const res = await providers.chat.complete({
-    model: input.setting.model,
-    fallbackModel: input.setting.fallbackModel,
-    task: "bible-revision",
+  const validated = await completeValidated(
+    loaded.data,
+    input.setting,
+    "bible-revision",
     messages,
-    json: true,
-    params: input.setting.params,
-  });
-  try {
-    return ok({ bible: parseModelJson(res.data) as object as ChannelBible });
-  } catch {
-    return err("Upstream", "Model returned invalid revised bible JSON");
-  }
+    (raw) => validateBible(raw),
+    "revised bible",
+  );
+  if (!validated.ok) return validated;
+  return ok({ bible: validated.data });
 }
 
 // Validate a provider/model pair using the 1-hour models cache

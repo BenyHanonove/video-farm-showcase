@@ -8,6 +8,8 @@ import {
   dedupePitchCandidates,
   normalizeTopicKey,
   tokenJaccard,
+  validatePitchCandidate,
+  validatePitchRevision,
   type PitchCandidate,
 } from "@vf/pitches/domain/pitch.domain";
 import {
@@ -85,6 +87,43 @@ describe("pitches domain", () => {
     assert.equal(kept.length, 2);
     assert.equal(kept[0]!.topicKey, "galileo high gain antenna failure");
     assert.equal(kept[1]!.topicKey, "lunar orbiter silent satellite");
+  });
+
+  it("validatePitchCandidate, validatePitchRevision, and dedupe drop malformed candidates without throwing", () => {
+    const valid = validatePitchCandidate({
+      title: "Why The Galileo Antenna Never Opened Fully",
+      topic: "galileo antenna failure",
+      brief,
+      extraField: "ignored",
+    } as never);
+    assert.equal(valid.ok, true);
+    if (valid.ok) assert.equal("extraField" in valid.data, false);
+
+    assert.equal(validatePitchCandidate({ topic: "x", brief } as never).ok, false);
+    assert.equal(validatePitchCandidate({ title: "short", topic: "valid topic", brief }).ok, false);
+    assert.equal(validatePitchCandidate({ title: "Why The Galileo Antenna Never Opened Fully", topic: 123, brief } as never).ok, false);
+
+    // dedupe drops malformed entries (missing title, numeric topic, short title) without throwing
+    const kept = dedupePitchCandidates({
+      candidates: [
+        { topic: "no title here", brief } as never,
+        { title: "short", topic: "too short title", brief },
+        { title: "Why The Galileo Antenna Never Opened Fully", topic: 42, brief } as never,
+        { title: "Why The Galileo Antenna Never Opened Fully", topic: "galileo antenna failure", brief },
+      ],
+      existingTopicKeys: [],
+      bannedTopics: [],
+      count: 3,
+    });
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0]!.topicKey, "galileo antenna failure");
+
+    // validatePitchRevision rejects missing title and accepts valid revision
+    assert.equal(validatePitchRevision({ brief } as never).ok, false);
+    assert.equal(
+      validatePitchRevision({ title: "Why The Galileo Antenna Never Opened Fully", brief }).ok,
+      true,
+    );
   });
 
   it("enforces allowed pitch status transitions", () => {

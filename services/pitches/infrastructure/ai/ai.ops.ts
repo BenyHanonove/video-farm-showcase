@@ -6,10 +6,23 @@ import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared helpers, provider factory, stage policy, and prompt templates
 import { ConfigError, DomainException, err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
-import { assertProviderAllowed, buildPitchPrompt, buildPitchRevisionPrompt, createProviders, type ProviderBundle } from "@vf/providers";
+import {
+  assertProviderAllowed,
+  buildPitchPrompt,
+  buildPitchRevisionPrompt,
+  createProviders,
+  type ChatMessage,
+  type ChatTask,
+  type ProviderBundle,
+} from "@vf/providers";
 
-// Domain pitch types
-import type { PitchBrief, PitchCandidate } from "@vf/pitches/domain/pitch.domain";
+// Domain pitch types and strict validators
+import {
+  validatePitchCandidate,
+  validatePitchRevision,
+  type PitchBrief,
+  type PitchCandidate,
+} from "@vf/pitches/domain/pitch.domain";
 
 export type ProviderKeyResolver = (provider: ProviderName) => Promise<string | undefined>;
 export type ProviderFactory = (provider: ProviderName, apiKey?: string) => ProviderBundle;
@@ -80,7 +93,56 @@ export async function resolveModelUpstream(
   return ok(parsed);
 }
 
-// Generate candidate pitches using configured chat provider
+// Complete a chat prompt, parse and validate JSON, and re-ask once on failure
+async function completeValidated<T>(
+  providers: ProviderBundle,
+  setting: ModelStepConfig,
+  task: ChatTask,
+  messages: ChatMessage[],
+  validator: (raw: JsonValue) => LayerResponse<T>,
+  label: string,
+): Promise<LayerResponse<T>> {
+  let currentMessages = messages;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await providers.chat.complete({
+      model: setting.model,
+      fallbackModel: setting.fallbackModel,
+      task,
+      messages: currentMessages,
+      json: true,
+      params: setting.params,
+    });
+
+    let parsed: JsonValue;
+    try {
+      parsed = parseModelJson(res.data);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Invalid JSON";
+      if (attempt === 0) {
+        currentMessages = [
+          ...messages,
+          { role: "user", content: `Your previous reply was invalid: ${msg}. Return only the corrected JSON.` },
+        ];
+        continue;
+      }
+      return err("Upstream", `Model returned an invalid ${label}`);
+    }
+
+    const validated = validator(parsed);
+    if (validated.ok) return validated;
+    if (attempt === 0) {
+      currentMessages = [
+        ...messages,
+        { role: "user", content: `Your previous reply was invalid: ${validated.error.message}. Return only the corrected JSON.` },
+      ];
+      continue;
+    }
+    return err("Upstream", `Model returned an invalid ${label}`);
+  }
+  return err("Upstream", `Model returned an invalid ${label}`);
+}
+
+// Generate candidate pitches using configured chat provider with schema validation and one re-ask
 export async function aiGeneratePitches(
   input: {
     bible: JsonValue | object;
@@ -94,30 +156,40 @@ export async function aiGeneratePitches(
 ): Promise<LayerResponse<{ candidates: PitchCandidate[] }>> {
   const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
   if (!loaded.ok) return loaded;
-  const providers = loaded.data;
   const messages = buildPitchPrompt({
     bibleSummary: JSON.stringify(input.bible),
     existingTopics: input.existingTopics,
     count: input.count,
     hint: input.hint,
   });
-  const res = await providers.chat.complete({
-    model: input.setting.model,
-    fallbackModel: input.setting.fallbackModel,
-    task: "pitch",
+  return completeValidated(
+    loaded.data,
+    input.setting,
+    "pitch",
     messages,
-    json: true,
-    params: input.setting.params,
-  });
-  try {
-    const parsed = parseModelJson(res.data) as { candidates?: PitchCandidate[] };
-    return ok({ candidates: parsed.candidates ?? [] });
-  } catch {
-    return err("Upstream", "Model returned invalid pitch JSON");
-  }
+    (raw) => {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        return err("Validation", "Response must be an object with a candidates array");
+      }
+      const rawList = (raw as { candidates?: JsonValue }).candidates;
+      if (!Array.isArray(rawList)) {
+        return err("Validation", "candidates must be an array");
+      }
+      const valid: PitchCandidate[] = [];
+      for (const item of rawList) {
+        const checked = validatePitchCandidate(item);
+        if (checked.ok) valid.push(checked.data);
+      }
+      if (valid.length === 0) {
+        return err("Validation", "No valid pitch candidates in response");
+      }
+      return ok({ candidates: valid });
+    },
+    "pitch list",
+  );
 }
 
-// Revise a single pitch using configured chat provider
+// Revise a single pitch using configured chat provider with schema validation and one re-ask
 export async function aiRevisePitch(
   input: {
     title: string;
@@ -130,25 +202,19 @@ export async function aiRevisePitch(
 ): Promise<LayerResponse<{ title: string; brief: PitchBrief }>> {
   const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
   if (!loaded.ok) return loaded;
-  const providers = loaded.data;
   const messages = buildPitchRevisionPrompt({
     title: input.title,
     briefJson: JSON.stringify(input.brief),
     comment: input.comment,
   });
-  const res = await providers.chat.complete({
-    model: input.setting.model,
-    fallbackModel: input.setting.fallbackModel,
-    task: "pitch-revision",
+  return completeValidated(
+    loaded.data,
+    input.setting,
+    "pitch-revision",
     messages,
-    json: true,
-    params: input.setting.params,
-  });
-  try {
-    return ok(parseModelJson(res.data) as object as { title: string; brief: PitchBrief });
-  } catch {
-    return err("Upstream", "Model returned invalid revised pitch JSON");
-  }
+    (raw) => validatePitchRevision(raw),
+    "revised pitch",
+  );
 }
 
 // Render concept thumbnail and store it under pitches/<channelId>/<pitchId>/concept-r<n>.png
