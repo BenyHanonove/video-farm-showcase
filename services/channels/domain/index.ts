@@ -5,11 +5,9 @@ import type { JsonValue } from "@vf/shared";
 import { createLayerHandler } from "@vf/runtime";
 
 // Domain rules exposed over Lambda invoke
-import {
-  validateBible,
-  validateCreateChannel,
-  validateSetModel,
-} from "@vf/channels/domain/channel.domain";
+import { validateBible } from "@vf/channels/domain/bible/bible.rules";
+import { validateCreateChannel } from "@vf/channels/domain/channel/channel.rules";
+import { validateSetModel } from "@vf/channels/domain/model/model.rules";
 
 // Composition root for vf-[dev-]channels-domain (no AWS permissions)
 export const handler = createLayerHandler({

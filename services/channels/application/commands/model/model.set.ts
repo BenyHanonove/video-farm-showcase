@@ -2,7 +2,7 @@
 import { err, type Invoker, type JsonValue, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain types
-import type { ValidatedSetModel } from "@vf/channels/domain/channel.domain";
+import type { ValidatedSetModel } from "@vf/channels/domain/model/model.types";
 
 // Validate and save a per-channel model override
 export async function setModelCommand(

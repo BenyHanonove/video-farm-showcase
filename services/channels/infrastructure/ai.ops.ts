@@ -13,7 +13,8 @@ import {
 } from "@vf/providers";
 
 // Domain bible types
-import type { ChannelBible, ChannelDto } from "@vf/channels/domain/channel.domain";
+import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
+import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
 const modelsCache = new ModelsCache();
 

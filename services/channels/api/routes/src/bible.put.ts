@@ -9,7 +9,8 @@ import { parseInputDto, validateOutputDto } from "@vf/shared";
 import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Channels DTO contracts
-import { ChannelDtoSchema, UpdateBibleRequestSchema } from "@vf/channels/domain/channels.contract";
+import { ChannelDtoSchema } from "@vf/channels/domain/channel/channel.schema";
+import { UpdateBibleRequestSchema } from "@vf/channels/domain/bible/bible.schema";
 
 // PUT /channels/:id/bible — manually update channel bible
 export const updateBiblePutRoute: RouteDefinition = {

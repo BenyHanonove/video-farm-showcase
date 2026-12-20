@@ -3,24 +3,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Domain functions and schemas under test
-import {
-  appendBibleRevision,
-  isValidModelStep,
-  normalizeChannelNameKey,
-  toChannelDto,
-  validateBible,
-  validateCreateChannel,
-  validateSetModel,
-  type ChannelBible,
-  type ChannelRecord,
-} from "@vf/channels/domain/channel.domain";
-import {
-  ChannelDtoSchema,
-  ChannelTableSchema,
-  CreateChannelRequestSchema,
-  ModelSettingDtoSchema,
-  ModelSettingTableSchema,
-} from "@vf/channels/domain/channels.contract";
+import { appendBibleRevision, validateBible } from "@vf/channels/domain/bible/bible.rules";
+import { isValidModelStep, validateSetModel } from "@vf/channels/domain/model/model.rules";
+import { normalizeChannelNameKey, toChannelDto, validateCreateChannel } from "@vf/channels/domain/channel/channel.rules";
+import { type ChannelBible } from "@vf/channels/domain/bible/bible.types";
+import { type ChannelRecord } from "@vf/channels/domain/channel/channel.types";
+import { ChannelDtoSchema, ChannelTableSchema, CreateChannelRequestSchema } from "@vf/channels/domain/channel/channel.schema";
+import { ModelSettingDtoSchema, ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 import { listChannels } from "@vf/channels/infrastructure/channel.readRepo";
 

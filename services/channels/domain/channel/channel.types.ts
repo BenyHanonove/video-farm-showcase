@@ -1,0 +1,53 @@
+// Shared metadata and JSON types
+import type { JsonValue, LastEditor } from "@vf/shared";
+
+// Bible domain types
+import type { BibleRevision, BibleStatus, ChannelBible } from "@vf/channels/domain/bible/bible.types";
+
+// Channel lifecycle status
+export type ChannelStatus = "draft" | "active" | "paused";
+
+// Full DynamoDB record including storage-only fields
+export interface ChannelRecord {
+  owner: string;
+  id: string;
+  name: string;
+  language: string;
+  nicheSeed: string;
+  status: ChannelStatus;
+  bibleStatus: BibleStatus;
+  bible?: ChannelBible;
+  bibleRevisions?: BibleRevision[];
+  youtubeLinked: boolean;
+  createdAt: number;
+  timestamp: number;
+  lastEditor: LastEditor;
+}
+
+// Public read DTO with storage-only fields stripped
+export interface ChannelDto {
+  id: string;
+  name: string;
+  language: string;
+  nicheSeed: string;
+  status: ChannelStatus;
+  bibleStatus: BibleStatus;
+  bible?: ChannelBible;
+  bibleRevisions?: BibleRevision[];
+  youtubeLinked: boolean;
+  createdAt: number;
+  timestamp: number;
+}
+
+export interface CreateChannelInput {
+  name?: JsonValue;
+  nicheSeed?: JsonValue;
+  language?: JsonValue;
+}
+
+export interface ValidatedCreateChannel {
+  name: string;
+  nicheSeed: string;
+  language: string;
+  nameKey: string;
+}

@@ -9,7 +9,7 @@ import { validateOutputDto } from "@vf/shared";
 import { layerErrorToHttp, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Channels DTO contracts
-import { ModelSettingDtoSchema } from "@vf/channels/domain/channels.contract";
+import { ModelSettingDtoSchema } from "@vf/channels/domain/model/model.schema";
 
 const ModelSettingDtoListSchema = z.array(ModelSettingDtoSchema);
 

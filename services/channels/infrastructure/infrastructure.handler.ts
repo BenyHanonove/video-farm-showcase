@@ -15,7 +15,8 @@ import {
 } from "@vf/runtime";
 
 // Domain types
-import type { ChannelBible, ChannelDto, ValidatedCreateChannel } from "@vf/channels/domain/channel.domain";
+import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
+import type { ChannelDto, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
 
 // Infrastructure CQRS read/write repositories and AI operations
 import {

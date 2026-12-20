@@ -2,7 +2,8 @@
 import { err, type Invoker, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
 
 // Domain types
-import type { ChannelBible, ChannelDto } from "@vf/channels/domain/channel.domain";
+import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
+import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
 // Background job: revise existing bible with owner comment and save as ready
 export async function runReviseBibleJob(

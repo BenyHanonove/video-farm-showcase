@@ -9,7 +9,7 @@ import { parseInputDto, validateOutputDto } from "@vf/shared";
 import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Channels DTO contracts
-import { ChannelDtoSchema, CreateChannelRequestSchema } from "@vf/channels/domain/channels.contract";
+import { ChannelDtoSchema, CreateChannelRequestSchema } from "@vf/channels/domain/channel/channel.schema";
 
 // POST /channels — create a new channel
 export const createChannelPostRoute: RouteDefinition = {
