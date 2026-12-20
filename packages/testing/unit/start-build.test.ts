@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Shared helpers and layer contracts
-import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
+import { err, ok, type Invoker, type JsonObject, type RequestContext } from "@vf/shared";
 
 // Production application use cases and infrastructure under test
 import { retryVideoCommand, startBuildCommand } from "@vf/production/application/commands";
@@ -127,7 +127,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
       async call(_target, op, payload) {
         if (op === "videoRepo.createQueued") return ok({ created: true }) as never;
         if (op === "workflow.start") {
-          const p = payload as { videoId: string; attempt?: number } & Record<string, unknown>;
+          const p = payload as { videoId: string; attempt?: number } & JsonObject;
           return startWorkflow(deps, p, p.attempt ?? 1) as never;
         }
         if (op === "videoRepo.setExecutionArn") {
@@ -172,7 +172,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
           }) as never;
         }
         if (op === "workflow.start") {
-          const p = payload as { videoId: string; attempt?: number } & Record<string, unknown>;
+          const p = payload as { videoId: string; attempt?: number } & JsonObject;
           return startWorkflow(deps, p, p.attempt ?? 1) as never;
         }
         if (op === "videoRepo.setQueuedForRetry") {
@@ -253,7 +253,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
           return ok({ created: true, attempt: 2 }) as never;
         }
         if (op === "workflow.start") {
-          const p = payload as { videoId: string; attempt?: number } & Record<string, unknown>;
+          const p = payload as { videoId: string; attempt?: number } & JsonObject;
           return startWorkflow(deps, p, p.attempt ?? 1) as never;
         }
         if (op === "videoRepo.setExecutionArn") {

@@ -1,5 +1,5 @@
 // Shared invoker port and response helpers
-import { err, ok, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
+import { err, ok, parseJsonValue, type Invoker, type JsonValue, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain types
 import type { RawScene, VideoDto } from "@vf/production/domain/video";
@@ -96,7 +96,7 @@ export async function retryVideoCommand(
 // Marker identifying stub render output that must never be approved for publication
 export const STUB_MARKER = "VF_RENDER_STUB_MP4";
 
-function containsStubMarker(video: VideoDto & { renderArtifact?: unknown; manifest?: unknown }): boolean {
+function containsStubMarker(video: VideoDto & { renderArtifact?: JsonValue; manifest?: JsonValue }): boolean {
   const candidates = [
     video.manifestKey,
     video.package?.videoKey,
@@ -328,12 +328,11 @@ function sanitizeFailureMessage(raw?: string): string {
   if (!raw || raw.trim().length === 0) return "Build workflow failed";
   let text = raw;
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed = parseJsonValue(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const record = parsed as Record<string, unknown>;
       text =
-        typeof record.errorMessage === "string" && record.errorMessage.trim().length > 0
-          ? record.errorMessage
+        typeof parsed.errorMessage === "string" && parsed.errorMessage.trim().length > 0
+          ? parsed.errorMessage
           : "Build workflow failed";
     }
   } catch {

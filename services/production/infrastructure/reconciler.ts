@@ -2,8 +2,8 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
 
-// Shared config loader and structured logger
-import { loadConfig, logger } from "@vf/shared";
+// Shared config loader, JSON types, and structured logger
+import { loadConfig, logger, type JsonObject } from "@vf/shared";
 
 // Domain video record type
 import type { VideoRecord } from "@vf/production/domain/video";
@@ -64,7 +64,7 @@ function getDefaultDeps(): ReconcilerDeps {
   cachedDeps = {
     async listQueuedWithoutExecution() {
       const items: StrandedVideoRef[] = [];
-      let lastKey: Record<string, unknown> | undefined;
+      let lastKey: JsonObject | undefined;
       do {
         const res = await doc.send(
           new ScanCommand({
@@ -84,7 +84,7 @@ function getDefaultDeps(): ReconcilerDeps {
             createdAt: r.createdAt,
           });
         }
-        lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+        lastKey = res.LastEvaluatedKey as JsonObject | undefined;
       } while (lastKey);
       return items;
     },

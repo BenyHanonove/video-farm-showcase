@@ -47,9 +47,7 @@ export default tseslint.config(
       "packages/shared/**/*.ts",
       "packages/runtime/**/*.ts",
       "packages/providers/**/*.ts",
-      "services/channels/**/*.ts",
-      "services/pitches/**/*.ts",
-      "services/insights/**/*.ts",
+      "services/**/*.ts",
     ],
     rules: {
       "no-restricted-syntax": [

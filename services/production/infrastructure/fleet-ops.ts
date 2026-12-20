@@ -25,10 +25,10 @@ export interface LaunchRenderWorkerDeps {
   now?: () => Date;
 }
 
-function isSpotCapacityError(error: unknown): boolean {
+function isSpotCapacityError(error: Error | object | null | undefined): boolean {
   if (!(error instanceof Error)) return false;
   if (SPOT_CAPACITY_ERROR_CODES.has(error.name)) return true;
-  const code = (error as { Code?: unknown }).Code;
+  const code = "Code" in error ? error.Code : undefined;
   return typeof code === "string" && SPOT_CAPACITY_ERROR_CODES.has(code);
 }
 
@@ -57,7 +57,7 @@ export async function launchWithSpotFallback(
   try {
     return await launchFn(true);
   } catch (error) {
-    if (!isSpotCapacityError(error)) throw error;
+    if (!isSpotCapacityError(error as Error | object | null | undefined)) throw error;
     return launchFn(false);
   }
 }

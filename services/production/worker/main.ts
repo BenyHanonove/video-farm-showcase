@@ -15,7 +15,7 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 
 // Shared logger, config loader, retry helpers, and worker helpers
 import { TimeoutError } from "@vf/runtime";
-import { loadConfig, logger } from "@vf/shared";
+import { loadConfig, logger, type JsonValue } from "@vf/shared";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpeg-args";
 import {
   runWorkerLoop,
@@ -207,7 +207,8 @@ export async function markJobRunning(
     if (
       typeof err === "object" &&
       err !== null &&
-      (err as { name?: unknown }).name === "ConditionalCheckFailedException"
+      "name" in err &&
+      err.name === "ConditionalCheckFailedException"
     ) {
       return { claimed: false };
     }
@@ -241,7 +242,8 @@ export async function releaseJobClaim(
     if (
       typeof err === "object" &&
       err !== null &&
-      (err as { name?: unknown }).name === "ConditionalCheckFailedException"
+      "name" in err &&
+      err.name === "ConditionalCheckFailedException"
     ) {
       return;
     }
@@ -454,7 +456,7 @@ function startWorker(): void {
       cleanTempDirs();
       if (spotInterrupted) process.exit(0);
     })
-    .catch((err: unknown) => {
+    .catch((err: Error | JsonValue | undefined) => {
       stopSpotWatch();
       cleanTempDirs();
       logger.error(err instanceof Error ? err : new Error(String(err)));

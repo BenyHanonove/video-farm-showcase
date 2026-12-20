@@ -7,8 +7,8 @@ import { SFNClient } from "@aws-sdk/client-sfn";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
-// Shared stage type
-import { err, NotImplementedError, type Stage } from "@vf/shared";
+// Shared stage and JSON types
+import { err, NotImplementedError, type JsonObject, type JsonValue, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper
 import { createLayerHandler } from "@vf/runtime";
@@ -99,7 +99,7 @@ export const handler = createLayerHandler({
   "videoRepo.listCostEntries": (payload, ctx) =>
     listCostEntries(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string }, ctx),
   "workflow.start": (payload) => {
-    const p = payload as { videoId?: string; attempt?: number } & Record<string, unknown>;
+    const p = payload as { videoId?: string; attempt?: number } & JsonObject;
     return startWorkflow(deps, p, p.attempt ?? 1);
   },
   "build.loadContext": (payload, ctx) => buildLoadContext(deps, payload as { channelId: string }, ctx),
@@ -116,7 +116,7 @@ export const handler = createLayerHandler({
     buildSaveManifest(deps, payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),
   "build.enqueueRender": (payload) => buildEnqueueRender(deps, payload as { channelId: string; videoId: string }),
   "events.publish": (payload) => {
-    const p = payload as { detailType: string; detail: unknown };
+    const p = payload as { detailType: string; detail: JsonValue };
     return publishProductionEvent(deps.events, deps.busName, p.detailType, p.detail);
   },
   "fleet.status": () => getFleetStatus(deps.doc, sqs, renderJobTable, renderQueueUrl),
