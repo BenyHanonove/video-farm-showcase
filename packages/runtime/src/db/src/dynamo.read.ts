@@ -7,7 +7,7 @@ import { ok, type LayerResponse } from "@vf/shared/layer.contract";
 import type { DynamoTableSchema } from "@vf/shared/dynamo.schema";
 
 // Internal DynamoDB types and validation helpers
-import type { DynamoReadClient } from "@vf/runtime/db/src/dynamo.types";
+import type { DynamoReadClient } from "@vf/runtime/db/src/types/dynamo.types";
 import { validateRecord } from "@vf/runtime/db/src/dynamo.validation";
 
 // Typed CQRS read model enforcing recordSchema validation on every read

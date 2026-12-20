@@ -6,7 +6,7 @@ import type {
   DynamoItemValue,
   DynamoReadClient,
   DynamoWriteClient,
-} from "@vf/runtime/db/src/dynamo.types";
+} from "@vf/runtime/db/src/types/dynamo.types";
 
 export { DynamoReadModel, DynamoWriteModel };
 export type { DynamoAttributeRecord, DynamoItemValue, DynamoReadClient, DynamoWriteClient };

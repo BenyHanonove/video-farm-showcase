@@ -1,12 +1,8 @@
 // External AWS Lambda event types
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
-// Normalized caller identity extracted from JWT authorizer claims
-export interface AuthClaims {
-  ownerId: string;
-  email?: string;
-  groups: string[];
-}
+// Internal auth types
+import type { AuthClaims } from "@vf/runtime/auth/src/types/auth.types";
 
 // Parse Cognito group claims from array or serialized string forms
 function parseGroups(raw: string | number | boolean | string[] | undefined): string[] {
