@@ -1,11 +1,11 @@
 // External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
 
-// Shared model step constants and stage type
-import { MODEL_STEP_VALUES, type Stage } from "@vf/shared";
+// Shared stage type
+import type { Stage } from "@vf/shared";
 
-// All configurable AI pipeline steps
-const MODEL_STEPS = MODEL_STEP_VALUES;
+// Canonical pipeline step list
+import { MODEL_STEPS } from "@vf/core/infra/defaultModels.infrastructure";
 
 // Seed default mock model settings in SSM without overwriting owner edits
 export function createDefaultsInfrastructure(stage: Stage) {

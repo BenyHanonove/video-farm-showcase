@@ -4,49 +4,47 @@ import * as aws from "@pulumi/aws";
 // Shared config loader and stage type
 import { loadConfig, type Stage } from "@vf/shared";
 
+// Core budget settings and SNS topic policy builders
+import {
+  buildBudgetNotifications,
+  buildTopicPolicy,
+  parseBudgetLimit,
+} from "@vf/core/infra/budgetSettings.infrastructure";
+
 // Provision monthly AWS Budget alarm, SNS alert topic (ALERT_EMAIL required on live), and SSM threshold param
-export function createBudgetInfrastructure(stage: Stage, isLive: boolean) {
+export function createBudgetInfrastructure(stage: Stage, isLive: boolean, accountId: string) {
   // Require ALERT_EMAIL on live so budget alert topics never deploy with zero subscribers
-  const { ALERT_EMAIL } = loadConfig(process.env, {
+  const { ALERT_EMAIL, BUDGET_MONTHLY_USD } = loadConfig(process.env, {
     ALERT_EMAIL: { required: stage === "live" },
+    BUDGET_MONTHLY_USD: { required: false },
   });
   const alertEmail = ALERT_EMAIL.trim();
+  const limitAmount = parseBudgetLimit(BUDGET_MONTHLY_USD, isLive);
 
-  const defaultLimitUsd = isLive ? "150" : "20";
-
-  // Owner-configurable monthly spend ceiling
-  new aws.ssm.Parameter(
-    "SsmBudgetMonthlyUsd",
-    {
-      name: `/vf/${stage}/budget/monthly-usd`,
-      type: "String",
-      value: defaultLimitUsd,
-      overwrite: true,
-    },
-    { ignoreChanges: ["value"] },
-  );
+  // Mirror the deployed monthly spend ceiling in SSM (updated by redeploying with BUDGET_MONTHLY_USD)
+  new aws.ssm.Parameter("SsmBudgetMonthlyUsd", {
+    name: `/vf/${stage}/budget/monthly-usd`,
+    type: "String",
+    value: limitAmount,
+    overwrite: true,
+  });
 
   // Use an SNS topic so no personal email address is hardcoded in the repo
   const alertTopic = new aws.sns.Topic("BudgetAlertsTopic", {
     name: `vf-${stage}-budget-alerts`,
   });
 
-  // Permit AWS Budgets service to publish alerts to the SNS topic
+  // Permit AWS Budgets service in this account to publish alerts to the SNS topic
   new aws.sns.TopicPolicy("BudgetAlertsTopicPolicy", {
     arn: alertTopic.arn,
     policy: alertTopic.arn.apply((arn) =>
-      JSON.stringify({
-        Version: "2012-10-17",
-        Statement: [
-          {
-            Sid: "AllowBudgetsPublish",
-            Effect: "Allow",
-            Principal: { Service: "budgets.amazonaws.com" },
-            Action: "SNS:Publish",
-            Resource: arn,
-          },
-        ],
-      }),
+      JSON.stringify(
+        buildTopicPolicy({
+          topicArn: arn,
+          service: "budgets.amazonaws.com",
+          accountId,
+        }),
+      ),
     ),
   });
 
@@ -59,20 +57,14 @@ export function createBudgetInfrastructure(stage: Stage, isLive: boolean) {
     });
   }
 
-  // Alert at 50%, 80%, and 100% of monthly spend
+  // Alert at 50%, 80%, and 100% ACTUAL plus 100% FORECASTED monthly spend
   new aws.budgets.Budget("MonthlyBudget", {
     name: `vf-${stage}-monthly`,
     budgetType: "COST",
-    limitAmount: defaultLimitUsd,
+    limitAmount,
     limitUnit: "USD",
     timeUnit: "MONTHLY",
-    notifications: [50, 80, 100].map((threshold) => ({
-      comparisonOperator: "GREATER_THAN",
-      threshold,
-      thresholdType: "PERCENTAGE",
-      notificationType: "ACTUAL",
-      subscriberSnsTopicArns: [alertTopic.arn],
-    })),
+    notifications: alertTopic.arn.apply((arn) => buildBudgetNotifications(arn)),
   });
 
   return { alertTopic };

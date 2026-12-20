@@ -42,11 +42,18 @@ export function createAuthInfrastructure(stage: Stage, isLive: boolean, accountI
       requireSymbols: false,
     },
     deletionProtection: isLive ? "ACTIVE" : "INACTIVE",
+    accountRecoverySetting: {
+      recoveryMechanisms: [{ name: "admin_only", priority: 1 }],
+    },
     mfaConfiguration: isLive ? "OPTIONAL" : "OFF",
     ...(isLive ? { softwareTokenMfaConfiguration: { enabled: true } } : {}),
     lambdaConfig: {
       preSignUp: authGuard.arn,
       preAuthentication: authGuard.arn,
+    },
+    tags: {
+      "vf:stage": stage,
+      "vf:app": "video-farm",
     },
   });
 

@@ -28,7 +28,7 @@ export default $config({
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
       args.logging = {
-        retention: "1 month",
+        retention: isLive ? "1 month" : "1 week",
       };
       const layer = name.replace(/^Insights/, "").toLowerCase();
       args.name ??= isLive ? `vf-insights-${layer}` : `vf-dev-insights-${layer}`;

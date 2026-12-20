@@ -130,7 +130,7 @@ describe("infra hardcoded region and coupling guards", () => {
     try {
       let alarmsErr: Error | undefined;
       try {
-        createAlarmsInfrastructure("live");
+        createAlarmsInfrastructure("live", "111122223333");
       } catch (err: unknown) {
         if (err instanceof Error) alarmsErr = err;
       }
@@ -138,7 +138,7 @@ describe("infra hardcoded region and coupling guards", () => {
 
       let budgetErr: Error | undefined;
       try {
-        createBudgetInfrastructure("live", true);
+        createBudgetInfrastructure("live", true, "111122223333");
       } catch (err: unknown) {
         if (err instanceof Error) budgetErr = err;
       }
@@ -146,6 +146,30 @@ describe("infra hardcoded region and coupling guards", () => {
     } finally {
       if (prev === undefined) delete process.env[EnvKey.AlertEmail];
       else process.env[EnvKey.AlertEmail] = prev;
+    }
+  });
+
+  it("log retention is stage-dependent in every sst.config.ts", () => {
+    const servicesDir = join(REPO_ROOT, "services");
+    const sstFiles = readdirSync(servicesDir)
+      .map((svc) => join(servicesDir, svc, "sst.config.ts"))
+      .filter((p) => existsSync(p))
+      .sort();
+    assert.equal(sstFiles.length, 5, "expected five services/*/sst.config.ts files");
+
+    for (const file of sstFiles) {
+      const rel = file.slice(REPO_ROOT.length + 1);
+      const src = readFileSync(file, "utf8");
+      assert.match(
+        src,
+        /retention:\s*isLive \? "1 month" : "1 week"/,
+        `${rel} must set stage-dependent log retention`,
+      );
+      assert.doesNotMatch(
+        src,
+        /retention:\s*"1 month"\s*[,}]/,
+        `${rel} must not hardcode "1 month" retention`,
+      );
     }
   });
 });

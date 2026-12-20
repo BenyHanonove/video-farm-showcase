@@ -4,10 +4,15 @@ import * as aws from "@pulumi/aws";
 // Shared stage type
 import type { Stage } from "@vf/shared";
 
-// Provision private S3 assets bucket, encryption, lifecycle rules, and SSM param
+// Core S3 lifecycle and bucket policy builders
+import {
+  buildBucketPolicy,
+  buildLifecycleRules,
+} from "@vf/core/infra/storagePolicy.infrastructure";
+
+// Provision private S3 assets bucket, encryption, lifecycle rules, TLS policy, and SSM param
 export function createStorageInfrastructure(stage: Stage, isLive: boolean, accountId: string) {
   const bucketName = `vf-${stage}-assets-${accountId}`;
-  const workingFileDays = isLive ? 14 : 3;
 
   // Main working assets bucket (retained on live, destroyed on dev teardown)
   const bucket = new aws.s3.BucketV2("AssetsBucket", {
@@ -16,13 +21,23 @@ export function createStorageInfrastructure(stage: Stage, isLive: boolean, accou
   });
 
   // Block all public access to working media and artifacts
-  new aws.s3.BucketPublicAccessBlock("AssetsPublicAccessBlock", {
+  const publicAccessBlock = new aws.s3.BucketPublicAccessBlock("AssetsPublicAccessBlock", {
     bucket: bucket.id,
     blockPublicAcls: true,
     blockPublicPolicy: true,
     ignorePublicAcls: true,
     restrictPublicBuckets: true,
   });
+
+  // Deny plain-HTTP access to bucket and objects
+  new aws.s3.BucketPolicy(
+    "AssetsPolicy",
+    {
+      bucket: bucket.id,
+      policy: bucket.arn.apply((arn) => JSON.stringify(buildBucketPolicy(arn))),
+    },
+    { dependsOn: [publicAccessBlock] },
+  );
 
   // Default server-side encryption (SSE-S3)
   new aws.s3.BucketServerSideEncryptionConfigurationV2("AssetsEncryption", {
@@ -38,23 +53,10 @@ export function createStorageInfrastructure(stage: Stage, isLive: boolean, accou
     });
   }
 
-  // Auto-expire pitch concepts and working video files
+  // Auto-expire pitch concepts and working files, abort multiparts, and keep videos/ forever
   new aws.s3.BucketLifecycleConfigurationV2("AssetsLifecycle", {
     bucket: bucket.id,
-    rules: [
-      {
-        id: "expire-pitch-concepts",
-        status: "Enabled",
-        filter: { prefix: "pitches/" },
-        expiration: { days: 30 },
-      },
-      {
-        id: "expire-working-video-images",
-        status: "Enabled",
-        filter: { prefix: "videos/" },
-        expiration: { days: workingFileDays },
-      },
-    ],
+    rules: buildLifecycleRules(isLive),
   });
 
   // Publish bucket name to SSM for downstream services
