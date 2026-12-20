@@ -7,7 +7,7 @@ import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
 // Transition pending_review -> revising and dispatch async revision job
 export async function commentPitchCommand(
   invoker: Invoker,
-  input: { id: string; text: string; timestamp: number },
+  input: { id: string; text: string; timestamp?: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
   if (typeof input.text !== "string") {

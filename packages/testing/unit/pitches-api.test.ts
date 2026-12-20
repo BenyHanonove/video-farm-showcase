@@ -79,6 +79,9 @@ describe("pitches API layer", () => {
       async call(_target, op) {
         ops.push(op);
         if (op === "pitches.query.list") return ok({ items: [validPitchDto] }) as never;
+        if (op === "pitches.command.batch") {
+          return ok([{ id: VALID_PITCH_ID, action: "approve", ok: true, status: "approved" }]) as never;
+        }
         if (
           op === "pitches.query.get" ||
           op === "pitches.command.comment" ||
@@ -98,7 +101,7 @@ describe("pitches API layer", () => {
     assert.equal((await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/comment`, { claims: adminClaims, body: { text: "sharper hook", timestamp: 1 } }))).statusCode, 202);
     assert.equal((await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/approve`, { claims: adminClaims, body: { timestamp: 1 } }))).statusCode, 200);
     assert.equal((await handler(makeEvent("POST", `/pitches/${VALID_PITCH_ID}/reject`, { claims: adminClaims, body: { timestamp: 1, reason: "nope" } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [VALID_PITCH_ID], timestamp: 1 } }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [VALID_PITCH_ID] } }))).statusCode, 200);
 
     await handler({
       source: "vf.pitches",
@@ -128,17 +131,24 @@ describe("pitches API layer", () => {
     };
     const handler = createPitchesApiHandler(invoker, "dev");
 
-    // POST /pitches/batch: empty array, duplicate ids, missing timestamp
+    // POST /pitches/batch: empty array, duplicate ids, non-ULID id, >20 items
     assert.equal(
-      (await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [], timestamp: 1 } }))).statusCode,
+      (await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [] } }))).statusCode,
       400,
     );
     assert.equal(
-      (await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [VALID_PITCH_ID, VALID_PITCH_ID], timestamp: 1 } }))).statusCode,
+      (await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [VALID_PITCH_ID, VALID_PITCH_ID] } }))).statusCode,
       400,
     );
     assert.equal(
-      (await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: [VALID_PITCH_ID] } }))).statusCode,
+      (await handler(makeEvent("POST", "/pitches/batch", { claims: adminClaims, body: { approve: ["not-a-ulid"] } }))).statusCode,
+      400,
+    );
+    assert.equal(
+      (await handler(makeEvent("POST", "/pitches/batch", {
+        claims: adminClaims,
+        body: { approve: Array.from({ length: 21 }, (_, i) => `01J0000000000000000000${String(i + 1).padStart(4, "0")}`) },
+      }))).statusCode,
       400,
     );
 

@@ -192,16 +192,17 @@ describe("pitches domain", () => {
     assert.equal(ApproveRejectPitchRequestSchema.safeParse({ timestamp: 1, reason: "dup" }).success, true);
     assert.equal(ApproveRejectPitchRequestSchema.safeParse({ reason: "dup" }).success, false);
 
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1"], timestamp: 1 }).success, true);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [], timestamp: 1 }).success, false);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ reject: [], timestamp: 1 }).success, false);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ timestamp: 1 }).success, false);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1", "p1"], timestamp: 1 }).success, false);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1"], reject: ["p1"], timestamp: 1 }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID] }).success, true);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID], timestamp: 1 }).success, true);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [] }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ reject: [] }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({}).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["not-a-ulid"] }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID, VALID_PITCH_ID] }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID], reject: [VALID_PITCH_ID] }).success, false);
     assert.equal(
-      BatchPitchesRequestSchema.safeParse({ approve: ["p1"], comments: { p1: "fix" }, timestamp: 1 }).success,
+      BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID], comments: { [VALID_PITCH_ID]: "fix" } }).success,
       false,
     );
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1"] }).success, false);
   });
 });

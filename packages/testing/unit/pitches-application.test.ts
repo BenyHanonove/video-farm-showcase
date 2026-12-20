@@ -191,8 +191,81 @@ describe("pitches application commands and queries", () => {
     const rej = await rejectPitchCommand(invoker, { id: "p2", timestamp: 100, reason: "dup" }, ctx);
     assert.equal(rej.ok, true);
 
-    const batch = await batchPitchesCommand(invoker, { approve: ["p1"], reject: ["p2"] }, ctx);
+    const id1 = "01J00000000000000000000011";
+    const id2 = "01J00000000000000000000012";
+    const batch = await batchPitchesCommand(invoker, { approve: [id1], reject: [id2] }, ctx);
     assert.equal(batch.ok, true);
+    if (batch.ok) {
+      assert.deepEqual(batch.data, [
+        { id: id1, action: "approve", ok: true, status: "approved" },
+        { id: id2, action: "reject", ok: true, status: "rejected" },
+      ]);
+    }
+  });
+
+  it("batchPitchesCommand enforces max 20 items, ULID keys, no duplicates, order preservation, and 20 s deadline", async () => {
+    let called = false;
+    const guardInvoker: Invoker = {
+      async call() {
+        called = true;
+        return ok({}) as never;
+      },
+    };
+
+    const makeUlid = (n: number) => `01J0000000000000000000${String(n).padStart(4, "0")}`;
+
+    // 21 ids rejected with no repo call
+    const tooMany = await batchPitchesCommand(
+      guardInvoker,
+      { approve: Array.from({ length: 21 }, (_, i) => makeUlid(i + 1)) },
+      ctx,
+    );
+    assert.equal(tooMany.ok, false);
+    if (!tooMany.ok) assert.equal(tooMany.error.type, "Validation");
+
+    // Non-array approve rejected
+    const nonArray = await batchPitchesCommand(guardInvoker, { approve: "not-array" as never }, ctx);
+    assert.equal(nonArray.ok, false);
+
+    // Same id in both approve and reject rejected naming the id
+    const dupId = makeUlid(1);
+    const dup = await batchPitchesCommand(guardInvoker, { approve: [dupId], reject: [dupId] }, ctx);
+    assert.equal(dup.ok, false);
+    if (!dup.ok) {
+      assert.equal(dup.error.type, "Validation");
+      assert.ok(dup.error.message.includes(dupId));
+    }
+
+    // Prototype pollution key in comments rejected (not a ULID)
+    const protoComments = JSON.parse('{"__proto__":"x"}') as Record<string, string>;
+    const badProto = await batchPitchesCommand(guardInvoker, { comments: protoComments }, ctx);
+    assert.equal(badProto.ok, false);
+    if (!badProto.ok) assert.equal(badProto.error.type, "Validation");
+
+    assert.equal(called, false);
+
+    // Deadline test with injected clock: first item runs, second exceeds 20 s budget and is skipped
+    let now = 1_000;
+    const timedInvoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "pitchRepo.approve") {
+          now += 21_000;
+          return ok({ id: (payload as { id: string }).id, channelId: "c1", revision: 1, status: "approved" }) as never;
+        }
+        if (op === "events.publish") return ok({ published: true }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const a1 = makeUlid(10);
+    const a2 = makeUlid(11);
+    const timed = await batchPitchesCommand(timedInvoker, { approve: [a1, a2] }, ctx, () => now);
+    assert.equal(timed.ok, true);
+    if (timed.ok) {
+      assert.deepEqual(timed.data, [
+        { id: a1, action: "approve", ok: true, status: "approved" },
+        { id: a2, action: "approve", ok: false, error: "skipped: time budget exceeded" },
+      ]);
+    }
   });
 
   it("validates byStatus GSI query items through DynamoReadModel in pitch-read-repo", async () => {

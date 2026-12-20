@@ -270,9 +270,12 @@ describe("lifecycle 03: pitch loop (dev)", () => {
       body: JSON.stringify({ approve: [p3.id] }),
     });
     assert.equal(batchRes.status, 200);
-    const batchBody = (await batchRes.json()) as { data: Record<string, { ok: boolean; status?: string }> };
-    assert.equal(batchBody.data[p3.id]?.ok, true);
-    assert.equal(batchBody.data[p3.id]?.status, "approved");
+    const batchBody = (await batchRes.json()) as {
+      data: Array<{ id: string; action: string; ok: boolean; status?: string }>;
+    };
+    const p3Outcome = batchBody.data.find((entry) => entry.id === p3.id);
+    assert.equal(p3Outcome?.ok, true);
+    assert.equal(p3Outcome?.status, "approved");
 
     // 6. Verify regenerating produces only non-duplicate topicKeys
     const gen2 = await fetch(`${pitchesUrl}/channels/${channelId}/pitches/generate`, {
