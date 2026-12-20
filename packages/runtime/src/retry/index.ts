@@ -5,7 +5,7 @@ import {
   withRetry,
   withTimeout,
   type RetryOptions,
-} from "@vf/runtime/retry/src/retry.helper";
+} from "@vf/runtime/retry/src/retry.retry";
 
 export { isTransientAwsError, TimeoutError, withRetry, withTimeout };
 export type { RetryOptions };

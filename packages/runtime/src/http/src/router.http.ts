@@ -18,7 +18,7 @@ import {
 
 // Runtime auth guard and HTTP response helpers
 import { RolesGuard } from "@vf/runtime/auth/index";
-import { toHttpResponse } from "@vf/runtime/http/src/httpResponse.helper";
+import { toHttpResponse } from "@vf/runtime/http/src/response.http";
 
 // Supported HTTP methods for API routes
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
