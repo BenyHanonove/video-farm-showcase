@@ -44,6 +44,10 @@ export function createProductionLayers(
     .all([region, accountId])
     .apply(([r, a]) => buildSsmParameterArn(r, a, openRouterKeyParam(stage)));
 
+  const capParamArn = $util
+    .all([region, accountId])
+    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/limits/video-max-usd`));
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ProductionDomain", {
     handler: "domain/domain.handler.handler",
@@ -96,7 +100,7 @@ export function createProductionLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn, openRouterKeyArn],
+        resources: [defaultsParamArn, openRouterKeyArn, capParamArn],
       },
       {
         actions: ["states:StartExecution"],

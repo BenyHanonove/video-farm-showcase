@@ -1,5 +1,5 @@
 // External AWS SDK clients and Zod
-import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
@@ -36,7 +36,7 @@ import {
 } from "@vf/providers";
 
 // Domain video types and table schemas
-import type { CostEntry, RawScene, VideoPackage } from "@vf/production/domain/video.domain";
+import { parseVideoMaxUsd, usageUsd, type CostEntry, type RawScene, type VideoPackage } from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
 import { finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
@@ -116,9 +116,6 @@ export interface BuildDeps {
 }
 
 const ASSET_GENERATION_CONCURRENCY = 3;
-
-// Per-video promise chain to serialize read-modify-write cost upserts under bounded concurrency
-const costWriteChains = new Map<string, Promise<void>>();
 
 function isS3NotFound(error: Error | object | null | undefined): boolean {
   if (!error || typeof error !== "object") return false;
@@ -265,7 +262,7 @@ async function prepareStep(
   }
 }
 
-// Idempotently upsert a step/asset cost entry keyed by `key` and record step status on the Video item
+// Idempotently upsert one cost entry under its own map key with a single atomic update (no read-modify-write)
 export async function recordStepCost(
   deps: BuildDeps,
   input: {
@@ -274,65 +271,89 @@ export async function recordStepCost(
     step: string;
     key: string;
     usd: number;
+    estimated?: boolean;
     provider?: string;
     model?: string;
     units?: number;
     extraSet?: { expr: string; values: JsonObject };
   },
 ): Promise<void> {
-  const lockKey = `${input.channelId}:${input.videoId}`;
-  const prev = costWriteChains.get(lockKey) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(async () => {
-    const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
-    const existingRes = await videoRead.get({ channelId: input.channelId, id: input.videoId });
-    if (!existingRes.ok) {
-      throw new Error(existingRes.error.message);
-    }
-    const existing = ((existingRes.data ? existingRes.data.costEntries : []) ?? []).slice();
-    const entry: CostEntry = {
-      step: input.step,
-      provider: input.provider ?? "unknown",
-      model: input.model ?? "unknown",
-      usd: input.usd,
-      units: input.units ?? 1,
-      key: input.key,
-    };
-    const matchIdx = existing.findIndex((e) => e.key === input.key);
-    if (matchIdx >= 0) {
-      existing[matchIdx] = entry;
-    } else {
-      existing.push(entry);
-    }
-
-    const now = Date.now();
-    const extraExpr = input.extraSet ? `, ${input.extraSet.expr}` : "";
-    const videoWrite = new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema);
-    const updateRes = await videoWrite.update(
-      { channelId: input.channelId, id: input.videoId },
-      {
-        UpdateExpression: `SET costEntries = :entries, #steps.#s = :state, #ts = :now${extraExpr}`,
-        ExpressionAttributeNames: { "#steps": "steps", "#s": input.step, "#ts": "timestamp" },
-        ExpressionAttributeValues: {
-          ":entries": existing,
-          ":state": { status: "done", startedAt: now, finishedAt: now, attempts: 1, costUsd: entry.usd },
-          ":now": now,
-          ...(input.extraSet?.values ?? {}),
-        },
+  const entry: CostEntry = {
+    step: input.step,
+    provider: input.provider ?? "unknown",
+    model: input.model ?? "unknown",
+    usd: input.usd,
+    units: input.units ?? 1,
+    key: input.key,
+    ...(input.estimated ? { estimated: true } : {}),
+  };
+  const now = Date.now();
+  const extraExpr = input.extraSet ? `, ${input.extraSet.expr}` : "";
+  const videoWrite = new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema);
+  const updateRes = await videoWrite.update(
+    { channelId: input.channelId, id: input.videoId },
+    {
+      UpdateExpression: `SET #costs.#k = :entry, #steps.#s = :state, #ts = :now${extraExpr}`,
+      ExpressionAttributeNames: { "#costs": "costs", "#k": input.key, "#steps": "steps", "#s": input.step, "#ts": "timestamp" },
+      ExpressionAttributeValues: {
+        ":entry": entry,
+        ":state": { status: "done", startedAt: now, finishedAt: now, attempts: 1, costUsd: entry.usd },
+        ":now": now,
+        ...(input.extraSet?.values ?? {}),
       },
-    );
-    if (!updateRes.ok) {
-      throw new Error(updateRes.error.message);
-    }
-  });
-
-  costWriteChains.set(lockKey, next);
-  try {
-    await next;
-  } finally {
-    if (costWriteChains.get(lockKey) === next) {
-      costWriteChains.delete(lockKey);
-    }
+    },
+  );
+  if (!updateRes.ok) {
+    throw new Error(updateRes.error.message);
   }
+}
+
+// Cap lookup cached for five minutes per stage
+const CAP_TTL_MS = 300_000;
+const capCache = new Map<string, { value: number; at: number }>();
+
+// Test seam: forget cached caps
+export function resetCostCapCache(): void {
+  capCache.clear();
+}
+
+// Per-video spend cap from SSM (/vf/<stage>/limits/video-max-usd); absent or invalid values use the default
+async function readVideoCap(deps: BuildDeps): Promise<number> {
+  const cached = capCache.get(deps.stage);
+  if (cached && Date.now() - cached.at < CAP_TTL_MS) return cached.value;
+  let raw: string | undefined;
+  try {
+    const res = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/limits/video-max-usd` }));
+    raw = res.Parameter?.Value;
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "ParameterNotFound")) throw error;
+  }
+  const value = parseVideoMaxUsd(raw);
+  capCache.set(deps.stage, { value, at: Date.now() });
+  return value;
+}
+
+// Refuse more provider spend once the video has reached its cap
+export async function assertWithinCap(
+  deps: BuildDeps,
+  channelId: string,
+  videoId: string,
+): Promise<LayerResponse<{ totalUsd: number }>> {
+  const res = await deps.doc.send(
+    new GetCommand({
+      TableName: deps.videoTable,
+      Key: { channelId, id: videoId },
+      ProjectionExpression: "#c",
+      ExpressionAttributeNames: { "#c": "costs" },
+    }),
+  );
+  const costs = (res.Item?.costs ?? {}) as Record<string, { usd?: number }>;
+  const totalUsd = Object.values(costs).reduce((sum, e) => sum + (typeof e.usd === "number" ? e.usd : 0), 0);
+  const cap = await readVideoCap(deps);
+  if (totalUsd >= cap) {
+    return err("Policy", `Video cost cap exceeded (${totalUsd} of ${cap} USD)`);
+  }
+  return ok({ totalUsd });
 }
 
 // Put a JSON object into S3
@@ -401,6 +422,8 @@ export async function buildResearch(
   const prep = await prepareStep(deps, input.channelId, "research");
   if (!prep.ok) return prep;
   const { setting, providers } = prep.data;
+  const cap = await assertWithinCap(deps, input.channelId, input.videoId);
+  if (!cap.ok) return cap;
   const pitchRead = new DynamoReadModel(deps.doc, deps.pitchTable, PitchReadTableSchema);
   const pitchRes = await pitchRead.get({ channelId: input.channelId, id: input.pitchId });
   const pitch = pitchRes.ok ? pitchRes.data : null;
@@ -420,7 +443,7 @@ export async function buildResearch(
     key: "research",
     provider: setting.provider,
     model: setting.model,
-    usd: res.usage.usd ?? 0,
+    ...usageUsd(res.usage, "chat"),
     units: (res.usage.inputTokens ?? 0) + (res.usage.outputTokens ?? 0),
   });
   return ok({ researchKey: key });
@@ -520,6 +543,8 @@ export async function buildScript(
   const prep = await prepareStep(deps, input.channelId, "script");
   if (!prep.ok) return prep;
   const { setting, providers } = prep.data;
+  const cap = await assertWithinCap(deps, input.channelId, input.videoId);
+  if (!cap.ok) return cap;
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
@@ -539,7 +564,7 @@ export async function buildScript(
     key: "script",
     provider: setting.provider,
     model: setting.model,
-    usd: res.usage.usd ?? 0,
+    ...usageUsd(res.usage, "chat"),
     units: (res.usage.inputTokens ?? 0) + (res.usage.outputTokens ?? 0),
     extraSet: { expr: "scriptKey = :sk", values: { ":sk": key } },
   });
@@ -555,6 +580,8 @@ export async function buildPlanScenesDraft(
   const prep = await prepareStep(deps, input.channelId, "scenes");
   if (!prep.ok) return prep;
   const { setting, providers } = prep.data;
+  const cap = await assertWithinCap(deps, input.channelId, input.videoId);
+  if (!cap.ok) return cap;
   const channelRead = new DynamoReadModel(deps.doc, deps.channelTable, ChannelReadTableSchema);
   const chRes = await channelRead.get({ owner: ctx.ownerId, id: input.channelId });
   const ch = chRes.ok ? chRes.data : null;
@@ -575,7 +602,7 @@ export async function buildPlanScenesDraft(
     key: "scenes",
     provider: setting.provider,
     model: setting.model,
-    usd: res.usage.usd ?? 0,
+    ...usageUsd(res.usage, "chat"),
     units: rawScenes.length,
   });
 
@@ -626,6 +653,8 @@ export async function buildGenerateAssets(
     const audioKey = sceneAssetKey(input.channelId, input.videoId, scene, "tts");
 
     if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, imgKey))) {
+      const imgCap = await assertWithinCap(deps, input.channelId, input.videoId);
+      if (!imgCap.ok) throw new Error(imgCap.error.message);
       const img = await imgProviders.image.generate({
         model: imageSetting.model,
         fallbackModel: imageSetting.fallbackModel,
@@ -647,12 +676,14 @@ export async function buildGenerateAssets(
         key: imgKey,
         provider: imageSetting.provider,
         model: imageSetting.model,
-        usd: img.usage.usd ?? 0,
+        ...usageUsd(img.usage, "image"),
         units: 1,
       });
     }
 
     if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, audioKey))) {
+      const audioCap = await assertWithinCap(deps, input.channelId, input.videoId);
+      if (!audioCap.ok) throw new Error(audioCap.error.message);
       const audio = await voiceProviders.speech.synthesize({
         model: voiceSetting.model,
         fallbackModel: voiceSetting.fallbackModel,
@@ -674,7 +705,7 @@ export async function buildGenerateAssets(
         key: audioKey,
         provider: voiceSetting.provider,
         model: voiceSetting.model,
-        usd: audio.usage.usd ?? 0,
+        ...usageUsd(audio.usage, "speech"),
         units: 1,
       });
     }
@@ -701,6 +732,8 @@ export async function buildFinalize(
   if (!thumbPrep.ok) return thumbPrep;
   const { setting: metaSetting, providers: metaProviders } = metaPrep.data;
   const { setting: thumbSetting, providers: thumbProviders } = thumbPrep.data;
+  const cap = await assertWithinCap(deps, input.channelId, input.videoId);
+  if (!cap.ok) return cap;
 
   const metaRes = await metaProviders.chat.complete({
     model: metaSetting.model,
@@ -710,6 +743,8 @@ export async function buildFinalize(
   });
   const parsed = parseFinalizeResponse(metaRes.data);
   if (!parsed.ok) return parsed;
+  const thumbCap = await assertWithinCap(deps, input.channelId, input.videoId);
+  if (!thumbCap.ok) return thumbCap;
   const thumb = await thumbProviders.image.generate({
     model: thumbSetting.model,
     fallbackModel: thumbSetting.fallbackModel,
@@ -729,6 +764,8 @@ export async function buildFinalize(
     videoKey,
   };
 
+  const metaUsage = usageUsd(metaRes.usage, "chat");
+  const thumbUsage = usageUsd(thumb.usage, "image");
   await recordStepCost(deps, {
     channelId: input.channelId,
     videoId: input.videoId,
@@ -736,7 +773,8 @@ export async function buildFinalize(
     key: "finalize",
     provider: metaSetting.provider,
     model: metaSetting.model,
-    usd: (metaRes.usage.usd ?? 0) + (thumb.usage.usd ?? 0),
+    usd: metaUsage.usd + thumbUsage.usd,
+    estimated: metaUsage.estimated || thumbUsage.estimated,
     units: 1,
   });
   // Alias #pkg safely with dedicated update to keep expression names clean

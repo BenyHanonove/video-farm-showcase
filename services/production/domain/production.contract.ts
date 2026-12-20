@@ -46,6 +46,7 @@ export const CostEntrySchema = z
     usd: z.number().finite().nonnegative(),
     units: z.number().finite().nonnegative(),
     key: z.string().optional(),
+    estimated: z.boolean().optional(),
   })
   .strict();
 
@@ -175,7 +176,7 @@ export const VideoRecordSchema = z
     manifestKey: z.string().optional(),
     sceneCount: z.number().int().nonnegative().optional(),
     durationSec: z.number().finite().nonnegative().optional(),
-    costEntries: z.array(CostEntrySchema).default([]),
+    costs: z.record(z.string(), CostEntrySchema).default({}),
     package: VideoPackageSchema.optional(),
     drive: DriveArchiveSchema.optional(),
     reviewComments: z.array(ReviewCommentSchema).default([]),

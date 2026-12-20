@@ -19,7 +19,7 @@ function record(id: string, createdAt: number, usd = 0, owner = "owner-1"): Reco
     pitchId: id,
     status: "awaiting_approval",
     steps: {},
-    costEntries: usd > 0 ? [{ step: "s", provider: "p", model: "m", usd, units: 1, key: id }] : [],
+    costs: usd > 0 ? { [id]: { step: "s", provider: "p", model: "m", usd, units: 1, key: id } } : {},
     reviewComments: [],
     createdAt,
     timestamp: createdAt,

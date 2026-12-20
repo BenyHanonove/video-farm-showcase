@@ -53,7 +53,7 @@ function makeFakeDeps(
               id: cmd.input.Key?.id,
               pitchId: cmd.input.Key?.id,
               status: "preparing",
-              costEntries: [...store.costEntries],
+              costs: Object.fromEntries(store.costEntries.map((e) => [e.key ?? "", e])),
               steps: { ...store.steps },
               reviewComments: [],
               createdAt: 1000,
@@ -67,8 +67,11 @@ function makeFakeDeps(
       if (cmd instanceof UpdateCommand) {
         const values = cmd.input.ExpressionAttributeValues ?? {};
         const names = cmd.input.ExpressionAttributeNames ?? {};
-        if (Array.isArray(values[":entries"])) {
-          store.costEntries = [...(values[":entries"] as CostEntry[])];
+        const entry = values[":entry"] as CostEntry | undefined;
+        if (entry && typeof names["#k"] === "string") {
+          const idx = store.costEntries.findIndex((e) => e.key === names["#k"]);
+          if (idx >= 0) store.costEntries[idx] = entry;
+          else store.costEntries.push(entry);
         }
         const stepKey = names["#s"];
         if (typeof stepKey === "string" && values[":state"] !== undefined) {

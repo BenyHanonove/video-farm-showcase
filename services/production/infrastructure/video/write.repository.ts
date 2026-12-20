@@ -34,7 +34,7 @@ export async function createQueuedVideo(
     status: "queued",
     attempt: 1,
     steps: {},
-    costEntries: [],
+    costs: {},
     reviewComments: [],
     createdAt: now,
     timestamp: now,

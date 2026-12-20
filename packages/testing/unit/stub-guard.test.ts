@@ -118,7 +118,7 @@ describe("stub honesty guardrails", () => {
               videoKey: `videos/ch-1/v-stub/render/${STUB_MARKER}.mp4`,
             },
             steps: {},
-            costEntries: [],
+            costs: {},
             totalCostUsd: 0,
             reviewComments: [],
             createdAt: 1,

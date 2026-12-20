@@ -25,7 +25,7 @@ const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" }
 
 function rec(status: string): Record<string, object | string | number> {
   return {
-    owner: "owner-1", channelId: "CH", id: "V", pitchId: "V", status, attempt: 2, steps: {}, costEntries: [],
+    owner: "owner-1", channelId: "CH", id: "V", pitchId: "V", status, attempt: 2, steps: {}, costs: {},
     reviewComments: [], createdAt: 1, timestamp: 5, lastEditor: "workflow",
   };
 }

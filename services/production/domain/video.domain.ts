@@ -21,6 +21,7 @@ export interface CostEntry {
   usd: number;
   units: number;
   key?: string;
+  estimated?: boolean;
 }
 
 export interface StepState {
@@ -61,7 +62,7 @@ export interface VideoRecord {
   manifestKey?: string;
   sceneCount?: number;
   durationSec?: number;
-  costEntries: CostEntry[];
+  costs: Record<string, CostEntry>;
   package?: VideoPackage;
   drive?: DriveArchive;
   reviewComments: Array<{ at: number; text: string; scope: string }>;
@@ -205,6 +206,27 @@ export function buildManifest(input: {
   };
 }
 
+// Per-video spend cap in USD used when the SSM limit is absent or invalid
+export const DEFAULT_VIDEO_MAX_USD = 10;
+
+// Conservative estimates charged when a provider reports no usable usage
+export const ESTIMATED_USD: Record<"chat" | "image" | "speech", number> = { chat: 0.05, image: 0.08, speech: 0.03 };
+
+// Provider-reported spend when finite and non-negative, otherwise the estimate (flagged)
+export function usageUsd(usage: { usd?: number }, kind: "chat" | "image" | "speech"): { usd: number; estimated: boolean } {
+  const reported = usage.usd;
+  if (typeof reported === "number" && Number.isFinite(reported) && reported >= 0) {
+    return { usd: reported, estimated: false };
+  }
+  return { usd: ESTIMATED_USD[kind], estimated: true };
+}
+
+// Parse an SSM cap value; anything but a positive finite number falls back to the default
+export function parseVideoMaxUsd(raw: string | undefined): number {
+  const n = raw === undefined ? NaN : Number(raw.trim());
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_VIDEO_MAX_USD;
+}
+
 // Compute total cost and breakdowns by step and by model on read
 export function computeCostSummary(entries: CostEntry[]): {
   totalUsd: number;
@@ -231,7 +253,7 @@ export function toVideoDto(
   record: VideoRecord,
   urls?: { videoUrl?: string; thumbUrl?: string },
 ): VideoDto {
-  const { totalUsd } = computeCostSummary(record.costEntries ?? []);
+  const { totalUsd } = computeCostSummary(Object.values(record.costs ?? {}));
   return {
     id: record.id,
     channelId: record.channelId,
@@ -244,7 +266,7 @@ export function toVideoDto(
     ...(record.manifestKey ? { manifestKey: record.manifestKey } : {}),
     ...(record.sceneCount !== undefined ? { sceneCount: record.sceneCount } : {}),
     ...(record.durationSec !== undefined ? { durationSec: record.durationSec } : {}),
-    costEntries: record.costEntries ?? [],
+    costEntries: Object.values(record.costs ?? {}),
     totalCostUsd: totalUsd,
     ...(record.package
       ? {
