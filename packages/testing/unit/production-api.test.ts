@@ -9,7 +9,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { ok, type Invoker } from "@vf/shared";
 
 // API route handler and DTO contracts under test
-import { createProductionApiHandler } from "@vf/production/api/production.routes";
+import { createProductionApiHandler } from "@vf/production/api/index";
 import {
   RenderJobTableSchema,
   VideoDtoSchema,

@@ -10,7 +10,7 @@ import { err, ok, type Invoker } from "@vf/shared";
 import type { JsonValue } from "@vf/shared/json.types";
 
 // API route handler under test
-import { createChannelsApiHandler } from "@vf/channels/api/channels.routes";
+import { createChannelsApiHandler } from "@vf/channels/api/index";
 
 const VALID_ULID = "01J00000000000000000000001";
 
