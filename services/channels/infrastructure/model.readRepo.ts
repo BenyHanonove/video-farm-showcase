@@ -8,8 +8,8 @@ import { err, ok, type JsonObject, type LayerResponse, type ModelStep, type Mode
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 
 // Domain model step list and table schema
-import { MODEL_STEPS } from "@vf/channels/domain/channel";
-import { ModelSettingTableSchema, type ModelSettingRecordContract } from "@vf/channels/domain/contracts";
+import { MODEL_STEPS } from "@vf/channels/domain/channel.domain";
+import { ModelSettingTableSchema, type ModelSettingRecordContract } from "@vf/channels/domain/channels.contract";
 
 export interface EffectiveModelSetting extends ModelStepConfig {
   step: ModelStep;

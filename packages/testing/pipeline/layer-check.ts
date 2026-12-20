@@ -48,7 +48,7 @@ export function classifyFile(relPath: string): ServiceLayerInfo | null {
   const service = svcMatch[1]!;
   const folder = svcMatch[2] as "domain" | "application" | "infrastructure" | "api";
   const rest = svcMatch[3]!;
-  if (rest === "main.ts" || rest.endsWith("/main.ts")) {
+  if (rest === "main.ts" || rest.endsWith("/main.ts") || rest.endsWith(".handler.ts")) {
     return { service, layer: "main" };
   }
   return { service, layer: folder };
@@ -432,10 +432,10 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
   for (const file of files) {
     const rel = normalizeRel(relative(rootDir, file));
 
-    // Rule 1: services/*/application/queries.ts must not import write repos or invoke write ops
-    if (/^services\/[^/]+\/application\/queries\.ts$/.test(rel)) {
+    // Rule 1: services/*/application/(queries.ts|*.query.ts) must not import write repos or invoke write ops
+    if (/^services\/[^/]+\/application\/(queries|[^/]+\.query)\.ts$/.test(rel)) {
       for (const spec of extractSpecifiers(file)) {
-        if (spec.includes("-write-repo")) {
+        if (spec.includes("-write-repo") || spec.includes(".writeRepo")) {
           violations.add(`[CQRS] CQRS violation: ${rel} must not import write repository "${spec}"`);
         }
       }
@@ -448,8 +448,8 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
       }
     }
 
-    // Rule 2: services/*/infrastructure/*-read-repo.ts must not import write commands or DynamoWriteModel
-    if (/^services\/[^/]+\/infrastructure\/[^/]+-read-repo\.ts$/.test(rel)) {
+    // Rule 2: services/*/infrastructure/(*-read-repo.ts|*.readRepo.ts) must not import write commands or DynamoWriteModel
+    if (/^services\/[^/]+\/infrastructure\/[^/]+(-read-repo|\.readRepo)\.ts$/.test(rel)) {
       const content = readFileSync(file, "utf8");
       const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
       for (const name of extractImportedNames(sf)) {
@@ -459,8 +459,8 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
       }
     }
 
-    // Rule 3: services/*/infrastructure/*-write-repo.ts must not import ScanCommand
-    if (/^services\/[^/]+\/infrastructure\/[^/]+-write-repo\.ts$/.test(rel)) {
+    // Rule 3: services/*/infrastructure/(*-write-repo.ts|*.writeRepo.ts) must not import ScanCommand
+    if (/^services\/[^/]+\/infrastructure\/[^/]+(-write-repo|\.writeRepo)\.ts$/.test(rel)) {
       const content = readFileSync(file, "utf8");
       const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
       for (const name of extractImportedNames(sf)) {
@@ -470,8 +470,8 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
       }
     }
 
-    // Rule 4: services/*/api/routes.ts must not invoke .command.* inside GET route branches
-    if (/^services\/[^/]+\/api\/routes\.ts$/.test(rel)) {
+    // Rule 4: services/*/api/(routes.ts|*.routes.ts) must not invoke .command.* inside GET route branches
+    if (/^services\/[^/]+\/api\/(routes|[^/]+\.routes)\.ts$/.test(rel)) {
       const content = readFileSync(file, "utf8");
       const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
       function visitRoutes(node: ts.Node): void {
@@ -481,7 +481,7 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
             if (!op.includes(".command.")) continue;
             // OAuth 2.0 browser redirects are required by spec to use HTTP GET (05-api-and-pipelines.md)
             if (
-              rel === "services/insights/api/routes.ts" &&
+              (rel === "services/insights/api/routes.ts" || rel === "services/insights/api/insights.routes.ts") &&
               op === "insights.command.completeLink" &&
               condText.includes("/youtube/oauth/callback")
             ) {

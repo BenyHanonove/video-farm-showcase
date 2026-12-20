@@ -15,31 +15,31 @@ import {
 } from "@vf/runtime";
 
 // Domain types
-import type { ChannelBible, ChannelDto, ValidatedCreateChannel } from "@vf/channels/domain/channel";
+import type { ChannelBible, ChannelDto, ValidatedCreateChannel } from "@vf/channels/domain/channel.domain";
 
 // Infrastructure CQRS read/write repositories and AI operations
 import {
   getChannel,
   listChannels,
-} from "@vf/channels/infrastructure/channel-read-repo";
+} from "@vf/channels/infrastructure/channel.readRepo";
 import {
   approveBible,
   putChannel,
   saveBible,
   setBibleGenerating,
-} from "@vf/channels/infrastructure/channel-write-repo";
+} from "@vf/channels/infrastructure/channel.writeRepo";
 import {
   listEffectiveModels,
   resolveModelStep,
-} from "@vf/channels/infrastructure/model-read-repo";
-import { putModelSetting } from "@vf/channels/infrastructure/model-write-repo";
+} from "@vf/channels/infrastructure/model.readRepo";
+import { putModelSetting } from "@vf/channels/infrastructure/model.writeRepo";
 import {
   aiGenerateBible,
   aiIsModelValid,
   aiListModels,
   aiReviseBible,
   publishChannelEvent,
-} from "@vf/channels/infrastructure/ai-ops";
+} from "@vf/channels/infrastructure/ai.ops";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));

@@ -14,8 +14,8 @@ import type { GsiDefinition } from "@vf/shared";
 import {
   ChannelTableSchema,
   ModelSettingTableSchema,
-} from "@vf/channels/domain/contracts";
-import { PitchTableSchema } from "@vf/pitches/domain/contracts";
+} from "@vf/channels/domain/channels.contract";
+import { PitchTableSchema } from "@vf/pitches/domain/pitches.contract";
 import {
   RenderJobTableSchema,
   VideoTableSchema,

@@ -29,14 +29,14 @@ export function createPitchesLayers(
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("PitchesDomain", {
-    handler: "domain/main.handler",
+    handler: "domain/domain.handler.handler",
     timeout: "10 seconds",
     memory: "256 MB",
   });
 
   // Infrastructure adapter: Pitch RW, upstream Channel/ModelSetting RO, S3 pitches/*, SSM defaults, EventBridge
   const infraFn = new sst.aws.Function("PitchesInfrastructure", {
-    handler: "infrastructure/main.handler",
+    handler: "infrastructure/infrastructure.handler.handler",
     timeout: "300 seconds",
     memory: "1024 MB",
     environment: {
@@ -78,7 +78,7 @@ export function createPitchesLayers(
 
   // Application orchestration: invokes only its own infrastructure and domain Lambdas
   const appFn = new sst.aws.Function("PitchesApplication", {
-    handler: "application/main.handler",
+    handler: "application/application.handler.handler",
     timeout: "330 seconds",
     memory: "512 MB",
     environment: {
@@ -95,7 +95,7 @@ export function createPitchesLayers(
 
   // API entry point: invokes only its own application Lambda
   const apiFn = new sst.aws.Function("PitchesApi", {
-    handler: "api/main.handler",
+    handler: "api/api.handler.handler",
     timeout: "360 seconds",
     memory: "256 MB",
     environment: {

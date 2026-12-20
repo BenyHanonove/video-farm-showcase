@@ -9,7 +9,7 @@ import {
   validateBible,
   validateCreateChannel,
   validateSetModel,
-} from "@vf/channels/domain/channel";
+} from "@vf/channels/domain/channel.domain";
 
 // Composition root for vf-[dev-]channels-domain (no AWS permissions)
 export const handler = createLayerHandler({

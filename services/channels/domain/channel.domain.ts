@@ -17,7 +17,7 @@ import {
   CreateChannelRequestSchema,
   MODEL_STEP_VALUES,
   SetModelRequestSchema,
-} from "@vf/channels/domain/contracts";
+} from "@vf/channels/domain/channels.contract";
 
 // Channel lifecycle and bible status enums
 export type ChannelStatus = "draft" | "active" | "paused";

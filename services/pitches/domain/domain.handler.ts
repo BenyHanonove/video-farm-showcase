@@ -10,7 +10,7 @@ import {
   dedupePitchCandidates,
   type PitchCandidate,
   type PitchStatus,
-} from "@vf/pitches/domain/pitch";
+} from "@vf/pitches/domain/pitch.domain";
 
 // Composition root for vf-[dev-]pitches-domain (no AWS permissions)
 export const handler = createLayerHandler({

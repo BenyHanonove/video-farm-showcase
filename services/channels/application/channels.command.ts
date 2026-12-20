@@ -8,7 +8,7 @@ import type {
   CreateChannelInput,
   ValidatedCreateChannel,
   ValidatedSetModel,
-} from "@vf/channels/domain/channel";
+} from "@vf/channels/domain/channel.domain";
 
 // Validate create input in domain, then persist in infrastructure
 export async function createChannelCommand(

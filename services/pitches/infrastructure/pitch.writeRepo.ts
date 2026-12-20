@@ -14,12 +14,12 @@ import {
   toPitchDto,
   type PitchBrief,
   type PitchDto,
-} from "@vf/pitches/domain/pitch";
-import { PitchTableSchema, type PitchRecordContract } from "@vf/pitches/domain/contracts";
+} from "@vf/pitches/domain/pitch.domain";
+import { PitchTableSchema, type PitchRecordContract } from "@vf/pitches/domain/pitches.contract";
 import {
   findPitchById,
   getPitchRecordByKey,
-} from "@vf/pitches/infrastructure/pitch-read-repo";
+} from "@vf/pitches/infrastructure/pitch.readRepo";
 
 // Create N generating placeholder pitch records
 export async function createPlaceholders(

@@ -5,7 +5,7 @@ import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 import {
   getPitchQuery,
   listPitchesQuery,
-} from "@vf/pitches/application/queries";
+} from "@vf/pitches/application/pitches.query";
 import {
   approvePitchCommand,
   batchPitchesCommand,
@@ -14,7 +14,7 @@ import {
   rejectPitchCommand,
   runGeneratePitchesJob,
   runRevisePitchJob,
-} from "@vf/pitches/application/commands";
+} from "@vf/pitches/application/pitches.command";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

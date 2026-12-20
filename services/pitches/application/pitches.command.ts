@@ -7,7 +7,7 @@ import type {
   PitchBrief,
   PitchCandidate,
   PitchDto,
-} from "@vf/pitches/domain/pitch";
+} from "@vf/pitches/domain/pitch.domain";
 
 interface UpstreamChannel {
   id: string;

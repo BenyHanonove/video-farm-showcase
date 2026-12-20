@@ -9,8 +9,8 @@ import { err, ok, type LayerResponse, type RequestContext } from "@vf/shared";
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 
 // Domain pitch types, DTO projection, and table schema
-import { toPitchDto, type PitchDto } from "@vf/pitches/domain/pitch";
-import { PitchTableSchema, type PitchRecordContract } from "@vf/pitches/domain/contracts";
+import { toPitchDto, type PitchDto } from "@vf/pitches/domain/pitch.domain";
+import { PitchTableSchema, type PitchRecordContract } from "@vf/pitches/domain/pitches.contract";
 
 const PITCH_STATUSES = [
   "pending_review",

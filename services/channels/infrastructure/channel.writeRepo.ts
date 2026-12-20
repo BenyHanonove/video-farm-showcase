@@ -19,9 +19,9 @@ import {
   type ChannelDto,
   type ChannelRecord,
   type ValidatedCreateChannel,
-} from "@vf/channels/domain/channel";
-import { ChannelTableSchema } from "@vf/channels/domain/contracts";
-import { getChannelRecord } from "@vf/channels/infrastructure/channel-read-repo";
+} from "@vf/channels/domain/channel.domain";
+import { ChannelTableSchema } from "@vf/channels/domain/channels.contract";
+import { getChannelRecord } from "@vf/channels/infrastructure/channel.readRepo";
 
 // Create a channel and its per-owner name uniqueness guard item atomically
 export async function putChannel(

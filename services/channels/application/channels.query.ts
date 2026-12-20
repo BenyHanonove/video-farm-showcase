@@ -2,7 +2,7 @@
 import type { Invoker, JsonValue, LayerResponse, RequestContext } from "@vf/shared";
 
 // Domain DTO types
-import type { ChannelDto } from "@vf/channels/domain/channel";
+import type { ChannelDto } from "@vf/channels/domain/channel.domain";
 
 // List all channels owned by the authenticated caller (read-only)
 export async function listChannelsQuery(

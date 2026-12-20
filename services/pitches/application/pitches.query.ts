@@ -2,7 +2,7 @@
 import type { Invoker, LayerResponse, RequestContext } from "@vf/shared";
 
 // Domain pitch DTO type
-import type { PitchDto } from "@vf/pitches/domain/pitch";
+import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
 
 // List pitches filtered by status (default pending_review) and optional channelId (read-only)
 export async function listPitchesQuery(

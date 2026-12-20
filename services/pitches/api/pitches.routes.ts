@@ -29,7 +29,7 @@ import {
   CommentPitchRequestSchema,
   GeneratePitchesRequestSchema,
   PitchDtoSchema,
-} from "@vf/pitches/domain/contracts";
+} from "@vf/pitches/domain/pitches.contract";
 
 const PitchDtoListSchema = z.array(PitchDtoSchema);
 

@@ -5,7 +5,7 @@ import type { LayerResponse, ModelStep, ModelStepConfig } from "@vf/shared";
 import { DynamoWriteModel, type DynamoWriteClient } from "@vf/runtime";
 
 // Domain table schema and record type
-import { ModelSettingTableSchema, type ModelSettingRecordContract } from "@vf/channels/domain/contracts";
+import { ModelSettingTableSchema, type ModelSettingRecordContract } from "@vf/channels/domain/channels.contract";
 
 export type ModelSettingRecord = ModelSettingRecordContract;
 

@@ -16,14 +16,14 @@ import {
 } from "@vf/runtime";
 
 // Domain pitch types
-import type { PitchBrief } from "@vf/pitches/domain/pitch";
+import type { PitchBrief } from "@vf/pitches/domain/pitch.domain";
 
 // Infrastructure CQRS read/write repositories and AI operations
 import {
   getPitchById,
   listPitches,
   listTopicKeys,
-} from "@vf/pitches/infrastructure/pitch-read-repo";
+} from "@vf/pitches/infrastructure/pitch.readRepo";
 import {
   approvePitch,
   createPlaceholders,
@@ -32,7 +32,7 @@ import {
   saveGeneratedPitch,
   savePitchRevision,
   setPitchRevising,
-} from "@vf/pitches/infrastructure/pitch-write-repo";
+} from "@vf/pitches/infrastructure/pitch.writeRepo";
 import {
   aiGenerateConceptThumb,
   aiGeneratePitches,
@@ -40,7 +40,7 @@ import {
   publishPitchEvent,
   readChannelUpstream,
   resolveModelUpstream,
-} from "@vf/pitches/infrastructure/ai-ops";
+} from "@vf/pitches/infrastructure/ai.ops";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));

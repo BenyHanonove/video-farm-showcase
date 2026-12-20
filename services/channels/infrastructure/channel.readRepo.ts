@@ -5,8 +5,8 @@ import { err, ok, type LayerResponse, type RequestContext } from "@vf/shared";
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 
 // Domain types and DTO projection
-import { toChannelDto, type ChannelDto } from "@vf/channels/domain/channel";
-import { ChannelTableSchema, type ChannelRecordContract } from "@vf/channels/domain/contracts";
+import { toChannelDto, type ChannelDto } from "@vf/channels/domain/channel.domain";
+import { ChannelTableSchema, type ChannelRecordContract } from "@vf/channels/domain/channels.contract";
 
 // Fetch a single channel record belonging to the caller (never reads name# guard rows)
 export async function getChannelRecord(

@@ -14,16 +14,16 @@ import {
   runGenerateBibleJob,
   runReviseBibleJob,
   setModelCommand,
-} from "@vf/channels/application/commands";
+} from "@vf/channels/application/channels.command";
 import {
   getChannelModelsQuery,
   getChannelQuery,
   listChannelsQuery,
   listModelsQuery,
-} from "@vf/channels/application/queries";
+} from "@vf/channels/application/channels.query";
 
 // Domain input types
-import type { CreateChannelInput } from "@vf/channels/domain/channel";
+import type { CreateChannelInput } from "@vf/channels/domain/channel.domain";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();

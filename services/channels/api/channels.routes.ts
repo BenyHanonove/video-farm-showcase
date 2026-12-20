@@ -32,7 +32,7 @@ import {
   ReviseBibleRequestSchema,
   SetModelRequestSchema,
   UpdateBibleRequestSchema,
-} from "@vf/channels/domain/contracts";
+} from "@vf/channels/domain/channels.contract";
 
 const ChannelDtoListSchema = z.array(ChannelDtoSchema);
 const ModelSettingDtoListSchema = z.array(ModelSettingDtoSchema);

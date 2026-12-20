@@ -9,7 +9,7 @@ import { err, ok, type JsonValue, type LayerResponse, type ModelStep, type Model
 import { buildPitchPrompt, buildPitchRevisionPrompt, createProviders } from "@vf/providers";
 
 // Domain pitch types
-import type { PitchBrief, PitchCandidate } from "@vf/pitches/domain/pitch";
+import type { PitchBrief, PitchCandidate } from "@vf/pitches/domain/pitch.domain";
 
 // Read upstream Channel record (read-only IAM)
 export async function readChannelUpstream(

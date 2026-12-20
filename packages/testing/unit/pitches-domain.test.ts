@@ -9,7 +9,7 @@ import {
   normalizeTopicKey,
   tokenJaccard,
   type PitchCandidate,
-} from "@vf/pitches/domain/pitch";
+} from "@vf/pitches/domain/pitch.domain";
 import {
   ApproveRejectPitchRequestSchema,
   BatchPitchesRequestSchema,
@@ -17,7 +17,7 @@ import {
   GeneratePitchesRequestSchema,
   PitchDtoSchema,
   PitchTableSchema,
-} from "@vf/pitches/domain/contracts";
+} from "@vf/pitches/domain/pitches.contract";
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";
