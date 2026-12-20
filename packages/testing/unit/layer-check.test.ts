@@ -73,6 +73,17 @@ describe("layer-check import rules", () => {
       assert.match(violations[0]!, /services\/pitches\/domain\/pitch\.ts/);
     });
   });
+
+  it("allows zod in shared, domain, api, and infrastructure", () => {
+    withTempRepo((dir) => {
+      writeFixture(dir, "packages/shared/src/dto.ts", `import { z } from "zod";\nexport { z };`);
+      writeFixture(dir, "services/channels/domain/schema.ts", `import { z } from "zod";\nexport { z };`);
+      writeFixture(dir, "services/channels/api/dto.ts", `import { z } from "zod";\nexport { z };`);
+      writeFixture(dir, "services/channels/infrastructure/schema.ts", `import { z } from "zod";\nexport { z };`);
+
+      assert.deepEqual(checkLayers(dir), []);
+    });
+  });
 });
 
 describe("layer-check IaC IAM rules", () => {

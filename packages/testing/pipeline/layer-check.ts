@@ -57,9 +57,9 @@ export function classifyFile(relPath: string): ServiceLayerInfo | null {
 // Allowed third-party packages per architectural layer
 function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boolean {
   if (layer === "main") return true;
-  if (layer === "domain") return false;
+  if (layer === "domain") return pkg === "zod";
   if (layer === "application") return false;
-  if (layer === "shared") return pkg === "ulid";
+  if (layer === "shared") return pkg === "ulid" || pkg === "zod";
   if (layer === "runtime") {
     return (
       pkg === "@aws-sdk/client-lambda" ||
@@ -75,6 +75,7 @@ function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boole
       pkg.startsWith("@aws-sdk/") ||
       pkg === "ulid" ||
       pkg === "uuid" ||
+      pkg === "zod" ||
       pkg.startsWith("node:")
     );
   }
@@ -84,7 +85,8 @@ function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boole
       pkg === "class-validator" ||
       pkg === "class-transformer" ||
       pkg === "reflect-metadata" ||
-      pkg === "http-status-codes"
+      pkg === "http-status-codes" ||
+      pkg === "zod"
     );
   }
   return false;
