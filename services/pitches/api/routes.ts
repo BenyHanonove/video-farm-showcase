@@ -10,8 +10,11 @@ import { z } from "zod";
 import {
   logger,
   parseInputDto,
+  parseJsonValue,
   validateOutputDto,
   type Invoker,
+  type JsonObject,
+  type JsonValue,
   type RequestContext,
   type Stage,
 } from "@vf/shared";
@@ -38,20 +41,18 @@ interface JobEventEnvelope {
   "detail-type"?: string;
   detail?: {
     op: string;
-    payload: unknown;
+    payload: JsonValue | object;
     ctx: RequestContext;
   };
 }
-
-type JsonObject = Record<string, string | number | boolean | null | undefined | object>;
 
 // Safely parse a JSON HTTP request body
 function parseJsonBody(body?: string): { ok: true; data: JsonObject } | { ok: false } {
   if (!body) return { ok: true, data: {} };
   try {
-    const parsed = JSON.parse(body) as unknown;
+    const parsed = parseJsonValue(body);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false };
-    return { ok: true, data: parsed as JsonObject };
+    return { ok: true, data: parsed };
   } catch {
     return { ok: false };
   }

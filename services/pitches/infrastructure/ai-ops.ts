@@ -44,7 +44,7 @@ export async function resolveModelUpstream(
 
 // Generate candidate pitches using configured chat provider
 export async function aiGeneratePitches(input: {
-  bible: unknown;
+  bible: JsonValue | object;
   existingTopics: string[];
   count: number;
   hint?: string;
@@ -157,7 +157,7 @@ export async function publishPitchEvent(
   events: EventBridgeClient,
   busName: string,
   detailType: string,
-  detail: unknown,
+  detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
   await events.send(
     new PutEventsCommand({

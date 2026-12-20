@@ -24,7 +24,7 @@ export default $config({
     const stage = $app.stage;
     const isLive = stage === "live";
 
-    $transform(sst.aws.Function, (args: sst.aws.FunctionArgs, _opts: unknown, name: string) => {
+    $transform(sst.aws.Function, (args: sst.aws.FunctionArgs, _opts: object, name: string) => {
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
       args.logging = {

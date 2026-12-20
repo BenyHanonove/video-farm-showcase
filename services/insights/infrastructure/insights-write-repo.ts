@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
 // Shared helpers
-import { err, loadConfig, ok, type LayerResponse } from "@vf/shared";
+import { err, loadConfig, ok, type JsonValue, type LayerResponse } from "@vf/shared";
 
 // Runtime strict CQRS write model and client interfaces
 import {
@@ -178,7 +178,7 @@ export async function publishInsightsEvent(
   events: EventBridgeClient,
   busName: string,
   detailType: string,
-  detail: unknown,
+  detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
   await events.send(
     new PutEventsCommand({

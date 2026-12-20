@@ -156,7 +156,7 @@ export async function approveBibleCommand(
 // Validate and save a per-channel model override
 export async function setModelCommand(
   invoker: Invoker,
-  input: { channelId: string; step: string; provider?: unknown; model?: unknown; params?: unknown; fallbackModel?: unknown },
+  input: { channelId: string; step: string; provider?: JsonValue; model?: JsonValue; params?: JsonValue; fallbackModel?: JsonValue },
   ctx: RequestContext,
 ): Promise<LayerResponse<JsonValue | object>> {
   const { channelId, step, ...body } = input;

@@ -43,7 +43,14 @@ export default tseslint.config(
     },
   },
   {
-    files: ["packages/shared/**/*.ts", "packages/runtime/**/*.ts", "packages/providers/**/*.ts"],
+    files: [
+      "packages/shared/**/*.ts",
+      "packages/runtime/**/*.ts",
+      "packages/providers/**/*.ts",
+      "services/channels/**/*.ts",
+      "services/pitches/**/*.ts",
+      "services/insights/**/*.ts",
+    ],
     rules: {
       "no-restricted-syntax": [
         "error",

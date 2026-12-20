@@ -1,3 +1,6 @@
+// Shared types
+import type { JsonValue } from "@vf/shared";
+
 // Runtime layer handler wrapper
 import { createLayerHandler } from "@vf/runtime";
 
@@ -13,7 +16,7 @@ export const handler = createLayerHandler({
   "channel.validateCreate": async (payload) => validateCreateChannel(payload),
   "channel.validateBible": async (payload) => validateBible(payload),
   "channel.validateSetModel": async (payload) => {
-    const p = (payload ?? {}) as { step?: string; body?: unknown };
-    return validateSetModel(p.step ?? "", p.body);
+    const p = (payload ?? {}) as { step?: string; body?: JsonValue };
+    return validateSetModel(p.step ?? "", p.body ?? null);
   },
 });

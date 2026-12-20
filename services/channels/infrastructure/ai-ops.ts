@@ -2,7 +2,7 @@
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
 // Shared helpers, provider factory, cache, and prompt templates
-import { err, ok, type LayerResponse, type ModelStepConfig } from "@vf/shared";
+import { err, ok, type JsonValue, type LayerResponse, type ModelStepConfig } from "@vf/shared";
 import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
@@ -90,7 +90,7 @@ export async function publishChannelEvent(
   events: EventBridgeClient,
   busName: string,
   detailType: string,
-  detail: unknown,
+  detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
   await events.send(
     new PutEventsCommand({

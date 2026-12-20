@@ -6,7 +6,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared types
-import type { ModelStep, ModelStepConfig, Stage } from "@vf/shared";
+import type { JsonValue, ModelStep, ModelStepConfig, Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper and CQRS DynamoDB client interfaces
 import {
@@ -44,8 +44,8 @@ import {
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-const readClient = doc as unknown as DynamoReadClient;
-const writeClient = doc as unknown as DynamoWriteClient;
+const readClient = doc as object as DynamoReadClient;
+const writeClient = doc as object as DynamoWriteClient;
 const s3 = new S3Client({});
 const ssm = new SSMClient({});
 const events = new EventBridgeClient({});
@@ -96,7 +96,7 @@ export const handler = createLayerHandler({
   "pitchRepo.reject": (payload, ctx) =>
     rejectPitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp?: number; reason?: string }, ctx),
   "ai.generatePitches": (payload) =>
-    aiGeneratePitches(payload as { bible: unknown; existingTopics: string[]; count: number; hint?: string; setting: ModelStepConfig }),
+    aiGeneratePitches(payload as { bible: JsonValue | object; existingTopics: string[]; count: number; hint?: string; setting: ModelStepConfig }),
   "ai.revisePitch": (payload) =>
     aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; setting: ModelStepConfig }),
   "ai.generateConceptThumb": (payload) =>
@@ -106,7 +106,7 @@ export const handler = createLayerHandler({
       payload as { channelId: string; pitchId: string; revision: number; prompt: string; setting: ModelStepConfig },
     ),
   "events.publish": (payload) => {
-    const p = payload as { detailType: string; detail: unknown };
+    const p = payload as { detailType: string; detail: JsonValue | object };
     return publishPitchEvent(events, busName, p.detailType, p.detail);
   },
   "jobs.dispatch": (payload) => publishPitchEvent(events, busName, "pitches.job.requested", payload),
