@@ -156,7 +156,10 @@ export function appendPitchRevision(
 }
 
 // Strip storage-only fields when projecting a PitchDto
-export function toPitchDto(record: PitchRecord, conceptThumbUrl?: string): PitchDto {
+export function toPitchDto(
+  record: Omit<PitchRecord, "lastEditor" | "rejectReason">,
+  conceptThumbUrl?: string,
+): PitchDto {
   return {
     id: record.id,
     channelId: record.channelId,

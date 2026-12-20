@@ -2,17 +2,30 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
+// External AWS S3 client type
+import type { S3Client } from "@aws-sdk/client-s3";
+
 // Shared layer contracts and error helpers
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 
-// Application use cases under test
+// Runtime read client interface
+import type { DynamoReadClient } from "@vf/runtime";
+
+// Application commands and queries under test
 import {
-  approvePitchUseCase,
-  batchPitchesUseCase,
-  generatePitchesUseCase,
-  rejectPitchUseCase,
+  approvePitchCommand,
+  batchPitchesCommand,
+  generatePitchesCommand,
+  rejectPitchCommand,
   runGeneratePitchesJob,
-} from "@vf/pitches/application/use-cases";
+} from "@vf/pitches/application/commands";
+import { getPitchQuery, listPitchesQuery } from "@vf/pitches/application/queries";
+
+// Infrastructure CQRS read repo under test
+import { listPitches } from "@vf/pitches/infrastructure/pitch-read-repo";
+
+const VALID_PITCH_ID = "01J00000000000000000000001";
+const VALID_CHANNEL_ID = "01J00000000000000000000002";
 
 const ctx: RequestContext = {
   requestId: "req-1",
@@ -20,7 +33,7 @@ const ctx: RequestContext = {
   stage: "dev",
 };
 
-describe("pitches application use cases", () => {
+describe("pitches application commands and queries", () => {
   it("requires active channel before creating generating pitches and dispatching job", async () => {
     const calls: string[] = [];
     const inactiveInvoker: Invoker = {
@@ -30,7 +43,7 @@ describe("pitches application use cases", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const denied = await generatePitchesUseCase(inactiveInvoker, { channelId: "c1", count: 2 }, ctx);
+    const denied = await generatePitchesCommand(inactiveInvoker, { channelId: "c1", count: 2 }, ctx);
     assert.equal(denied.ok, false);
     if (!denied.ok) assert.equal(denied.error.type, "Policy");
 
@@ -44,7 +57,7 @@ describe("pitches application use cases", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const allowed = await generatePitchesUseCase(activeInvoker, { channelId: "c1", count: 2 }, ctx);
+    const allowed = await generatePitchesCommand(activeInvoker, { channelId: "c1", count: 2 }, ctx);
     assert.equal(allowed.ok, true);
     assert.deepEqual(okCalls, ["channelRead.get", "pitchRepo.createPlaceholders", "jobs.dispatch"]);
   });
@@ -72,6 +85,19 @@ describe("pitches application use cases", () => {
     assert.ok(calls.includes("pitchRepo.saveGenerated"));
   });
 
+  it("routes list and get through read queries", async () => {
+    const calls: string[] = [];
+    const invoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        return ok(op === "pitchRepo.list" ? [] : { id: "p1" }) as never;
+      },
+    };
+    assert.equal((await listPitchesQuery(invoker, {}, ctx)).ok, true);
+    assert.equal((await getPitchQuery(invoker, { id: "p1" }, ctx)).ok, true);
+    assert.deepEqual(calls, ["pitchRepo.list", "pitchRepo.getById"]);
+  });
+
   it("approves pitch and publishes pitch.approved event", async () => {
     const calls: string[] = [];
     const invoker: Invoker = {
@@ -83,7 +109,7 @@ describe("pitches application use cases", () => {
       },
     };
 
-    const res = await approvePitchUseCase(invoker, { id: "p1", timestamp: 100 }, ctx);
+    const res = await approvePitchCommand(invoker, { id: "p1", timestamp: 100 }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, ["pitchRepo.approve", "events.publish"]);
   });
@@ -99,10 +125,61 @@ describe("pitches application use cases", () => {
       },
     };
 
-    const rej = await rejectPitchUseCase(invoker, { id: "p2", timestamp: 100, reason: "dup" }, ctx);
+    const rej = await rejectPitchCommand(invoker, { id: "p2", timestamp: 100, reason: "dup" }, ctx);
     assert.equal(rej.ok, true);
 
-    const batch = await batchPitchesUseCase(invoker, { approve: ["p1"], reject: ["p2"] }, ctx);
+    const batch = await batchPitchesCommand(invoker, { approve: ["p1"], reject: ["p2"] }, ctx);
     assert.equal(batch.ok, true);
+  });
+
+  it("validates byStatus GSI query items through DynamoReadModel in pitch-read-repo", async () => {
+    const fakeS3 = {} as S3Client;
+    const validClient: DynamoReadClient = {
+      async send() {
+        return {
+          Items: [
+            {
+              owner: "owner-1",
+              channelId: VALID_CHANNEL_ID,
+              id: VALID_PITCH_ID,
+              status: "pending_review",
+              statusCreatedAt: "pending_review#1000",
+              revision: 1,
+              revisions: [],
+              createdAt: 1000,
+              timestamp: 1000,
+              lastEditor: "workflow",
+            },
+          ],
+        };
+      },
+    };
+    const okRes = await listPitches(validClient, fakeS3, "pitches-table", "", { status: "pending_review" }, ctx);
+    assert.equal(okRes.ok, true);
+    if (okRes.ok) {
+      assert.equal(okRes.data.length, 1);
+      assert.equal("owner" in okRes.data[0]!, false);
+      assert.equal("statusCreatedAt" in okRes.data[0]!, false);
+    }
+
+    const corruptClient: DynamoReadClient = {
+      async send() {
+        return {
+          Items: [
+            {
+              owner: "owner-1",
+              channelId: VALID_CHANNEL_ID,
+              id: VALID_PITCH_ID,
+              status: "invalid_status",
+            },
+          ],
+        };
+      },
+    };
+    const badRes = await listPitches(corruptClient, fakeS3, "pitches-table", "", { status: "pending_review" }, ctx);
+    assert.equal(badRes.ok, false);
+    if (!badRes.ok) {
+      assert.equal(badRes.error.type, "Upstream");
+    }
   });
 });

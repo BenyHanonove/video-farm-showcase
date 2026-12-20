@@ -20,7 +20,7 @@ interface UpstreamChannel {
 }
 
 // Validate active channel, create generating placeholders, and dispatch async job
-export async function generatePitchesUseCase(
+export async function generatePitchesCommand(
   invoker: Invoker,
   input: { channelId: string; count: number; hint?: string },
   ctx: RequestContext,
@@ -125,30 +125,8 @@ export async function runGeneratePitchesJob(
   return ok({ saved });
 }
 
-// List pitches filtered by status (default pending_review) and optional channelId
-export async function listPitchesUseCase(
-  invoker: Invoker,
-  input: { status?: string; channelId?: string; limit?: number },
-  ctx: RequestContext,
-): Promise<LayerResponse<PitchDto[]>> {
-  return invoker.call<PitchDto[]>("infrastructure", "pitchRepo.list", {
-    status: input.status || "pending_review",
-    channelId: input.channelId,
-    limit: input.limit,
-  }, ctx);
-}
-
-// Get a single pitch by id
-export async function getPitchUseCase(
-  invoker: Invoker,
-  input: { id: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<PitchDto>> {
-  return invoker.call<PitchDto>("infrastructure", "pitchRepo.getById", input, ctx);
-}
-
 // Transition pending_review -> revising and dispatch async revision job
-export async function commentPitchUseCase(
+export async function commentPitchCommand(
   invoker: Invoker,
   input: { id: string; text: string; timestamp: number },
   ctx: RequestContext,
@@ -214,7 +192,7 @@ export async function runRevisePitchJob(
 }
 
 // Approve a pending_review pitch and publish pitch.approved
-export async function approvePitchUseCase(
+export async function approvePitchCommand(
   invoker: Invoker,
   input: { id: string; timestamp?: number },
   ctx: RequestContext,
@@ -236,7 +214,7 @@ export async function approvePitchUseCase(
 }
 
 // Reject a pitch while preserving topicKey in the dedupe history
-export async function rejectPitchUseCase(
+export async function rejectPitchCommand(
   invoker: Invoker,
   input: { id: string; timestamp?: number; reason?: string },
   ctx: RequestContext,
@@ -245,23 +223,23 @@ export async function rejectPitchUseCase(
 }
 
 // Apply approve/reject/comment decisions independently and report per-id outcomes
-export async function batchPitchesUseCase(
+export async function batchPitchesCommand(
   invoker: Invoker,
-  input: { approve?: string[]; reject?: string[]; comments?: Record<string, string> },
+  input: { approve?: string[]; reject?: string[]; comments?: Record<string, string>; timestamp?: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<Record<string, { ok: boolean; status?: string; error?: string }>>> {
   const results: Record<string, { ok: boolean; status?: string; error?: string }> = {};
 
   for (const id of input.approve ?? []) {
-    const r = await approvePitchUseCase(invoker, { id }, ctx);
+    const r = await approvePitchCommand(invoker, { id }, ctx);
     results[id] = r.ok ? { ok: true, status: "approved" } : { ok: false, error: r.error.message };
   }
   for (const id of input.reject ?? []) {
-    const r = await rejectPitchUseCase(invoker, { id }, ctx);
+    const r = await rejectPitchCommand(invoker, { id }, ctx);
     results[id] = r.ok ? { ok: true, status: "rejected" } : { ok: false, error: r.error.message };
   }
   for (const [id, text] of Object.entries(input.comments ?? {})) {
-    const r = await commentPitchUseCase(invoker, { id, text, timestamp: 0 }, ctx);
+    const r = await commentPitchCommand(invoker, { id, text, timestamp: 0 }, ctx);
     results[id] = r.ok ? { ok: true, status: "revising" } : { ok: false, error: r.error.message };
   }
 

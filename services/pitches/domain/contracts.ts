@@ -1,0 +1,148 @@
+// External schema validation library
+import { z } from "zod";
+
+// Shared DTO primitives and DynamoDB table schema helper
+import {
+  defineDynamoTable,
+  LastEditorSchema,
+  TimestampSchema,
+  UlidSchema,
+} from "@vf/shared";
+
+// Allowed pitch lifecycle statuses
+export const PitchStatusSchema = z.enum([
+  "generating",
+  "pending_review",
+  "revising",
+  "approved",
+  "rejected",
+  "failed",
+]);
+
+// Structured pitch brief schema
+export const PitchBriefSchema = z.object({
+  hook: z.string(),
+  story: z.string(),
+  angle: z.string(),
+  ending: z.string(),
+});
+
+// Pitch revision history entry schema
+export const PitchRevisionSchema = z.object({
+  n: z.number().int().positive(),
+  title: z.string(),
+  brief: PitchBriefSchema,
+  conceptThumbKey: z.string().optional(),
+  comment: z.string().optional(),
+  at: TimestampSchema,
+});
+
+// Pitch generation/revision failure metadata schema
+export const PitchFailureSchema = z.object({
+  step: z.string(),
+  message: z.string(),
+});
+
+// Inbound request DTO schemas (strict to reject unexpected fields)
+export const GeneratePitchesRequestSchema = z
+  .object({
+    count: z.number().int().min(1).max(10),
+    hint: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+export const CommentPitchRequestSchema = z
+  .object({
+    text: z.string().trim().min(1, "Comment text is required"),
+    timestamp: TimestampSchema,
+  })
+  .strict();
+
+export const ApproveRejectPitchRequestSchema = z
+  .object({
+    timestamp: TimestampSchema,
+    reason: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
+export const BatchPitchesRequestSchema = z
+  .object({
+    approve: z.array(z.string().min(1)).min(1).optional(),
+    reject: z.array(z.string().min(1)).min(1).optional(),
+    comments: z.record(z.string().min(1), z.string().trim().min(1)).optional(),
+    timestamp: TimestampSchema,
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    const approveIds = val.approve ?? [];
+    const rejectIds = val.reject ?? [];
+    const commentIds = Object.keys(val.comments ?? {});
+
+    if (approveIds.length === 0 && rejectIds.length === 0 && commentIds.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        message: "At least one approve, reject, or comment decision is required",
+      });
+      return;
+    }
+
+    const seen = new Set<string>();
+    for (const id of [...approveIds, ...rejectIds, ...commentIds]) {
+      if (seen.has(id)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Duplicate pitch id "${id}" in batch request`,
+        });
+      }
+      seen.add(id);
+    }
+  });
+
+// Outbound public DTO schema (strict; excludes storage-only owner, statusCreatedAt, lastEditor, rejectReason)
+export const PitchDtoSchema = z
+  .object({
+    id: UlidSchema,
+    channelId: UlidSchema,
+    status: PitchStatusSchema,
+    revision: z.number().int().positive(),
+    title: z.string().optional(),
+    brief: PitchBriefSchema.optional(),
+    conceptThumbKey: z.string().optional(),
+    conceptThumbUrl: z.string().optional(),
+    revisions: z.array(PitchRevisionSchema),
+    topicKey: z.string().optional(),
+    failure: PitchFailureSchema.optional(),
+    createdAt: TimestampSchema,
+    timestamp: TimestampSchema,
+  })
+  .strict();
+
+// Full DynamoDB record schema (including storage-only fields)
+export const PitchRecordSchema = PitchDtoSchema.omit({ conceptThumbUrl: true })
+  .extend({
+    owner: z.string().min(1),
+    statusCreatedAt: z.string().min(1),
+    rejectReason: z.string().optional(),
+    lastEditor: LastEditorSchema,
+  })
+  .strict();
+
+// Declarative DynamoDB table schema for pitches
+export const PitchTableSchema = defineDynamoTable({
+  logicalName: "Pitch",
+  hashKey: "channelId",
+  rangeKey: "id",
+  recordSchema: PitchRecordSchema,
+  gsis: [{ name: "byStatus", hashKey: "owner", rangeKey: "statusCreatedAt" }],
+  buildKey: (key: { channelId: string; id: string }) => ({
+    channelId: key.channelId,
+    id: key.id,
+  }),
+});
+
+export type GeneratePitchesRequest = z.infer<typeof GeneratePitchesRequestSchema>;
+export type CommentPitchRequest = z.infer<typeof CommentPitchRequestSchema>;
+export type ApproveRejectPitchRequest = z.infer<typeof ApproveRejectPitchRequestSchema>;
+export type BatchPitchesRequest = z.infer<typeof BatchPitchesRequestSchema>;
+export type PitchDtoContract = z.infer<typeof PitchDtoSchema>;
+export type PitchRecordContract = z.infer<typeof PitchRecordSchema>;

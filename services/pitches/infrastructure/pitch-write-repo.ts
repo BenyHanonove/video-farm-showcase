@@ -1,45 +1,40 @@
-// External AWS DynamoDB, S3, and presigner clients
-import {
-  GetCommand,
-  PutCommand,
-  QueryCommand,
-  UpdateCommand,
-  type DynamoDBDocumentClient,
-} from "@aws-sdk/lib-dynamodb";
-import { GetObjectCommand, type S3Client } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-
 // Shared ID generator, response helpers, and metadata types
-import { err, newId, ok, type LastEditor, type LayerResponse, type RequestContext } from "@vf/shared";
+import { err, newId, ok, type LayerResponse, type RequestContext } from "@vf/shared";
 
-// Domain pitch types and helpers
+// Runtime CQRS read/write clients and write model
+import {
+  DynamoWriteModel,
+  type DynamoReadClient,
+  type DynamoWriteClient,
+} from "@vf/runtime";
+
+// Domain pitch types, helpers, and table schema
 import {
   appendPitchRevision,
   toPitchDto,
   type PitchBrief,
   type PitchDto,
-  type PitchRecord,
 } from "@vf/pitches/domain/pitch";
-
-// Presign an S3 concept thumbnail key for 15 minutes
-async function presignThumb(s3: S3Client, bucket: string, key?: string): Promise<string | undefined> {
-  if (!key || !bucket) return undefined;
-  return getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 900 });
-}
+import { PitchTableSchema, type PitchRecordContract } from "@vf/pitches/domain/contracts";
+import {
+  findPitchById,
+  getPitchRecordByKey,
+} from "@vf/pitches/infrastructure/pitch-read-repo";
 
 // Create N generating placeholder pitch records
 export async function createPlaceholders(
-  doc: DynamoDBDocumentClient,
+  writeClient: DynamoWriteClient,
   tableName: string,
   channelId: string,
   count: number,
   ctx: RequestContext,
 ): Promise<LayerResponse<string[]>> {
+  const model = new DynamoWriteModel(writeClient, tableName, PitchTableSchema);
   const ids: string[] = [];
   for (let i = 0; i < count; i += 1) {
     const id = newId();
     const now = Date.now() + i;
-    const record: PitchRecord = {
+    const record: PitchRecordContract = {
       owner: ctx.ownerId,
       channelId,
       id,
@@ -51,110 +46,18 @@ export async function createPlaceholders(
       timestamp: now,
       lastEditor: "api",
     };
-    await doc.send(
-      new PutCommand({
-        TableName: tableName,
-        Item: record,
-        ConditionExpression: "attribute_not_exists(id)",
-      }),
-    );
+    const res = await model.put(record, {
+      conditionExpression: "attribute_not_exists(id)",
+    });
+    if (!res.ok) return res;
     ids.push(id);
   }
   return ok(ids);
 }
 
-// Fetch the last 200 topicKeys for a channel for dedupe
-export async function listTopicKeys(
-  doc: DynamoDBDocumentClient,
-  tableName: string,
-  channelId: string,
-): Promise<LayerResponse<string[]>> {
-  const res = await doc.send(
-    new QueryCommand({
-      TableName: tableName,
-      KeyConditionExpression: "channelId = :cid",
-      ExpressionAttributeValues: { ":cid": channelId },
-      Limit: 200,
-    }),
-  );
-  const topics = (res.Items ?? [])
-    .map((item) => (item as PitchRecord).topicKey)
-    .filter((t): t is string => typeof t === "string" && t.length > 0);
-  return ok(topics);
-}
-
-// Find a pitch record owned by the caller using the byStatus GSI scan fallback on id
-async function findPitchById(
-  doc: DynamoDBDocumentClient,
-  tableName: string,
-  id: string,
-  ctx: RequestContext,
-): Promise<PitchRecord | null> {
-  const statuses = ["pending_review", "generating", "revising", "approved", "rejected", "failed"];
-  for (const status of statuses) {
-    const res = await doc.send(
-      new QueryCommand({
-        TableName: tableName,
-        IndexName: "byStatus",
-        KeyConditionExpression: "#owner = :owner AND begins_with(statusCreatedAt, :prefix)",
-        ExpressionAttributeNames: { "#owner": "owner" },
-        ExpressionAttributeValues: { ":owner": ctx.ownerId, ":prefix": `${status}#` },
-      }),
-    );
-    const hit = (res.Items ?? []).find((item) => (item as PitchRecord).id === id);
-    if (hit) return hit as PitchRecord;
-  }
-  return null;
-}
-
-// Get a single pitch with a presigned concept thumbnail URL
-export async function getPitchById(
-  doc: DynamoDBDocumentClient,
-  s3: S3Client,
-  tableName: string,
-  bucket: string,
-  id: string,
-  ctx: RequestContext,
-): Promise<LayerResponse<PitchDto>> {
-  const record = await findPitchById(doc, tableName, id, ctx);
-  if (!record) return err("NotFound", `Pitch "${id}" not found`);
-  const url = await presignThumb(s3, bucket, record.conceptThumbKey);
-  return ok(toPitchDto(record, url));
-}
-
-// List pitches by status (newest first) and optional channelId
-export async function listPitches(
-  doc: DynamoDBDocumentClient,
-  s3: S3Client,
-  tableName: string,
-  bucket: string,
-  input: { status: string; channelId?: string; limit?: number },
-  ctx: RequestContext,
-): Promise<LayerResponse<PitchDto[]>> {
-  const res = await doc.send(
-    new QueryCommand({
-      TableName: tableName,
-      IndexName: "byStatus",
-      KeyConditionExpression: "#owner = :owner AND begins_with(statusCreatedAt, :prefix)",
-      ExpressionAttributeNames: { "#owner": "owner" },
-      ExpressionAttributeValues: { ":owner": ctx.ownerId, ":prefix": `${input.status}#` },
-      ScanIndexForward: false,
-      Limit: input.limit ?? 50,
-    }),
-  );
-  const rows = ((res.Items ?? []) as PitchRecord[]).filter((r) =>
-    input.channelId ? r.channelId === input.channelId : true,
-  );
-  const dtos: PitchDto[] = [];
-  for (const row of rows) {
-    dtos.push(toPitchDto(row, await presignThumb(s3, bucket, row.conceptThumbKey)));
-  }
-  return ok(dtos);
-}
-
 // Save generated pitch content and transition generating -> pending_review
 export async function saveGeneratedPitch(
-  doc: DynamoDBDocumentClient,
+  writeClient: DynamoWriteClient,
   tableName: string,
   input: {
     channelId: string;
@@ -166,10 +69,10 @@ export async function saveGeneratedPitch(
   },
 ): Promise<LayerResponse<PitchDto>> {
   const now = Date.now();
-  const res = await doc.send(
-    new UpdateCommand({
-      TableName: tableName,
-      Key: { channelId: input.channelId, id: input.id },
+  const model = new DynamoWriteModel(writeClient, tableName, PitchTableSchema);
+  const res = await model.update(
+    { channelId: input.channelId, id: input.id },
+    {
       UpdateExpression:
         "SET #st = :st, statusCreatedAt = :sca, title = :title, brief = :brief, topicKey = :tk, conceptThumbKey = :thumb, revisions = :revs, #ts = :now, lastEditor = :ed",
       ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
@@ -182,25 +85,27 @@ export async function saveGeneratedPitch(
         ":thumb": input.conceptThumbKey,
         ":revs": [{ n: 1, title: input.title, brief: input.brief, conceptThumbKey: input.conceptThumbKey, at: now }],
         ":now": now,
-        ":ed": "workflow" satisfies LastEditor,
+        ":ed": "workflow",
       },
       ReturnValues: "ALL_NEW",
-    }),
+    },
   );
-  return ok(toPitchDto(res.Attributes as PitchRecord));
+  if (!res.ok) return res;
+  if (res.data === null) return err("Upstream", "Pitch update did not return updated item");
+  return ok(toPitchDto(res.data));
 }
 
 // Mark a pitch as failed with step and error message
 export async function markPitchFailed(
-  doc: DynamoDBDocumentClient,
+  writeClient: DynamoWriteClient,
   tableName: string,
   input: { channelId: string; id: string; step: string; message: string },
 ): Promise<LayerResponse<{ failed: boolean }>> {
   const now = Date.now();
-  await doc.send(
-    new UpdateCommand({
-      TableName: tableName,
-      Key: { channelId: input.channelId, id: input.id },
+  const model = new DynamoWriteModel(writeClient, tableName, PitchTableSchema);
+  const res = await model.update(
+    { channelId: input.channelId, id: input.id },
+    {
       UpdateExpression: "SET #st = :st, statusCreatedAt = :sca, failure = :fail, #ts = :now, lastEditor = :ed",
       ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
       ExpressionAttributeValues: {
@@ -208,47 +113,54 @@ export async function markPitchFailed(
         ":sca": `failed#${now}`,
         ":fail": { step: input.step, message: input.message },
         ":now": now,
-        ":ed": "workflow" satisfies LastEditor,
+        ":ed": "workflow",
       },
-    }),
+    },
   );
+  if (!res.ok) return res;
   return ok({ failed: true });
 }
 
 // Transition pending_review -> revising with OCC check
 export async function setPitchRevising(
-  doc: DynamoDBDocumentClient,
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
   tableName: string,
   input: { id: string; timestamp: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
-  const existing = await findPitchById(doc, tableName, input.id, ctx);
+  const found = await findPitchById(readClient, tableName, input.id, ctx);
+  if (!found.ok) return found;
+  const existing = found.data;
   if (!existing) return err("NotFound", `Pitch "${input.id}" not found`);
   if (existing.status !== "pending_review") return err("Conflict", "Pitch must be pending_review");
   if (input.timestamp && existing.timestamp !== input.timestamp) return err("Conflict", "Stale timestamp");
 
   const now = Date.now();
-  const res = await doc.send(
-    new UpdateCommand({
-      TableName: tableName,
-      Key: { channelId: existing.channelId, id: existing.id },
+  const model = new DynamoWriteModel(writeClient, tableName, PitchTableSchema);
+  const res = await model.update(
+    { channelId: existing.channelId, id: existing.id },
+    {
       UpdateExpression: "SET #st = :st, statusCreatedAt = :sca, #ts = :now, lastEditor = :ed",
       ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
       ExpressionAttributeValues: {
         ":st": "revising",
         ":sca": `revising#${existing.createdAt}`,
         ":now": now,
-        ":ed": "api" satisfies LastEditor,
+        ":ed": "api",
       },
       ReturnValues: "ALL_NEW",
-    }),
+    },
   );
-  return ok(toPitchDto(res.Attributes as PitchRecord));
+  if (!res.ok) return res;
+  if (res.data === null) return err("Upstream", "Pitch update did not return updated item");
+  return ok(toPitchDto(res.data));
 }
 
 // Save revised pitch and return to pending_review
 export async function savePitchRevision(
-  doc: DynamoDBDocumentClient,
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
   tableName: string,
   input: {
     channelId: string;
@@ -260,9 +172,9 @@ export async function savePitchRevision(
     comment: string;
   },
 ): Promise<LayerResponse<PitchDto>> {
-  const current = await doc.send(new GetCommand({ TableName: tableName, Key: { channelId: input.channelId, id: input.id } }));
-  const rec = current.Item as PitchRecord | undefined;
-  if (!rec) return err("NotFound", `Pitch "${input.id}" not found`);
+  const current = await getPitchRecordByKey(readClient, tableName, input.channelId, input.id);
+  if (!current.ok) return current;
+  const rec = current.data;
 
   const now = Date.now();
   const revisions = appendPitchRevision(rec.revisions, {
@@ -274,10 +186,10 @@ export async function savePitchRevision(
     at: now,
   });
 
-  const res = await doc.send(
-    new UpdateCommand({
-      TableName: tableName,
-      Key: { channelId: input.channelId, id: input.id },
+  const model = new DynamoWriteModel(writeClient, tableName, PitchTableSchema);
+  const res = await model.update(
+    { channelId: input.channelId, id: input.id },
+    {
       UpdateExpression:
         "SET #st = :st, statusCreatedAt = :sca, revision = :rev, title = :title, brief = :brief, conceptThumbKey = :thumb, revisions = :revs, #ts = :now, lastEditor = :ed",
       ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
@@ -290,62 +202,72 @@ export async function savePitchRevision(
         ":thumb": input.conceptThumbKey,
         ":revs": revisions,
         ":now": now,
-        ":ed": "workflow" satisfies LastEditor,
+        ":ed": "workflow",
       },
       ReturnValues: "ALL_NEW",
-    }),
+    },
   );
-  return ok(toPitchDto(res.Attributes as PitchRecord));
+  if (!res.ok) return res;
+  if (res.data === null) return err("Upstream", "Pitch update did not return updated item");
+  return ok(toPitchDto(res.data));
 }
 
 // Approve a pending_review pitch with OCC check
 export async function approvePitch(
-  doc: DynamoDBDocumentClient,
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
   tableName: string,
   input: { id: string; timestamp?: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
-  const existing = await findPitchById(doc, tableName, input.id, ctx);
+  const found = await findPitchById(readClient, tableName, input.id, ctx);
+  if (!found.ok) return found;
+  const existing = found.data;
   if (!existing) return err("NotFound", `Pitch "${input.id}" not found`);
   if (existing.status !== "pending_review") return err("Conflict", "Pitch must be pending_review to approve");
   if (input.timestamp && existing.timestamp !== input.timestamp) return err("Conflict", "Stale timestamp");
 
   const now = Date.now();
-  const res = await doc.send(
-    new UpdateCommand({
-      TableName: tableName,
-      Key: { channelId: existing.channelId, id: existing.id },
+  const model = new DynamoWriteModel(writeClient, tableName, PitchTableSchema);
+  const res = await model.update(
+    { channelId: existing.channelId, id: existing.id },
+    {
       UpdateExpression: "SET #st = :st, statusCreatedAt = :sca, #ts = :now, lastEditor = :ed",
       ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
       ExpressionAttributeValues: {
         ":st": "approved",
         ":sca": `approved#${existing.createdAt}`,
         ":now": now,
-        ":ed": "api" satisfies LastEditor,
+        ":ed": "api",
       },
       ReturnValues: "ALL_NEW",
-    }),
+    },
   );
-  return ok(toPitchDto(res.Attributes as PitchRecord));
+  if (!res.ok) return res;
+  if (res.data === null) return err("Upstream", "Pitch update did not return updated item");
+  return ok(toPitchDto(res.data));
 }
 
 // Reject a pending_review pitch while keeping topicKey for dedupe
 export async function rejectPitch(
-  doc: DynamoDBDocumentClient,
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
   tableName: string,
   input: { id: string; timestamp?: number; reason?: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
-  const existing = await findPitchById(doc, tableName, input.id, ctx);
+  const found = await findPitchById(readClient, tableName, input.id, ctx);
+  if (!found.ok) return found;
+  const existing = found.data;
   if (!existing) return err("NotFound", `Pitch "${input.id}" not found`);
   if (existing.status !== "pending_review") return err("Conflict", "Pitch must be pending_review to reject");
   if (input.timestamp && existing.timestamp !== input.timestamp) return err("Conflict", "Stale timestamp");
 
   const now = Date.now();
-  const res = await doc.send(
-    new UpdateCommand({
-      TableName: tableName,
-      Key: { channelId: existing.channelId, id: existing.id },
+  const model = new DynamoWriteModel(writeClient, tableName, PitchTableSchema);
+  const res = await model.update(
+    { channelId: existing.channelId, id: existing.id },
+    {
       UpdateExpression: "SET #st = :st, statusCreatedAt = :sca, rejectReason = :reason, #ts = :now, lastEditor = :ed",
       ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
       ExpressionAttributeValues: {
@@ -353,10 +275,12 @@ export async function rejectPitch(
         ":sca": `rejected#${existing.createdAt}`,
         ":reason": input.reason ?? "",
         ":now": now,
-        ":ed": "api" satisfies LastEditor,
+        ":ed": "api",
       },
       ReturnValues: "ALL_NEW",
-    }),
+    },
   );
-  return ok(toPitchDto(res.Attributes as PitchRecord));
+  if (!res.ok) return res;
+  if (res.data === null) return err("Upstream", "Pitch update did not return updated item");
+  return ok(toPitchDto(res.data));
 }

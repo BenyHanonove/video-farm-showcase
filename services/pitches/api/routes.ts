@@ -1,15 +1,34 @@
-// External AWS Lambda types and HTTP status codes
+// External AWS Lambda types, HTTP status codes, and Zod
 import type {
   APIGatewayProxyEventV2WithJWTAuthorizer,
   APIGatewayProxyStructuredResultV2,
 } from "aws-lambda";
 import { StatusCodes } from "http-status-codes";
+import { z } from "zod";
 
-// Shared contracts and logger
-import { logger, type Invoker, type RequestContext, type Stage } from "@vf/shared";
+// Shared contracts, DTO validation helpers, and logger
+import {
+  logger,
+  parseInputDto,
+  validateOutputDto,
+  type Invoker,
+  type RequestContext,
+  type Stage,
+} from "@vf/shared";
 
 // Runtime auth guard and HTTP response helpers
 import { layerErrorToHttp, RolesGuard, toHttpResponse } from "@vf/runtime";
+
+// Pitches DTO contracts
+import {
+  ApproveRejectPitchRequestSchema,
+  BatchPitchesRequestSchema,
+  CommentPitchRequestSchema,
+  GeneratePitchesRequestSchema,
+  PitchDtoSchema,
+} from "@vf/pitches/domain/contracts";
+
+const PitchDtoListSchema = z.array(PitchDtoSchema);
 
 // Only the ADMIN group may call protected routes
 const requireAdmin = RolesGuard(["ADMIN"]);
@@ -24,13 +43,15 @@ interface JobEventEnvelope {
   };
 }
 
+type JsonObject = Record<string, string | number | boolean | null | undefined | object>;
+
 // Safely parse a JSON HTTP request body
-function parseJsonBody(body?: string): { ok: true; data: Record<string, unknown> } | { ok: false } {
+function parseJsonBody(body?: string): { ok: true; data: JsonObject } | { ok: false } {
   if (!body) return { ok: true, data: {} };
   try {
     const parsed = JSON.parse(body) as unknown;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false };
-    return { ok: true, data: parsed as Record<string, unknown> };
+    return { ok: true, data: parsed as JsonObject };
   } catch {
     return { ok: false };
   }
@@ -71,7 +92,9 @@ export function createPitchesApiHandler(invoker: Invoker, stage: Stage) {
       if (method === "POST" && genMatch) {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "pitches.command.generate", { channelId: genMatch[1], ...parsed.data }, ctx);
+        const dto = parseInputDto(GeneratePitchesRequestSchema, parsed.data, "GeneratePitchesRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "pitches.command.generate", { channelId: genMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
         return toHttpResponse(StatusCodes.ACCEPTED, "Pitch generation started", res.data);
       }
@@ -81,13 +104,21 @@ export function createPitchesApiHandler(invoker: Invoker, stage: Stage) {
         const limit = q.limit ? Number(q.limit) : undefined;
         const res = await invoker.call("application", "pitches.query.list", { status: q.status, channelId: q.channelId, limit }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Pitches retrieved", res.data);
+        const out = validateOutputDto(
+          PitchDtoListSchema,
+          res.data as z.input<typeof PitchDtoListSchema>,
+          "PitchDto[]",
+        );
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Pitches retrieved", out.data);
       }
 
       if (method === "POST" && path === "/pitches/batch") {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "pitches.command.batch", parsed.data, ctx);
+        const dto = parseInputDto(BatchPitchesRequestSchema, parsed.data, "BatchPitchesRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "pitches.command.batch", dto.data, ctx);
         if (!res.ok) return layerErrorToHttp(res);
         return toHttpResponse(StatusCodes.OK, "Batch processed", res.data);
       }
@@ -96,34 +127,48 @@ export function createPitchesApiHandler(invoker: Invoker, stage: Stage) {
       if (method === "POST" && commentMatch) {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "pitches.command.comment", { id: commentMatch[1], ...parsed.data }, ctx);
+        const dto = parseInputDto(CommentPitchRequestSchema, parsed.data, "CommentPitchRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "pitches.command.comment", { id: commentMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.ACCEPTED, "Pitch revision started", res.data);
+        const out = validateOutputDto(PitchDtoSchema, res.data as z.input<typeof PitchDtoSchema>, "PitchDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.ACCEPTED, "Pitch revision started", out.data);
       }
 
       const approveMatch = path.match(/^\/pitches\/([^/]+)\/approve$/);
       if (method === "POST" && approveMatch) {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "pitches.command.approve", { id: approveMatch[1], ...parsed.data }, ctx);
+        const dto = parseInputDto(ApproveRejectPitchRequestSchema, parsed.data, "ApproveRejectPitchRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "pitches.command.approve", { id: approveMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Pitch approved", res.data);
+        const out = validateOutputDto(PitchDtoSchema, res.data as z.input<typeof PitchDtoSchema>, "PitchDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Pitch approved", out.data);
       }
 
       const rejectMatch = path.match(/^\/pitches\/([^/]+)\/reject$/);
       if (method === "POST" && rejectMatch) {
         const parsed = parseJsonBody(httpEvent.body);
         if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
-        const res = await invoker.call("application", "pitches.command.reject", { id: rejectMatch[1], ...parsed.data }, ctx);
+        const dto = parseInputDto(ApproveRejectPitchRequestSchema, parsed.data, "ApproveRejectPitchRequest");
+        if (!dto.ok) return layerErrorToHttp(dto);
+        const res = await invoker.call("application", "pitches.command.reject", { id: rejectMatch[1], ...dto.data }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Pitch rejected", res.data);
+        const out = validateOutputDto(PitchDtoSchema, res.data as z.input<typeof PitchDtoSchema>, "PitchDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Pitch rejected", out.data);
       }
 
       const idMatch = path.match(/^\/pitches\/([^/]+)$/);
       if (method === "GET" && idMatch) {
         const res = await invoker.call("application", "pitches.query.get", { id: idMatch[1] }, ctx);
         if (!res.ok) return layerErrorToHttp(res);
-        return toHttpResponse(StatusCodes.OK, "Pitch retrieved", res.data);
+        const out = validateOutputDto(PitchDtoSchema, res.data as z.input<typeof PitchDtoSchema>, "PitchDto");
+        if (!out.ok) return layerErrorToHttp(out);
+        return toHttpResponse(StatusCodes.OK, "Pitch retrieved", out.data);
       }
 
       return toHttpResponse(StatusCodes.NOT_FOUND, "Route not found", null);
