@@ -5,12 +5,10 @@ import type {
 } from "aws-lambda";
 import { StatusCodes } from "http-status-codes";
 
-// Shared contracts, JSON parsing, logger, and types
+// Shared contracts, logger, and types
 import {
   logger,
-  parseJsonValue,
   type Invoker,
-  type JsonObject,
   type RequestContext,
   type Stage,
 } from "@vf/shared";
@@ -23,20 +21,6 @@ import type {
   JobEventEnvelope,
   RouteDefinition,
 } from "@vf/runtime/http/src/types/router.types";
-
-// Safely parse a JSON HTTP request body
-export function parseJsonBody(body?: string): { ok: true; data: JsonObject } | { ok: false } {
-  if (!body) return { ok: true, data: {} };
-  try {
-    const parsed = parseJsonValue(body);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return { ok: false };
-    }
-    return { ok: true, data: parsed };
-  } catch {
-    return { ok: false };
-  }
-}
 
 // Compile an Express-style path pattern into a RegExp and param key list
 function compilePathPattern(pattern: string): { regex: RegExp; keys: string[] } {

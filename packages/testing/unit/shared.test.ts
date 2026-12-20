@@ -13,7 +13,7 @@ import {
   logger,
   requireStage,
 } from "@vf/shared";
-import { parseJsonValue, toError, type JsonValue } from "@vf/shared/json/index";
+import { parseJsonValue, parseModelJson, toError, type JsonValue } from "@vf/shared/json/index";
 
 describe("packages/shared", () => {
   it("builds ok and err LayerResponse shapes", () => {
@@ -102,5 +102,13 @@ describe("packages/shared", () => {
         assert.equal(caught.message.includes(bad), false, "message must not echo long values");
       }
     }
+  });
+
+  it("parseModelJson strips markdown fences, extracts embedded JSON, and throws SyntaxError on invalid input", () => {
+    assert.deepEqual(parseModelJson('```json\n{"a":1}\n```'), { a: 1 });
+    assert.deepEqual(parseModelJson('Here you go: {"a":1} thanks'), { a: 1 });
+    assert.deepEqual(parseModelJson("[1,2]"), [1, 2]);
+    assert.throws(() => parseModelJson("not json"), SyntaxError);
+    assert.throws(() => parseModelJson(""), SyntaxError);
   });
 });

@@ -1,5 +1,5 @@
 // JSON subject: strict JSON types, log metadata types, and parsing helpers
-import { parseJsonValue, toError } from "@vf/shared/json/src/json.utils";
+import { parseJsonValue, parseModelJson, toError } from "@vf/shared/json/src/json.utils";
 import type {
   JsonArray,
   JsonObject,
@@ -9,5 +9,5 @@ import type {
   LogMeta,
 } from "@vf/shared/json/src/types/json.types";
 
-export { parseJsonValue, toError };
+export { parseJsonValue, parseModelJson, toError };
 export type { JsonArray, JsonObject, JsonPrimitive, JsonValue, LoggableValue, LogMeta };
