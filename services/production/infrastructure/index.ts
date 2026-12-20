@@ -31,6 +31,7 @@ import {
   markVideoPublished,
   rejectVideo,
   setExecutionArn,
+  setPackageVideo,
   setQueuedForRetry,
   updateVideoStatus,
 } from "@vf/production/infrastructure/video/write.repository";
@@ -45,6 +46,7 @@ import {
   buildSaveManifest,
   buildSaveScenes,
   buildScript,
+  buildVerifyRender,
   publishProductionEvent,
   startWorkflow,
   type BuildDeps,
@@ -126,6 +128,9 @@ export const handler = createLayerHandler({
   "build.saveManifest": (payload) =>
     buildSaveManifest(deps, payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),
   "build.enqueueRender": (payload) => buildEnqueueRender(deps, payload as { channelId: string; videoId: string }),
+  "build.verifyRender": (payload) => buildVerifyRender(deps, payload as { channelId: string; videoId: string }),
+  "videoRepo.setPackageVideo": (payload) =>
+    setPackageVideo(deps.doc, deps.videoTable, payload as { channelId: string; id: string; videoKey: string }),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue };
     return publishProductionEvent(deps.events, deps.busName, p.detailType, p.detail);

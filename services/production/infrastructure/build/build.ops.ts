@@ -864,7 +864,6 @@ export async function buildFinalize(
     size: "1280x720",
   });
   const thumbKey = thumbObjectKey(input.channelId, input.videoId);
-  const videoKey = finalVideoKey(input.channelId, input.videoId);
   await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: thumb.data, ContentType: "image/png" }));
 
   const pkg: VideoPackage = {
@@ -873,7 +872,6 @@ export async function buildFinalize(
     tags: parsed.data.tags,
     thumbKey,
     thumbText: parsed.data.thumbText,
-    videoKey,
   };
 
   const metaUsage = usageUsd(metaRes.usage, "chat");
@@ -966,6 +964,34 @@ export async function buildEnqueueRender(
   return ok({ jobId, manifestKey });
 }
 
+// Smallest plausible rendered mp4 and the body marker of the retired stub renderer
+export const MIN_VIDEO_BYTES = 10_000;
+const STUB_BODY_MARKER = "VF_RENDER_STUB_MP4";
+
+// Verify that a real rendered mp4 exists at the final key (missing, tiny, wrong type or stub body are all Conflict)
+export async function buildVerifyRender(
+  deps: Pick<BuildDeps, "s3" | "assetsBucket">,
+  input: { channelId: string; videoId: string },
+): Promise<LayerResponse<{ bytes: number; contentType: string }>> {
+  const key = finalVideoKey(input.channelId, input.videoId);
+  let head;
+  try {
+    head = await deps.s3.send(new HeadObjectCommand({ Bucket: deps.assetsBucket, Key: key }));
+  } catch (error) {
+    const e = error as Error | object | null | undefined;
+    if (isS3NotFound(e) || isS3Forbidden(e)) return err("Conflict", "Rendered video is missing");
+    throw error;
+  }
+  const bytes = head.ContentLength ?? 0;
+  if (bytes < MIN_VIDEO_BYTES) return err("Conflict", "Rendered video is too small");
+  const contentType = head.ContentType ?? "";
+  if (contentType !== "video/mp4") return err("Conflict", "Rendered video has the wrong content type");
+  const first = await deps.s3.send(new GetObjectCommand({ Bucket: deps.assetsBucket, Key: key, Range: "bytes=0-63" }));
+  const head64 = first.Body ? await first.Body.transformToString("latin1") : "";
+  if (head64.includes(STUB_BODY_MARKER)) return err("Conflict", "Rendered video is a stub");
+  return ok({ bytes, contentType });
+}
+
 // Publish production event to EventBridge
 export async function publishProductionEvent(
   events: EventBridgeClient,
@@ -973,7 +999,7 @@ export async function publishProductionEvent(
   detailType: string,
   detail: JsonValue,
 ): Promise<LayerResponse<{ published: boolean }>> {
-  await events.send(
+  const res = await events.send(
     new PutEventsCommand({
       Entries: [
         {
@@ -985,5 +1011,8 @@ export async function publishProductionEvent(
       ],
     }),
   );
+  if ((res.FailedEntryCount ?? 0) > 0) {
+    return err("Upstream", `Failed to publish ${detailType}`);
+  }
   return ok({ published: true });
 }

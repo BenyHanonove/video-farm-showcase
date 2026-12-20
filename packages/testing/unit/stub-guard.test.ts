@@ -3,17 +3,18 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Shared layer contracts
-import { ok, type Invoker, type RequestContext } from "@vf/shared";
+import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import type { JsonObject } from "@vf/shared/json/index";
 
 // Production use cases and stub guard constant under test
+import { stepMarkReady } from "@vf/production/application/steps/markReady.step";
 import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
-import { STUB_MARKER } from "@vf/production/application/consts/production.consts";
 import { CHANNEL, makeBuildWorld, VIDEO } from "@vf/testing/unit/support/buildWorld.helper";
 
 // Production build operations and response validators under test
 import {
   buildFinalize,
+  buildVerifyRender,
   buildPlanScenesDraft,
   buildScript,
   parseFinalizeResponse,
@@ -27,53 +28,89 @@ const ctx: RequestContext = {
   stage: "dev",
 };
 
-describe("stub honesty guardrails", () => {
-  it("exports STUB_MARKER constant", () => {
-    assert.equal(STUB_MARKER, "VF_RENDER_STUB_MP4");
+describe("render verification and approval guard (H5 T7)", () => {
+  const key = `videos/${CHANNEL}/${VIDEO}/render/final.mp4`;
+  const verify = (world: ReturnType<typeof makeBuildWorld>) => buildVerifyRender(world.deps, { channelId: CHANNEL, videoId: VIDEO });
+
+  it("a missing object is a Conflict", async () => {
+    const res = await verify(makeBuildWorld());
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.message, "Rendered video is missing");
   });
 
-  it("approveVideo rejects stub render output", async () => {
-    let approveCalled = false;
+  it("0 and 9 999 byte objects are Conflict, 10 000 clean bytes pass", async () => {
+    for (const size of [0, 9_999]) {
+      const res = await verify(makeBuildWorld({ s3: { [key]: "x".repeat(size) } }));
+      assert.equal(res.ok, false, String(size));
+    }
+    const good = await verify(makeBuildWorld({ s3: { [key]: "x".repeat(10_000) } }));
+    assert.equal(good.ok, true);
+  });
+
+  it("a body starting with the stub marker is a Conflict", async () => {
+    const res = await verify(makeBuildWorld({ s3: { [key]: `VF_RENDER_STUB_MP4${"x".repeat(10_000)}` } }));
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.message, "Rendered video is a stub");
+  });
+
+  function fakeInvoker(opts: { verify: boolean; status?: string; publishOk?: boolean }) {
+    const calls: string[] = [];
     const invoker: Invoker = {
-      async call(_target, op) {
-        if (op === "videoRepo.getById") {
-          return ok({
-            id: "v-stub",
-            channelId: "ch-1",
-            pitchId: "p-1",
-            status: "awaiting_approval",
-            manifestKey: `videos/ch-1/v-stub/${STUB_MARKER}.json`,
-            package: {
-              title: "Stub Video",
-              description: "Test",
-              tags: [],
-              thumbKey: "thumb.png",
-              thumbText: "STUB",
-              videoKey: `videos/ch-1/v-stub/render/${STUB_MARKER}.mp4`,
-            },
-            steps: {},
-            costs: {},
-            totalCostUsd: 0,
-            reviewComments: [],
-            createdAt: 1,
-            timestamp: 10,
-          }) as never;
-        }
-        if (op === "videoRepo.approve") {
-          approveCalled = true;
-          return ok({ id: "v-stub", channelId: "ch-1", status: "approved" }) as never;
-        }
-        return ok({ published: true }) as never;
+      async call(_t, op) {
+        calls.push(op);
+        if (op === "build.verifyRender") return (opts.verify ? ok({ bytes: 1, contentType: "video/mp4" }) : err("Conflict", "Rendered video is missing")) as never;
+        if (op === "videoRepo.getById") return ok({ id: VIDEO, channelId: CHANNEL, status: opts.status ?? "awaiting_approval" }) as never;
+        if (op === "videoRepo.approve") return ok({ id: VIDEO, channelId: CHANNEL, status: "approved" }) as never;
+        if (op === "events.publish") return (opts.publishOk === false ? err("Upstream", "bus down") : ok({ published: true })) as never;
+        return ok({}) as never;
       },
     };
+    return { invoker, calls };
+  }
 
-    const res = await approveVideoCommand(invoker, { id: "v-stub", timestamp: 10 }, ctx);
+  it("approve never calls videoRepo.approve when verification fails", async () => {
+    const { invoker, calls } = fakeInvoker({ verify: false });
+    const res = await approveVideoCommand(invoker, { id: VIDEO, timestamp: 10 }, ctx);
     assert.equal(res.ok, false);
-    if (!res.ok) {
-      assert.equal(res.error.type, "Conflict");
-      assert.equal(res.error.message, "video contains stub render output");
-    }
-    assert.equal(approveCalled, false);
+    assert.equal(calls.includes("videoRepo.approve"), false);
+  });
+
+  it("approve on changes_requested is a Conflict", async () => {
+    const { invoker } = fakeInvoker({ verify: true, status: "changes_requested" });
+    const res = await approveVideoCommand(invoker, { id: VIDEO, timestamp: 10 }, ctx);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.type, "Conflict");
+  });
+
+  it("a publish failure surfaces Upstream and a second approve republishes", async () => {
+    const first = fakeInvoker({ verify: true, publishOk: false });
+    const r1 = await approveVideoCommand(first.invoker, { id: VIDEO, timestamp: 10 }, ctx);
+    assert.equal(r1.ok, false);
+    if (!r1.ok) assert.equal(r1.error.type, "Upstream");
+    const second = fakeInvoker({ verify: true, status: "approved" });
+    const r2 = await approveVideoCommand(second.invoker, { id: VIDEO, timestamp: 10 }, ctx);
+    assert.equal(r2.ok, true);
+    assert.deepEqual(second.calls, ["videoRepo.getById", "events.publish"]);
+  });
+
+  it("stepMarkReady does not move to awaiting_approval when verification fails", async () => {
+    const { invoker, calls } = fakeInvoker({ verify: false });
+    const res = await stepMarkReady(invoker, { channelId: CHANNEL, videoId: VIDEO, pitchId: VIDEO }, ctx);
+    assert.equal(res.ok, false);
+    assert.equal(calls.includes("videoRepo.updateStatus"), false);
+  });
+
+  it("finalize alone then approve (no render) is rejected", async () => {
+    const world = makeBuildWorld();
+    const invoker: Invoker = {
+      async call(_t, op, payload) {
+        if (op === "videoRepo.getById") return ok({ id: VIDEO, channelId: CHANNEL, status: "awaiting_approval" }) as never;
+        if (op === "build.verifyRender") return buildVerifyRender(world.deps, payload as { channelId: string; videoId: string }) as never;
+        return ok({}) as never;
+      },
+    };
+    const res = await approveVideoCommand(invoker, { id: VIDEO, timestamp: 10 }, ctx);
+    assert.equal(res.ok, false);
   });
 
   it("parseScriptResponse returns Upstream error on malformed JSON", () => {

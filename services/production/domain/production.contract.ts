@@ -69,7 +69,7 @@ export const VideoPackageSchema = z
     tags: z.array(z.string()),
     thumbKey: z.string(),
     thumbText: z.string(),
-    videoKey: z.string(),
+    videoKey: z.string().optional(),
   })
   .strict();
 

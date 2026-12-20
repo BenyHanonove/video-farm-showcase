@@ -38,7 +38,7 @@ export interface VideoPackage {
   tags: string[];
   thumbKey: string;
   thumbText: string;
-  videoKey: string;
+  videoKey?: string;
 }
 
 export interface DriveArchive {

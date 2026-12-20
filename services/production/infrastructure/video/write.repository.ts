@@ -326,3 +326,23 @@ export async function markVideoPublished(
   if (!res.ok) return res;
   return ok(toVideoDto(res.data as VideoRecord));
 }
+
+// Record the verified rendered file on the package (only when a package exists)
+export async function setPackageVideo(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  input: { channelId: string; id: string; videoKey: string },
+): Promise<LayerResponse<{ ok: boolean }>> {
+  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
+  const res = await model.update(
+    { channelId: input.channelId, id: input.id },
+    {
+      ConditionExpression: "attribute_exists(#pkg)",
+      UpdateExpression: "SET #pkg.videoKey = :vk",
+      ExpressionAttributeNames: { "#pkg": "package" },
+      ExpressionAttributeValues: { ":vk": input.videoKey },
+    },
+  );
+  if (!res.ok) return res.error.type === "Conflict" ? err("Conflict", "Video has no package yet") : res;
+  return ok({ ok: true });
+}

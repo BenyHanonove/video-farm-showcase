@@ -41,6 +41,7 @@ describe("production review loop commands", () => {
       async call(_target, op) {
         calls.push(op);
         if (op === "videoRepo.getById") return ok({ id: "v1", channelId: "c1", status: "awaiting_approval", steps: {} }) as never;
+        if (op === "build.verifyRender") return ok({ bytes: 20_000, contentType: "video/mp4" }) as never;
         if (op === "videoRepo.approve") return ok({ id: "v1", channelId: "c1", status: "approved" }) as never;
         if (op === "events.publish") return ok({ published: true }) as never;
         return err("Validation", `unexpected ${op}`);
@@ -48,7 +49,7 @@ describe("production review loop commands", () => {
     };
     const res = await approveVideoCommand(invoker, { id: "v1", timestamp: 10 }, ctx);
     assert.equal(res.ok, true);
-    assert.deepEqual(calls, ["videoRepo.getById", "videoRepo.approve", "events.publish"]);
+    assert.deepEqual(calls, ["videoRepo.getById", "build.verifyRender", "videoRepo.approve", "events.publish"]);
   });
 
   it("handles changes scope metadata by re-running finalize and returning awaiting_approval", async () => {
