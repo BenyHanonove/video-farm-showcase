@@ -1,6 +1,6 @@
 // Shared typed errors, strict JSON types, and retry/timeout primitives (no AWS imports)
 import { DomainException, type JsonObject } from "@vf/shared";
-import { TimeoutError, withRetry } from "@vf/runtime/retry.helper";
+import { TimeoutError, withRetry } from "@vf/runtime/retry/index";
 
 // Provider interfaces and injectable fetch type
 import type {

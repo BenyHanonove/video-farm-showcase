@@ -20,7 +20,7 @@ import {
   DynamoWriteModel,
   type DynamoReadClient,
   type DynamoWriteClient,
-} from "@vf/runtime/dynamo.orm";
+} from "@vf/runtime/db/index";
 
 const TestRecordSchema = z
   .object({
