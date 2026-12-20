@@ -36,6 +36,8 @@ import {
 // Domain video types and table schemas
 import type { CostEntry, RawScene, VideoPackage } from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
+import { finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
+import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 
 // Lean cross-service read schemas (DynamoReadModel only — never written by production)
 const ChannelReadTableSchema = defineDynamoTable({
@@ -110,11 +112,6 @@ export interface BuildDeps {
   providersFactory?: typeof createProviders;
 }
 
-// Deterministic S3 key for a generated scene image or narration asset
-export function assetKey(videoId: string, sceneId: string, kind: "image" | "tts"): string {
-  return `videos/${videoId}/assets/${sceneId}.${kind === "image" ? "png" : "mp3"}`;
-}
-
 const ASSET_GENERATION_CONCURRENCY = 3;
 
 // Per-video promise chain to serialize read-modify-write cost upserts under bounded concurrency
@@ -126,12 +123,21 @@ function isS3NotFound(error: Error | object | null | undefined): boolean {
   return e.name === "NotFound" || e.name === "NoSuchKey" || e.$metadata?.httpStatusCode === 404;
 }
 
-async function s3ObjectExists(s3: S3Client, bucket: string, key: string): Promise<boolean> {
+// Without s3:ListBucket a missing object answers 403, so 403 also reads as absent
+function isS3Forbidden(error: Error | object | null | undefined): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+  return e.name === "Forbidden" || e.name === "AccessDenied" || e.$metadata?.httpStatusCode === 403;
+}
+
+// Existence check that treats NotFound and Forbidden as absent and rethrows everything else
+export async function s3ObjectExists(s3: S3Client, bucket: string, key: string): Promise<boolean> {
   try {
     await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
     return true;
   } catch (error) {
-    if (isS3NotFound(error as Error | object | null | undefined)) return false;
+    const e = error as Error | object | null | undefined;
+    if (isS3NotFound(e) || isS3Forbidden(e)) return false;
     throw error;
   }
 }
@@ -368,7 +374,7 @@ export async function buildResearch(
     json: true,
     params: setting.params,
   });
-  const key = `videos/${input.channelId}/${input.videoId}/research.json`;
+  const key = workKey(input.channelId, input.videoId, "research.json");
   await putJson(deps.s3, deps.assetsBucket, key, { raw: res.data });
   await recordStepCost(deps, {
     channelId: input.channelId,
@@ -487,7 +493,7 @@ export async function buildScript(
   const parsed = parseScriptResponse(res.data);
   if (!parsed.ok) return parsed;
   const { hook, body } = parsed.data;
-  const key = `videos/${input.channelId}/${input.videoId}/script.json`;
+  const key = workKey(input.channelId, input.videoId, "script.json");
   await putJson(deps.s3, deps.assetsBucket, key, { hook, body });
   await recordStepCost(deps, {
     channelId: input.channelId,
@@ -549,7 +555,7 @@ export async function buildSaveScenes(
   deps: BuildDeps,
   input: { channelId: string; videoId: string; scenes: RawScene[] },
 ): Promise<LayerResponse<{ scenesKey: string }>> {
-  const key = `videos/${input.channelId}/${input.videoId}/scenes.json`;
+  const key = workKey(input.channelId, input.videoId, "scenes.json");
   await putJson(deps.s3, deps.assetsBucket, key, input.scenes);
   const videoWrite = new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema);
   const updRes = await videoWrite.update(
@@ -569,7 +575,7 @@ export async function buildGenerateAssets(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
 ): Promise<LayerResponse<{ count: number }>> {
-  const scenesKey = `videos/${input.channelId}/${input.videoId}/scenes.json`;
+  const scenesKey = workKey(input.channelId, input.videoId, "scenes.json");
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, scenesKey);
   const imageSetting = await resolveStep(deps, input.channelId, "image");
   const voiceSetting = await resolveStep(deps, input.channelId, "voice");
@@ -578,9 +584,8 @@ export async function buildGenerateAssets(
   const voiceProviders = factory(voiceSetting.provider, process.env[EnvKey.OpenRouterApiKey]);
 
   const errors = await runWithConcurrency(scenes, ASSET_GENERATION_CONCURRENCY, async (scene) => {
-    const sceneId = String(scene.no);
-    const imgKey = assetKey(input.videoId, sceneId, "image");
-    const audioKey = assetKey(input.videoId, sceneId, "tts");
+    const imgKey = sceneAssetKey(input.channelId, input.videoId, scene, "image");
+    const audioKey = sceneAssetKey(input.channelId, input.videoId, scene, "tts");
 
     if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, imgKey))) {
       const img = await imgProviders.image.generate({
@@ -672,8 +677,8 @@ export async function buildFinalize(
     prompt: parsed.data.thumbText || parsed.data.title,
     size: "1280x720",
   });
-  const thumbKey = `videos/${input.channelId}/${input.videoId}/thumb.png`;
-  const videoKey = `videos/${input.channelId}/${input.videoId}/render/final.mp4`;
+  const thumbKey = thumbObjectKey(input.channelId, input.videoId);
+  const videoKey = finalVideoKey(input.channelId, input.videoId);
   await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: thumb.data, ContentType: "image/png" }));
 
   const pkg: VideoPackage = {
@@ -714,12 +719,12 @@ export async function buildLoadManifestInputs(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
 ) {
-  const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, `videos/${input.channelId}/${input.videoId}/scenes.json`);
+  const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
   return ok({
     scenes: scenes.map((s) => ({
       no: s.no,
-      imageKey: assetKey(input.videoId, String(s.no), "image"),
-      audioKey: assetKey(input.videoId, String(s.no), "tts"),
+      imageKey: sceneAssetKey(input.channelId, input.videoId, s, "image"),
+      audioKey: sceneAssetKey(input.channelId, input.videoId, s, "tts"),
       durationSec: s.estSeconds,
       overlayText: s.overlayText,
     })),
@@ -731,7 +736,7 @@ export async function buildSaveManifest(
   deps: BuildDeps,
   input: { channelId: string; videoId: string; manifest: { totalDurationSec: number } },
 ): Promise<LayerResponse<{ manifestKey: string }>> {
-  const key = `videos/${input.channelId}/${input.videoId}/manifest.json`;
+  const key = workKey(input.channelId, input.videoId, "manifest.json");
   await putJson(deps.s3, deps.assetsBucket, key, input.manifest);
   const videoWrite = new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema);
   const updRes = await videoWrite.update(
@@ -755,8 +760,8 @@ export async function buildEnqueueRender(
     return err("Upstream", "RENDER_JOB_TABLE_NAME is not configured");
   }
   const jobId = newId();
-  const manifestKey = `videos/${input.channelId}/${input.videoId}/manifest.json`;
-  const outputKey = `videos/${input.channelId}/${input.videoId}/render/final.mp4`;
+  const manifestKey = workKey(input.channelId, input.videoId, "manifest.json");
+  const outputKey = finalVideoKey(input.channelId, input.videoId);
   const renderJobWrite = new DynamoWriteModel(deps.doc, deps.renderJobTable, RenderJobTableSchema);
   const putRes = await renderJobWrite.put({
     id: jobId,

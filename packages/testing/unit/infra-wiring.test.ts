@@ -323,3 +323,15 @@ describe("infra hardcoded region and coupling guards", () => {
     assert.equal(src.includes("videoTableArn"), false, "services/insights/infra/layers.infrastructure.ts must not reference unused videoTableArn");
   });
 });
+
+describe("production S3 wiring (H5 T1)", () => {
+  const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), "utf8");
+  it("infrastructure Lambda may list work/ and videos/ prefixes", () => {
+    const src = read("services/production/infra/layers.infrastructure.ts");
+    assert.ok(src.includes("s3:ListBucket"));
+    assert.ok(src.includes("/work/*"));
+  });
+  it("render role may read work/*", () => {
+    assert.ok(read("services/production/infra/render.infrastructure.ts").includes("/work/*"));
+  });
+});

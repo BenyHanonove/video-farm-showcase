@@ -46,7 +46,7 @@ export function createProductionLayers(
     memory: "256 MB",
   });
 
-  // Infrastructure adapter: Video RW, upstream Channel/ModelSetting/Pitch RO, S3 videos/*, SSM defaults, SFN, EventBridge
+  // Infrastructure adapter: Video RW, upstream Channel/ModelSetting/Pitch RO, S3 work/* and videos/*, SSM defaults, SFN, EventBridge
   const infraFn = new sst.aws.Function("ProductionInfrastructure", {
     handler: "infrastructure/index.handler",
     timeout: "300 seconds",
@@ -78,7 +78,16 @@ export function createProductionLayers(
       },
       {
         actions: ["s3:GetObject", "s3:PutObject"],
-        resources: [`arn:aws:s3:::${upstream.assetsBucket}/videos/*`],
+        resources: [
+          `arn:aws:s3:::${upstream.assetsBucket}/work/*`,
+          `arn:aws:s3:::${upstream.assetsBucket}/videos/*`,
+        ],
+      },
+      {
+        // Without ListBucket a missing key answers 403 instead of 404
+        actions: ["s3:ListBucket"],
+        resources: [`arn:aws:s3:::${upstream.assetsBucket}`],
+        conditions: [{ test: "StringLike", variable: "s3:prefix", values: ["work/*", "videos/*"] }],
       },
       {
         actions: ["ssm:GetParameter"],

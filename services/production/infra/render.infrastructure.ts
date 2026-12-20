@@ -80,6 +80,12 @@ export function createRenderFleetInfrastructure(
               Resource: `arn:aws:s3:::${assetsBucket}/videos/*`,
             },
             {
+              // Manifest and scene assets live under work/ (D7); H6 narrows the rest
+              Effect: "Allow",
+              Action: ["s3:GetObject"],
+              Resource: `arn:aws:s3:::${assetsBucket}/work/*`,
+            },
+            {
               Effect: "Allow",
               Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"],
               Resource: queueArn,

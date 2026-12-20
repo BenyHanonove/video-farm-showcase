@@ -278,13 +278,13 @@ describe("buildEnqueueRender", () => {
     assert.equal(res.ok, true);
     if (!res.ok) return;
     assert.ok(res.data.jobId.length > 0);
-    assert.equal(res.data.manifestKey, "videos/ch-1/vid-1/manifest.json");
+    assert.equal(res.data.manifestKey, "work/ch-1/vid-1/manifest.json");
     assert.equal(items.length, 1);
     assert.equal(items[0]?.id, res.data.jobId);
     assert.equal(items[0]?.status, "queued");
     assert.equal(items[0]?.channelId, "ch-1");
     assert.equal(items[0]?.videoId, "vid-1");
-    assert.equal(items[0]?.manifestKey, "videos/ch-1/vid-1/manifest.json");
+    assert.equal(items[0]?.manifestKey, "work/ch-1/vid-1/manifest.json");
     assert.equal(items[0]?.outputKey, "videos/ch-1/vid-1/render/final.mp4");
   });
 });

@@ -9,11 +9,12 @@ import { GetParameterCommand } from "@aws-sdk/client-ssm";
 
 // Production infrastructure under test
 import {
-  assetKey,
   buildGenerateAssets,
   recordStepCost,
+  s3ObjectExists,
   type BuildDeps,
 } from "@vf/production/infrastructure/build/build.ops";
+import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import type { CostEntry, RawScene } from "@vf/production/domain/video.domain";
 import type { JsonValue } from "@vf/shared/json/index";
 
@@ -153,6 +154,11 @@ function makeFakeDeps(
   };
 }
 
+// Image and narration key of scene `no` for the fixture scenes
+function keyOf(channelId: string, videoId: string, no: number, kind: "image" | "tts"): string {
+  return sceneAssetKey(channelId, videoId, makeScenes(no)[no - 1]!, kind);
+}
+
 function makeScenes(count: number): RawScene[] {
   return Array.from({ length: count }, (_, i) => ({
     no: i + 1,
@@ -164,15 +170,52 @@ function makeScenes(count: number): RawScene[] {
 }
 
 describe("R6 idempotent asset generation and cost upsert", () => {
-  it("assetKey formats image and tts keys deterministically", () => {
-    assert.equal(assetKey("vid-1", "1", "image"), "videos/vid-1/assets/1.png");
-    assert.equal(assetKey("vid-1", "2", "tts"), "videos/vid-1/assets/2.mp3");
+  it("s3ObjectExists reads 403 as absent and rethrows other errors", async () => {
+    const forbidden = Object.assign(new Error("denied"), { name: "Forbidden", $metadata: { httpStatusCode: 403 } });
+    const slow = Object.assign(new Error("slow"), { name: "SlowDown" });
+    const mk = (e: Error) => ({ send: async () => { throw e; } }) as object as BuildDeps["s3"];
+    assert.equal(await s3ObjectExists(mk(forbidden), "b", "k"), false);
+    await assert.rejects(() => s3ObjectExists(mk(slow), "b", "k"), /slow/);
+  });
+
+  it("a changed imagePrompt regenerates only the image under a new key", async () => {
+    const scenes = makeScenes(2);
+    const oldImage = sceneAssetKey("ch-1", "vid-9", scenes[0]!, "image");
+    const oldAudio = sceneAssetKey("ch-1", "vid-9", scenes[0]!, "tts");
+    const changed = [{ ...scenes[0]!, imagePrompt: "A brand new prompt" }, scenes[1]!];
+    const store: FakeStore = {
+      s3Objects: new Map<string, Buffer | string>([
+        ["work/ch-1/vid-9/scenes.json", JSON.stringify(changed)],
+        [oldImage, "old"],
+        [oldAudio, "old"],
+        [sceneAssetKey("ch-1", "vid-9", scenes[1]!, "image"), "old"],
+        [sceneAssetKey("ch-1", "vid-9", scenes[1]!, "tts"), "old"],
+      ]),
+      costEntries: [],
+      steps: {},
+    };
+    const prompts: string[] = [];
+    let speech = 0;
+    const deps = makeFakeDeps(store, {
+      async imageGenerate(prompt) {
+        prompts.push(prompt);
+        return { data: Buffer.from(prompt), usage: { usd: 0.01 } };
+      },
+      async speechSynthesize(text) {
+        speech += 1;
+        return { data: Buffer.from(text), usage: { usd: 0.01 } };
+      },
+    });
+    const res = await buildGenerateAssets(deps, { channelId: "ch-1", videoId: "vid-9" });
+    assert.equal(res.ok, true);
+    assert.deepEqual(prompts, ["A brand new prompt"]);
+    assert.equal(speech, 0);
   });
 
   it("second run of buildGenerateAssets makes zero provider calls when all S3 objects exist", async () => {
     const store: FakeStore = {
       s3Objects: new Map([
-        ["videos/ch-1/vid-1/scenes.json", JSON.stringify(makeScenes(3))],
+        ["work/ch-1/vid-1/scenes.json", JSON.stringify(makeScenes(3))],
       ]),
       costEntries: [],
       steps: {},
@@ -209,7 +252,7 @@ describe("R6 idempotent asset generation and cost upsert", () => {
   it("a failure on scene 3 leaves scenes 1-2 costs recorded and a retry only generates scene 3+", async () => {
     const store: FakeStore = {
       s3Objects: new Map([
-        ["videos/ch-1/vid-2/scenes.json", JSON.stringify(makeScenes(4))],
+        ["work/ch-1/vid-2/scenes.json", JSON.stringify(makeScenes(4))],
       ]),
       costEntries: [],
       steps: {},
@@ -237,11 +280,11 @@ describe("R6 idempotent asset generation and cost upsert", () => {
 
     // Scenes 1, 2, and 4 succeeded (scene 3 image failed, scene 3 audio skipped or succeeded? Only assert 1 & 2 costs present)
     const keysAfterFirst = store.costEntries.map((e) => e.key);
-    assert.ok(keysAfterFirst.includes(assetKey("vid-2", "1", "image")));
-    assert.ok(keysAfterFirst.includes(assetKey("vid-2", "1", "tts")));
-    assert.ok(keysAfterFirst.includes(assetKey("vid-2", "2", "image")));
-    assert.ok(keysAfterFirst.includes(assetKey("vid-2", "2", "tts")));
-    assert.equal(keysAfterFirst.includes(assetKey("vid-2", "3", "image")), false);
+    assert.ok(keysAfterFirst.includes(keyOf("ch-1", "vid-2", 1, "image")));
+    assert.ok(keysAfterFirst.includes(keyOf("ch-1", "vid-2", 1, "tts")));
+    assert.ok(keysAfterFirst.includes(keyOf("ch-1", "vid-2", 2, "image")));
+    assert.ok(keysAfterFirst.includes(keyOf("ch-1", "vid-2", 2, "tts")));
+    assert.equal(keysAfterFirst.includes(keyOf("ch-1", "vid-2", 3, "image")), false);
 
     // Retry with scene 3 fixed
     failScene3 = false;
@@ -255,7 +298,7 @@ describe("R6 idempotent asset generation and cost upsert", () => {
 
     const keysAfterRetry = store.costEntries.map((e) => e.key);
     assert.equal(new Set(keysAfterRetry).size, keysAfterRetry.length);
-    assert.ok(keysAfterRetry.includes(assetKey("vid-2", "3", "image")));
+    assert.ok(keysAfterRetry.includes(keyOf("ch-1", "vid-2", 3, "image")));
     assert.equal(store.costEntries.length, 8);
   });
 
@@ -266,7 +309,7 @@ describe("R6 idempotent asset generation and cost upsert", () => {
       steps: {},
     };
     const deps = makeFakeDeps(store);
-    const key = assetKey("vid-3", "1", "image");
+    const key = keyOf("ch-1", "vid-3", 1, "image");
 
     await recordStepCost(deps, {
       channelId: "ch-1",
