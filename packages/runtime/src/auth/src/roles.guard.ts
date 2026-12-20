@@ -3,7 +3,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer, APIGatewayProxyStructured
 import { StatusCodes } from "http-status-codes";
 
 // Internal runtime auth and response helpers
-import { parseClaims, type AuthClaims } from "@vf/runtime/auth/src/claims.helper";
+import { parseClaims, type AuthClaims } from "@vf/runtime/auth/src/claims.auth";
 import { toHttpResponse } from "@vf/runtime/http/index";
 
 // Discriminated result returned by the role guard

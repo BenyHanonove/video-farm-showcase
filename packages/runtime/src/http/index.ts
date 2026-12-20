@@ -1,5 +1,5 @@
 // HTTP subject: response formatting and route dispatching
-import { layerErrorToHttp, toHttpResponse } from "@vf/runtime/http/src/httpResponse.helper";
+import { layerErrorToHttp, toHttpResponse } from "@vf/runtime/http/src/response.http";
 import {
   createHttpRouter,
   parseJsonBody,
@@ -8,7 +8,7 @@ import {
   type JobEventEnvelope,
   type RouteDefinition,
   type RouteRequest,
-} from "@vf/runtime/http/src/httpRouter.helper";
+} from "@vf/runtime/http/src/router.http";
 
 export { createHttpRouter, layerErrorToHttp, parseJsonBody, toHttpResponse };
 export type {
