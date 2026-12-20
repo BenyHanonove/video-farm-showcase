@@ -195,4 +195,66 @@ describe("pitches API layer", () => {
       /Upstream: model failed/,
     );
   });
+
+  it("rejects disallowed job op, wrong source, and mismatched stage with 400 and sanitizes ctx", async () => {
+    let called = false;
+    let capturedCtx: object | undefined;
+    const invoker: Invoker = {
+      async call(_target, _op, _payload, ctx) {
+        called = true;
+        capturedCtx = ctx;
+        return ok({ done: true }) as never;
+      },
+    };
+    const handler = createPitchesApiHandler(invoker, "dev");
+
+    const badOp = await handler({
+      source: "vf.pitches",
+      "detail-type": "pitches.job.requested",
+      detail: {
+        op: "pitches.command.approve",
+        payload: { id: VALID_PITCH_ID },
+        ctx: { requestId: "r1", ownerId: "o1", stage: "dev" },
+      },
+    });
+    assert.equal(badOp.statusCode, 400);
+    assert.equal(called, false);
+
+    const badSrc = await handler({
+      source: "vf.channels",
+      "detail-type": "pitches.job.requested",
+      detail: {
+        op: "pitches.job.generate",
+        payload: { channelId: VALID_CHANNEL_ID },
+        ctx: { requestId: "r1", ownerId: "o1", stage: "dev" },
+      },
+    });
+    assert.equal(badSrc.statusCode, 400);
+    assert.equal(called, false);
+
+    const badStage = await handler({
+      source: "vf.pitches",
+      "detail-type": "pitches.job.requested",
+      detail: {
+        op: "pitches.job.generate",
+        payload: { channelId: VALID_CHANNEL_ID },
+        ctx: { requestId: "r1", ownerId: "o1", stage: "live" },
+      },
+    });
+    assert.equal(badStage.statusCode, 400);
+    assert.equal(called, false);
+
+    const good = await handler({
+      source: "vf.pitches",
+      "detail-type": "pitches.job.requested",
+      detail: {
+        op: "pitches.job.revise",
+        payload: { id: VALID_PITCH_ID },
+        ctx: { requestId: "r1", ownerId: "o1", stage: "dev", extra: "bad" },
+      },
+    });
+    assert.equal(good.statusCode, 200);
+    assert.equal(called, true);
+    assert.deepEqual(Object.keys(capturedCtx ?? {}).sort(), ["ownerId", "requestId", "stage"]);
+  });
 });

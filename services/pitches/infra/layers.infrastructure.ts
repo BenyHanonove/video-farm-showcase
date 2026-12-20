@@ -74,11 +74,25 @@ export function createPitchesLayers(
         actions: ["ssm:GetParameter"],
         resources: [defaultsParamArn, openRouterKeyArn],
       },
-      {
-        actions: ["events:PutEvents"],
-        resources: [upstream.eventBusArn],
-      },
     ],
+  });
+
+  // Restrict EventBridge PutEvents to this service's source string only
+  new aws.iam.RolePolicy("PitchesPutEventsSourcePolicy", {
+    role: infraFn.nodes.role.name,
+    policy: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Action: ["events:PutEvents"],
+          Resource: upstream.eventBusArn,
+          Condition: {
+            StringEquals: { "events:source": "vf.pitches" },
+          },
+        },
+      ],
+    }),
   });
 
   // Application orchestration: invokes only its own infrastructure and domain Lambdas

@@ -272,4 +272,70 @@ describe("channels API layer", () => {
       /Upstream: LLM down/,
     );
   });
+
+  it("rejects disallowed job op, wrong source, and mismatched stage with 400 and sanitizes ctx", async () => {
+    let called = false;
+    let capturedCtx: object | undefined;
+    const invoker: Invoker = {
+      async call(_target, _op, _payload, ctx) {
+        called = true;
+        capturedCtx = ctx;
+        return ok({ done: true }) as never;
+      },
+    };
+    const handler = createChannelsApiHandler(invoker, "dev");
+
+    // Disallowed op (command instead of job)
+    const badOp = await handler({
+      source: "vf.channels",
+      "detail-type": "channels.job.requested",
+      detail: {
+        op: "channels.command.approveBible",
+        payload: { id: VALID_ULID },
+        ctx: { requestId: "r1", ownerId: "o1", stage: "dev" },
+      },
+    });
+    assert.equal(badOp.statusCode, 400);
+    assert.equal(called, false);
+
+    // Wrong source
+    const badSrc = await handler({
+      source: "vf.pitches",
+      "detail-type": "channels.job.requested",
+      detail: {
+        op: "channels.job.generateBible",
+        payload: { id: VALID_ULID },
+        ctx: { requestId: "r1", ownerId: "o1", stage: "dev" },
+      },
+    });
+    assert.equal(badSrc.statusCode, 400);
+    assert.equal(called, false);
+
+    // Stage mismatch (live envelope sent to dev handler)
+    const badStage = await handler({
+      source: "vf.channels",
+      "detail-type": "channels.job.requested",
+      detail: {
+        op: "channels.job.generateBible",
+        payload: { id: VALID_ULID },
+        ctx: { requestId: "r1", ownerId: "o1", stage: "live" },
+      },
+    });
+    assert.equal(badStage.statusCode, 400);
+    assert.equal(called, false);
+
+    // Valid envelope strips extra keys from ctx
+    const good = await handler({
+      source: "vf.channels",
+      "detail-type": "channels.job.requested",
+      detail: {
+        op: "channels.job.generateBible",
+        payload: { id: VALID_ULID },
+        ctx: { requestId: "r1", ownerId: "o1", stage: "dev", injectedAdmin: true },
+      },
+    });
+    assert.equal(good.statusCode, 200);
+    assert.equal(called, true);
+    assert.deepEqual(Object.keys(capturedCtx ?? {}).sort(), ["ownerId", "requestId", "stage"]);
+  });
 });

@@ -56,11 +56,25 @@ export function createChannelsLayers(
         actions: ["ssm:GetParameter"],
         resources: [defaultsParamArn, openRouterKeyArn],
       },
-      {
-        actions: ["events:PutEvents"],
-        resources: [eventBusArn],
-      },
     ],
+  });
+
+  // Restrict EventBridge PutEvents to this service's source string only
+  new aws.iam.RolePolicy("ChannelsPutEventsSourcePolicy", {
+    role: infraFn.nodes.role.name,
+    policy: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Action: ["events:PutEvents"],
+          Resource: eventBusArn,
+          Condition: {
+            StringEquals: { "events:source": "vf.channels" },
+          },
+        },
+      ],
+    }),
   });
 
   // Application orchestration: invokes only its own infrastructure and domain Lambdas

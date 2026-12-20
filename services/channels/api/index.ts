@@ -8,10 +8,11 @@ import { StatusCodes } from "http-status-codes";
 // Shared env keys, logger, stage resolver, and contracts
 import { EnvKey, logger, requireStage, type Invoker, type JsonObject, type Stage } from "@vf/shared";
 
-// Runtime HTTP router factory, response helper, and Lambda invoker
+// Runtime HTTP router factory, job envelope parser, response helper, and Lambda invoker
 import {
   createHttpRouter,
   LambdaInvoker,
+  parseJobEnvelope,
   toHttpResponse,
   UserRole,
   type JobEventEnvelope,
@@ -20,28 +21,41 @@ import {
 // Registered channels HTTP route definitions
 import { channelsRoutes } from "@vf/channels/api/routes/routes";
 
+const ALLOWED_JOB_OPS: ReadonlySet<string> = new Set([
+  "channels.job.generateBible",
+  "channels.job.reviseBible",
+]);
+
 const httpRouter = createHttpRouter({
   routes: channelsRoutes,
   allowedRoles: [UserRole.Admin],
 });
 
-// Create the API layer handler accepting both HTTP requests and EventBridge async jobs
+// Create the API layer handler accepting both HTTP requests and validated EventBridge async jobs
 export function createChannelsApiHandler(invoker: Invoker, stage: Stage) {
   const handleHttp = httpRouter(invoker, stage);
 
   return async (
     event: APIGatewayProxyEventV2WithJWTAuthorizer | JobEventEnvelope | JsonObject,
   ): Promise<APIGatewayProxyStructuredResultV2> => {
-    const job = event as JobEventEnvelope;
-    if (job["detail-type"] === "channels.job.requested" && job.detail?.op && job.detail?.ctx) {
+    const parsed = parseJobEnvelope(event, {
+      service: "channels",
+      allowedOps: ALLOWED_JOB_OPS,
+      stage,
+    });
+    if (parsed.kind === "rejected") {
+      logger.warn("Rejected job envelope", { reason: parsed.reason });
+      return toHttpResponse(StatusCodes.BAD_REQUEST, parsed.reason, null);
+    }
+    if (parsed.kind === "job") {
       const res = await invoker.call(
         "application",
-        job.detail.op,
-        (job.detail.payload ?? {}) as object,
-        job.detail.ctx,
+        parsed.job.op,
+        (parsed.job.payload ?? {}) as object,
+        parsed.job.ctx,
       );
       if (!res.ok) {
-        logger.error(new Error(res.error.message), { op: job.detail.op, type: res.error.type });
+        logger.error(new Error(res.error.message), { op: parsed.job.op, type: res.error.type });
         throw new Error(`${res.error.type}: ${res.error.message}`);
       }
       return toHttpResponse(StatusCodes.OK, "Job completed", null);

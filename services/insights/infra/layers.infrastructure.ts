@@ -60,11 +60,25 @@ export function createInsightsLayers(
         actions: ["dynamodb:GetItem", "dynamodb:Query"],
         resources: [upstream.channelTableArn, upstream.videoTableArn],
       },
-      {
-        actions: ["events:PutEvents"],
-        resources: [upstream.eventBusArn],
-      },
     ],
+  });
+
+  // Restrict EventBridge PutEvents to this service's source string only
+  new aws.iam.RolePolicy("InsightsPutEventsSourcePolicy", {
+    role: infraFn.nodes.role.name,
+    policy: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Action: ["events:PutEvents"],
+          Resource: upstream.eventBusArn,
+          Condition: {
+            StringEquals: { "events:source": "vf.insights" },
+          },
+        },
+      ],
+    }),
   });
 
   // Application orchestration: invokes only its own infrastructure and domain Lambdas

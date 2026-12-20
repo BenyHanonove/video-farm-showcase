@@ -246,4 +246,16 @@ describe("infra hardcoded region and coupling guards", () => {
       assert.match(src, /jobs-dlq/, `services/${svc}/infra/api.infrastructure.ts missing jobs-dlq`);
     }
   });
+
+  it("channels, pitches, and insights infrastructure PutEvents policies restrict events:source", () => {
+    for (const svc of ["channels", "pitches", "insights"]) {
+      const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
+      const src = readFileSync(file, "utf8");
+      assert.match(
+        src,
+        new RegExp(`"events:source"\\s*:\\s*"vf\\.${svc}"`),
+        `services/${svc}/infra/layers.infrastructure.ts must condition PutEvents on events:source = vf.${svc}`,
+      );
+    }
+  });
 });
