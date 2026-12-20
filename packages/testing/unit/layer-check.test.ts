@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 // Subject under test
-import { checkLayers, checkIacIam } from "@vf/testing/pipeline/layer-check";
+import { checkLayers, checkIacIam, checkCqrs } from "@vf/testing/pipeline/layer-check";
 
 // Execute callback inside an isolated temporary repo directory
 function withTempRepo(fn: (dir: string) => void): void {
@@ -135,6 +135,108 @@ const apiFn = new sst.aws.Function("ChannelsApi", {
       assert.ok(violations.length >= 2);
       assert.ok(violations.some((v) => v.includes("ChannelsDomain")));
       assert.ok(violations.some((v) => v.includes("ChannelsApi")));
+    });
+  });
+});
+
+describe("layer-check CQRS rules", () => {
+  it("allows valid CQRS read/write separation", () => {
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        "services/channels/application/queries.ts",
+        `import type { Invoker, RequestContext } from "@vf/shared";
+export async function list(invoker: Invoker, ctx: RequestContext) {
+  return invoker.call("infrastructure", "channelRepo.list", {}, ctx);
+}`,
+      );
+      writeFixture(
+        dir,
+        "services/channels/infrastructure/channel-read-repo.ts",
+        `import { GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoReadModel } from "@vf/runtime";
+export { GetCommand, QueryCommand, DynamoReadModel };`,
+      );
+      writeFixture(
+        dir,
+        "services/channels/infrastructure/channel-write-repo.ts",
+        `import { PutCommand, UpdateCommand, DeleteCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoWriteModel } from "@vf/runtime";
+export { PutCommand, UpdateCommand, DeleteCommand, DynamoWriteModel };`,
+      );
+      writeFixture(
+        dir,
+        "services/channels/api/routes.ts",
+        `export async function handle(invoker: { call: (...a: unknown[]) => Promise<unknown> }, method: string, path: string, ctx: unknown) {
+  if (method === "GET" && path === "/channels") {
+    return invoker.call("application", "channels.query.list", {}, ctx);
+  }
+  if (method === "POST" && path === "/channels") {
+    return invoker.call("application", "channels.command.create", {}, ctx);
+  }
+}`,
+      );
+      assert.deepEqual(checkCqrs(dir), []);
+    });
+  });
+
+  it("rejects queries.ts importing a write repo", () => {
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        "services/channels/application/queries.ts",
+        `import { writeChannel } from "../infrastructure/channel-write-repo.js";
+export { writeChannel };`,
+      );
+      const violations = checkCqrs(dir);
+      assert.ok(violations.length >= 1);
+      assert.ok(violations.some((v) => v.includes("CQRS violation")));
+    });
+  });
+
+  it("rejects read-repo importing PutCommand or DynamoWriteModel", () => {
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        "services/channels/infrastructure/channel-read-repo.ts",
+        `import { PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoWriteModel } from "@vf/runtime";
+export { PutCommand, DynamoWriteModel };`,
+      );
+      const violations = checkCqrs(dir);
+      assert.ok(violations.length >= 2);
+      assert.ok(violations.every((v) => v.includes("CQRS violation")));
+    });
+  });
+
+  it("rejects write-repo importing ScanCommand", () => {
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        "services/channels/infrastructure/channel-write-repo.ts",
+        `import { ScanCommand } from "@aws-sdk/lib-dynamodb";
+export { ScanCommand };`,
+      );
+      const violations = checkCqrs(dir);
+      assert.equal(violations.length, 1);
+      assert.ok(violations[0]!.includes("CQRS violation"));
+    });
+  });
+
+  it("rejects routes.ts invoking a .command.* op inside a GET handler", () => {
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        "services/channels/api/routes.ts",
+        `export async function handle(invoker: { call: (...a: unknown[]) => Promise<unknown> }, method: string, path: string, ctx: unknown) {
+  if (method === "GET" && path === "/channels") {
+    return invoker.call("application", "channels.command.create", {}, ctx);
+  }
+}`,
+      );
+      const violations = checkCqrs(dir);
+      assert.equal(violations.length, 1);
+      assert.ok(violations[0]!.includes("CQRS violation"));
     });
   });
 });
