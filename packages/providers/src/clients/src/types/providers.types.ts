@@ -40,6 +40,17 @@ export interface OpenRouterModel {
   };
 }
 
+// Supported semantic tasks for deterministic mock routing and diagnostics
+export type ChatTask =
+  | "bible"
+  | "bible-revision"
+  | "pitch"
+  | "pitch-revision"
+  | "research"
+  | "script"
+  | "scenes"
+  | "metadata";
+
 // Provider adapter interfaces (no AWS imports anywhere in packages/providers)
 export interface ChatRequest {
   model: string;
@@ -47,6 +58,7 @@ export interface ChatRequest {
   json?: boolean;
   params?: JsonObject;
   fallbackModel?: string;
+  task?: ChatTask;
 }
 
 export interface ImageRequest {

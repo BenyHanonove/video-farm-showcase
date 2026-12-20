@@ -2,7 +2,7 @@
 import { DomainException, type JsonObject } from "@vf/shared";
 import { TimeoutError, withRetry } from "@vf/runtime/retry/index";
 
-// Provider interfaces, injectable fetch type, and OpenRouter constants/types
+// Provider interfaces, param sanitiser, injectable fetch type, and OpenRouter constants/types
 import {
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   DEFAULT_BASE_DELAY_MS,
@@ -12,6 +12,7 @@ import {
   NETWORK_ERROR_CODES,
   OPENROUTER_BASE,
 } from "@vf/providers/clients/src/consts/openrouter.consts";
+import { applyParams } from "@vf/providers/clients/src/modelParams.helper";
 import type { OpenRouterResilienceOptions } from "@vf/providers/clients/src/types/openrouter.types";
 import type {
   ChatProvider,
@@ -214,12 +215,16 @@ export class OpenRouterChatProvider implements ChatProvider {
       "chat",
       req.model,
       req.fallbackModel ?? this.options.fallbackModel,
-      (model) => ({
-        model,
-        messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
-        ...(req.json ? { response_format: { type: "json_object" } } : {}),
-        ...(req.params ?? {}),
-      }),
+      (model) =>
+        applyParams(
+          {
+            model,
+            messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+            ...(req.json ? { response_format: { type: "json_object" } } : {}),
+          },
+          req.params,
+          "chat",
+        ),
       this.options,
     );
 
@@ -267,13 +272,17 @@ export class OpenRouterImageProvider implements ImageProvider {
       "image",
       req.model,
       req.fallbackModel ?? this.options.fallbackModel,
-      (model) => ({
-        model,
-        modalities: ["image", "text"],
-        messages: [{ role: "user", content: req.prompt }],
-        image_config: { size: req.size },
-        ...(req.params ?? {}),
-      }),
+      (model) =>
+        applyParams(
+          {
+            model,
+            modalities: ["image", "text"],
+            messages: [{ role: "user", content: req.prompt }],
+            image_config: { size: req.size },
+          },
+          req.params,
+          "image",
+        ),
       this.options,
     );
 
@@ -324,13 +333,17 @@ export class OpenRouterSpeechProvider implements SpeechProvider {
       "speech",
       req.model,
       req.fallbackModel ?? this.options.fallbackModel,
-      (model) => ({
-        model,
-        voice: req.voice,
-        input: req.text,
-        response_format: "mp3",
-        ...(req.params ?? {}),
-      }),
+      (model) =>
+        applyParams(
+          {
+            model,
+            voice: req.voice,
+            input: req.text,
+            response_format: "mp3",
+          },
+          req.params,
+          "speech",
+        ),
       this.options,
     );
 

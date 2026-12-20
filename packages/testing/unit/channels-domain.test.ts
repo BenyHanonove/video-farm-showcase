@@ -86,10 +86,25 @@ describe("channels domain", () => {
     assert.equal(isValidModelStep("bible"), true);
     assert.equal(isValidModelStep("unknownStep"), false);
 
-    assert.equal(validateSetModel("bible", { provider: "mock", model: "mock" }).ok, true);
-    const badProvider = validateSetModel("bible", { provider: "openai", model: "gpt-4" });
+    assert.equal(validateSetModel("bible", { provider: "mock", model: "mock" }, "dev").ok, true);
+    const mockOnLive = validateSetModel("image", { provider: "mock", model: "mock" }, "live");
+    assert.equal(mockOnLive.ok, false);
+    if (!mockOnLive.ok) assert.ok(mockOnLive.error.type === "Policy" || mockOnLive.error.type === "Validation");
+
+    const badParams = validateSetModel("image", { provider: "openrouter", model: "m", params: { model: "evil" } }, "live");
+    assert.equal(badParams.ok, false);
+    if (!badParams.ok) assert.equal(badParams.error.type, "Validation");
+
+    const longFallback = validateSetModel(
+      "bible",
+      { provider: "openrouter", model: "m", fallbackModel: "x".repeat(201) },
+      "live",
+    );
+    assert.equal(longFallback.ok, false);
+
+    const badProvider = validateSetModel("bible", { provider: "openai", model: "gpt-4" }, "dev");
     assert.equal(badProvider.ok, false);
-    const badStep = validateSetModel("bad", { provider: "mock", model: "mock" });
+    const badStep = validateSetModel("bad", { provider: "mock", model: "mock" }, "dev");
     assert.equal(badStep.ok, false);
   });
 

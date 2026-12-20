@@ -2,8 +2,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-// External AWS S3 client type
+// External AWS SDK client types
+import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { S3Client } from "@aws-sdk/client-s3";
+import type { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared layer contracts and error helpers
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
@@ -20,8 +22,9 @@ import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/generatePitc
 import { getPitchQuery } from "@vf/pitches/application/queries/pitch/pitch.get";
 import { listPitchesQuery } from "@vf/pitches/application/queries/pitches/pitches.list";
 
-// Infrastructure CQRS read repo under test
+// Infrastructure CQRS read repo and AI ops under test
 import { listPitches } from "@vf/pitches/infrastructure/pitch/read.repository";
+import { resolveModelUpstream } from "@vf/pitches/infrastructure/ai/ai.ops";
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";
@@ -180,5 +183,17 @@ describe("pitches application commands and queries", () => {
     if (!badRes.ok) {
       assert.equal(badRes.error.type, "Upstream");
     }
+  });
+
+  it("resolveModelUpstream rejects a stored mock setting on live with Policy", async () => {
+    const fakeDoc = {
+      async send() {
+        return { Item: { channelId: VALID_CHANNEL_ID, step: "pitch", provider: "mock", model: "mock", params: {} } };
+      },
+    } as object as DynamoDBDocumentClient;
+    const fakeSsm = {} as SSMClient;
+    const res = await resolveModelUpstream(fakeDoc, fakeSsm, "ModelSetting", "live", VALID_CHANNEL_ID, "pitch");
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.type, "Policy");
   });
 });

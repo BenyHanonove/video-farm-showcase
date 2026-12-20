@@ -13,6 +13,15 @@ import {
   MockImageProvider,
   MockSpeechProvider,
 } from "@vf/providers/clients/src/mock.provider";
+import {
+  ALLOWED_PARAM_KEYS,
+  DEFAULT_CHAT_MAX_TOKENS,
+  MAX_TOKENS_CAP,
+  applyParams,
+  validateParams,
+  type ValidatedParamsResult,
+} from "@vf/providers/clients/src/modelParams.helper";
+import { assertProviderAllowed } from "@vf/providers/clients/src/modelPolicy.helper";
 import { ModelsCache } from "@vf/providers/clients/src/models.cache";
 import {
   OpenRouterChatProvider,
@@ -25,6 +34,7 @@ import type {
   ChatMessage,
   ChatProvider,
   ChatRequest,
+  ChatTask,
   FetchLike,
   ImageProvider,
   ImageRequest,
@@ -38,12 +48,17 @@ import type {
 } from "@vf/providers/clients/src/types/providers.types";
 
 export {
+  ALLOWED_PARAM_KEYS,
+  applyParams,
+  assertProviderAllowed,
   createProviders,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   DEFAULT_BASE_DELAY_MS,
+  DEFAULT_CHAT_MAX_TOKENS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_DELAY_MS,
   MAX_RESPONSE_BYTES,
+  MAX_TOKENS_CAP,
   MockChatProvider,
   MockImageProvider,
   MockSpeechProvider,
@@ -53,11 +68,13 @@ export {
   OpenRouterChatProvider,
   OpenRouterImageProvider,
   OpenRouterSpeechProvider,
+  validateParams,
 };
 export type {
   ChatMessage,
   ChatProvider,
   ChatRequest,
+  ChatTask,
   FetchLike,
   ImageProvider,
   ImageRequest,
@@ -69,4 +86,5 @@ export type {
   ProviderUsage,
   SpeechProvider,
   SpeechRequest,
+  ValidatedParamsResult,
 };

@@ -2,7 +2,10 @@
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared types and helpers
-import { err, ok, type JsonObject, type LayerResponse, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
+import { DomainException, err, ok, type JsonObject, type LayerResponse, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
+
+// Provider stage policy
+import { assertProviderAllowed } from "@vf/providers";
 
 // Runtime CQRS read model enforcing ModelSettingTableSchema validation
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
@@ -32,6 +35,12 @@ export async function resolveModelStep(
 
   if (res.data !== null) {
     const rec = res.data;
+    try {
+      assertProviderAllowed(rec.provider, stage);
+    } catch (error) {
+      if (error instanceof DomainException) return err(error.type, error.message);
+      throw error;
+    }
     return ok({
       step,
       provider: rec.provider,
@@ -49,6 +58,7 @@ export async function resolveModelStep(
       return err("Validation", `No model setting or default configured for step "${step}"`);
     }
     const parsed = JSON.parse(param.Parameter.Value) as ModelStepConfig;
+    assertProviderAllowed(parsed.provider, stage);
     return ok({
       step,
       provider: parsed.provider,
@@ -57,6 +67,9 @@ export async function resolveModelStep(
       source: "default",
     });
   } catch (error) {
+    if (error instanceof DomainException) {
+      return err(error.type, error.message);
+    }
     if (error instanceof Error && error.name === "ParameterNotFound") {
       return err("Validation", `No model setting or default configured for step "${step}"`);
     }

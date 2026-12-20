@@ -13,8 +13,8 @@ import { validateSetModel } from "@vf/channels/domain/model/model.rules";
 export const handler = createLayerHandler({
   "channel.validateCreate": async (payload) => validateCreateChannel(payload),
   "channel.validateBible": async (payload) => validateBible(payload),
-  "channel.validateSetModel": async (payload) => {
+  "channel.validateSetModel": async (payload, ctx) => {
     const p = (payload ?? {}) as { step?: string; body?: JsonValue };
-    return validateSetModel(p.step ?? "", p.body ?? null);
+    return validateSetModel(p.step ?? "", p.body ?? null, ctx.stage);
   },
 });

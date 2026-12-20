@@ -34,6 +34,8 @@ export async function aiGenerateBible(input: {
   });
   const res = await providers.chat.complete({
     model: input.setting.model,
+    fallbackModel: input.setting.fallbackModel,
+    task: "bible",
     messages,
     json: true,
     params: input.setting.params,
@@ -59,6 +61,8 @@ export async function aiReviseBible(input: {
   });
   const res = await providers.chat.complete({
     model: input.setting.model,
+    fallbackModel: input.setting.fallbackModel,
+    task: "bible-revision",
     messages,
     json: true,
     params: input.setting.params,
