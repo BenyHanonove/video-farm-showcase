@@ -127,14 +127,21 @@ describe("infra hardcoded region and coupling guards", () => {
     const prev = process.env.ALERT_EMAIL;
     delete process.env.ALERT_EMAIL;
     try {
-      assert.throws(
-        () => createAlarmsInfrastructure("live"),
-        (err: unknown) => err instanceof ConfigError && err.keys.includes("ALERT_EMAIL"),
-      );
-      assert.throws(
-        () => createBudgetInfrastructure("live", true),
-        (err: unknown) => err instanceof ConfigError && err.keys.includes("ALERT_EMAIL"),
-      );
+      let alarmsErr: Error | undefined;
+      try {
+        createAlarmsInfrastructure("live");
+      } catch (err: unknown) {
+        if (err instanceof Error) alarmsErr = err;
+      }
+      assert.ok(alarmsErr instanceof ConfigError && alarmsErr.keys.includes("ALERT_EMAIL"));
+
+      let budgetErr: Error | undefined;
+      try {
+        createBudgetInfrastructure("live", true);
+      } catch (err: unknown) {
+        if (err instanceof Error) budgetErr = err;
+      }
+      assert.ok(budgetErr instanceof ConfigError && budgetErr.keys.includes("ALERT_EMAIL"));
     } finally {
       if (prev === undefined) delete process.env.ALERT_EMAIL;
       else process.env.ALERT_EMAIL = prev;

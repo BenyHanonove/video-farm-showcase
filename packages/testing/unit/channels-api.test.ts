@@ -7,6 +7,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
 import { err, ok, type Invoker } from "@vf/shared";
+import type { JsonValue } from "@vf/shared/json-types";
 
 // API route handler under test
 import { createChannelsApiHandler } from "@vf/channels/api/routes";
@@ -60,7 +61,7 @@ const validModelSettingDto = {
 function makeEvent(
   method: string,
   path: string,
-  opts: { body?: unknown; claims?: Record<string, unknown>; query?: Record<string, string> } = {},
+  opts: { body?: JsonValue; claims?: Record<string, string | number | boolean | string[]>; query?: Record<string, string> } = {},
 ): APIGatewayProxyEventV2WithJWTAuthorizer {
   return {
     version: "2.0",
@@ -89,7 +90,7 @@ function makeEvent(
               scopes: [],
             },
           }
-        : (undefined as unknown as APIGatewayProxyEventV2WithJWTAuthorizer["requestContext"]["authorizer"]),
+        : (undefined as never),
     },
   };
 }
@@ -250,7 +251,7 @@ describe("channels API layer", () => {
         ctx: { requestId: "r1", ownerId: "owner-1", stage: "dev" },
       },
     };
-    await handler(event as unknown as APIGatewayProxyEventV2WithJWTAuthorizer);
+    await handler(event as object as APIGatewayProxyEventV2WithJWTAuthorizer);
     assert.equal(forwardedOp, "channels.job.generateBible");
   });
 });

@@ -1,5 +1,6 @@
 // Node built-ins for test runner, assertions, and ephemeral passwords
 import { describe, it, before, after } from "node:test";
+import type { JsonObject } from "@vf/shared/json-types";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 
@@ -199,7 +200,7 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
       body: JSON.stringify({ name: "Lost Probes", nicheSeed: "deep space history" }),
     });
     assert.equal(createRes.status, 201);
-    const created = (await createRes.json()) as { message: string; data: Record<string, unknown> };
+    const created = (await createRes.json()) as { message: string; data: JsonObject };
     assert.equal(created.data.name, "Lost Probes");
     assert.equal("owner" in created.data, false);
     assert.equal("lastEditor" in created.data, false);
@@ -218,7 +219,7 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
     // Warm up then measure p95 warm latency of GET /channels
     await fetch(`${apiUrl}/channels`, { headers: { Authorization: `Bearer ${adminToken}` } });
     const samples: number[] = [];
-    let lastList: Array<Record<string, unknown>> = [];
+    let lastList: JsonObject[] = [];
     for (let i = 0; i < 10; i += 1) {
       const t0 = performance.now();
       const listRes = await fetch(`${apiUrl}/channels`, {
@@ -226,7 +227,7 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
       });
       samples.push(performance.now() - t0);
       assert.equal(listRes.status, 200);
-      const body = (await listRes.json()) as { message: string; data: Array<Record<string, unknown>> };
+      const body = (await listRes.json()) as { message: string; data: JsonObject[] };
       lastList = body.data;
     }
 

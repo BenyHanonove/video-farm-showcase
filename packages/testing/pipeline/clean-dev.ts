@@ -158,8 +158,12 @@ export async function cleanDev(stage: string): Promise<void> {
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("clean-dev")) {
-  cleanDev(parseStageArg(process.argv.slice(2))).catch((err: unknown) => {
-    logger.error(err instanceof Error ? err : new Error(String(err)));
-    process.exit(1);
-  });
+  void (async () => {
+    try {
+      await cleanDev(parseStageArg(process.argv.slice(2)));
+    } catch (err: unknown) {
+      logger.error(err instanceof Error ? err : new Error(String(err)));
+      process.exit(1);
+    }
+  })();
 }

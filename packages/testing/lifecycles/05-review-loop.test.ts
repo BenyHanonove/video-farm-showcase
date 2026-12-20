@@ -1,5 +1,6 @@
 // Node built-ins for test runner, assertions, and ephemeral passwords
 import { describe, it, before, after } from "node:test";
+import type { JsonValue } from "@vf/shared/json-types";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 
@@ -230,7 +231,7 @@ describe("lifecycle 05: video review loop (dev)", () => {
       body: JSON.stringify({ text: "punchier title", scope: "metadata", timestamp: built!.data.timestamp }),
     });
     assert.equal(chgRes.status, 200);
-    const revised = (await chgRes.json()) as { data: { status: string; timestamp: number; reviewComments: unknown[] } };
+    const revised = (await chgRes.json()) as { data: { status: string; timestamp: number; reviewComments: JsonValue[] } };
     assert.equal(revised.data.status, "awaiting_approval");
     assert.equal(revised.data.reviewComments.length, 1);
 

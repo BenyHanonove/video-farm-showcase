@@ -14,6 +14,7 @@ import { IAMClient, ListOpenIDConnectProvidersCommand } from "@aws-sdk/client-ia
 
 // Shared structured logger
 import { logger } from "@vf/shared";
+import type { JsonObject } from "@vf/shared/json-types";
 
 const STACK_NAME = "vf-ci-bootstrap";
 const REGION = process.env.AWS_REGION || "eu-west-1";
@@ -28,12 +29,12 @@ export interface BootstrapTemplateInput {
 export interface CloudFormationTemplate {
   AWSTemplateFormatVersion: string;
   Description: string;
-  Resources: Record<string, unknown>;
-  Outputs: Record<string, unknown>;
+  Resources: Record<string, JsonObject>;
+  Outputs: Record<string, JsonObject>;
 }
 
 // Build scoped IAM policy statements for GitHub Actions deploy roles
-function buildDeployStatements(accountId: string, stage: "dev" | "live"): unknown[] {
+function buildDeployStatements(accountId: string, stage: "dev" | "live"): JsonObject[] {
   const ssmPrefix = stage === "dev" ? `/vf/dev/*` : `/vf/*`;
   const tablePrefix = stage === "dev" ? `VF-Dev-*` : `VF-*`;
   const bucketPrefix = stage === "dev" ? `vf-dev-*` : `vf-*`;
@@ -128,7 +129,7 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
     ],
   });
 
-  const resources: Record<string, unknown> = {
+  const resources: Record<string, JsonObject> = {
     DevDeployRole: {
       Type: "AWS::IAM::Role",
       Properties: {
@@ -245,8 +246,12 @@ async function main(): Promise<void> {
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("bootstrap-ci")) {
-  main().catch((err: unknown) => {
-    logger.error(err instanceof Error ? err : new Error(String(err)));
-    process.exit(1);
-  });
+  void (async () => {
+    try {
+      await main();
+    } catch (err: unknown) {
+      logger.error(err instanceof Error ? err : new Error(String(err)));
+      process.exit(1);
+    }
+  })();
 }

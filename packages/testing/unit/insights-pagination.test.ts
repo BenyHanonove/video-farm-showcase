@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 // External AWS SDK commands
 import { QueryCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoReadClient } from "@vf/runtime";
+import type { JsonObject } from "@vf/shared/json-types";
 
 // Units under test
 import {
@@ -14,9 +15,9 @@ import {
   type InsightsReadDeps,
 } from "@vf/insights/infrastructure/insights-read-repo";
 
-function makeDeps(send: (cmd: unknown) => Promise<unknown>): InsightsReadDeps {
+function makeDeps(send: (cmd: object) => Promise<object>): InsightsReadDeps {
   return {
-    doc: { send } as unknown as DynamoReadClient,
+    doc: { send } as object as DynamoReadClient,
     oauthStateTable: "oauth-states",
     channelMetricTable: "ch-metrics",
     videoMetricTable: "vid-metrics",
@@ -26,7 +27,7 @@ function makeDeps(send: (cmd: unknown) => Promise<unknown>): InsightsReadDeps {
 
 describe("insights pagination and range queries", () => {
   it("queryAll follows LastEvaluatedKey across 3 pages", async () => {
-    const startKeys: Array<Record<string, unknown> | undefined> = [];
+    const startKeys: Array<JsonObject | undefined> = [];
     const pages = [
       { Items: [{ id: "1" }, { id: "2" }], LastEvaluatedKey: { id: "2" } },
       { Items: [{ id: "3" }, { id: "4" }], LastEvaluatedKey: { id: "4" } },
@@ -34,12 +35,12 @@ describe("insights pagination and range queries", () => {
     ];
     let callIdx = 0;
     const doc = {
-      send: async (cmd: unknown) => {
+      send: async (cmd: object) => {
         assert.ok(cmd instanceof QueryCommand);
-        startKeys.push(cmd.input.ExclusiveStartKey as Record<string, unknown> | undefined);
+        startKeys.push(cmd.input.ExclusiveStartKey as JsonObject | undefined);
         return pages[callIdx++];
       },
-    } as unknown as DynamoReadClient;
+    } as object as DynamoReadClient;
 
     const rows = await queryAll<{ id: string }>(doc, {
       TableName: "ch-metrics",

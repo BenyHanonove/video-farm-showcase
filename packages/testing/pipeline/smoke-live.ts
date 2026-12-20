@@ -70,8 +70,12 @@ const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(proces
 if (isMain && process.argv[1]?.includes("smoke-live")) {
   const idx = process.argv.indexOf("--stage");
   const stage = idx >= 0 && process.argv[idx + 1] ? process.argv[idx + 1]! : "live";
-  runLiveSmoke(stage).catch((err: unknown) => {
-    logger.error(err instanceof Error ? err : new Error(String(err)));
-    process.exit(1);
-  });
+  void (async () => {
+    try {
+      await runLiveSmoke(stage);
+    } catch (err: unknown) {
+      logger.error(err instanceof Error ? err : new Error(String(err)));
+      process.exit(1);
+    }
+  })();
 }

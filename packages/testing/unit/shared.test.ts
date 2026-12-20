@@ -59,7 +59,7 @@ describe("packages/shared", () => {
     }
 
     assert.equal(lines.length, 1);
-    const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+    const parsed = JSON.parse(lines[0]!) as Record<string, JsonValue>;
     assert.equal(parsed.level, "error");
     assert.equal(parsed.message, "boom");
     assert.equal(parsed.requestId, "req-1");

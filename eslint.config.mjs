@@ -39,17 +39,6 @@ export default tseslint.config(
     rules: {
       "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
-      "no-restricted-syntax": ["error", NO_CONSOLE_IN_CATCH_SELECTOR],
-    },
-  },
-  {
-    files: [
-      "packages/shared/**/*.ts",
-      "packages/runtime/**/*.ts",
-      "packages/providers/**/*.ts",
-      "services/**/*.ts",
-    ],
-    rules: {
       "no-restricted-syntax": [
         "error",
         NO_CONSOLE_IN_CATCH_SELECTOR,

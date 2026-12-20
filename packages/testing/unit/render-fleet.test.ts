@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 // Worker and fleet helpers under test
 import { TimeoutError } from "@vf/runtime";
+import type { JsonObject, JsonValue } from "@vf/shared/json-types";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpeg-args";
 import {
   parseRenderMessage,
@@ -124,23 +125,25 @@ describe("render fleet scaling decisions", () => {
     }
 
     const authModes: boolean[] = [];
-    await assert.rejects(
-      () =>
-        launchWithSpotFallback(true, async (useSpot) => {
-          authModes.push(useSpot);
-          const err = new Error("You are not authorized to perform this operation.");
-          err.name = "UnauthorizedOperation";
-          throw err;
-        }),
-      (err: unknown) => err instanceof Error && err.name === "UnauthorizedOperation",
-    );
+    let authErr: Error | undefined;
+    try {
+      await launchWithSpotFallback(true, async (useSpot) => {
+        authModes.push(useSpot);
+        const err = new Error("You are not authorized to perform this operation.");
+        err.name = "UnauthorizedOperation";
+        throw err;
+      });
+    } catch (err: unknown) {
+      if (err instanceof Error) authErr = err;
+    }
+    assert.ok(authErr instanceof Error && authErr.name === "UnauthorizedOperation");
     assert.deepEqual(authModes, [true]);
   });
 
   it("launchRenderWorker passes ClientToken derived from jobId", async () => {
-    const sent: Array<{ input?: Record<string, unknown> }> = [];
+    const sent: Array<{ input?: JsonObject }> = [];
     const fakeEc2 = {
-      send: async (cmd: { input?: Record<string, unknown> }) => {
+      send: async (cmd: { input?: JsonObject }) => {
         sent.push(cmd);
         return { Instances: [{ InstanceId: "i-abc123" }] };
       },
@@ -161,9 +164,9 @@ describe("render fleet scaling decisions", () => {
   });
 
   it("launchRenderWorker sets terminate-on-shutdown and tags", async () => {
-    const sent: Array<{ input?: Record<string, unknown> }> = [];
+    const sent: Array<{ input?: JsonObject }> = [];
     const fakeEc2 = {
-      send: async (cmd: { input?: Record<string, unknown> }) => {
+      send: async (cmd: { input?: JsonObject }) => {
         sent.push(cmd);
         return { Instances: [{ InstanceId: "i-tagged" }] };
       },
@@ -203,26 +206,28 @@ describe("render fleet scaling decisions", () => {
         return { Instances: [{ InstanceId: "i-should-not-launch" }] };
       },
     };
-    await assert.rejects(
-      () =>
-        launchRenderWorker(
-          {
-            ec2: fakeEc2 as never,
-            launchTemplateId: "lt-012345",
-            useSpot: false,
-            renderAmiId: "unconfigured",
-          },
-          { jobId: "job-unconf" },
-        ),
-      (err: unknown) => err instanceof ConfigError,
-    );
+    let unconfErr: Error | undefined;
+    try {
+      await launchRenderWorker(
+        {
+          ec2: fakeEc2 as never,
+          launchTemplateId: "lt-012345",
+          useSpot: false,
+          renderAmiId: "unconfigured",
+        },
+        { jobId: "job-unconf" },
+      );
+    } catch (err: unknown) {
+      if (err instanceof Error) unconfErr = err;
+    }
+    assert.ok(unconfErr instanceof ConfigError);
     assert.equal(called, false);
   });
 
   it("launchRenderWorker passes ImageId from configured render-ami-id", async () => {
-    const sent: Array<{ input?: Record<string, unknown> }> = [];
+    const sent: Array<{ input?: JsonObject }> = [];
     const fakeEc2 = {
-      send: async (cmd: { input?: Record<string, unknown> }) => {
+      send: async (cmd: { input?: JsonObject }) => {
         sent.push(cmd);
         return { Instances: [{ InstanceId: "i-with-ami" }] };
       },
@@ -243,7 +248,7 @@ describe("render fleet scaling decisions", () => {
   it("launchRenderWorker uses distinct ClientToken on on-demand fallback after spot capacity error", async () => {
     const tokens: string[] = [];
     const fakeEc2 = {
-      send: async (cmd: { input?: Record<string, unknown> }) => {
+      send: async (cmd: { input?: JsonObject }) => {
         tokens.push(String(cmd.input?.ClientToken ?? ""));
         if (cmd.input?.InstanceMarketOptions) {
           const err = new Error("No spot capacity");
@@ -642,15 +647,17 @@ describe("render worker message processing", () => {
   it("runFfmpeg kills child and rejects with TimeoutError after timeoutMs", async () => {
     const controller = new AbortController();
     const start = Date.now();
-    await assert.rejects(
-      () =>
-        runFfmpeg(["-e", "setTimeout(()=>{},60000)"], {
-          cmd: process.execPath,
-          timeoutMs: 150,
-          signal: controller.signal,
-        }),
-      (err: unknown) => err instanceof TimeoutError,
-    );
+    let timeoutErr: Error | undefined;
+    try {
+      await runFfmpeg(["-e", "setTimeout(()=>{},60000)"], {
+        cmd: process.execPath,
+        timeoutMs: 150,
+        signal: controller.signal,
+      });
+    } catch (err: unknown) {
+      if (err instanceof Error) timeoutErr = err;
+    }
+    assert.ok(timeoutErr instanceof TimeoutError);
     const elapsed = Date.now() - start;
     assert.ok(elapsed < 5_000, `Expected quick termination after timeout, got ${elapsed}ms`);
   });
@@ -729,9 +736,9 @@ describe("render worker message processing", () => {
   });
 
   it("markRunning returns claimed:false on ConditionalCheckFailedException", async () => {
-    const sentInputs: unknown[] = [];
+    const sentInputs: (JsonObject | undefined)[] = [];
     const fakeDoc = {
-      send: async (cmd: { input?: unknown }) => {
+      send: async (cmd: { input?: JsonObject }) => {
         sentInputs.push(cmd.input);
         const err = new Error("Conditional check failed");
         err.name = "ConditionalCheckFailedException";
@@ -742,7 +749,7 @@ describe("render worker message processing", () => {
     const res = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-race", "worker-1");
     assert.deepEqual(res, { claimed: false });
     assert.equal(sentInputs.length, 1);
-    const input = sentInputs[0] as { ConditionExpression?: string; ExpressionAttributeValues?: Record<string, unknown> };
+    const input = sentInputs[0] as { ConditionExpression?: string; ExpressionAttributeValues?: JsonObject };
     assert.ok(input.ConditionExpression?.includes(":queued"));
     assert.ok(input.ConditionExpression?.includes(":running"));
     assert.ok(input.ConditionExpression?.includes("workerId"));
@@ -750,7 +757,7 @@ describe("render worker message processing", () => {
   });
 
   it("handleDlqMessage marks job failed and sends task failure; swallows TaskTimedOut", async () => {
-    const calls: Array<{ fn: string; args: unknown[] }> = [];
+    const calls: Array<{ fn: string; args: JsonValue[] }> = [];
     await handleDlqMessage(
       {
         receiptHandle: "rh-dlq",
@@ -801,10 +808,10 @@ describe("render worker message processing", () => {
     const events: string[] = [];
 
     const fakeDoc = {
-      send: async (cmd: { input?: Record<string, unknown> }) => {
+      send: async (cmd: { input?: JsonObject }) => {
         const input = cmd.input ?? {};
         const expr = String(input.UpdateExpression ?? "");
-        const values = (input.ExpressionAttributeValues ?? {}) as Record<string, unknown>;
+        const values = (input.ExpressionAttributeValues ?? {}) as JsonObject;
         if (expr.includes("REMOVE workerId")) {
           if (state.status !== "running" || state.workerId !== values[":workerId"]) {
             const err = new Error("Conditional check failed");

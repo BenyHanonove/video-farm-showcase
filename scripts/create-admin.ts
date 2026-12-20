@@ -104,9 +104,13 @@ const main = async (): Promise<void> => {
   process.stdout.write(`Next: update /vf/<stage>/auth/allowed-emails in SSM with "${email}".\n`);
 };
 
-main()
-  .catch((err: unknown) => {
+void (async () => {
+  try {
+    await main();
+  } catch (err: unknown) {
     logger.error(err instanceof Error ? err : new Error(String(err)));
     process.exitCode = 1;
-  })
-  .finally(() => rl.close());
+  } finally {
+    rl.close();
+  }
+})();

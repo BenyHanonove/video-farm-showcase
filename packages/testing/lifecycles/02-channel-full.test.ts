@@ -1,5 +1,6 @@
 // Node built-ins for test runner, assertions, and ephemeral passwords
 import { describe, it, before, after } from "node:test";
+import type { JsonObject } from "@vf/shared/json-types";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 
@@ -209,7 +210,7 @@ describe("lifecycle 02: channel bible and model settings (dev)", () => {
         const r = await fetch(`${apiUrl}/channels/${channelId}`, { headers: authHeaders });
         assert.equal(r.status, 200);
         return (await r.json()) as {
-          data: { bibleStatus: string; timestamp: number; bible: Record<string, unknown> };
+          data: { bibleStatus: string; timestamp: number; bible: JsonObject };
         };
       },
       (body) => body.data.bibleStatus === "ready",

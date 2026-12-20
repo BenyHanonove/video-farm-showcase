@@ -19,25 +19,27 @@ describe("withRetry", () => {
       Object.assign(new Error("err-3"), { name: "ThrottlingException" }),
     ];
 
-    await assert.rejects(
-      () =>
-        withRetry(
-          async (attempt) => {
-            calls += 1;
-            assert.equal(attempt, calls);
-            throw errors[calls - 1];
-          },
-          {
-            maxAttempts: 3,
-            baseDelayMs: 10,
-            maxDelayMs: 100,
-            attemptTimeoutMs: 1000,
-            isRetryable: isTransientAwsError,
-            sleep: async () => {},
-          },
-        ),
-      (err: unknown) => err === errors[2],
-    );
+    let caught: Error | undefined;
+    try {
+      await withRetry(
+        async (attempt) => {
+          calls += 1;
+          assert.equal(attempt, calls);
+          throw errors[calls - 1];
+        },
+        {
+          maxAttempts: 3,
+          baseDelayMs: 10,
+          maxDelayMs: 100,
+          attemptTimeoutMs: 1000,
+          isRetryable: isTransientAwsError,
+          sleep: async () => {},
+        },
+      );
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.equal(caught, errors[2]);
 
     assert.equal(calls, 3);
   });
@@ -48,24 +50,26 @@ describe("withRetry", () => {
       name: "ValidationException",
     });
 
-    await assert.rejects(
-      () =>
-        withRetry(
-          async () => {
-            calls += 1;
-            throw validationErr;
-          },
-          {
-            maxAttempts: 3,
-            baseDelayMs: 10,
-            maxDelayMs: 100,
-            attemptTimeoutMs: 1000,
-            isRetryable: isTransientAwsError,
-            sleep: async () => {},
-          },
-        ),
-      (err: unknown) => err === validationErr,
-    );
+    let caught: Error | undefined;
+    try {
+      await withRetry(
+        async () => {
+          calls += 1;
+          throw validationErr;
+        },
+        {
+          maxAttempts: 3,
+          baseDelayMs: 10,
+          maxDelayMs: 100,
+          attemptTimeoutMs: 1000,
+          isRetryable: isTransientAwsError,
+          sleep: async () => {},
+        },
+      );
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.equal(caught, validationErr);
 
     assert.equal(calls, 1);
   });
@@ -157,27 +161,26 @@ describe("withTimeout", () => {
     let capturedSignal: AbortSignal | undefined;
     let abortedObserved = false;
 
-    await assert.rejects(
-      () =>
-        withTimeout(
-          (signal) => {
-            capturedSignal = signal;
-            signal.addEventListener("abort", () => {
-              abortedObserved = true;
-            });
-            return new Promise<string>(() => {
-              // Never settles
-            });
-          },
-          20,
-        ),
-      (err: unknown) => {
-        assert.ok(err instanceof Error);
-        assert.equal(err.name, "TimeoutError");
-        assert.ok(err instanceof TimeoutError);
-        return true;
-      },
-    );
+    let caught: Error | undefined;
+    try {
+      await withTimeout(
+        (signal) => {
+          capturedSignal = signal;
+          signal.addEventListener("abort", () => {
+            abortedObserved = true;
+          });
+          return new Promise<string>(() => {
+            // Never settles
+          });
+        },
+        20,
+      );
+    } catch (err: unknown) {
+      if (err instanceof Error) caught = err;
+    }
+    assert.ok(caught instanceof Error);
+    assert.equal(caught.name, "TimeoutError");
+    assert.ok(caught instanceof TimeoutError);
 
     assert.ok(capturedSignal !== undefined);
     assert.equal(capturedSignal.aborted, true);

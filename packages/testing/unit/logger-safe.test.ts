@@ -21,7 +21,7 @@ describe("logger safeStringify", () => {
     obj.self = obj;
 
     const result = safeStringify(obj);
-    const parsed = JSON.parse(result) as Record<string, unknown>;
+    const parsed = JSON.parse(result) as Record<string, JsonObject | string | number | boolean | null>;
     assert.equal(parsed.name, "root");
     assert.equal(parsed.self, "[Circular]");
   });
@@ -46,7 +46,7 @@ describe("logger safeStringify", () => {
   it("safeStringify serializes Error without stack by default", () => {
     delete process.env.LOG_STACKS;
     const error = new TypeError("bad input");
-    const parsed = JSON.parse(safeStringify(error)) as Record<string, unknown>;
+    const parsed = JSON.parse(safeStringify(error)) as Record<string, JsonObject | string | number | boolean | null>;
 
     assert.equal(parsed.name, "TypeError");
     assert.equal(parsed.message, "bad input");
@@ -56,7 +56,7 @@ describe("logger safeStringify", () => {
   it("safeStringify includes Error stack when LOG_STACKS=1", () => {
     process.env.LOG_STACKS = "1";
     const error = new Error("with stack");
-    const parsed = JSON.parse(safeStringify(error)) as Record<string, unknown>;
+    const parsed = JSON.parse(safeStringify(error)) as Record<string, JsonObject | string | number | boolean | null>;
 
     assert.equal(parsed.name, "Error");
     assert.equal(parsed.message, "with stack");
@@ -99,7 +99,7 @@ describe("logger safeStringify", () => {
     }
 
     assert.equal(lines.length, 1);
-    const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+    const parsed = JSON.parse(lines[0]!) as Record<string, JsonObject | string | number | boolean | null>;
     assert.equal(parsed.level, "error");
     assert.equal(parsed.message, "boom");
     assert.equal(parsed.errorName, "Error");
@@ -128,7 +128,7 @@ describe("logger safeStringify", () => {
     }
 
     assert.equal(lines.length, 1);
-    const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+    const parsed = JSON.parse(lines[0]!) as Record<string, JsonObject | string | number | boolean | null>;
     assert.equal(parsed.level, "info");
     assert.equal(parsed.message, "hello");
     assert.equal(parsed.bytes, "123");
