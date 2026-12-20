@@ -74,6 +74,25 @@ aws ssm put-parameter --profile benjamin --region eu-west-1 --type String --over
    ```
 2. On `live`, ensure the list has **exactly one** email (checked by `npm run test:smoke -- --stage live`).
 
+## Suspected Compromise
+
+1. **Immediately revoke the owner session and disable sign-in** using the revocation script:
+   ```bash
+   AWS_REGION=eu-west-1 npx tsx scripts/revokeOwner/index.ts --stage <dev|live> --email <owner-email>
+   ```
+   This runs three idempotent steps in order: `AdminDisableUser`, `AdminUserGlobalSignOut`, and overwriting `/vf/<stage>/auth/allowed-emails` with `"unconfigured@example.com"`. If any step fails, the script continues running the remaining steps and prints which succeeded and which failed (exiting with code `1`).
+2. **Why clearing `/vf/<stage>/auth/allowed-emails` alone is not enough**: Cognito's `PreAuthentication` Lambda trigger does **not** run on refresh token grants. A stolen 30-day refresh token will continue minting fresh access tokens until you disable the user and execute `AdminUserGlobalSignOut` (already-issued access tokens remain valid up to 60 minutes).
+3. **Rotate the OpenRouter API key**:
+   - Immediately revoke the compromised key in the OpenRouter dashboard and create a replacement key with a strict credit limit.
+   - Overwrite the SSM `SecureString` parameter:
+     ```bash
+     aws ssm put-parameter --region eu-west-1 --type SecureString --overwrite \
+       --name /vf/<stage>/openrouter/api-key --value "<new-openrouter-key>"
+     ```
+   - Infrastructure Lambdas read `/vf/<stage>/openrouter/api-key` at runtime with an in-memory cache; once the old key is revoked at OpenRouter, any cached value fails immediately.
+4. **Halt EC2 render launches** if active abuse is suspected by setting `/vf/<stage>/render/max-instances` to `0` (see Manual Kill-Switch above).
+5. **Re-enable access only after recovery**: reset the owner's password via `AdminSetUserPassword`, re-enable the user (`AdminEnableUser`), re-enroll TOTP MFA (`scripts/enrollMfa/index.ts --stage live`), and restore `/vf/<stage>/auth/allowed-emails`.
+
 ## Rollback
 
 - **Code**: redeploy a previous commit via GitHub Actions `workflow_dispatch` (passes through `dev` and manual approval gate).

@@ -48,29 +48,46 @@ npm run pipeline
      npx tsx scripts/bootstrapCi/index.ts
    ```
    Save printed `AWS_ROLE_DEV` and `AWS_ROLE_LIVE` as GitHub repository variables; set `E2E_EMAIL` and `E2E_PASSWORD` as GitHub secrets.
-3. **Create single admin user (per stage, after `vf-core` deploys)**:
+3. **Create single admin user & enroll TOTP MFA (per stage, after `vf-core` deploys)**:
    ```bash
    AWS_PROFILE=benjamin AWS_REGION=eu-west-1 USER_POOL_ID=<from /vf/<stage>/cognito/user-pool-id> \
      npx tsx scripts/createAdmin/index.ts
    aws ssm put-parameter --profile benjamin --region eu-west-1 --type String --overwrite \
      --name /vf/<stage>/auth/allowed-emails --value "<your-email>"
    ```
-4. **AI & OAuth secrets (per stage)**:
+   On `live`, immediately enroll your authenticator app in TOTP MFA (required by `npm run test:smoke -- --stage live`; self-service password recovery is disabled via `admin_only`):
    ```bash
-   npx sst secret set OpenRouterApiKey <key> --stage <dev|live>
-   npx sst secret set GoogleOAuthClientId <id> --stage <dev|live>
-   npx sst secret set GoogleOAuthClientSecret <secret> --stage <dev|live>
+   AWS_REGION=eu-west-1 npx tsx scripts/enrollMfa/index.ts --stage live
    ```
-5. **Render Worker AMI (before enabling real EC2 rendering)**:
+4. **Alerts, monthly budget, and SNS confirmation**:
+   - Set `ALERT_EMAIL` in the deploy environment (`ALERT_EMAIL` is required on `live`, optional on `dev`) and optionally override the monthly AWS Budget limit via `BUDGET_MONTHLY_USD` (positive decimal up to `10000`; defaults to `150` USD on `live`, `20` USD on `dev`; redeploy `vf-core` to change). Alerts fire at 50%/80%/100% ACTUAL and 100% FORECASTED spend.
+   - **Confirm SNS subscriptions**: after `vf-core` deploys, AWS SNS sends confirmation emails for `vf-<stage>-alerts` and `vf-<stage>-budget-alerts` to `ALERT_EMAIL`. Subscriptions stay pending and deliver no alerts until you click both confirmation links.
+5. **OpenRouter API key, spend cap, and live model defaults (per stage)**:
+   - In the OpenRouter dashboard, set a strict **OpenRouter credit limit** on the API key (OpenRouter spend is outside AWS Budgets).
+   - Store the OpenRouter key as an SSM `SecureString` (read at runtime by infrastructure Lambdas only; never placed in Lambda env vars or Pulumi state):
+     ```bash
+     aws ssm put-parameter --profile benjamin --region eu-west-1 --type SecureString --overwrite \
+       --name /vf/<stage>/openrouter/api-key --value "<your-openrouter-key>"
+     ```
+   - Before running `live` smoke tests or any real build, supply a JSON file mapping all 11 pipeline steps to non-mock `openrouter` models and apply it with:
+     ```bash
+     AWS_REGION=eu-west-1 npx tsx scripts/setModelDefaults/index.ts --stage live --file <live-defaults.json>
+     ```
+   - OAuth secrets (when Google OAuth integration is enabled):
+     ```bash
+     npx sst secret set GoogleOAuthClientId <id> --stage <dev|live>
+     npx sst secret set GoogleOAuthClientSecret <secret> --stage <dev|live>
+     ```
+6. **Render Worker AMI (before enabling real EC2 rendering)**:
    ```bash
    npx tsx scripts/buildRenderAmi/index.ts --stage <dev|live>
    ```
    `scripts/buildRenderAmi/index.ts` is an **instruction-only** script that prints the manual AMI build steps. Until `/vf/<stage>/production/render-ami-id` is set to a real AMI ID (no longer `"unconfigured"`), `launchRenderWorker` refuses to launch instances and `FleetScaler` safely skips launches. The build state machine dispatches renders via `PrepareRender` + SQS `waitForTaskToken` `Render` (no `RenderStub`). The fleet scales up via `FleetScaler` (`rate(1 minute)`, counting live EC2 instances tagged `vf:role=render-worker`, capped at `MAX_RENDER_INSTANCES` / `/vf/<stage>/render/max-instances`, default `2`) and cleans up stuck or idle workers via `FleetReaper` (`rate(5 minutes)`, 3h max age / 15m idle). To halt new launches immediately, set `/vf/<stage>/render/max-instances` to `0` (see [docs/RUNBOOK.md](docs/RUNBOOK.md)).
-6. **Google Drive archive & YouTube linking (not yet implemented in `live`)**:
+7. **Google Drive archive & YouTube linking (not yet implemented in `live`)**:
    ```bash
    npx tsx scripts/linkDrive/index.ts --stage <dev|live>
    ```
    `scripts/linkDrive/index.ts` is an **instruction-only** script that prints the manual Google Cloud / Secrets Manager setup steps. Drive archiving (`drive.uploadFromS3` / `uploadFromS3Fixture`) is **not implemented in `live`** and returns `501 NotImplemented` (`"Drive archive not implemented"`); `dev` returns a fixture payload marked `source: "fixture"`. YouTube OAuth link/callback and metric sync (`POST /channels/{channelId}/youtube/link`, redirect URI = `<insights-api-url>/youtube/oauth/callback`) are likewise **not implemented in `live`** and return `501 NotImplemented` outside `YOUTUBE_FIXTURE=1` fixture mode on `dev`.
-7. **Publish**: once a video has real render output (videos carrying the `VF_RENDER_STUB_MP4` marker cannot be approved), upload the approved video to YouTube manually, then call `POST /videos/{id}/mark-published`.
+8. **Publish**: once a video has real render output (videos carrying the `VF_RENDER_STUB_MP4` marker cannot be approved), upload the approved video to YouTube manually, then call `POST /videos/{id}/mark-published`.
 
 See [docs/RUNBOOK.md](docs/RUNBOOK.md) for incident recovery.
