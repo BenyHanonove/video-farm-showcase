@@ -2,7 +2,7 @@
 import { EnvKey, type Stage } from "@vf/shared";
 
 // Runtime HTTP router factory and Lambda invoker
-import { createHttpRouter, LambdaInvoker } from "@vf/runtime";
+import { createHttpRouter, LambdaInvoker, UserRole } from "@vf/runtime";
 
 // Registered insights HTTP route definitions
 import { insightsRoutes } from "@vf/insights/api/routes/routes";
@@ -10,7 +10,7 @@ import { insightsRoutes } from "@vf/insights/api/routes/routes";
 // Create API layer handler for insights (OAuth callback is public; all others ADMIN-only)
 export const createInsightsApiHandler = createHttpRouter({
   routes: insightsRoutes,
-  allowedRoles: ["ADMIN"],
+  allowedRoles: [UserRole.Admin],
 });
 
 // Shared invoker reused across warm invocations

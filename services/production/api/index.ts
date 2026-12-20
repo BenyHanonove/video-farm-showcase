@@ -17,7 +17,7 @@ import {
 } from "@vf/shared";
 
 // Runtime HTTP router, Lambda invoker, and response helpers
-import { createHttpRouter, LambdaInvoker, toHttpResponse } from "@vf/runtime";
+import { createHttpRouter, LambdaInvoker, toHttpResponse, UserRole } from "@vf/runtime";
 
 // Registered production HTTP route definitions
 import { productionRoutes } from "@vf/production/api/routes/routes";
@@ -76,7 +76,7 @@ function isHttpEvent(
 
 const createProductionHttpHandler = createHttpRouter({
   routes: productionRoutes,
-  allowedRoles: ["ADMIN"],
+  allowedRoles: [UserRole.Admin],
 });
 
 // Create API layer handler accepting HTTP, EventBridge pitch.approved, and Step Functions tasks

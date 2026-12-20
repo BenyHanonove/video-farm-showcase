@@ -17,7 +17,7 @@ import {
 } from "@vf/shared";
 
 // Runtime auth guard and HTTP response helpers
-import { RolesGuard } from "@vf/runtime/auth/index";
+import { RolesGuard, UserRole, type RoleList } from "@vf/runtime/auth/index";
 import { toHttpResponse } from "@vf/runtime/http/src/response.http";
 
 // Supported HTTP methods for API routes
@@ -61,8 +61,8 @@ export interface HttpRouterOptions {
   routes: readonly RouteDefinition[];
   /** Optional EventBridge detail-type routed straight to the application layer */
   jobDetailType?: string;
-  /** Allowed Cognito groups for authenticated routes (defaults to ["ADMIN"]) */
-  allowedRoles?: readonly string[];
+  /** Allowed Cognito groups for authenticated routes (defaults to [UserRole.Admin]) */
+  allowedRoles?: RoleList;
 }
 
 // Safely parse a JSON HTTP request body
@@ -108,7 +108,7 @@ function matchPath(
 
 // Build a Lambda API handler from individual RouteDefinition entries
 export function createHttpRouter(options: HttpRouterOptions) {
-  const requireAuth = RolesGuard(options.allowedRoles ?? ["ADMIN"]);
+  const requireAuth = RolesGuard(options.allowedRoles ?? [UserRole.Admin]);
   const compiled = options.routes.map((route) => ({
     route,
     ...compilePathPattern(route.path),

@@ -2,7 +2,7 @@
 import { EnvKey, type Stage } from "@vf/shared";
 
 // Runtime HTTP router factory and Lambda invoker
-import { createHttpRouter, LambdaInvoker } from "@vf/runtime";
+import { createHttpRouter, LambdaInvoker, UserRole } from "@vf/runtime";
 
 // Registered channels HTTP route definitions
 import { channelsRoutes } from "@vf/channels/api/routes/routes";
@@ -11,7 +11,7 @@ import { channelsRoutes } from "@vf/channels/api/routes/routes";
 export const createChannelsApiHandler = createHttpRouter({
   routes: channelsRoutes,
   jobDetailType: "channels.job.requested",
-  allowedRoles: ["ADMIN"],
+  allowedRoles: [UserRole.Admin],
 });
 
 // Shared invoker reused across warm invocations

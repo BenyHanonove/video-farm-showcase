@@ -13,6 +13,7 @@ import {
   parseClaims,
   RolesGuard,
   toHttpResponse,
+  UserRole,
   layerErrorToHttp,
 } from "@vf/runtime";
 import { ok, err, type RequestContext } from "@vf/shared";
@@ -191,7 +192,7 @@ describe("parseClaims and RolesGuard", () => {
   });
 
   it("enforces 401 and 403 in RolesGuard", () => {
-    const guard = RolesGuard(["ADMIN"]);
+    const guard = RolesGuard([UserRole.Admin]);
 
     const unauth = guard(makeJwtEvent(undefined));
     assert.equal(unauth.ok, false);

@@ -4,6 +4,7 @@ import { StatusCodes } from "http-status-codes";
 
 // Internal runtime auth and response helpers
 import { parseClaims, type AuthClaims } from "@vf/runtime/auth/src/claims.auth";
+import type { RoleList } from "@vf/runtime/auth/src/roles.types";
 import { toHttpResponse } from "@vf/runtime/http/index";
 
 // Discriminated result returned by the role guard
@@ -12,7 +13,7 @@ export type GuardResult =
   | { ok: false; response: APIGatewayProxyStructuredResultV2 };
 
 // Enforce authenticated JWT claims and required Cognito groups
-export function RolesGuard(allowedRoles: readonly string[]) {
+export function RolesGuard(allowedRoles: RoleList) {
   return (event: APIGatewayProxyEventV2WithJWTAuthorizer): GuardResult => {
     const claims = parseClaims(event);
     if (!claims) {
