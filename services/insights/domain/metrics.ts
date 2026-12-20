@@ -1,3 +1,6 @@
+// Domain metric DTO types
+import type { ChannelMetricDto, InsightsSummaryDto, VideoMetricDto } from "@vf/insights/domain/contracts";
+
 // Daily channel metric row stored in ChannelMetricDaily
 export interface ChannelMetricRow {
   channelId: string;
@@ -14,6 +17,8 @@ export interface ChannelMetricRow {
 // Daily video metric row stored in VideoMetricDaily
 export interface VideoMetricRow {
   channelVideo: string;
+  channelId?: string;
+  videoId?: string;
   date: string;
   views: number;
   averageViewDurationSec: number;
@@ -23,6 +28,39 @@ export interface VideoMetricRow {
   impressions: number;
   impressionsCtr: number;
   estimatedRevenueUsd: number | null;
+}
+
+// Project a stored ChannelMetricRow to its strict outbound DTO
+export function toChannelMetricDto(row: ChannelMetricRow): ChannelMetricDto {
+  return {
+    channelId: row.channelId,
+    date: row.date,
+    views: row.views,
+    estimatedMinutesWatched: row.estimatedMinutesWatched,
+    subscribersGained: row.subscribersGained,
+    subscribersLost: row.subscribersLost,
+    impressions: row.impressions,
+    impressionsCtr: row.impressionsCtr,
+    estimatedRevenueUsd: row.estimatedRevenueUsd,
+  };
+}
+
+// Project a stored VideoMetricRow to its strict outbound DTO (strips channelVideo storage key)
+export function toVideoMetricDto(row: VideoMetricRow): VideoMetricDto {
+  const [derivedChannelId = "", derivedVideoId = ""] = row.channelVideo.split("#");
+  return {
+    channelId: row.channelId ?? derivedChannelId,
+    videoId: row.videoId ?? derivedVideoId,
+    date: row.date,
+    views: row.views,
+    averageViewDurationSec: row.averageViewDurationSec,
+    averageViewPercentage: row.averageViewPercentage,
+    likes: row.likes,
+    comments: row.comments,
+    impressions: row.impressions,
+    impressionsCtr: row.impressionsCtr,
+    estimatedRevenueUsd: row.estimatedRevenueUsd,
+  };
 }
 
 // Required read-only YouTube OAuth scopes
@@ -54,7 +92,7 @@ export function buildYoutubeConsentUrl(input: {
 export function summarizeInsights(input: {
   channelRows: ChannelMetricRow[];
   videoRows: VideoMetricRow[];
-}) {
+}): InsightsSummaryDto {
   const channels: Record<
     string,
     { views: number; estimatedMinutesWatched: number; netSubscribers: number; estimatedRevenueUsd: number }

@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 
 // External AWS SDK commands
 import { DeleteCommand, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
-import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 
 // Shared contracts and errors
@@ -16,40 +15,60 @@ import {
   type RequestContext,
 } from "@vf/shared";
 
+// Runtime CQRS client interfaces
+import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
+
 // Units under test
 import {
-  completeLinkUseCase,
-  getChannelMetricsUseCase,
-  getSummaryUseCase,
-  getVideoMetricsUseCase,
-  startLinkUseCase,
-  syncNowUseCase,
-  unlinkUseCase,
-} from "@vf/insights/application/use-cases";
+  completeLinkCommand,
+  startLinkCommand,
+  syncNowCommand,
+  unlinkCommand,
+} from "@vf/insights/application/commands";
+import {
+  getChannelMetricsQuery,
+  getSummaryQuery,
+  getVideoMetricsQuery,
+} from "@vf/insights/application/queries";
+import {
+  getChannel,
+  type InsightsReadDeps,
+} from "@vf/insights/infrastructure/insights-read-repo";
 import {
   consumeOAuthState,
-  getChannel,
   syncChannelMetrics,
-  type InsightsDeps,
-} from "@vf/insights/infrastructure/insights-repo";
+  type InsightsWriteDeps,
+} from "@vf/insights/infrastructure/insights-write-repo";
 import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive-ops";
 
 function makeCtx(stage: "dev" | "live", ownerId = "owner-1"): RequestContext {
   return { requestId: "req-1", ownerId, stage };
 }
 
-function makeDeps(opts: {
+function makeReadDeps(opts: {
+  send: (cmd: unknown) => Promise<unknown>;
+}): InsightsReadDeps {
+  return {
+    doc: { send: opts.send } as unknown as DynamoReadClient,
+    oauthStateTable: "oauth-states",
+    channelMetricTable: "ch-metrics",
+    videoMetricTable: "vid-metrics",
+    channelTable: "channels",
+  };
+}
+
+function makeWriteDeps(opts: {
   fixtureMode: boolean;
   send: (cmd: unknown) => Promise<unknown>;
-}): InsightsDeps {
+}): InsightsWriteDeps {
   return {
-    doc: { send: opts.send } as unknown as DynamoDBDocumentClient,
+    readDoc: { send: opts.send } as unknown as DynamoReadClient,
+    writeDoc: { send: opts.send } as unknown as DynamoWriteClient,
     events: { send: async () => ({}) } as unknown as EventBridgeClient,
     youtubeLinkTable: "yt-links",
     oauthStateTable: "oauth-states",
     channelMetricTable: "ch-metrics",
     videoMetricTable: "vid-metrics",
-    channelTable: "channels",
     busName: "vf-bus",
     apiBaseUrl: "https://api.example.com",
     fixtureMode: opts.fixtureMode,
@@ -73,7 +92,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
       },
     };
 
-    const res = await completeLinkUseCase(
+    const res = await completeLinkCommand(
       invoker,
       { code: "abc", state: "state-1" },
       makeCtx("live", "oauth-callback"),
@@ -90,7 +109,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
 
   it("consumeOAuthState in non-fixture mode returns NotImplemented and does not delete state", async () => {
     const commands: unknown[] = [];
-    const deps = makeDeps({
+    const deps = makeWriteDeps({
       fixtureMode: false,
       send: async (cmd) => {
         commands.push(cmd);
@@ -118,7 +137,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
 
   it("state is not consumed when later work throws", async () => {
     const commands: unknown[] = [];
-    const deps = makeDeps({
+    const deps = makeWriteDeps({
       fixtureMode: true,
       send: async (cmd) => {
         commands.push(cmd);
@@ -145,7 +164,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
   it("marks fixture youtube link record with source: 'fixture' and deletes state after write", async () => {
     const order: string[] = [];
     let writtenItem: Record<string, unknown> | undefined;
-    const deps = makeDeps({
+    const deps = makeWriteDeps({
       fixtureMode: true,
       send: async (cmd) => {
         if (cmd instanceof GetCommand) {
@@ -197,7 +216,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
   });
 
   it("syncChannelMetrics outside fixture mode returns NotImplementedError, not { synced: false }", async () => {
-    const deps = makeDeps({
+    const deps = makeWriteDeps({
       fixtureMode: false,
       send: async () => ({}),
     });
@@ -222,11 +241,11 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     };
     const ctx = makeCtx("dev", "owner-1");
 
-    const startRes = await startLinkUseCase(invoker, { channelId: "ch-other" }, ctx);
-    const unlinkRes = await unlinkUseCase(invoker, { channelId: "ch-other" }, ctx);
-    const syncRes = await syncNowUseCase(invoker, { channelId: "ch-other" }, ctx);
-    const metricsRes = await getChannelMetricsUseCase(invoker, { channelId: "ch-other" }, ctx);
-    const vidMetricsRes = await getVideoMetricsUseCase(
+    const startRes = await startLinkCommand(invoker, { channelId: "ch-other" }, ctx);
+    const unlinkRes = await unlinkCommand(invoker, { channelId: "ch-other" }, ctx);
+    const syncRes = await syncNowCommand(invoker, { channelId: "ch-other" }, ctx);
+    const metricsRes = await getChannelMetricsQuery(invoker, { channelId: "ch-other" }, ctx);
+    const vidMetricsRes = await getVideoMetricsQuery(
       invoker,
       { videoId: "v-1", channelId: "ch-other" },
       ctx,
@@ -240,9 +259,9 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     assert.deepEqual(channelGetPayloads[0], { channelId: "ch-other", ownerId: "owner-1" });
   });
 
-  it("getChannel returns Upstream when channelTable is unset and queries { owner, id }", async () => {
-    const unconfiguredDeps = {
-      ...makeDeps({ fixtureMode: true, send: async () => ({}) }),
+  it("getChannel returns Upstream when channelTable is unset and queries { owner, id } via DynamoReadModel", async () => {
+    const unconfiguredDeps: InsightsReadDeps = {
+      ...makeReadDeps({ send: async () => ({}) }),
       channelTable: undefined,
     };
     const missingRes = await getChannel(unconfiguredDeps, "ch-1", "owner-1");
@@ -252,8 +271,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     }
 
     const keys: Array<Record<string, unknown> | undefined> = [];
-    const deps = makeDeps({
-      fixtureMode: true,
+    const deps = makeReadDeps({
       send: async (cmd) => {
         if (cmd instanceof GetCommand) {
           keys.push(cmd.input.Key as Record<string, unknown> | undefined);
@@ -267,7 +285,7 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     assert.deepEqual(res, ok({ channelId: "ch-1", ownerId: "owner-1" }));
   });
 
-  it("getVideoMetricsUseCase checks ownership from derived channelId and filters spoofed channelId", async () => {
+  it("getVideoMetricsQuery checks ownership from derived channelId and filters spoofed channelId", async () => {
     const foreignRow = {
       channelVideo: "ch-other#v-1",
       date: "2026-12-10",
@@ -295,15 +313,15 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     };
     const ctx = makeCtx("dev", "owner-1");
 
-    const derivedRes = await getVideoMetricsUseCase(invoker, { videoId: "v-1" }, ctx);
+    const derivedRes = await getVideoMetricsQuery(invoker, { videoId: "v-1" }, ctx);
     assert.equal(derivedRes.ok, false);
     if (!derivedRes.ok) assert.equal(derivedRes.error.type, "Forbidden");
 
-    const spoofedRes = await getVideoMetricsUseCase(invoker, { videoId: "v-1", channelId: "ch-own" }, ctx);
+    const spoofedRes = await getVideoMetricsQuery(invoker, { videoId: "v-1", channelId: "ch-own" }, ctx);
     assert.deepEqual(spoofedRes, ok([]));
   });
 
-  it("getSummaryUseCase translates days and channelIds into { channelIds, from, to }", async () => {
+  it("getSummaryQuery translates days and channelIds into { channelIds, from, to }", async () => {
     const listAllPayloads: unknown[] = [];
     let summarizePayload: unknown;
     const invoker: Invoker = {
@@ -325,12 +343,12 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     };
     const ctx = makeCtx("dev", "owner-1");
 
-    const emptyRes = await getSummaryUseCase(invoker, { days: 7 }, ctx);
+    const emptyRes = await getSummaryQuery(invoker, { days: 7 }, ctx);
     assert.equal(emptyRes.ok, true);
     assert.equal(listAllPayloads.length, 0);
     assert.deepEqual(summarizePayload, { channelRows: [], videoRows: [] });
 
-    const res = await getSummaryUseCase(invoker, { days: 7, channelIds: ["ch-1"] }, ctx);
+    const res = await getSummaryQuery(invoker, { days: 7, channelIds: ["ch-1"] }, ctx);
     assert.equal(res.ok, true);
     assert.equal(listAllPayloads.length, 1);
     const p = listAllPayloads[0] as { channelIds: string[]; from: string; to: string };

@@ -2,11 +2,22 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-// Domain functions under test
+// Domain functions and contracts under test
 import {
   buildYoutubeConsentUrl,
   summarizeInsights,
 } from "@vf/insights/domain/metrics";
+import {
+  ChannelMetricDailyTableSchema,
+  ChannelMetricDtoSchema,
+  InsightsSummaryDtoSchema,
+  MetricsQuerySchema,
+  OAuthStateTableSchema,
+  SummaryQuerySchema,
+  VideoMetricDailyTableSchema,
+  VideoMetricDtoSchema,
+  YoutubeLinkTableSchema,
+} from "@vf/insights/domain/contracts";
 
 describe("insights domain", () => {
   it("builds Google OAuth consent URL with required offline scopes", () => {
@@ -38,5 +49,72 @@ describe("insights domain", () => {
     assert.equal(summary.channels.c1!.estimatedRevenueUsd, 4.5);
     assert.equal(summary.leaderboard[0]!.videoId, "v2");
     assert.equal(summary.leaderboard[0]!.views, 200);
+    assert.equal(InsightsSummaryDtoSchema.safeParse(summary).success, true);
+  });
+
+  it("declares all 4 table schemas with expected keys, TTL, and GSIs", () => {
+    assert.equal(YoutubeLinkTableSchema.logicalName, "YoutubeLink");
+    assert.equal(YoutubeLinkTableSchema.hashKey, "channelId");
+
+    assert.equal(OAuthStateTableSchema.logicalName, "OAuthState");
+    assert.equal(OAuthStateTableSchema.hashKey, "state");
+    assert.equal(OAuthStateTableSchema.ttlAttribute, "expiresAt");
+
+    assert.equal(ChannelMetricDailyTableSchema.logicalName, "ChannelMetricDaily");
+    assert.equal(ChannelMetricDailyTableSchema.hashKey, "channelId");
+    assert.equal(ChannelMetricDailyTableSchema.rangeKey, "date");
+
+    assert.equal(VideoMetricDailyTableSchema.logicalName, "VideoMetricDaily");
+    assert.equal(VideoMetricDailyTableSchema.hashKey, "channelVideo");
+    assert.equal(VideoMetricDailyTableSchema.rangeKey, "date");
+    assert.deepEqual(VideoMetricDailyTableSchema.gsis, [
+      { name: "byVideoDate", hashKey: "videoId", rangeKey: "date" },
+      { name: "byChannelDate", hashKey: "channelId", rangeKey: "date" },
+    ]);
+  });
+
+  it("validates query DTOs and rejects storage-only keys on strict outbound DTOs", () => {
+    assert.equal(MetricsQuerySchema.safeParse({ from: "2026-12-01", to: "2026-12-10" }).success, true);
+    assert.equal(MetricsQuerySchema.safeParse({ from: "2026-13-01" }).success, false);
+    assert.equal(MetricsQuerySchema.safeParse({ from: "12-01-2026" }).success, false);
+
+    assert.equal(SummaryQuerySchema.safeParse({ days: 28, channelIds: ["c1"] }).success, true);
+    assert.equal(SummaryQuerySchema.safeParse({ days: 0 }).success, false);
+    assert.equal(SummaryQuerySchema.safeParse({ days: 366 }).success, false);
+    assert.equal(SummaryQuerySchema.safeParse({ channelIds: [""] }).success, false);
+
+    assert.equal(
+      ChannelMetricDtoSchema.safeParse({
+        channelId: "c1",
+        date: "2026-12-19",
+        views: 10,
+        estimatedMinutesWatched: 20,
+        subscribersGained: 1,
+        subscribersLost: 0,
+        impressions: 100,
+        impressionsCtr: 0.1,
+        estimatedRevenueUsd: null,
+        channelVideo: "c1#v1",
+      }).success,
+      false,
+    );
+
+    assert.equal(
+      VideoMetricDtoSchema.safeParse({
+        channelVideo: "c1#v1",
+        channelId: "c1",
+        videoId: "v1",
+        date: "2026-12-19",
+        views: 10,
+        averageViewDurationSec: 60,
+        averageViewPercentage: 50,
+        likes: 2,
+        comments: 1,
+        impressions: 100,
+        impressionsCtr: 0.1,
+        estimatedRevenueUsd: null,
+      }).success,
+      false,
+    );
   });
 });

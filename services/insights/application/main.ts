@@ -1,16 +1,18 @@
 // Runtime layer handler and Lambda invoker
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
-// Application use cases
+// Application CQRS commands and queries
 import {
-  completeLinkUseCase,
-  getChannelMetricsUseCase,
-  getSummaryUseCase,
-  getVideoMetricsUseCase,
-  startLinkUseCase,
-  syncNowUseCase,
-  unlinkUseCase,
-} from "@vf/insights/application/use-cases";
+  completeLinkCommand,
+  startLinkCommand,
+  syncNowCommand,
+  unlinkCommand,
+} from "@vf/insights/application/commands";
+import {
+  getChannelMetricsQuery,
+  getSummaryQuery,
+  getVideoMetricsQuery,
+} from "@vf/insights/application/queries";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();
@@ -18,17 +20,17 @@ const invoker = new LambdaInvoker();
 // Composition root for vf-[dev-]insights-application
 export const handler = createLayerHandler({
   "insights.command.startLink": (payload, ctx) =>
-    startLinkUseCase(invoker, payload as { channelId: string }, ctx),
+    startLinkCommand(invoker, payload as { channelId: string }, ctx),
   "insights.command.completeLink": (payload, ctx) =>
-    completeLinkUseCase(invoker, payload as { code?: string; state?: string }, ctx),
+    completeLinkCommand(invoker, payload as { code?: string; state?: string }, ctx),
   "insights.command.unlink": (payload, ctx) =>
-    unlinkUseCase(invoker, payload as { channelId: string }, ctx),
+    unlinkCommand(invoker, payload as { channelId: string }, ctx),
   "insights.command.syncNow": (payload, ctx) =>
-    syncNowUseCase(invoker, payload as { channelId: string }, ctx),
+    syncNowCommand(invoker, payload as { channelId: string }, ctx),
   "insights.query.channelMetrics": (payload, ctx) =>
-    getChannelMetricsUseCase(invoker, payload as { channelId: string; from?: string; to?: string }, ctx),
+    getChannelMetricsQuery(invoker, payload as { channelId: string; from?: string; to?: string }, ctx),
   "insights.query.videoMetrics": (payload, ctx) =>
-    getVideoMetricsUseCase(invoker, payload as { videoId: string; channelId?: string; from?: string; to?: string }, ctx),
+    getVideoMetricsQuery(invoker, payload as { videoId: string; channelId?: string; from?: string; to?: string }, ctx),
   "insights.query.summary": (payload, ctx) =>
-    getSummaryUseCase(invoker, (payload ?? {}) as { days?: number; channelIds?: string[] }, ctx),
+    getSummaryQuery(invoker, (payload ?? {}) as { days?: number; channelIds?: string[] }, ctx),
 });
