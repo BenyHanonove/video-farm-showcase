@@ -1,6 +1,6 @@
 // DB subject: typed DynamoDB read/write models and client types
-import { DynamoReadModel } from "@vf/runtime/db/src/dynamoRead.db";
-import { DynamoWriteModel } from "@vf/runtime/db/src/dynamoWrite.db";
+import { DynamoReadModel } from "@vf/runtime/db/src/dynamo.read";
+import { DynamoWriteModel } from "@vf/runtime/db/src/dynamo.write";
 import type {
   DynamoAttributeRecord,
   DynamoItemValue,

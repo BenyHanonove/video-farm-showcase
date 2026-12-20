@@ -8,7 +8,7 @@ import type { DynamoTableSchema } from "@vf/shared/dynamo.schema";
 
 // Internal DynamoDB types and validation helpers
 import type { DynamoReadClient } from "@vf/runtime/db/src/dynamo.types";
-import { validateRecord } from "@vf/runtime/db/src/dynamoValidation.db";
+import { validateRecord } from "@vf/runtime/db/src/dynamo.validation";
 
 // Typed CQRS read model enforcing recordSchema validation on every read
 export class DynamoReadModel<

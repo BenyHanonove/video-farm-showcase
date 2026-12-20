@@ -17,7 +17,7 @@ import {
   isConditionalCheckFailed,
   toDynamoItem,
   validateRecord,
-} from "@vf/runtime/db/src/dynamoValidation.db";
+} from "@vf/runtime/db/src/dynamo.validation";
 
 // Typed CQRS write model enforcing recordSchema validation before writes and on returned attributes
 export class DynamoWriteModel<
