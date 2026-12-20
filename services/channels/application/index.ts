@@ -13,7 +13,7 @@ import { reviseBibleCommand } from "@vf/channels/application/commands/bible/bibl
 import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
 import { runGenerateBibleJob } from "@vf/channels/application/jobs/bible/bible.generate.job";
 import { runReviseBibleJob } from "@vf/channels/application/jobs/bible/bible.revise.job";
-import { getChannelModelsQuery } from "@vf/channels/application/queries/model/channelModels.get";
+import { getChannelModelsQuery } from "@vf/channels/application/queries/model/model.get";
 import { getChannelQuery } from "@vf/channels/application/queries/channel/channel.get";
 import { listChannelsQuery } from "@vf/channels/application/queries/channel/channel.list";
 import { listModelsQuery } from "@vf/channels/application/queries/model/models.list";
