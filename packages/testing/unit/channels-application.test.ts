@@ -7,10 +7,10 @@ import { err, ok, type Invoker, type LayerTarget, type RequestContext } from "@v
 
 // Application CQRS handlers under test
 import { approveBibleCommand } from "@vf/channels/application/commands/bible/bible.approve";
-import { createChannelCommand } from "@vf/channels/application/commands/channel.create";
+import { createChannelCommand } from "@vf/channels/application/commands/channel/channel.create";
 import { editBibleCommand } from "@vf/channels/application/commands/bible/bible.edit";
 import { generateBibleCommand } from "@vf/channels/application/commands/bible/bible.generate";
-import { setModelCommand } from "@vf/channels/application/commands/model.set";
+import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
 import { runGenerateBibleJob } from "@vf/channels/application/jobs/bible/bible.generate.job";
 import { listChannelsQuery } from "@vf/channels/application/queries/channel/channel.list";
 

@@ -7,7 +7,7 @@ import { markPublishedCommand } from "@vf/production/application/commands/video/
 import { rejectVideoCommand } from "@vf/production/application/commands/video/video.reject";
 import { requestChangesCommand } from "@vf/production/application/commands/video/video.requestChanges";
 import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
-import { startBuildCommand } from "@vf/production/application/commands/build.start";
+import { startBuildCommand } from "@vf/production/application/commands/build/build.start";
 import { getCostsQuery } from "@vf/production/application/queries/costs.get";
 import { getFleetQuery } from "@vf/production/application/queries/fleet.get";
 import { getVideoQuery } from "@vf/production/application/queries/video.get";
