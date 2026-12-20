@@ -5,7 +5,7 @@ import { EnvKey, type Stage } from "@vf/shared";
 import { createHttpRouter, LambdaInvoker } from "@vf/runtime";
 
 // Registered insights HTTP route definitions
-import { insightsRoutes } from "@vf/insights/api/routes/index";
+import { insightsRoutes } from "@vf/insights/api/routes/routes";
 
 // Create API layer handler for insights (OAuth callback is public; all others ADMIN-only)
 export const createInsightsApiHandler = createHttpRouter({

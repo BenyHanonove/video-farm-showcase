@@ -20,7 +20,7 @@ import {
 import { createHttpRouter, LambdaInvoker, toHttpResponse } from "@vf/runtime";
 
 // Registered production HTTP route definitions
-import { productionRoutes } from "@vf/production/api/routes/index";
+import { productionRoutes } from "@vf/production/api/routes/routes";
 
 interface PitchApprovedEvent {
   source?: string;

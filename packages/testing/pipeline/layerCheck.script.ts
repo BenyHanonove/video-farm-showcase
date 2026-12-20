@@ -553,7 +553,7 @@ export function checkFileNaming(files: string[]): string[] {
     if (!p.endsWith(".ts") || p.endsWith(".d.ts") || p.endsWith(".test.ts")) continue;
 
     const base = posix.basename(p);
-    if (base === "index.ts" || base === "sst.config.ts") continue;
+    if (base === "index.ts" || base === "routes.ts" || base === "sst.config.ts") continue;
 
     const match = base.match(NAMING_PATTERN_RE);
     if (!match) {

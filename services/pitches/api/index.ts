@@ -5,7 +5,7 @@ import { EnvKey, type Stage } from "@vf/shared";
 import { createHttpRouter, LambdaInvoker } from "@vf/runtime";
 
 // Registered pitches HTTP route definitions
-import { pitchesRoutes } from "@vf/pitches/api/routes/index";
+import { pitchesRoutes } from "@vf/pitches/api/routes/routes";
 
 // Create API layer handler for pitches HTTP routes and EventBridge async jobs
 export const createPitchesApiHandler = createHttpRouter({
