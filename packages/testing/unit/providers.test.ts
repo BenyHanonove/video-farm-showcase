@@ -176,7 +176,10 @@ describe("ModelsCache and provider factory", () => {
     assert.ok(real.image instanceof OpenRouterImageProvider);
     assert.ok(real.speech instanceof OpenRouterSpeechProvider);
 
-    assert.throws(() => createProviders("openrouter"), /OpenRouter API key/i);
+    assert.throws(
+      () => createProviders("openrouter"),
+      /OpenRouter API key is required \(read it with resolveProviderKey\)/,
+    );
   });
 });
 
