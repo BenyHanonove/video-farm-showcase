@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 
 // Application commands and queries under test
-import { retryVideoCommand } from "@vf/production/application/commands/src/retryVideo.command";
-import { startBuildCommand } from "@vf/production/application/commands/src/startBuild.command";
+import { retryVideoCommand } from "@vf/production/application/commands/src/video.retry";
+import { startBuildCommand } from "@vf/production/application/commands/src/build.start";
 import { getCostsQuery } from "@vf/production/application/queries/src/getCosts.query";
 import { getFleetQuery } from "@vf/production/application/queries/src/getFleet.query";
 import { getVideoQuery } from "@vf/production/application/queries/src/getVideo.query";

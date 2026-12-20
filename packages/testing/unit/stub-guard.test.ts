@@ -7,7 +7,7 @@ import { ok, type Invoker, type RequestContext } from "@vf/shared";
 import type { JsonObject } from "@vf/shared/json/index";
 
 // Production use cases and stub guard constant under test
-import { approveVideoCommand } from "@vf/production/application/commands/src/approveVideo.command";
+import { approveVideoCommand } from "@vf/production/application/commands/src/video.approve";
 import { STUB_MARKER } from "@vf/production/application/consts/production.consts";
 
 // Production build operations and response validators under test
