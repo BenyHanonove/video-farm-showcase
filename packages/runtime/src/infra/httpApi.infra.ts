@@ -6,7 +6,7 @@ import { interpolate } from "@pulumi/pulumi";
 import { buildCognitoIssuer } from "@vf/shared";
 
 // Internal config types
-import type { ServiceHttpApiConfig } from "@vf/infra/api/src/types/httpApi.types";
+import type { ServiceHttpApiConfig } from "@vf/runtime/infra/httpApi.types";
 
 // Provision a standard JWT-protected HTTP API v2, optional public routes, EventBridge rule, and SSM api-url
 export function createServiceHttpApi(config: ServiceHttpApiConfig) {
