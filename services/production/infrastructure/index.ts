@@ -86,17 +86,17 @@ export const handler = createLayerHandler({
   "videoRepo.setExecutionArn": (payload) =>
     setExecutionArn(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string }),
   "videoRepo.updateStatus": (payload) =>
-    updateVideoStatus(deps.doc, deps.videoTable, payload as { channelId: string; id: string; status: VideoStatus }),
+    updateVideoStatus(deps.doc, deps.videoTable, payload as { channelId: string; id: string; status: VideoStatus; from?: VideoStatus[]; expectedAttempt?: number }),
   "videoRepo.setQueuedForRetry": (payload) =>
     setQueuedForRetry(
       deps.doc,
       deps.videoTable,
-      payload as { channelId: string; id: string; executionArn: string; attempt?: number },
+      payload as { channelId: string; id: string; executionArn: string; attempt?: number; expectedAttempt?: number },
     ),
   "videoRepo.markQueuedFailed": (payload) =>
     markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),
   "videoRepo.markFailed": (payload) =>
-    markVideoFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; step: string; message: string }),
+    markVideoFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; step: string; message: string; attempt?: number }),
   "videoRepo.list": (payload, ctx) =>
     listVideos(
       deps.doc,

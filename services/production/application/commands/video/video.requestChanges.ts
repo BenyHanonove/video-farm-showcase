@@ -31,12 +31,14 @@ export async function requestChangesCommand(
     }, ctx);
     if (!started.ok) return started;
 
-    await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
+    const queued = await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
       channelId: updated.data.channelId,
       id: updated.data.id,
       executionArn: started.data.executionArn,
       attempt: nextAttempt,
+      expectedAttempt: updated.data.attempt ?? 1,
     }, ctx);
+    if (!queued.ok) return queued;
     return updated;
   }
 

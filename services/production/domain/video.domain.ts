@@ -99,16 +99,21 @@ export interface VideoDto {
 // Pure Video status transition table
 const ALLOWED_TRANSITIONS: Record<VideoStatus, readonly VideoStatus[]> = {
   queued: ["preparing", "failed"],
-  preparing: ["rendering", "failed"],
+  preparing: ["rendering", "awaiting_approval", "failed"],
   rendering: ["archiving", "awaiting_approval", "failed"],
   archiving: ["awaiting_approval", "failed"],
   awaiting_approval: ["approved", "changes_requested", "rejected"],
-  changes_requested: ["preparing", "awaiting_approval", "failed"],
+  changes_requested: ["preparing", "awaiting_approval", "queued", "failed"],
   approved: ["published"],
   published: [],
   rejected: [],
   failed: ["queued"],
 };
+
+// Every status that may move to `to` (used to build write conditions)
+export function transitionSources(to: VideoStatus): VideoStatus[] {
+  return (Object.keys(ALLOWED_TRANSITIONS) as VideoStatus[]).filter((from) => ALLOWED_TRANSITIONS[from].includes(to));
+}
 
 export function canTransitionVideo(from: VideoStatus, to: VideoStatus): boolean {
   return ALLOWED_TRANSITIONS[from].includes(to);

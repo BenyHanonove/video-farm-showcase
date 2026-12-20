@@ -38,7 +38,10 @@ export async function stepMarkFailed(
     id: input.videoId,
     step,
     message,
+    ...(input.attempt !== undefined ? { attempt: input.attempt } : {}),
   }, ctx);
+  // A Conflict means a newer attempt owns the video; this old execution has nothing left to fail
+  if (!res.ok && res.error.type === "Conflict") return ok({ failed: false });
   if (!res.ok) return res;
 
   await publishEvent(

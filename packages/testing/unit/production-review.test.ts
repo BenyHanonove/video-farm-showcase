@@ -98,6 +98,7 @@ describe("production review loop commands", () => {
       id: "v1",
       executionArn: "arn:aws:states:exec:v1-3",
       attempt: 3,
+      expectedAttempt: 2,
     });
   });
 
@@ -168,7 +169,21 @@ describe("production review loop commands", () => {
 
     const writeClient: DynamoWriteClient = {
       async send() {
-        return {};
+        return {
+          Attributes: {
+            owner: "owner-1",
+            channelId: "01J00000000000000000000002",
+            id: "01J00000000000000000000001",
+            pitchId: "01J00000000000000000000003",
+            status: "failed",
+            steps: {},
+            costEntries: [],
+            reviewComments: [],
+            createdAt: 1000,
+            timestamp: 1001,
+            lastEditor: "workflow",
+          },
+        };
       },
     };
     const failed = await markQueuedFailed(writeClient, "VF-Dev-Video", {

@@ -10,6 +10,8 @@ export async function stepMarkReady(invoker: Invoker, input: BuildInput, ctx: Re
     channelId: input.channelId,
     id: input.videoId,
     status: "awaiting_approval",
+    from: ["preparing", "rendering", "archiving"],
+    ...(input.attempt !== undefined ? { expectedAttempt: input.attempt } : {}),
   }, ctx);
   if (!res.ok) return res;
 

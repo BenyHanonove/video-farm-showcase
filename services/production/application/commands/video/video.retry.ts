@@ -33,12 +33,15 @@ export async function retryVideoCommand(
   }, ctx);
   if (!started.ok) return started;
 
-  await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
+  // Fenced by the old attempt: a losing concurrent retry gets Conflict (its duplicate execution name is harmless)
+  const queued = await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
     channelId: video.data.channelId,
     id: video.data.id,
     executionArn: started.data.executionArn,
     attempt: nextAttempt,
+    expectedAttempt: video.data.attempt ?? 1,
   }, ctx);
+  if (!queued.ok) return queued;
 
   return ok({ restarted: true });
 }
