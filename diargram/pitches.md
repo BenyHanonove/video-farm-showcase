@@ -1,45 +1,68 @@
 # `vf-pitches` Service Workflow
 
-`services/pitches` generates cheap pitch cards (title, brief, concept thumbnail), supports owner comments/revisions, and emits `pitch.approved` to kick off video production, using Zod DTOs (`domain/contracts.ts`), typed DynamoDB ORM models, and strict CQRS read/write separation.
+`services/pitches` generates video pitch cards (title, brief, concept thumbnail), supports owner revisions and batch actions, and emits `pitch.approved` to start production.
+
+## 1. Synchronous Request Flow (CQRS)
 
 ```mermaid
-flowchart TD
-    Admin["Admin User (Cognito JWT, ADMIN group)"]
-    Admin --> API["pitches API Lambda\n(parseInputDto / validateOutputDto)"]
+flowchart LR
+    Admin(["Admin JWT"]) --> API["api/index.ts\n(routes/src/*.ts)"]
 
-    subgraph Routes["HTTP Routes (Zod Request/Response DTOs)"]
-        R1["POST /channels/{channelId}/pitches/generate\n(202 Accepted, GeneratePitchesRequestSchema)"]
-        R2["GET /pitches?status&channelId&limit\nGET /pitches/{id} (PitchDtoSchema.strict)"]
-        R3["POST /pitches/{id}/comment\n(202 Accepted, CommentPitchRequestSchema)"]
-        R4["POST /pitches/batch (BatchPitchesRequestSchema)"]
-        R5["POST /pitches/{id}/approve"]
-        R6["POST /pitches/{id}/reject"]
-    end
+    API -- "GET" --> Q["application/queries/\npitch/*, pitches/*"]
+    API -- "POST" --> C["application/commands/\npitch/*, pitches/*"]
 
-    API --> R1 & R2 & R3 & R4 & R5 & R6
+    Q --> R["infrastructure/pitch/\nread.repository.ts"]
+    C --> W["infrastructure/pitch/\nwrite.repository.ts"]
 
-    R1 & R3 --> AppAsync["application/commands.ts\n(dispatch async job)"]
-    AppAsync -- "pitches.job.requested" --> EB["EventBridge Bus"]
-    EB -- "async invoke (IAM)" --> API
-    API -- "job.detail.op" --> AppC
+    R & W --> DB[("DynamoDB\nPitch Table + byStatus GSI")]
+    C -- "pitch.approve" --> EB["EventBridge\npitch.approved"]
+    EB -. "starts build" .-> Prod["vf-production"]
 
-    R2 --> AppQ["application/queries.ts\n(read-only)"]
-    R4 & R5 & R6 --> AppC["application/commands.ts"]
-    AppQ & AppC --> Dom["domain Lambda\n(contracts.ts: Zod DTOs + PitchTableSchema,\npitch validation & state transitions)"]
-    AppQ --> InfR["infrastructure/pitch-read-repo.ts\n(DynamoReadModel)"]
-    AppC --> InfW["infrastructure/pitch-write-repo.ts\n(DynamoWriteModel + ai-ops)"]
-
-    subgraph Infra["Infrastructure (CQRS Split)"]
-        DB[("DynamoDB: Pitch Table\n(PitchTableSchema: channelId, id,\nGSI byStatus: owner, statusCreatedAt)")]
-        OR["OpenRouter / Mock Provider\n(pitch text & concept thumbnail)"]
-        S3["S3 Assets Bucket\n(concept thumbnails)"]
-    end
-
-    InfR -. "read (validated)" .-> DB
-    InfW -. "write (validated pre-write)" .-> DB
-    InfW --> OR
-    InfW --> S3
-
-    R5 -- "on approve:\npitch.approved" --> EB
-    EB -. "triggers startBuild" .-> Prod["vf-production"]
+    classDef api fill:#1e3a5f,stroke:#60a5fa,color:#fff
+    classDef app fill:#065f46,stroke:#34d399,color:#fff
+    classDef inf fill:#78350f,stroke:#fbbf24,color:#fff
+    class Admin,API api
+    class Q,C app
+    class R,W,DB,EB,Prod inf
 ```
+
+---
+
+## 2. Async Pitch Generation & Revision Flow
+
+```mermaid
+sequenceDiagram
+    actor Admin
+    participant API as api/index.ts
+    participant Cmd as commands/
+    participant EB as EventBridge
+    participant Job as jobs/
+    participant Dom as domain/
+    participant AI as infrastructure/ai/ai.ops.ts
+    participant Store as Pitch Table + S3
+
+    Admin->>API: POST /channels/{id}/pitches/generate (or /pitches/{id}/comment)
+    API->>Cmd: pitches.generate / pitch.comment
+    Cmd->>Store: Create placeholders / set revising
+    Cmd->>EB: Emit pitches.job.requested
+    API-->>Admin: 202 Accepted
+    EB->>API: Async invoke (IAM)
+    API->>Job: generatePitches.job / revisePitch.job
+    Job->>AI: Generate candidates / revision + concept thumb
+    Job->>Dom: Dedupe against existing & banned topics
+    Job->>Store: Save thumb to S3 & pitch to DynamoDB
+```
+
+---
+
+## 3. HTTP Routes & Handlers
+
+| Method & Path | Route File (`api/routes/src/`) | Application Handler |
+| --- | --- | --- |
+| `POST /channels/:channelId/pitches/generate` | `pitchesGenerate.post.ts` | `commands/pitches/pitches.generate.ts` → `jobs/generatePitches.job.ts` |
+| `GET /pitches` | `pitches.get.ts` | `queries/pitches/pitches.list.ts` |
+| `GET /pitches/:id` | `pitch.get.ts` | `queries/pitch/pitch.get.ts` |
+| `POST /pitches/:id/comment` | `pitchComment.post.ts` | `commands/pitch/pitch.comment.ts` → `jobs/revisePitch.job.ts` |
+| `POST /pitches/:id/approve` | `pitchApprove.post.ts` | `commands/pitch/pitch.approve.ts` |
+| `POST /pitches/:id/reject` | `pitchReject.post.ts` | `commands/pitch/pitch.reject.ts` |
+| `POST /pitches/batch` | `pitchesBatch.post.ts` | `commands/pitches/pitches.batch.ts` |
