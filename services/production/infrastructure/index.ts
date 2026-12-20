@@ -21,7 +21,7 @@ import {
   getVideoById,
   listCostEntries,
   listVideos,
-} from "@vf/production/infrastructure/video.readRepo";
+} from "@vf/production/infrastructure/video/read.repository";
 import {
   addReviewComment,
   approveVideo,
@@ -33,7 +33,7 @@ import {
   setExecutionArn,
   setQueuedForRetry,
   updateVideoStatus,
-} from "@vf/production/infrastructure/video.writeRepo";
+} from "@vf/production/infrastructure/video/write.repository";
 import {
   buildEnqueueRender,
   buildFinalize,
@@ -48,9 +48,9 @@ import {
   publishProductionEvent,
   startWorkflow,
   type BuildDeps,
-} from "@vf/production/infrastructure/build.ops";
-import { getFleetStatus } from "@vf/production/infrastructure/fleet.ops";
-import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive.ops";
+} from "@vf/production/infrastructure/build/build.ops";
+import { getFleetStatus } from "@vf/production/infrastructure/fleet/fleet.ops";
+import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive/drive.ops";
 
 const sqs = new SQSClient({});
 const renderJobTable = process.env[EnvKey.RenderJobTableName] ?? "";

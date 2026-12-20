@@ -19,7 +19,7 @@ import { PitchTableSchema, type PitchRecordContract } from "@vf/pitches/domain/p
 import {
   findPitchById,
   getPitchRecordByKey,
-} from "@vf/pitches/infrastructure/pitch.readRepo";
+} from "@vf/pitches/infrastructure/pitch/read.repository";
 
 // Create N generating placeholder pitch records
 export async function createPlaceholders(

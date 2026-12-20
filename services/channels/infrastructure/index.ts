@@ -22,25 +22,25 @@ import type { ChannelDto, ValidatedCreateChannel } from "@vf/channels/domain/cha
 import {
   getChannel,
   listChannels,
-} from "@vf/channels/infrastructure/channel.readRepo";
+} from "@vf/channels/infrastructure/channel/read.repository";
 import {
   approveBible,
   putChannel,
   saveBible,
   setBibleGenerating,
-} from "@vf/channels/infrastructure/channel.writeRepo";
+} from "@vf/channels/infrastructure/channel/write.repository";
 import {
   listEffectiveModels,
   resolveModelStep,
-} from "@vf/channels/infrastructure/model.readRepo";
-import { putModelSetting } from "@vf/channels/infrastructure/model.writeRepo";
+} from "@vf/channels/infrastructure/model/read.repository";
+import { putModelSetting } from "@vf/channels/infrastructure/model/write.repository";
 import {
   aiGenerateBible,
   aiIsModelValid,
   aiListModels,
   aiReviseBible,
   publishChannelEvent,
-} from "@vf/channels/infrastructure/ai.ops";
+} from "@vf/channels/infrastructure/ai/ai.ops";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));

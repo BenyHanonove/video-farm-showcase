@@ -15,7 +15,7 @@ import {
   listRenderWorkerInstances,
   type FleetScalingAction,
   type RenderWorkerInstance,
-} from "@vf/production/infrastructure/fleet.ops";
+} from "@vf/production/infrastructure/fleet/fleet.ops";
 
 export const DEFAULT_MAX_RENDER_INSTANCES = 2;
 

@@ -37,7 +37,7 @@ export function createPitchesLayers(
 
   // Infrastructure adapter: Pitch RW, upstream Channel/ModelSetting RO, S3 pitches/*, SSM defaults, EventBridge
   const infraFn = new sst.aws.Function("PitchesInfrastructure", {
-    handler: "infrastructure/infrastructure.handler.handler",
+    handler: "infrastructure/index.handler",
     timeout: "300 seconds",
     memory: "1024 MB",
     environment: {

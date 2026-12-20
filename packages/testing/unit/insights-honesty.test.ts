@@ -30,13 +30,13 @@ import { getVideoMetricsQuery } from "@vf/insights/application/queries/video/vid
 import {
   getChannel,
   type InsightsReadDeps,
-} from "@vf/insights/infrastructure/insights.readRepo";
+} from "@vf/insights/infrastructure/insights/read.repository";
 import {
   consumeOAuthState,
   syncChannelMetrics,
   type InsightsWriteDeps,
-} from "@vf/insights/infrastructure/insights.writeRepo";
-import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive.ops";
+} from "@vf/insights/infrastructure/insights/write.repository";
+import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive/drive.ops";
 
 function makeCtx(stage: "dev" | "live", ownerId = "owner-1"): RequestContext {
   return { requestId: "req-1", ownerId, stage };

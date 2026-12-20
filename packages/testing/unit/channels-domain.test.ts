@@ -11,7 +11,7 @@ import { type ChannelRecord } from "@vf/channels/domain/channel/channel.types";
 import { ChannelDtoSchema, ChannelTableSchema, CreateChannelRequestSchema } from "@vf/channels/domain/channel/channel.schema";
 import { ModelSettingDtoSchema, ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
-import { listChannels } from "@vf/channels/infrastructure/channel.readRepo";
+import { listChannels } from "@vf/channels/infrastructure/channel/read.repository";
 
 const validBible: ChannelBible = {
   niche: "Space disasters",

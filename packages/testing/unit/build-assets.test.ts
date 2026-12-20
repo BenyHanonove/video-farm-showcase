@@ -13,7 +13,7 @@ import {
   buildGenerateAssets,
   recordStepCost,
   type BuildDeps,
-} from "@vf/production/infrastructure/build.ops";
+} from "@vf/production/infrastructure/build/build.ops";
 import type { CostEntry, RawScene } from "@vf/production/domain/video.domain";
 import type { JsonValue } from "@vf/shared/json/index";
 

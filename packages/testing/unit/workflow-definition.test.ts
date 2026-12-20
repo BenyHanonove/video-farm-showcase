@@ -14,7 +14,7 @@ import {
   type TaskStateDefinition,
 } from "@vf/production/infra/workflow.infrastructure";
 import { stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
-import { buildEnqueueRender } from "@vf/production/infrastructure/build.ops";
+import { buildEnqueueRender } from "@vf/production/infrastructure/build/build.ops";
 
 const ctx: RequestContext = {
   requestId: "req-wf-1",

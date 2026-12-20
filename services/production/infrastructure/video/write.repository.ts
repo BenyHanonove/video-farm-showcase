@@ -15,7 +15,7 @@ import {
   findVideoRecord,
   getVideoRecordByKey,
   type VideoScanClient,
-} from "@vf/production/infrastructure/video.readRepo";
+} from "@vf/production/infrastructure/video/read.repository";
 
 // Conditionally create a queued Video record (id = pitchId) for idempotent EventBridge consumption
 export async function createQueuedVideo(
