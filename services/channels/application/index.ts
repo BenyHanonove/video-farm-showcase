@@ -6,11 +6,11 @@ import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
 // Application commands, jobs, and queries
 import { approveBibleCommand } from "@vf/channels/application/commands/bible/bible.approve";
-import { createChannelCommand } from "@vf/channels/application/commands/channel.create";
+import { createChannelCommand } from "@vf/channels/application/commands/channel/channel.create";
 import { editBibleCommand } from "@vf/channels/application/commands/bible/bible.edit";
 import { generateBibleCommand } from "@vf/channels/application/commands/bible/bible.generate";
 import { reviseBibleCommand } from "@vf/channels/application/commands/bible/bible.revise";
-import { setModelCommand } from "@vf/channels/application/commands/model.set";
+import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
 import { runGenerateBibleJob } from "@vf/channels/application/jobs/bible/bible.generate.job";
 import { runReviseBibleJob } from "@vf/channels/application/jobs/bible/bible.revise.job";
 import { getChannelModelsQuery } from "@vf/channels/application/queries/channelModels.get";

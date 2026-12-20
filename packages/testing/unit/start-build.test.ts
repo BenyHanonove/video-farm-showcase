@@ -7,7 +7,7 @@ import { err, ok, type Invoker, type JsonObject, type JsonValue, type RequestCon
 
 // Production application use cases and infrastructure under test
 import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
-import { startBuildCommand } from "@vf/production/application/commands/build.start";
+import { startBuildCommand } from "@vf/production/application/commands/build/build.start";
 import { startWorkflow, type BuildDeps } from "@vf/production/infrastructure/build.ops";
 import { reconcileStrandedVideos } from "@vf/production/infrastructure/reconciler.job";
 import { createQueuedVideo } from "@vf/production/infrastructure/video.writeRepo";
