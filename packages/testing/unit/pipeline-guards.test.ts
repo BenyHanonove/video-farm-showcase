@@ -2,10 +2,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-// Pipeline, bootstrap, and CLI helpers under test
+// Pipeline, bootstrap, scripts, and CLI helpers under test
 import {
+  EPHEMERAL_E2E_EMAIL,
   isDevTableName,
   isDevBucketName,
+  isStaleEphemeralE2eUser,
   assertDevStage,
   emptyDevTable,
 } from "@vf/testing/pipeline/cleanDev.script";
@@ -17,7 +19,11 @@ import {
 import { isTokenExpired, parseCliArgs } from "@vf/testing/cli/vf.cli";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/index";
 import { decideOidcOwnership } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
+import { createAdminUser, validateAdminPassword } from "@vf/scripts/createAdmin/index";
+import { storeDriveRefreshToken } from "@vf/scripts/linkDrive/index";
+import type { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import type { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import type { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 
 describe("clean-dev guards", () => {
   it("allows only VF-Dev-* tables and exact vf-dev-assets-<accountId> bucket", () => {
@@ -63,6 +69,85 @@ describe("clean-dev guards", () => {
       /10 attempts/i,
     );
     assert.equal(batchCalls, 10);
+  });
+  it("identifies stale ephemeral E2E users older than 1 hour", () => {
+    const now = Date.UTC(2026, 11, 20, 12, 0, 0);
+    const oldDate = new Date(now - 61 * 60 * 1000);
+    const freshDate = new Date(now - 10 * 60 * 1000);
+
+    assert.equal(EPHEMERAL_E2E_EMAIL.test("e2e-pitch-a1b2c3d4@example.com"), true);
+    assert.equal(EPHEMERAL_E2E_EMAIL.test("owner@example.com"), false);
+    assert.equal(isStaleEphemeralE2eUser("e2e-admin-deadbeef@example.com", oldDate, now), true);
+    assert.equal(isStaleEphemeralE2eUser("e2e-admin-deadbeef@example.com", freshDate, now), false);
+    assert.equal(isStaleEphemeralE2eUser("owner@example.com", oldDate, now), false);
+  });
+});
+
+describe("admin and drive script hygiene", () => {
+  it("validateAdminPassword rejects padded or short passwords without echoing the value", () => {
+    const padded = " padded-password1A";
+    const trailing = "GoodPassword1 ";
+    const short = "Short1Aaaaa";
+    const valid = "StrongPass123!";
+
+    assert.equal(validateAdminPassword(valid), valid);
+
+    for (const bad of [padded, trailing, short, "alllowercase123", "ALLUPPERCASE123", "NoDigitsHereAA"]) {
+      assert.throws(
+        () => validateAdminPassword(bad),
+        (err: Error) => {
+          assert.equal(err.message.includes(bad), false, "error message must never echo the password");
+          return true;
+        },
+      );
+    }
+  });
+
+  it("createAdminUser deletes the created user if group assignment fails", async () => {
+    const called: string[] = [];
+    const send: CognitoIdentityProviderClient["send"] = (async (cmd: object) => {
+      const name = cmd.constructor.name;
+      called.push(name);
+      if (name === "AdminAddUserToGroupCommand") {
+        throw new Error("group assignment failed");
+      }
+      return {};
+    }) as CognitoIdentityProviderClient["send"];
+    const fakeCognito = { send } as CognitoIdentityProviderClient;
+
+    await assert.rejects(
+      () =>
+        createAdminUser(fakeCognito, {
+          userPoolId: "eu-west-1_test",
+          email: "owner@example.com",
+          password: "StrongPassword1",
+        }),
+      /group assignment failed/,
+    );
+    assert.deepEqual(called, [
+      "AdminCreateUserCommand",
+      "AdminSetUserPasswordCommand",
+      "AdminAddUserToGroupCommand",
+      "AdminDeleteUserCommand",
+    ]);
+  });
+
+  it("storeDriveRefreshToken creates the secret when PutSecretValue reports ResourceNotFoundException", async () => {
+    const called: string[] = [];
+    const send: SecretsManagerClient["send"] = (async (cmd: object) => {
+      const name = cmd.constructor.name;
+      called.push(name);
+      if (name === "PutSecretValueCommand") {
+        const err = new Error("not found");
+        err.name = "ResourceNotFoundException";
+        throw err;
+      }
+      return {};
+    }) as SecretsManagerClient["send"];
+    const fakeSm = { send } as SecretsManagerClient;
+
+    await storeDriveRefreshToken(fakeSm, "dev", "refresh-token-value-123");
+    assert.deepEqual(called, ["PutSecretValueCommand", "CreateSecretCommand"]);
   });
 });
 

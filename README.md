@@ -53,6 +53,7 @@ npm run pipeline
      npx tsx scripts/bootstrapCi/index.ts
    ```
    - Save printed `AWS_ROLE_DEV` (`gha-vf-dev`) and `AWS_ROLE_LIVE` (`gha-vf-live`) as GitHub repository variables, and set repository variable `ALERT_EMAIL` (used by `deploy-live` for AWS Budget and CloudWatch alarm notifications).
+   - No `E2E_EMAIL` or `E2E_PASSWORD` secrets are needed: dev lifecycle tests create ephemeral `e2e-*@example.com` Cognito users, temporarily append them to `/vf/dev/auth/allowed-emails`, and delete them plus restore the allowlist in teardown (`npm run clean:dev` also sweeps any stale ephemeral users older than 1 hour).
    - After the first bootstrap, verify that manually dispatching `deploy.yml` from a non-`main` branch cannot assume `gha-vf-dev` or `gha-vf-live` (see [docs/CI-IAM.md](docs/CI-IAM.md)).
 3. **OWNER ACTION — Create single admin user (per stage, after `vf-core` deploys)**:
    ```bash
@@ -76,7 +77,7 @@ npm run pipeline
    ```bash
    npx tsx scripts/linkDrive/index.ts --stage <dev|live>
    ```
-   `scripts/linkDrive/index.ts` is an **instruction-only** script that prints the manual Google Cloud / Secrets Manager setup steps. Drive archiving (`drive.uploadFromS3` / `uploadFromS3Fixture`) is **not implemented in `live`** and returns `501 NotImplemented` (`"Drive archive not implemented"`); `dev` returns a fixture payload marked `source: "fixture"`. YouTube OAuth link/callback and metric sync (`POST /channels/{channelId}/youtube/link`, redirect URI = `<insights-api-url>/youtube/oauth/callback`) are likewise **not implemented in `live`** and return `501 NotImplemented` outside `YOUTUBE_FIXTURE=1` fixture mode on `dev`.
+   `scripts/linkDrive/index.ts` prints the Google Cloud setup steps, prompts for the refresh token via a hidden TTY prompt (never via argv), and stores or creates `vf/<stage>/drive/refresh-token` in AWS Secrets Manager. Drive archiving (`drive.uploadFromS3` / `uploadFromS3Fixture`) is **not implemented in `live`** and returns `501 NotImplemented` (`"Drive archive not implemented"`); `dev` returns a fixture payload marked `source: "fixture"`. YouTube OAuth link/callback and metric sync (`POST /channels/{channelId}/youtube/link`, redirect URI = `<insights-api-url>/youtube/oauth/callback`) are likewise **not implemented in `live`** and return `501 NotImplemented` outside `YOUTUBE_FIXTURE=1` fixture mode on `dev`.
 7. **OWNER ACTION — Publish**: once a video has real render output (videos carrying the `VF_RENDER_STUB_MP4` marker cannot be approved), upload the approved video to YouTube manually, then call `POST /videos/{id}/mark-published`.
 
 See [docs/RUNBOOK.md](docs/RUNBOOK.md) for incident recovery.

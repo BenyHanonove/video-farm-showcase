@@ -1,7 +1,12 @@
 // Node built-ins for script entry detection
 import { fileURLToPath } from "node:url";
 
-// External AWS DynamoDB, S3, and SSM SDK clients
+// External AWS Cognito, DynamoDB, S3, and SSM SDK clients
+import {
+  AdminDeleteUserCommand,
+  CognitoIdentityProviderClient,
+  ListUsersCommand,
+} from "@aws-sdk/client-cognito-identity-provider";
 import {
   BatchWriteItemCommand,
   DescribeTableCommand,
@@ -23,6 +28,11 @@ const BATCH_SIZE = 25;
 const MAX_UNPROCESSED_ATTEMPTS = 10;
 const ACCOUNT_ID_PATTERN = /^\d{12}$/;
 const SSM_ASSETS_BUCKET_PARAM = "/vf/dev/assets/bucket";
+const SSM_USER_POOL_ID_PARAM = "/vf/dev/cognito/user-pool-id";
+const STALE_E2E_USER_AGE_MS = 60 * 60 * 1000;
+
+// Email pattern created by ephemeral dev lifecycle tests
+export const EPHEMERAL_E2E_EMAIL = /^e2e-[a-z]+-[0-9a-f]{8}@example\.com$/i;
 
 // Guard helpers preventing accidental writes to live resources
 export function isDevTableName(name: string): boolean {
@@ -32,6 +42,16 @@ export function isDevTableName(name: string): boolean {
 export function isDevBucketName(name: string, accountId: string): boolean {
   if (!ACCOUNT_ID_PATTERN.test(accountId)) return false;
   return name === `${DEV_BUCKET_PREFIX}${accountId}`;
+}
+
+export function isStaleEphemeralE2eUser(
+  email: string | undefined,
+  createdAt: Date | undefined,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!email || !createdAt) return false;
+  if (!EPHEMERAL_E2E_EMAIL.test(email)) return false;
+  return nowMs - createdAt.getTime() > STALE_E2E_USER_AGE_MS;
 }
 
 export function assertDevStage(stage: string): void {
@@ -187,12 +207,46 @@ async function resolveDevBucketAndAccount(
   return { bucket, accountId };
 }
 
-// Empty all VF-Dev-* DynamoDB tables and the exact vf-dev-assets-<accountId> S3 bucket
+// Delete stale ephemeral E2E Cognito users older than 1 hour from the dev pool
+export async function cleanStaleEphemeralUsers(
+  cognito: CognitoIdentityProviderClient,
+  userPoolId: string,
+  nowMs: number = Date.now(),
+): Promise<number> {
+  let deleted = 0;
+  let paginationToken: string | undefined;
+  do {
+    const res = await cognito.send(
+      new ListUsersCommand({
+        UserPoolId: userPoolId,
+        PaginationToken: paginationToken,
+      }),
+    );
+    for (const user of res.Users ?? []) {
+      const email =
+        user.Attributes?.find((a) => a.Name === "email")?.Value ?? user.Username;
+      if (user.Username && isStaleEphemeralE2eUser(email, user.UserCreateDate, nowMs)) {
+        await cognito.send(
+          new AdminDeleteUserCommand({
+            UserPoolId: userPoolId,
+            Username: user.Username,
+          }),
+        );
+        deleted += 1;
+      }
+    }
+    paginationToken = res.PaginationToken;
+  } while (paginationToken);
+  return deleted;
+}
+
+// Empty all VF-Dev-* DynamoDB tables, the exact vf-dev-assets-<accountId> S3 bucket, and stale E2E users
 export async function cleanDev(stage: string): Promise<void> {
   assertDevStage(stage);
   const dynamo = new DynamoDBClient({ region: REGION });
   const s3 = new S3Client({ region: REGION });
   const ssm = new SSMClient({ region: REGION });
+  const cognito = new CognitoIdentityProviderClient({ region: REGION });
 
   const tables = await listDevTables(dynamo);
   if (tables.length === 0) {
@@ -208,6 +262,19 @@ export async function cleanDev(stage: string): Promise<void> {
   if (resolved) {
     const count = await emptyDevBucket(s3, resolved.bucket, resolved.accountId);
     process.stdout.write(`Cleaned ${count} objects from ${resolved.bucket}\n`);
+  }
+
+  try {
+    const poolRes = await ssm.send(new GetParameterCommand({ Name: SSM_USER_POOL_ID_PARAM }));
+    const userPoolId = poolRes.Parameter?.Value;
+    if (userPoolId) {
+      const count = await cleanStaleEphemeralUsers(cognito, userPoolId);
+      process.stdout.write(`Cleaned ${count} stale ephemeral E2E users from ${userPoolId}\n`);
+    }
+  } catch (err: unknown) {
+    if (!(err instanceof Error && err.name === "ParameterNotFound")) {
+      throw err;
+    }
   }
 }
 

@@ -51,9 +51,6 @@ jobs:
       - run: npm run deploy:stage -- --stage dev
       - run: npm run clean:dev && npm run seed:dev
       - run: npm run test:e2e -- --stage dev
-        env:
-          E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
-          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
 
   deploy-live:
     needs: deploy-dev

@@ -11,7 +11,7 @@ export default $config({
       providers: {
         aws: {
           region: "eu-west-1",
-          ...(process.env.CI ? {} : { profile: "benjamin" }),
+          ...(process.env.CI ? {} : process.env.AWS_PROFILE ? { profile: process.env.AWS_PROFILE } : {}),
         },
       },
     };

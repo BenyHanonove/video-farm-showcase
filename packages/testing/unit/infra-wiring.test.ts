@@ -157,6 +157,21 @@ describe("infra hardcoded region and coupling guards", () => {
     }
   });
 
+  it("no sst.config.ts or deploy.js hard-codes an AWS profile name", () => {
+    const paths = [
+      ...["core", "channels", "pitches", "production", "insights"].map((svc) =>
+        join(REPO_ROOT, "services", svc, "sst.config.ts"),
+      ),
+      join(REPO_ROOT, "packages/testing/pipeline/deploy.js"),
+    ];
+    for (const file of paths) {
+      const src = readFileSync(file, "utf8");
+      const rel = file.slice(REPO_ROOT.length + 1);
+      assert.equal(src.includes('profile: "benjamin"'), false, `${rel} must not hard-code profile: "benjamin"`);
+      assert.equal(src.includes('"benjamin"'), false, `${rel} must not hard-code "benjamin"`);
+    }
+  });
+
   it("requires ALERT_EMAIL when stage is live in alarms and budget infrastructure", () => {
     const prev = process.env[EnvKey.AlertEmail];
     delete process.env[EnvKey.AlertEmail];
