@@ -5,7 +5,7 @@ import { EnvKey, type Stage } from "@vf/shared";
 import { createHttpRouter, LambdaInvoker } from "@vf/runtime";
 
 // Registered channels HTTP route definitions
-import { channelsRoutes } from "@vf/channels/api/routes/index";
+import { channelsRoutes } from "@vf/channels/api/routes/routes";
 
 // Create the API layer handler accepting both HTTP requests and EventBridge async jobs
 export const createChannelsApiHandler = createHttpRouter({
