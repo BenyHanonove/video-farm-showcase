@@ -1,5 +1,8 @@
-// Shared runtime HTTP router factory
-import { createHttpRouter } from "@vf/runtime";
+// Shared env keys and stage type
+import { EnvKey, type Stage } from "@vf/shared";
+
+// Runtime HTTP router factory and Lambda invoker
+import { createHttpRouter, LambdaInvoker } from "@vf/runtime";
 
 // Registered pitches HTTP route definitions
 import { pitchesRoutes } from "@vf/pitches/api/routes/index";
@@ -10,3 +13,10 @@ export const createPitchesApiHandler = createHttpRouter({
   jobDetailType: "pitches.job.requested",
   allowedRoles: ["ADMIN"],
 });
+
+// Shared invoker reused across warm invocations
+const invoker = new LambdaInvoker();
+const stage: Stage = process.env[EnvKey.Stage] === "live" ? "live" : "dev";
+
+// Composition root for vf-[dev-]pitches-api
+export const handler = createPitchesApiHandler(invoker, stage);

@@ -77,7 +77,7 @@ export function createChannelsLayers(
 
   // API entry point: invokes only its own application Lambda
   const apiFn = new sst.aws.Function("ChannelsApi", {
-    handler: "api/api.handler.handler",
+    handler: "api/index.handler",
     timeout: "360 seconds",
     memory: "256 MB",
     environment: {
