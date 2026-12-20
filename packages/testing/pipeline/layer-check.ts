@@ -63,8 +63,10 @@ function isAllowedExternal(layer: ServiceLayerInfo["layer"], pkg: string): boole
   if (layer === "runtime") {
     return (
       pkg === "@aws-sdk/client-lambda" ||
+      pkg === "@aws-sdk/lib-dynamodb" ||
       pkg === "aws-lambda" ||
-      pkg === "http-status-codes"
+      pkg === "http-status-codes" ||
+      pkg === "zod"
     );
   }
   if (layer === "providers") {

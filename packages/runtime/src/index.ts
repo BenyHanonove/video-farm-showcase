@@ -5,3 +5,4 @@ export * from "@vf/runtime/claims";
 export * from "@vf/runtime/roles-guard";
 export * from "@vf/runtime/http-response";
 export * from "@vf/runtime/retry";
+export * from "@vf/runtime/dynamo-orm";
