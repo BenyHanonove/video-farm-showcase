@@ -1,0 +1,121 @@
+// External Pulumi AWS provider
+import * as aws from "@pulumi/aws";
+
+// Shared Cognito issuer helper
+import { buildCognitoIssuer } from "@vf/shared";
+
+// Internal config types
+import type { ServiceHttpApiConfig } from "@vf/infra/api/src/types/httpApi.types";
+
+// Provision a standard JWT-protected HTTP API v2, optional public routes, EventBridge rule, and SSM api-url
+export function createServiceHttpApi(config: ServiceHttpApiConfig) {
+  const { service, resourcePrefix, stage, apiFn, userPoolId, clientId, protectedRoutes } = config;
+  const region = aws.getRegionOutput().region;
+
+  const api = new aws.apigatewayv2.Api(`${resourcePrefix}HttpApi`, {
+    name: stage === "live" ? `vf-${service}-api` : `vf-dev-${service}-api`,
+    protocolType: "HTTP",
+  });
+
+  const authorizer = new aws.apigatewayv2.Authorizer(`${resourcePrefix}JwtAuthorizer`, {
+    apiId: api.id,
+    authorizerType: "JWT",
+    identitySources: ["$request.header.Authorization"],
+    name: "cognito-jwt",
+    jwtConfiguration: {
+      audiences: [clientId],
+      issuer: region.apply((r) => buildCognitoIssuer(r, userPoolId)),
+    },
+  });
+
+  const integration = new aws.apigatewayv2.Integration(`${resourcePrefix}ApiIntegration`, {
+    apiId: api.id,
+    integrationType: "AWS_PROXY",
+    integrationUri: apiFn.arn,
+    payloadFormatVersion: "2.0",
+  });
+
+  // Public routes (no JWT authorizer)
+  const routeSettings: Array<{
+    routeKey: string;
+    throttlingBurstLimit: number;
+    throttlingRateLimit: number;
+  }> = [];
+
+  for (const pub of config.publicRoutes ?? []) {
+    new aws.apigatewayv2.Route(pub.resourceName, {
+      apiId: api.id,
+      routeKey: pub.routeKey,
+      target: $interpolate`integrations/${integration.id}`,
+    });
+    if (pub.throttling) {
+      routeSettings.push({
+        routeKey: pub.routeKey,
+        throttlingBurstLimit: pub.throttling.burstLimit,
+        throttlingRateLimit: pub.throttling.rateLimit,
+      });
+    }
+  }
+
+  // JWT-protected routes
+  for (const routeKey of protectedRoutes) {
+    const id = routeKey.replace(/[^a-zA-Z0-9]/g, "");
+    new aws.apigatewayv2.Route(`Route${id}`, {
+      apiId: api.id,
+      routeKey,
+      authorizationType: "JWT",
+      authorizerId: authorizer.id,
+      target: $interpolate`integrations/${integration.id}`,
+    });
+  }
+
+  new aws.apigatewayv2.Stage(`${resourcePrefix}ApiStage`, {
+    apiId: api.id,
+    name: "$default",
+    autoDeploy: true,
+    ...(routeSettings.length > 0 ? { routeSettings } : {}),
+  });
+
+  new aws.lambda.Permission(`AllowApiGatewayInvoke${resourcePrefix}Api`, {
+    action: "lambda:InvokeFunction",
+    function: apiFn.name,
+    principal: "apigateway.amazonaws.com",
+    sourceArn: $interpolate`${api.executionArn}/*/*`,
+  });
+
+  // Optional EventBridge rule routing events back into the API Lambda
+  if (config.eventRule) {
+    const er = config.eventRule;
+    const rule = new aws.cloudwatch.EventRule(er.ruleResourceName, {
+      name: stage === "live" ? `vf-${er.ruleNamePrefix}` : `vf-dev-${er.ruleNamePrefix}`,
+      eventBusName: er.eventBusName,
+      eventPattern: JSON.stringify({
+        source: [er.source],
+        "detail-type": [er.detailType],
+      }),
+    });
+
+    new aws.cloudwatch.EventTarget(er.targetResourceName, {
+      rule: rule.name,
+      eventBusName: er.eventBusName,
+      arn: apiFn.arn,
+    });
+
+    new aws.lambda.Permission(er.permissionResourceName, {
+      action: "lambda:InvokeFunction",
+      function: apiFn.name,
+      principal: "events.amazonaws.com",
+      sourceArn: rule.arn,
+    });
+  }
+
+  // Publish base URL to SSM for CLI, smoke checks, and lifecycles
+  new aws.ssm.Parameter(`Ssm${resourcePrefix}ApiUrl`, {
+    name: `/vf/${stage}/${service}/api-url`,
+    type: "String",
+    value: api.apiEndpoint,
+    overwrite: true,
+  });
+
+  return { api };
+}
