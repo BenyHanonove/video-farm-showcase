@@ -7,6 +7,7 @@ import { isDevTableName, isDevBucketName, assertDevStage } from "@vf/testing/pip
 import { validateAllowedEmailsCount } from "@vf/testing/pipeline/smokeLive.script";
 import { isTokenExpired, parseCliArgs } from "@vf/testing/cli/vf.cli";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/index";
+import { decideOidcOwnership } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 
 describe("clean-dev guards", () => {
   it("allows only VF-Dev-* tables and vf-dev-assets-* buckets", () => {
@@ -57,6 +58,40 @@ describe("bootstrap-ci template", () => {
       createOidcProvider: false,
     });
     assert.equal("GitHubOidcProvider" in template.Resources, false);
+  });
+
+  it("retains the OIDC provider resource on deletion", () => {
+    const template = buildBootstrapTemplate({
+      repo: "BenyHanonove/video-farm",
+      accountId: "123456789012",
+      createOidcProvider: true,
+    });
+    assert.equal(template.Resources.GitHubOidcProvider?.DeletionPolicy, "Retain");
+  });
+
+  it("decides OIDC provider ownership without removing stack-owned providers", () => {
+    assert.deepEqual(
+      decideOidcOwnership({
+        stackTemplate: '{"Resources":{"GitHubOidcProvider":{}}}',
+        providerExists: true,
+      }),
+      { createOidcProvider: true },
+    );
+    assert.deepEqual(
+      decideOidcOwnership({ stackTemplate: undefined, providerExists: true }),
+      { createOidcProvider: false },
+    );
+    assert.deepEqual(
+      decideOidcOwnership({ stackTemplate: undefined, providerExists: false }),
+      { createOidcProvider: true },
+    );
+    assert.deepEqual(
+      decideOidcOwnership({
+        stackTemplate: '{"Resources":{"DevDeployRole":{}}}',
+        providerExists: true,
+      }),
+      { createOidcProvider: false },
+    );
   });
 });
 

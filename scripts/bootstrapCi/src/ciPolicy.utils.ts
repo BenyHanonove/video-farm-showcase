@@ -49,6 +49,22 @@ const ALLOWED_PASS_ROLE_SERVICES = [
   "apigateway.amazonaws.com",
 ];
 
+export type OidcOwnershipInput = {
+  stackTemplate: string | undefined;
+  providerExists: boolean;
+};
+
+// Decide whether the CloudFormation template should include GitHubOidcProvider without ever deleting a stack-owned one
+export function decideOidcOwnership(input: OidcOwnershipInput): { createOidcProvider: boolean } {
+  if (input.stackTemplate?.includes("GitHubOidcProvider")) {
+    return { createOidcProvider: true };
+  }
+  if (input.providerExists) {
+    return { createOidcProvider: false };
+  }
+  return { createOidcProvider: true };
+}
+
 // Validate GITHUB_REPO as owner/repo without wildcards or control characters
 export function assertValidRepo(repo: string | undefined): string {
   if (!repo || !GITHUB_REPO_PATTERN.test(repo)) {

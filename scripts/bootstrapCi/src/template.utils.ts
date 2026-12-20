@@ -90,6 +90,7 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
   if (input.createOidcProvider) {
     resources.GitHubOidcProvider = {
       Type: "AWS::IAM::OIDCProvider",
+      DeletionPolicy: "Retain",
       Properties: {
         Url: OIDC_URL,
         ClientIdList: ["sts.amazonaws.com"],
