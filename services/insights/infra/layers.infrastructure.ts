@@ -42,6 +42,7 @@ export function createInsightsLayers(
       VIDEO_METRIC_TABLE_NAME: tables.videoMetricTable.name,
       CHANNEL_TABLE_NAME: upstream.channelTableName,
       EVENT_BUS_NAME: upstream.eventBusName,
+      STAGE: stage,
       YOUTUBE_FIXTURE: stage === "dev" ? "1" : "0",
     },
     permissions: [

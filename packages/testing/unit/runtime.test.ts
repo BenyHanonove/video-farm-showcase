@@ -82,6 +82,17 @@ describe("createLayerHandler", () => {
     }
   });
 
+  it("rejects inherited op names", async () => {
+    const handler = createLayerHandler({ ping: async () => ok(1) });
+    for (const op of ["constructor", "toString", "hasOwnProperty", "valueOf", "__proto__"]) {
+      const res = await handler({ op, payload: {}, ctx });
+      assert.equal(res.ok, false, `expected Validation error for inherited op "${op}"`);
+      if (!res.ok) {
+        assert.equal(res.error.type, "Validation");
+      }
+    }
+  });
+
   it("returns Validation error for malformed request", async () => {
     const handler = createLayerHandler({});
     const res = await handler({ invalid: true });
@@ -205,6 +216,40 @@ describe("parseClaims and RolesGuard", () => {
     const allowed = guard(makeJwtEvent({ sub: "sub-1", "cognito:groups": ["ADMIN"] }));
     assert.equal(allowed.ok, true);
     if (allowed.ok) assert.equal(allowed.claims.ownerId, "sub-1");
+  });
+
+  it("rejects ID tokens and parses space- and comma-separated bracketed groups", () => {
+    assert.equal(
+      parseClaims(makeJwtEvent({ sub: "sub-1", token_use: "id", "cognito:groups": ["ADMIN"] })),
+      null,
+    );
+
+    const spaceBracket = parseClaims(
+      makeJwtEvent({ sub: "sub-2", token_use: "access", "cognito:groups": "[ADMIN USER]" }),
+    );
+    assert.deepEqual(spaceBracket, { ownerId: "sub-2", email: undefined, groups: ["ADMIN", "USER"] });
+
+    const jsonBracket = parseClaims(
+      makeJwtEvent({ sub: "sub-3", "cognito:groups": '["ADMIN","USER"]' }),
+    );
+    assert.deepEqual(jsonBracket?.groups, ["ADMIN", "USER"]);
+
+    const commaRaw = parseClaims(
+      makeJwtEvent({ sub: "sub-4", "cognito:groups": "ADMIN,USER" }),
+    );
+    assert.deepEqual(commaRaw?.groups, ["ADMIN", "USER"]);
+
+    const guard = RolesGuard([UserRole.Admin]);
+    const idTokenRes = guard(
+      makeJwtEvent({ sub: "sub-1", token_use: "id", "cognito:groups": ["ADMIN"] }),
+    );
+    assert.equal(idTokenRes.ok, false);
+    if (!idTokenRes.ok) assert.equal(idTokenRes.response.statusCode, 401);
+
+    const accessTokenRes = guard(
+      makeJwtEvent({ sub: "sub-1", token_use: "access", "cognito:groups": "[ADMIN]" }),
+    );
+    assert.equal(accessTokenRes.ok, true);
   });
 });
 

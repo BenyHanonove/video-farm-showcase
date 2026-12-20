@@ -6,11 +6,16 @@ import assert from "node:assert/strict";
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
-import { err, ok, type Invoker } from "@vf/shared";
+import { EnvKey, err, ok, type Invoker } from "@vf/shared";
 import type { JsonValue } from "@vf/shared/json/index";
 
-// API route handler under test
-import { createChannelsApiHandler } from "@vf/channels/api/index";
+// Load API composition root with explicit STAGE (fail-closed cold start)
+const prevStage = process.env[EnvKey.Stage];
+process.env[EnvKey.Stage] = "dev";
+const { createChannelsApiHandler } = await import("@vf/channels/api/index").finally(() => {
+  if (prevStage === undefined) delete process.env[EnvKey.Stage];
+  else process.env[EnvKey.Stage] = prevStage;
+});
 
 const VALID_ULID = "01J00000000000000000000001";
 

@@ -95,7 +95,7 @@ describe("parseStepConfig", () => {
   it("throws ConfigError on malformed JSON", () => {
     let caught: Error | undefined;
     try {
-      parseStepConfig("{not valid json", "script");
+      parseStepConfig("{not valid json", "script", "dev");
     } catch (err: unknown) {
       if (err instanceof Error) caught = err;
     }
@@ -106,7 +106,7 @@ describe("parseStepConfig", () => {
   it("throws ConfigError on missing model field", () => {
     let caught: Error | undefined;
     try {
-      parseStepConfig(JSON.stringify({ provider: "openrouter", params: {} }), "research");
+      parseStepConfig(JSON.stringify({ provider: "openrouter", params: {} }), "research", "dev");
     } catch (err: unknown) {
       if (err instanceof Error) caught = err;
     }
@@ -164,6 +164,7 @@ describe("parseStepConfig", () => {
     const parsed = parseStepConfig(
       JSON.stringify({ provider: "openrouter", model: "anthropic/claude-sonnet-4", params: { temperature: 0.2 } }),
       "script",
+      "dev",
     );
     assert.deepEqual(parsed, {
       provider: "openrouter",

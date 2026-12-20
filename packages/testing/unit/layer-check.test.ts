@@ -84,6 +84,17 @@ describe("layer-check import rules", () => {
       assert.deepEqual(checkLayers(dir), []);
     });
   });
+
+  it("allows @aws-sdk/client-ssm in packages/runtime", () => {
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        "packages/runtime/src/secrets/src/secrets.helper.ts",
+        `import { SSMClient } from "@aws-sdk/client-ssm";\nexport { SSMClient };`,
+      );
+      assert.deepEqual(checkLayers(dir), []);
+    });
+  });
 });
 
 describe("layer-check IaC IAM rules", () => {

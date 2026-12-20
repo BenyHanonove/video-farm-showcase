@@ -4,8 +4,8 @@ import { EC2Client } from "@aws-sdk/client-ec2";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
-// Shared config loader, typed errors, logger, and stage type
-import { ConfigError, loadConfig, logger, type Stage } from "@vf/shared";
+// Shared config loader, typed errors, logger, and stage resolver
+import { ConfigError, loadConfig, logger, requireStage, type Stage } from "@vf/shared";
 
 // Shared EC2/SQS fleet helpers and pure scaling decision
 import {
@@ -104,10 +104,10 @@ function getDefaultDeps(): FleetScalerDeps {
   const config = loadConfig(process.env, {
     RENDER_QUEUE_URL: { required: true },
     LAUNCH_TEMPLATE_ID: { required: true },
-    STAGE: { required: false, default: "dev" },
+    STAGE: { required: true },
     MAX_RENDER_INSTANCES: { required: false, default: String(DEFAULT_MAX_RENDER_INSTANCES) },
   });
-  const stage: Stage = config.STAGE === "live" ? "live" : "dev";
+  const stage: Stage = requireStage(config.STAGE);
   const envCap = parseNonNegativeInt(config.MAX_RENDER_INSTANCES, DEFAULT_MAX_RENDER_INSTANCES);
   const cloudwatch = new CloudWatchClient({});
   const ec2 = new EC2Client({});

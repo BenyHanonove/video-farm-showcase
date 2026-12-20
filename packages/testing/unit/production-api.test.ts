@@ -6,15 +6,22 @@ import assert from "node:assert/strict";
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
-import { ok, type Invoker } from "@vf/shared";
+import { EnvKey, ok, type Invoker } from "@vf/shared";
 
-// API route handler and DTO contracts under test
-import { createProductionApiHandler } from "@vf/production/api/index";
+// DTO contracts under test
 import {
   RenderJobTableSchema,
   VideoDtoSchema,
   VideoTableSchema,
 } from "@vf/production/domain/production.contract";
+
+// Load API composition root with explicit STAGE (fail-closed cold start)
+const prevStage = process.env[EnvKey.Stage];
+process.env[EnvKey.Stage] = "dev";
+const { createProductionApiHandler } = await import("@vf/production/api/index").finally(() => {
+  if (prevStage === undefined) delete process.env[EnvKey.Stage];
+  else process.env[EnvKey.Stage] = prevStage;
+});
 
 const VALID_VIDEO_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";

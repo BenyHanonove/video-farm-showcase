@@ -7,8 +7,8 @@ import { SFNClient } from "@aws-sdk/client-sfn";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
-// Shared env keys, stage, and JSON types
-import { EnvKey, err, NotImplementedError, type JsonObject, type JsonValue, type Stage } from "@vf/shared";
+// Shared env keys, stage resolver, and JSON types
+import { EnvKey, err, NotImplementedError, requireStage, type JsonObject, type JsonValue } from "@vf/shared";
 
 // Runtime layer handler wrapper
 import { createLayerHandler } from "@vf/runtime";
@@ -63,7 +63,7 @@ const deps: BuildDeps = {
   ssm: new SSMClient({}),
   sfn: new SFNClient({}),
   events: new EventBridgeClient({}),
-  stage: (process.env[EnvKey.Stage] === "live" ? "live" : "dev") as Stage,
+  stage: requireStage(process.env[EnvKey.Stage]),
   videoTable: process.env[EnvKey.VideoTableName] ?? "",
   channelTable: process.env[EnvKey.ChannelTableName] ?? "",
   modelTable: process.env[EnvKey.ModelTableName] ?? "",

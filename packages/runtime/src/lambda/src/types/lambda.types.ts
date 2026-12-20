@@ -10,7 +10,7 @@ export interface LambdaInvokerOptions {
   maxAttempts?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
-  nonIdempotentOps?: ReadonlySet<string>;
+  idempotentOps?: ReadonlySet<string>;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
 }

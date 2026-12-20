@@ -1,5 +1,5 @@
-// Shared env keys, response helper, and error types
-import { EnvKey, NotImplementedError, ok, type LayerResponse, type Stage } from "@vf/shared";
+// Shared env keys, stage resolver, response helper, and error types
+import { EnvKey, NotImplementedError, ok, requireStage, type LayerResponse, type Stage } from "@vf/shared";
 
 // Default 8 MB chunk size for Google Drive resumable uploads
 export const DRIVE_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -31,7 +31,7 @@ export async function uploadFromS3Fixture(
     channelId: string;
     videoId: string;
   },
-  stage: Stage = process.env[EnvKey.Stage] === "live" ? "live" : "dev",
+  stage: Stage = requireStage(process.env[EnvKey.Stage]),
 ): Promise<LayerResponse<{ fileId: string; folderId: string; webViewLink: string; source: "fixture" }>> {
   if (stage === "live") {
     throw new NotImplementedError("Drive archive not implemented");

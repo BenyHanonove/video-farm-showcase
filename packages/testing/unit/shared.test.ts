@@ -4,14 +4,16 @@ import assert from "node:assert/strict";
 
 // Shared package exports under test
 import {
+  ConfigError,
   ok,
   err,
   ERROR_HTTP_STATUS,
   newId,
   isValidUlid,
   logger,
+  requireStage,
 } from "@vf/shared";
-import { parseJsonValue, toError, type JsonValue } from "@vf/shared/json/index";
+import { parseJsonValue, parseModelJson, toError, type JsonValue } from "@vf/shared/json/index";
 
 describe("packages/shared", () => {
   it("builds ok and err LayerResponse shapes", () => {
@@ -81,5 +83,32 @@ describe("packages/shared", () => {
     const wrapped = toError("boom");
     assert.ok(wrapped instanceof Error);
     assert.equal(wrapped.message, "boom");
+  });
+
+  it("requireStage accepts dev and live and throws ConfigError otherwise", () => {
+    assert.equal(requireStage("live"), "live");
+    assert.equal(requireStage("dev"), "dev");
+
+    for (const bad of [undefined, "", "prod", "LIVE", "super-secret-stage-value-12345"]) {
+      let caught: Error | undefined;
+      try {
+        requireStage(bad);
+      } catch (e: unknown) {
+        if (e instanceof Error) caught = e;
+      }
+      assert.ok(caught instanceof ConfigError, `expected ConfigError for ${String(bad)}`);
+      assert.deepEqual(caught.keys, ["STAGE"]);
+      if (bad && bad.length > 16) {
+        assert.equal(caught.message.includes(bad), false, "message must not echo long values");
+      }
+    }
+  });
+
+  it("parseModelJson strips markdown fences, extracts embedded JSON, and throws SyntaxError on invalid input", () => {
+    assert.deepEqual(parseModelJson('```json\n{"a":1}\n```'), { a: 1 });
+    assert.deepEqual(parseModelJson('Here you go: {"a":1} thanks'), { a: 1 });
+    assert.deepEqual(parseModelJson("[1,2]"), [1, 2]);
+    assert.throws(() => parseModelJson("not json"), SyntaxError);
+    assert.throws(() => parseModelJson(""), SyntaxError);
   });
 });

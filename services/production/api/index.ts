@@ -5,10 +5,11 @@ import type {
 } from "aws-lambda";
 import { StatusCodes } from "http-status-codes";
 
-// Shared env keys, logger, and types
+// Shared env keys, logger, stage resolver, and types
 import {
   EnvKey,
   logger,
+  requireStage,
   type Invoker,
   type JsonObject,
   type JsonValue,
@@ -121,9 +122,9 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
   };
 }
 
-// Shared invoker reused across warm invocations
-const invoker = new LambdaInvoker();
-const stage: Stage = process.env[EnvKey.Stage] === "live" ? "live" : "dev";
+// Shared invoker reused across warm invocations (28 s cap for API Gateway 30 s limit)
+const invoker = new LambdaInvoker(undefined, undefined, { attemptTimeoutMs: 28_000 });
+const stage: Stage = requireStage(process.env[EnvKey.Stage]);
 
 // Composition root for vf-[dev-]production-api
 export const handler = createProductionApiHandler(invoker, stage);

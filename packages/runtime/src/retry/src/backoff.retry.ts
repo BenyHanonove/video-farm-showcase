@@ -1,6 +1,9 @@
+// Shared JSON value type
+import type { JsonValue } from "@vf/shared";
+
 // Shared timeout, exponential backoff with full jitter, and AWS transient error classification
-import { TRANSIENT_AWS_ERROR_NAMES } from "@vf/runtime/retry/src/consts/retry.consts";
-import type { RetryOptions } from "@vf/runtime/retry/src/types/retry.types";
+import { THROTTLE_AWS_ERROR_NAMES, TRANSIENT_AWS_ERROR_NAMES } from "@vf/runtime/retry/src/consts/retry.consts";
+import type { AwsErrorLike, RetryOptions } from "@vf/runtime/retry/src/types/retry.types";
 
 export class TimeoutError extends Error {
   constructor(message = "Operation timed out") {
@@ -78,9 +81,19 @@ export async function withRetry<T>(
   throw lastError;
 }
 
-/**
- * Classify transient AWS SDK / Lambda / timeout errors eligible for retry.
- */
+// Classify AWS throttling errors (request was not executed, safe to retry non-idempotent ops)
+export function isThrottleError(err: AwsErrorLike | JsonValue | undefined): boolean {
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const candidate = err as AwsErrorLike;
+  if (typeof candidate.name === "string" && THROTTLE_AWS_ERROR_NAMES.has(candidate.name)) {
+    return true;
+  }
+  return candidate.$metadata?.httpStatusCode === 429;
+}
+
+// Classify transient AWS SDK / Lambda / timeout errors eligible for retry on idempotent ops
 export function isTransientAwsError(
   err: Error & { $metadata?: { httpStatusCode?: number } },
 ): boolean {

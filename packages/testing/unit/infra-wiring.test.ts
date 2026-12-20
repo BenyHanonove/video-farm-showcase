@@ -172,4 +172,37 @@ describe("infra hardcoded region and coupling guards", () => {
       );
     }
   });
+
+  it("every Lambda that reads STAGE has it in its environment", () => {
+    const servicesWithLayers = ["channels", "pitches", "insights", "production"];
+    for (const svc of servicesWithLayers) {
+      const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
+      const src = readFileSync(file, "utf8");
+      const matches = src.match(/\bSTAGE:\s*stage\b/g) ?? [];
+      assert.ok(
+        matches.length >= 2,
+        `services/${svc}/infra/layers.infrastructure.ts must set STAGE: stage on api and infrastructure (>=2), found ${matches.length}`,
+      );
+    }
+
+    const skipDirs = new Set(["node_modules", ".sst", "dist"]);
+    const offenders: string[] = [];
+    const scanDir = (dir: string): void => {
+      for (const entry of readdirSync(dir)) {
+        if (skipDirs.has(entry)) continue;
+        const full = join(dir, entry);
+        const st = statSync(full);
+        if (st.isDirectory()) {
+          scanDir(full);
+        } else if (entry.endsWith(".ts") && !entry.endsWith(".d.ts")) {
+          const src = readFileSync(full, "utf8");
+          if (/(?:STAGE|EnvKey\.Stage\])\s*===\s*"live"\s*\?/.test(src)) {
+            offenders.push(full.slice(REPO_ROOT.length + 1));
+          }
+        }
+      }
+    };
+    scanDir(join(REPO_ROOT, "services"));
+    assert.deepEqual(offenders, [], `Found fail-open STAGE ternary in: ${offenders.join(", ")}`);
+  });
 });

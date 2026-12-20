@@ -25,7 +25,7 @@ export function createProviders(
   }
 
   if (!openRouterApiKey) {
-    throw new Error("OpenRouter API key is required for provider 'openrouter'");
+    throw new Error("OpenRouter API key is required (read it with resolveProviderKey)");
   }
 
   return {

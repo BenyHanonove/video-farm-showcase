@@ -4,8 +4,8 @@ import { DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { EC2Client, TerminateInstancesCommand } from "@aws-sdk/client-ec2";
 import { SQSClient } from "@aws-sdk/client-sqs";
 
-// Shared config loader, JSON types, logger, and stage type
-import { loadConfig, logger, type JsonObject, type Stage } from "@vf/shared";
+// Shared config loader, JSON types, logger, and stage resolver
+import { loadConfig, logger, requireStage, type JsonObject, type Stage } from "@vf/shared";
 
 // Shared EC2/SQS fleet inspection helpers
 import {
@@ -64,9 +64,9 @@ function getDefaultDeps(): FleetReaperDeps {
   const config = loadConfig(process.env, {
     RENDER_QUEUE_URL: { required: true },
     RENDER_JOB_TABLE_NAME: { required: true },
-    STAGE: { required: false, default: "dev" },
+    STAGE: { required: true },
   });
-  const stage: Stage = config.STAGE === "live" ? "live" : "dev";
+  const stage: Stage = requireStage(config.STAGE);
   const ec2 = new EC2Client({});
   const sqs = new SQSClient({});
   const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));

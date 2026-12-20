@@ -8,6 +8,7 @@ import {
   buildStateMachineArn,
 } from "@vf/shared/utils/src/awsArn.utils";
 import { isValidUlid, newId } from "@vf/shared/utils/src/ids.utils";
+import { requireStage } from "@vf/shared/utils/src/stage.utils";
 import { requireNonEmpty } from "@vf/shared/utils/src/strings.utils";
 
 export {
@@ -20,4 +21,5 @@ export {
   isValidUlid,
   newId,
   requireNonEmpty,
+  requireStage,
 };

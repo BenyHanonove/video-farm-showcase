@@ -134,4 +134,37 @@ describe("logger safeStringify", () => {
     assert.equal(parsed.bytes, "123");
     assert.deepEqual(parsed.self, { bytes: "123", self: "[Circular]" });
   });
+
+  it("meta cannot override level, timestamp or message", () => {
+    const stdoutLines: string[] = [];
+    const stderrLines: string[] = [];
+    const origStdout = process.stdout.write.bind(process.stdout);
+    const origStderr = process.stderr.write.bind(process.stderr);
+    process.stdout.write = ((chunk: string | Uint8Array): boolean => {
+      stdoutLines.push(chunk.toString());
+      return true;
+    }) as typeof process.stdout.write;
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      stderrLines.push(chunk.toString());
+      return true;
+    }) as typeof process.stderr.write;
+
+    try {
+      logger.info("real", { level: "error", message: "fake", timestamp: "x" });
+      logger.error(new Error("boom"), { level: "info", message: "fake", timestamp: "x" });
+    } finally {
+      process.stdout.write = origStdout;
+      process.stderr.write = origStderr;
+    }
+
+    const infoLine = JSON.parse(stdoutLines[0]!) as Record<string, string>;
+    assert.equal(infoLine.level, "info");
+    assert.equal(infoLine.message, "real");
+    assert.notEqual(infoLine.timestamp, "x");
+
+    const errorLine = JSON.parse(stderrLines[0]!) as Record<string, string>;
+    assert.equal(errorLine.level, "error");
+    assert.equal(errorLine.message, "boom");
+    assert.notEqual(errorLine.timestamp, "x");
+  });
 });
