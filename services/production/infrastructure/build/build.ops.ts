@@ -15,6 +15,7 @@ import {
   newId,
   ok,
   parseJsonValue,
+  requireStage,
   type JsonObject,
   type JsonValue,
   type LayerResponse,
@@ -167,7 +168,7 @@ export type StepConfig = ModelStepConfig;
 export function parseStepConfig(
   raw: string | undefined,
   step: string,
-  stage: Stage = process.env[EnvKey.Stage] === "live" ? "live" : "dev",
+  stage: Stage = requireStage(process.env[EnvKey.Stage]),
 ): StepConfig {
   if (raw === undefined || raw.trim() === "") {
     if (stage !== "live") {

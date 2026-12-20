@@ -6,10 +6,15 @@ import assert from "node:assert/strict";
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
-import { ok, type Invoker } from "@vf/shared";
+import { EnvKey, ok, type Invoker } from "@vf/shared";
 
-// API route handler under test
-import { createInsightsApiHandler } from "@vf/insights/api/index";
+// Load API composition root with explicit STAGE (fail-closed cold start)
+const prevStage = process.env[EnvKey.Stage];
+process.env[EnvKey.Stage] = "dev";
+const { createInsightsApiHandler } = await import("@vf/insights/api/index").finally(() => {
+  if (prevStage === undefined) delete process.env[EnvKey.Stage];
+  else process.env[EnvKey.Stage] = prevStage;
+});
 
 function makeEvent(
   method: string,
