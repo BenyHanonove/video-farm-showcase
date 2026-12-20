@@ -4,12 +4,45 @@ import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge
 import { PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
-// Shared helpers, provider factory, and prompt templates
-import { EnvKey, err, ok, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
-import { buildPitchPrompt, buildPitchRevisionPrompt, createProviders } from "@vf/providers";
+// Shared helpers, provider factory, stage policy, and prompt templates
+import { ConfigError, DomainException, err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import {
+  assertProviderAllowed,
+  buildPitchPrompt,
+  buildPitchRevisionPrompt,
+  createProviders,
+  type ChatMessage,
+  type ChatTask,
+  type ProviderBundle,
+} from "@vf/providers";
 
-// Domain pitch types
-import type { PitchBrief, PitchCandidate } from "@vf/pitches/domain/pitch.domain";
+// Domain pitch types and strict validators
+import {
+  validatePitchCandidate,
+  validatePitchRevision,
+  type PitchBrief,
+  type PitchCandidate,
+} from "@vf/pitches/domain/pitch.domain";
+
+export type ProviderKeyResolver = (provider: ProviderName) => Promise<string | undefined>;
+export type ProviderFactory = (provider: ProviderName, apiKey?: string) => ProviderBundle;
+
+// Resolve OpenRouter API key via SSM reader seam and instantiate providers
+async function loadProviders(
+  provider: ProviderName,
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory,
+): Promise<LayerResponse<ProviderBundle>> {
+  try {
+    const apiKey = provider === "mock" ? undefined : await resolveKey(provider);
+    return ok(factory(provider, apiKey));
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      return err("Upstream", "OpenRouter API key is not configured for this stage");
+    }
+    throw error;
+  }
+}
 
 // Read upstream Channel record (read-only IAM)
 export async function readChannelUpstream(
@@ -23,7 +56,7 @@ export async function readChannelUpstream(
   return ok(res.Item);
 }
 
-// Resolve model step from upstream ModelSetting table else SSM default
+// Resolve model step from upstream ModelSetting table (owner-scoped) else SSM default
 export async function resolveModelUpstream(
   doc: DynamoDBDocumentClient,
   ssm: SSMClient,
@@ -31,100 +64,158 @@ export async function resolveModelUpstream(
   stage: Stage,
   channelId: string,
   step: ModelStep,
+  ownerId: string,
 ): Promise<LayerResponse<ModelStepConfig>> {
   const res = await doc.send(new GetCommand({ TableName: tableName, Key: { channelId, step } }));
-  if (res.Item) {
+  if (res.Item && (res.Item as { owner?: string }).owner === ownerId) {
     const rec = res.Item as ModelStepConfig;
-    return ok({ provider: rec.provider, model: rec.model, params: rec.params ?? {} });
+    try {
+      assertProviderAllowed(rec.provider, stage);
+    } catch (error) {
+      if (error instanceof DomainException) return err(error.type, error.message);
+      throw error;
+    }
+    return ok({
+      provider: rec.provider,
+      model: rec.model,
+      params: rec.params ?? {},
+      ...(rec.fallbackModel ? { fallbackModel: rec.fallbackModel } : {}),
+    });
   }
   const param = await ssm.send(new GetParameterCommand({ Name: `/vf/${stage}/defaults/${step}` }));
   if (!param.Parameter?.Value) return err("Validation", `No default model for step "${step}"`);
-  return ok(JSON.parse(param.Parameter.Value) as ModelStepConfig);
+  const parsed = JSON.parse(param.Parameter.Value) as ModelStepConfig;
+  try {
+    assertProviderAllowed(parsed.provider, stage);
+  } catch (error) {
+    if (error instanceof DomainException) return err(error.type, error.message);
+    throw error;
+  }
+  return ok(parsed);
 }
 
-// Generate candidate pitches using configured chat provider
-export async function aiGeneratePitches(input: {
-  bible: JsonValue | object;
-  existingTopics: string[];
-  count: number;
-  hint?: string;
-  setting: ModelStepConfig;
-}): Promise<LayerResponse<{ candidates: PitchCandidate[] }>> {
-  const providers = createProviders(input.setting.provider, process.env[EnvKey.OpenRouterApiKey]);
+// Complete a chat prompt, parse and validate JSON, and re-ask once on failure
+async function completeValidated<T>(
+  providers: ProviderBundle,
+  setting: ModelStepConfig,
+  task: ChatTask,
+  messages: ChatMessage[],
+  validator: (raw: JsonValue) => LayerResponse<T>,
+  label: string,
+): Promise<LayerResponse<T>> {
+  let currentMessages = messages;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await providers.chat.complete({
+      model: setting.model,
+      fallbackModel: setting.fallbackModel,
+      task,
+      messages: currentMessages,
+      json: true,
+      params: setting.params,
+    });
+
+    let parsed: JsonValue;
+    try {
+      parsed = parseModelJson(res.data);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Invalid JSON";
+      if (attempt === 0) {
+        currentMessages = [
+          ...messages,
+          { role: "user", content: `Your previous reply was invalid: ${msg}. Return only the corrected JSON.` },
+        ];
+        continue;
+      }
+      return err("Upstream", `Model returned an invalid ${label}`);
+    }
+
+    const validated = validator(parsed);
+    if (validated.ok) return validated;
+    if (attempt === 0) {
+      currentMessages = [
+        ...messages,
+        { role: "user", content: `Your previous reply was invalid: ${validated.error.message}. Return only the corrected JSON.` },
+      ];
+      continue;
+    }
+    return err("Upstream", `Model returned an invalid ${label}`);
+  }
+  return err("Upstream", `Model returned an invalid ${label}`);
+}
+
+// Generate candidate pitches using configured chat provider with schema validation and one re-ask
+export async function aiGeneratePitches(
+  input: {
+    bible: JsonValue | object;
+    existingTopics: string[];
+    count: number;
+    hint?: string;
+    setting: ModelStepConfig;
+  },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
+): Promise<LayerResponse<{ candidates: PitchCandidate[] }>> {
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
   const messages = buildPitchPrompt({
     bibleSummary: JSON.stringify(input.bible),
     existingTopics: input.existingTopics,
     count: input.count,
     hint: input.hint,
   });
-  const res = await providers.chat.complete({
-    model: input.setting.model,
+  return completeValidated(
+    loaded.data,
+    input.setting,
+    "pitch",
     messages,
-    json: true,
-    params: input.setting.params,
-  });
-  try {
-    const parsed = JSON.parse(res.data) as { candidates?: PitchCandidate[] };
-    const candidates = parsed.candidates ?? [];
-    // Ensure mock provider produces enough unique valid-length titles for multi-pitch dev tests
-    if (input.setting.provider === "mock" && candidates.length < input.count) {
-      const baseTopics = [
-        { title: "The Forgotten Moon Probe That Orbited Forever", topic: "lunar orbiter silent satellite" },
-        { title: "Why The Galileo Antenna Never Opened Fully", topic: "galileo high gain antenna failure" },
-        { title: "The Last Signal From Mars Polar Lander 1999", topic: "mars polar lander disappearance" },
-        { title: "How Voyager Two Survived Neptune Radiation", topic: "voyager two neptune flyby" },
-        { title: "The Soviet Venus Probe Built For Nine Minutes", topic: "venera lander extreme pressure" },
-        { title: "What Really Happened To Phobos Two Spacecraft", topic: "phobos two mars mission mystery" },
-      ];
-      const brief: PitchBrief = {
-        hook: "In deep space, silence can last for decades.",
-        story: "Mission control traced the anomaly back to a single overlooked reading.",
-        angle: "A forensic breakdown of the mission timeline.",
-        ending: "The lessons shaped the next generation of explorers.",
-      };
-      const existing = new Set(input.existingTopics.map((t) => t.toLowerCase()));
-      for (const item of baseTopics) {
-        if (candidates.length >= input.count) break;
-        if (existing.has(item.topic)) continue;
-        candidates.push({ ...item, brief });
+    (raw) => {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        return err("Validation", "Response must be an object with a candidates array");
       }
-    }
-    return ok({ candidates });
-  } catch {
-    return err("Upstream", "Model returned invalid pitch JSON");
-  }
+      const rawList = (raw as { candidates?: JsonValue }).candidates;
+      if (!Array.isArray(rawList)) {
+        return err("Validation", "candidates must be an array");
+      }
+      const valid: PitchCandidate[] = [];
+      for (const item of rawList) {
+        const checked = validatePitchCandidate(item);
+        if (checked.ok) valid.push(checked.data);
+      }
+      if (valid.length === 0) {
+        return err("Validation", "No valid pitch candidates in response");
+      }
+      return ok({ candidates: valid });
+    },
+    "pitch list",
+  );
 }
 
-// Revise a single pitch using configured chat provider
-export async function aiRevisePitch(input: {
-  title: string;
-  brief: PitchBrief;
-  comment: string;
-  setting: ModelStepConfig;
-}): Promise<LayerResponse<{ title: string; brief: PitchBrief }>> {
-  const providers = createProviders(input.setting.provider, process.env[EnvKey.OpenRouterApiKey]);
+// Revise a single pitch using configured chat provider with schema validation and one re-ask
+export async function aiRevisePitch(
+  input: {
+    title: string;
+    brief: PitchBrief;
+    comment: string;
+    setting: ModelStepConfig;
+  },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
+): Promise<LayerResponse<{ title: string; brief: PitchBrief }>> {
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
   const messages = buildPitchRevisionPrompt({
     title: input.title,
     briefJson: JSON.stringify(input.brief),
     comment: input.comment,
   });
-  const res = await providers.chat.complete({
-    model: input.setting.model,
+  return completeValidated(
+    loaded.data,
+    input.setting,
+    "pitch-revision",
     messages,
-    json: true,
-    params: input.setting.params,
-  });
-  if (input.setting.provider === "mock") {
-    return ok({
-      title: `${input.title.slice(0, 50)} (Revised)`.slice(0, 70),
-      brief: { ...input.brief, angle: `${input.brief.angle} Updated per comment.` },
-    });
-  }
-  try {
-    return ok(JSON.parse(res.data) as { title: string; brief: PitchBrief });
-  } catch {
-    return err("Upstream", "Model returned invalid revised pitch JSON");
-  }
+    (raw) => validatePitchRevision(raw),
+    "revised pitch",
+  );
 }
 
 // Render concept thumbnail and store it under pitches/<channelId>/<pitchId>/concept-r<n>.png
@@ -132,10 +223,15 @@ export async function aiGenerateConceptThumb(
   s3: S3Client,
   bucket: string,
   input: { channelId: string; pitchId: string; revision: number; prompt: string; setting: ModelStepConfig },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
 ): Promise<LayerResponse<{ key: string }>> {
-  const providers = createProviders(input.setting.provider, process.env[EnvKey.OpenRouterApiKey]);
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
+  const providers = loaded.data;
   const img = await providers.image.generate({
     model: input.setting.model,
+    fallbackModel: input.setting.fallbackModel,
     prompt: input.prompt,
     size: "1024x576",
     params: input.setting.params,
@@ -159,7 +255,7 @@ export async function publishPitchEvent(
   detailType: string,
   detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
-  await events.send(
+  const res = await events.send(
     new PutEventsCommand({
       Entries: [
         {
@@ -171,5 +267,8 @@ export async function publishPitchEvent(
       ],
     }),
   );
+  if ((res.FailedEntryCount ?? 0) > 0) {
+    return err("Upstream", `Failed to publish pitch event "${detailType}"`);
+  }
   return ok({ published: true });
 }

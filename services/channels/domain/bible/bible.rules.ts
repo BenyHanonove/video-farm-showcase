@@ -16,6 +16,9 @@ export function validateBible(input: JsonValue | object): LayerResponse<ChannelB
     "ChannelBible",
   );
   if (!parsed.ok) return parsed;
+  if (JSON.stringify(parsed.data).length > 30_000) {
+    return err("Validation", "Serialized bible exceeds maximum size of 30000 characters");
+  }
   return ok(parsed.data);
 }
 

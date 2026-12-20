@@ -1,5 +1,5 @@
-// Shared metadata types
-import type { LastEditor } from "@vf/shared";
+// Shared response helpers and metadata/JSON types
+import { err, ok, type JsonValue, type LastEditor, type LayerResponse } from "@vf/shared";
 
 // Allowed pitch lifecycle statuses
 export type PitchStatus =
@@ -92,13 +92,31 @@ export function canTransitionPitch(from: PitchStatus, to: PitchStatus): boolean 
   return ALLOWED_TRANSITIONS[from].includes(to);
 }
 
-// Normalize a topic string into lowercase alphanumeric tokens
+// Normalize a topic string into Unicode-safe lowercase alphanumeric tokens (accents stripped, Hebrew/Latin preserved)
 export function normalizeTopicKey(raw: string): string {
   return raw
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// Match a banned phrase only when its normalized tokens appear as a contiguous token sequence
+function containsTokenSequence(haystack: readonly string[], needle: readonly string[]): boolean {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let i = 0; i <= haystack.length - needle.length; i += 1) {
+    let matched = true;
+    for (let j = 0; j < needle.length; j += 1) {
+      if (haystack[i + j] !== needle[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
 }
 
 // Compute token-Jaccard similarity between two normalized topic strings
@@ -115,7 +133,73 @@ export function tokenJaccard(a: string, b: string): number {
   return union === 0 ? 0 : intersection / union;
 }
 
-// Dedupe candidates by Jaccard >= 0.6, drop banned topics, and check title length 30..70
+// Validate a structured pitch brief (hook, story, angle, ending each 1..600 chars)
+function validatePitchBrief(raw: JsonValue | object | undefined): LayerResponse<PitchBrief> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return err("Validation", "brief must be an object");
+  }
+  const obj = raw as Record<string, JsonValue | undefined>;
+  const fields = ["hook", "story", "angle", "ending"] as const;
+  const out: Record<string, string> = {};
+  for (const field of fields) {
+    const val = obj[field];
+    if (typeof val !== "string") {
+      return err("Validation", `brief.${field} must be a string`);
+    }
+    const trimmed = val.trim();
+    if (trimmed.length === 0 || trimmed.length > 600) {
+      return err("Validation", `brief.${field} must be 1 to 600 characters`);
+    }
+    out[field] = trimmed;
+  }
+  return ok({
+    hook: out.hook!,
+    story: out.story!,
+    angle: out.angle!,
+    ending: out.ending!,
+  });
+}
+
+// Strictly validate an LLM pitch candidate and return a clean object with known fields only
+export function validatePitchCandidate(raw: JsonValue | object | undefined): LayerResponse<PitchCandidate> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return err("Validation", "Pitch candidate must be an object");
+  }
+  const obj = raw as Record<string, JsonValue | undefined>;
+  if (typeof obj.title !== "string") return err("Validation", "title must be a string");
+  const title = obj.title.trim();
+  if (title.length < 30 || title.length > 70) {
+    return err("Validation", "title must be 30 to 70 characters");
+  }
+  if (typeof obj.topic !== "string") return err("Validation", "topic must be a string");
+  const topic = obj.topic.trim();
+  if (topic.length < 3 || topic.length > 120) {
+    return err("Validation", "topic must be 3 to 120 characters");
+  }
+  const brief = validatePitchBrief(obj.brief);
+  if (!brief.ok) return brief;
+  return ok({ title, topic, brief: brief.data });
+}
+
+// Strictly validate a revised pitch reply (title 30..70 and structured brief)
+export function validatePitchRevision(
+  raw: JsonValue | object | undefined,
+): LayerResponse<{ title: string; brief: PitchBrief }> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return err("Validation", "Revised pitch must be an object");
+  }
+  const obj = raw as Record<string, JsonValue | undefined>;
+  if (typeof obj.title !== "string") return err("Validation", "title must be a string");
+  const title = obj.title.trim();
+  if (title.length < 30 || title.length > 70) {
+    return err("Validation", "title must be 30 to 70 characters");
+  }
+  const brief = validatePitchBrief(obj.brief);
+  if (!brief.ok) return brief;
+  return ok({ title, brief: brief.data });
+}
+
+// Dedupe candidates by Jaccard >= 0.6, drop invalid or banned candidates without throwing
 export function dedupePitchCandidates(input: {
   candidates: PitchCandidate[];
   existingTopicKeys: string[];
@@ -123,25 +207,32 @@ export function dedupePitchCandidates(input: {
   count: number;
 }): AcceptedPitchCandidate[] {
   const seenKeys = input.existingTopicKeys.map(normalizeTopicKey).filter(Boolean);
-  const banned = input.bannedTopics.map((b) => b.toLowerCase().trim()).filter(Boolean);
+  const bannedPhrases = input.bannedTopics
+    .map((b) => normalizeTopicKey(b).split(" ").filter(Boolean))
+    .filter((tokens) => tokens.length > 0);
   const kept: AcceptedPitchCandidate[] = [];
 
-  for (const candidate of input.candidates) {
+  for (const rawCandidate of input.candidates) {
     if (kept.length >= input.count) break;
-    const title = candidate.title.trim();
-    if (title.length < 30 || title.length > 70) continue;
+    const valid = validatePitchCandidate(rawCandidate);
+    if (!valid.ok) continue;
 
-    const topicKey = normalizeTopicKey(candidate.topic);
+    const { title, topic, brief } = valid.data;
+    const topicKey = normalizeTopicKey(topic);
     if (!topicKey) continue;
 
-    const combined = `${title} ${topicKey}`.toLowerCase();
-    if (banned.some((word) => combined.includes(word))) continue;
+    const titleTokens = normalizeTopicKey(title).split(" ").filter(Boolean);
+    const topicTokens = topicKey.split(" ").filter(Boolean);
+    const isBanned = bannedPhrases.some(
+      (phrase) => containsTokenSequence(titleTokens, phrase) || containsTokenSequence(topicTokens, phrase),
+    );
+    if (isBanned) continue;
 
     const isDup = seenKeys.some((existing) => tokenJaccard(existing, topicKey) >= 0.6);
     if (isDup) continue;
 
     seenKeys.push(topicKey);
-    kept.push({ title, topicKey, brief: candidate.brief });
+    kept.push({ title, topicKey, brief });
   }
 
   return kept;

@@ -26,6 +26,11 @@ export function createPitchesTables(stage: Stage, isLive: boolean) {
         rangeKey: "statusCreatedAt",
         projectionType: "ALL",
       },
+      {
+        name: "byId",
+        hashKey: "id",
+        projectionType: "ALL",
+      },
     ],
     deletionProtectionEnabled: isLive,
     pointInTimeRecovery: { enabled: isLive },

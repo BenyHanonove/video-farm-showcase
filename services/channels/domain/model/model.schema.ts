@@ -15,9 +15,9 @@ export const ModelStepSchema = z.enum(MODEL_STEP_VALUES);
 export const SetModelRequestSchema = z
   .object({
     provider: ProviderNameSchema,
-    model: z.string().trim().min(1, "model is required"),
+    model: z.string().trim().min(1, "model is required").max(200),
     params: z.record(z.string(), z.unknown()).default({}),
-    fallbackModel: z.string().trim().min(1).optional(),
+    fallbackModel: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
 
@@ -40,6 +40,7 @@ export const ModelSettingRecordSchema = z
   .object({
     channelId: z.string().min(1),
     step: ModelStepSchema,
+    owner: z.string().min(1).optional(),
     provider: ProviderNameSchema,
     model: z.string().min(1),
     params: z.record(z.string(), z.unknown()),

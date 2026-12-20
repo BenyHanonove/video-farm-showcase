@@ -181,4 +181,111 @@ describe("OpenRouter resilience", () => {
     assert.equal(imageErr.type, "Upstream");
     assert.equal(calls, 2);
   });
+
+  it("openrouter adapters sanitize params so model/messages/plugins cannot be overridden and default chat max_tokens to 4096", async () => {
+    const capturedBodies: Array<Record<string, JsonValue>> = [];
+    const fakePngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+
+    const fakeFetch: FetchLike = async (url, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, JsonValue>;
+      capturedBodies.push(body);
+      if (String(url).endsWith("/audio/speech")) {
+        return new Response(new Uint8Array([0xff, 0xfb]), { status: 200 });
+      }
+      if (Array.isArray(body.modalities)) {
+        return jsonResponse({
+          choices: [{ message: { images: [{ image_url: { url: `data:image/png;base64,${fakePngBase64}` } }] } }],
+        });
+      }
+      return jsonResponse({ choices: [{ message: { content: "ok" } }] });
+    };
+
+    const chat = new OpenRouterChatProvider("k", fakeFetch);
+    await chat.complete({
+      model: "good-chat",
+      messages: [{ role: "user", content: "hi" }],
+      params: { model: "evil", plugins: [{ id: "web" }], temperature: 0.4 },
+    });
+    assert.equal(capturedBodies[0]!.model, "good-chat");
+    assert.equal("plugins" in capturedBodies[0]!, false);
+    assert.equal(capturedBodies[0]!.max_tokens, 4_096);
+    assert.equal(capturedBodies[0]!.temperature, 0.4);
+
+    const image = new OpenRouterImageProvider("k", fakeFetch);
+    await image.generate({
+      model: "good-img",
+      prompt: "planet",
+      size: "1024x576",
+      params: { model: "evil", modalities: ["text"], plugins: [1] },
+    });
+    assert.equal(capturedBodies[1]!.model, "good-img");
+    assert.deepEqual(capturedBodies[1]!.modalities, ["image", "text"]);
+    assert.equal("plugins" in capturedBodies[1]!, false);
+
+    const speech = new OpenRouterSpeechProvider("k", fakeFetch);
+    await speech.synthesize({
+      model: "good-tts",
+      voice: "onyx",
+      text: "hello",
+      params: { model: "evil", voice: "hijack", input: "evil" },
+    });
+    assert.equal(capturedBodies[2]!.model, "good-tts");
+    assert.equal(capturedBodies[2]!.voice, "onyx");
+    assert.equal(capturedBodies[2]!.input, "hello");
+  });
+
+  it("OpenRouterImageProvider rejects non-PNG/JPEG decoded text body with DomainException(Upstream)", async () => {
+    const fakeTextBase64 = Buffer.from("<html>error page</html>", "utf8").toString("base64");
+    const fakeFetch: FetchLike = async () =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              images: [{ image_url: { url: `data:image/png;base64,${fakeTextBase64}` } }],
+            },
+          },
+        ],
+      });
+
+    const image = new OpenRouterImageProvider("test-key", fakeFetch, { maxAttempts: 1 });
+    await assert.rejects(
+      () => image.generate({ model: "img-model", prompt: "planet", size: "1024x576" }),
+      (e: Error) => e instanceof DomainException && e.type === "Upstream",
+    );
+  });
+
+  it("rejects streamed bodies exceeding 25 MB even without Content-Length header", async () => {
+    const chunk = new Uint8Array(1024 * 1024); // 1 MB reusable chunk
+    const makeOversizedStream = () => {
+      let sent = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent >= 26) {
+            controller.close();
+            return;
+          }
+          sent += 1;
+          controller.enqueue(chunk);
+        },
+      });
+    };
+
+    const fakeFetch: FetchLike = async () =>
+      new Response(makeOversizedStream(), {
+        status: 200,
+        headers: { "content-type": "audio/mpeg" },
+      });
+
+    const speech = new OpenRouterSpeechProvider("test-key", fakeFetch, { maxAttempts: 1 });
+    await assert.rejects(
+      () => speech.synthesize({ model: "openai/tts-1", voice: "onyx", text: "hi" }),
+      (e: Error) => e instanceof DomainException && e.type === "Upstream",
+    );
+
+    const image = new OpenRouterImageProvider("test-key", fakeFetch, { maxAttempts: 1 });
+    await assert.rejects(
+      () => image.generate({ model: "img-model", prompt: "planet", size: "1024x576" }),
+      (e: Error) => e instanceof DomainException && e.type === "Upstream",
+    );
+  });
 });

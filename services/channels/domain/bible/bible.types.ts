@@ -1,5 +1,5 @@
 // Bible lifecycle status
-export type BibleStatus = "none" | "generating" | "ready" | "approved";
+export type BibleStatus = "none" | "generating" | "ready" | "approved" | "failed";
 
 // Channel bible shape per 04-data-and-events.md
 export interface ChannelBible {
@@ -13,7 +13,7 @@ export interface ChannelBible {
     basePrompt: string;
     negativePrompt: string;
     palette: string[];
-    aspectRatio: "16:9";
+    aspectRatio: "16:9" | "9:16" | "1:1";
   };
   motifs: Array<{ name: string; description: string; promptSnippet: string }>;
   narrator: { voiceId: string; style: string; pace: "slow" | "normal" | "fast" };

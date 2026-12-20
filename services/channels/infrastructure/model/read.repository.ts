@@ -2,7 +2,20 @@
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared types and helpers
-import { err, ok, type JsonObject, type LayerResponse, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
+import {
+  DomainException,
+  err,
+  ok,
+  type JsonObject,
+  type LayerResponse,
+  type ModelStep,
+  type ModelStepConfig,
+  type RequestContext,
+  type Stage,
+} from "@vf/shared";
+
+// Provider stage policy
+import { assertProviderAllowed } from "@vf/providers";
 
 // Runtime CQRS read model enforcing ModelSettingTableSchema validation
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
@@ -17,7 +30,7 @@ export interface EffectiveModelSetting extends ModelStepConfig {
   timestamp?: number;
 }
 
-// Resolve a single step's effective model config (channel override else SSM default)
+// Resolve a single step's effective model config (owner-scoped channel override else SSM default)
 export async function resolveModelStep(
   client: DynamoReadClient,
   ssm: SSMClient,
@@ -25,13 +38,20 @@ export async function resolveModelStep(
   stage: Stage,
   channelId: string,
   step: ModelStep,
+  ctx: RequestContext,
 ): Promise<LayerResponse<EffectiveModelSetting>> {
   const model = new DynamoReadModel(client, tableName, ModelSettingTableSchema);
   const res = await model.get({ channelId, step });
   if (!res.ok) return res;
 
-  if (res.data !== null) {
+  if (res.data !== null && res.data.owner === ctx.ownerId) {
     const rec = res.data;
+    try {
+      assertProviderAllowed(rec.provider, stage);
+    } catch (error) {
+      if (error instanceof DomainException) return err(error.type, error.message);
+      throw error;
+    }
     return ok({
       step,
       provider: rec.provider,
@@ -49,6 +69,7 @@ export async function resolveModelStep(
       return err("Validation", `No model setting or default configured for step "${step}"`);
     }
     const parsed = JSON.parse(param.Parameter.Value) as ModelStepConfig;
+    assertProviderAllowed(parsed.provider, stage);
     return ok({
       step,
       provider: parsed.provider,
@@ -57,6 +78,9 @@ export async function resolveModelStep(
       source: "default",
     });
   } catch (error) {
+    if (error instanceof DomainException) {
+      return err(error.type, error.message);
+    }
     if (error instanceof Error && error.name === "ParameterNotFound") {
       return err("Validation", `No model setting or default configured for step "${step}"`);
     }
@@ -64,13 +88,14 @@ export async function resolveModelStep(
   }
 }
 
-// List effective settings for all 11 model steps
+// List effective settings for all 11 model steps (ignoring overrides owned by other users)
 export async function listEffectiveModels(
   client: DynamoReadClient,
   ssm: SSMClient,
   tableName: string,
   stage: Stage,
   channelId: string,
+  ctx: RequestContext,
 ): Promise<LayerResponse<EffectiveModelSetting[]>> {
   const model = new DynamoReadModel(client, tableName, ModelSettingTableSchema);
   const q = await model.query({
@@ -81,7 +106,9 @@ export async function listEffectiveModels(
 
   const overrides = new Map<ModelStep, ModelSettingRecordContract>();
   for (const row of q.data.items) {
-    overrides.set(row.step, row);
+    if (row.owner === ctx.ownerId) {
+      overrides.set(row.step, row);
+    }
   }
 
   const results: EffectiveModelSetting[] = [];
@@ -99,7 +126,7 @@ export async function listEffectiveModels(
       });
       continue;
     }
-    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step);
+    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step, ctx);
     if (resolved.ok) results.push(resolved.data);
   }
   return ok(results);

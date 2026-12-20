@@ -18,6 +18,9 @@ export async function setModelCommand(
   ctx: RequestContext,
 ): Promise<LayerResponse<JsonValue | object>> {
   const { channelId, step, ...body } = input;
+  const owned = await invoker.call("infrastructure", "channelRepo.get", { id: channelId }, ctx);
+  if (!owned.ok) return owned;
+
   const validated = await invoker.call<ValidatedSetModel>("domain", "channel.validateSetModel", {
     step,
     body,

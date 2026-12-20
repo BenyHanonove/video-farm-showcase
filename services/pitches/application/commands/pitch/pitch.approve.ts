@@ -1,29 +1,42 @@
 // Shared invoker port, EventBridge publisher, and response types
-import { publishEvent, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
+import { ok, publishEvent, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain pitch DTO type
 import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
 
-// Approve a pending_review pitch and publish pitch.approved
+// Approve a pending_review pitch atomically and publish pitch.approved (recoverable on publish failure)
 export async function approvePitchCommand(
   invoker: Invoker,
   input: { id: string; timestamp?: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
   const approved = await invoker.call<PitchDto>("infrastructure", "pitchRepo.approve", input, ctx);
-  if (!approved.ok) return approved;
+  let pitch: PitchDto;
 
-  await publishEvent(
+  if (approved.ok) {
+    pitch = approved.data;
+  } else if (approved.error.type === "Conflict") {
+    const existing = await invoker.call<PitchDto>("infrastructure", "pitchRepo.getById", { id: input.id }, ctx);
+    if (!existing.ok || existing.data.status !== "approved") {
+      return approved;
+    }
+    pitch = existing.data;
+  } else {
+    return approved;
+  }
+
+  const published = await publishEvent(
     invoker,
     "pitch.approved",
     {
-      channelId: approved.data.channelId,
-      pitchId: approved.data.id,
-      revision: approved.data.revision,
+      channelId: pitch.channelId,
+      pitchId: pitch.id,
+      revision: pitch.revision,
       ownerId: ctx.ownerId,
     },
     ctx,
   );
+  if (!published.ok) return published;
 
-  return approved;
+  return ok(pitch);
 }

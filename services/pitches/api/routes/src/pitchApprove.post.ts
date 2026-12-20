@@ -3,10 +3,18 @@ import { StatusCodes } from "http-status-codes";
 import type { z } from "zod";
 
 // Shared DTO validation helpers
-import { parseInputDto, validateOutputDto } from "@vf/shared";
+import { parseInputDto, validateOutputDto, type JsonObject } from "@vf/shared";
 
 // Runtime HTTP helpers
-import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition } from "@vf/runtime";
+import {
+  layerErrorToHttp,
+  mergePathParams,
+  parseJsonBody,
+  pathId,
+  requireTimestamp,
+  toHttpResponse,
+  type RouteDefinition,
+} from "@vf/runtime";
 
 // Pitches DTO contracts
 import { ApproveRejectPitchRequestSchema, PitchDtoSchema } from "@vf/pitches/domain/pitches.contract";
@@ -16,8 +24,14 @@ export const pitchApprovePostRoute: RouteDefinition = {
   method: "POST",
   path: "/pitches/:id/approve",
   async handler({ event, params, invoker, ctx }) {
+    const id = pathId(params.id);
+    if (!id) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid id", null);
+
     const parsed = parseJsonBody(event.body);
-    if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+    if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, parsed.message, null);
+
+    const ts = requireTimestamp(parsed.data.timestamp);
+    if (!ts.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, ts.message, null);
 
     const dto = parseInputDto(ApproveRejectPitchRequestSchema, parsed.data, "ApproveRejectPitchRequest");
     if (!dto.ok) return layerErrorToHttp(dto);
@@ -25,7 +39,7 @@ export const pitchApprovePostRoute: RouteDefinition = {
     const res = await invoker.call(
       "application",
       "pitches.command.approve",
-      { id: params.id, ...dto.data },
+      mergePathParams(dto.data as JsonObject, { id }),
       ctx!,
     );
     if (!res.ok) return layerErrorToHttp(res);

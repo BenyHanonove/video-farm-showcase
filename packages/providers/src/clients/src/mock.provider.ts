@@ -23,49 +23,174 @@ const TINY_PNG = new Uint8Array(
 // Minimal silent MPEG frame fixture for deterministic TTS tests
 const TINY_MP3 = new Uint8Array([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
 
+// Deterministic mock bible fixture
+const MOCK_BIBLE: JsonValue = {
+  niche: "Space history and lost probes",
+  angle: "Forensic mission storytelling",
+  audience: "Curious science viewers",
+  tone: "Calm and suspenseful",
+  artStyle: {
+    name: "Retro Space Oil",
+    description: "Muted painterly sci-fi scenes",
+    basePrompt: "cinematic retro oil painting of deep space",
+    negativePrompt: "text, watermark, blurry",
+    palette: ["#0b132b", "#1c2541", "#e0fbfc"],
+    aspectRatio: "16:9",
+  },
+  motifs: [],
+  narrator: { voiceId: "onyx", style: "measured documentary", pace: "normal" },
+  hookPatterns: ["What happened to...", "The last signal...", "Nobody noticed...", "Forty years ago...", "The mystery of..."],
+  titleRules: ["Keep under 70 characters"],
+  thumbnailRules: ["Max 5 words"],
+  bannedTopics: ["conspiracy theories"],
+  length: { minMinutes: 8, maxMinutes: 12 },
+};
+
+// Deterministic mock pitch candidates (6 distinct topics with valid title lengths)
+const MOCK_PITCH_CANDIDATES: JsonValue = {
+  candidates: [
+    {
+      title: "The Last Signal From Mars Polar Lander",
+      topic: "mars polar lander disappearance 1999",
+      brief: {
+        hook: "Minutes before touchdown, NASA lost contact forever.",
+        story: "Engineers traced the silence back to a single software flaw.",
+        angle: "Forensic timeline of the final descent.",
+        ending: "The lessons shaped every Mars landing since.",
+      },
+    },
+    {
+      title: "The Forgotten Moon Probe That Orbited Forever",
+      topic: "lunar orbiter silent satellite",
+      brief: {
+        hook: "In deep space, silence can last for decades.",
+        story: "Mission control traced the anomaly back to a single overlooked reading.",
+        angle: "A forensic breakdown of the mission timeline.",
+        ending: "The lessons shaped the next generation of explorers.",
+      },
+    },
+    {
+      title: "Why The Galileo Antenna Never Opened Fully",
+      topic: "galileo high gain antenna failure",
+      brief: {
+        hook: "Halfway to Jupiter, the main dish jammed shut.",
+        story: "Engineers reprogrammed a tiny backup antenna to save the mission.",
+        angle: "How clever software rescued a billion-dollar probe.",
+        ending: "Galileo still transformed our view of Jupiter's moons.",
+      },
+    },
+    {
+      title: "How Voyager Two Survived Neptune Radiation",
+      topic: "voyager two neptune flyby",
+      brief: {
+        hook: "Four billion kilometers out, every watt counted.",
+        story: "Aging hardware pushed through a fierce magnetic field.",
+        angle: "A race against signal decay at the edge of the solar system.",
+        ending: "The final planetary encounter remains unmatched.",
+      },
+    },
+    {
+      title: "The Soviet Venus Probe Built For Nine Minutes",
+      topic: "venera lander extreme pressure",
+      brief: {
+        hook: "Crushing pressure and acid clouds awaited touchdown.",
+        story: "Engineers sealed titanium hulls to capture the first surface views.",
+        angle: "Surviving hell long enough to transmit one panorama.",
+        ending: "Those brief frames remain our clearest look at Venus.",
+      },
+    },
+    {
+      title: "What Really Happened To Phobos Two Spacecraft",
+      topic: "phobos two mars mission mystery",
+      brief: {
+        hook: "Just days before landing on Phobos, the carrier vanished.",
+        story: "Telemetry pointed to an onboard computer reset during spin.",
+        angle: "Separating engineering forensics from internet myths.",
+        ending: "The failure reshaped autonomous fault recovery design.",
+      },
+    },
+  ],
+};
+
+// Build a deterministic revised pitch payload from user prompt text
+function buildMockPitchRevision(rawPrompt: string): JsonValue {
+  const titleMatch = rawPrompt.match(/Title:\s*(?:<<<UNTRUSTED\n)?([^\n]+)/);
+  const rawTitle = (titleMatch?.[1] ?? "The Last Signal From Mars Polar Lander").trim();
+  const baseTitle = rawTitle.length >= 20 ? rawTitle : "The Last Signal From Mars Polar Lander";
+  const revisedTitle = `${baseTitle.slice(0, 50)} (Revised)`.slice(0, 70);
+
+  let brief: { hook: string; story: string; angle: string; ending: string } = {
+    hook: "Minutes before touchdown, NASA lost contact forever.",
+    story: "Engineers traced the silence back to a single software flaw.",
+    angle: "Forensic timeline of the final descent.",
+    ending: "The lessons shaped every Mars landing since.",
+  };
+
+  const briefMatch = rawPrompt.match(/Brief:\s*(?:<<<UNTRUSTED\n)?(\{[^\n]+\})/);
+  if (briefMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(briefMatch[1]) as Partial<typeof brief>;
+      if (parsed.hook && parsed.story && parsed.angle && parsed.ending) {
+        brief = {
+          hook: parsed.hook,
+          story: parsed.story,
+          angle: parsed.angle,
+          ending: parsed.ending,
+        };
+      }
+    } catch {
+      // Keep default mock brief
+    }
+  }
+
+  return {
+    title: revisedTitle,
+    brief: { ...brief, angle: `${brief.angle} Updated per comment.` },
+  };
+}
+
 // Deterministic mock chat provider (zero cost, safe for automated tests)
 export class MockChatProvider implements ChatProvider {
   async complete(req: ChatRequest): Promise<ProviderResult<string>> {
-    const prompt = req.messages.map((m) => m.content).join(" ").toLowerCase();
+    const rawPrompt = req.messages.map((m) => m.content).join("\n");
+    const prompt = rawPrompt.toLowerCase();
     let payload: JsonValue = { mock: true, echo: prompt.slice(0, 60) };
 
-    if (prompt.includes("bible")) {
+    if (req.task === "bible" || req.task === "bible-revision") {
+      payload = MOCK_BIBLE;
+    } else if (req.task === "pitch") {
+      payload = MOCK_PITCH_CANDIDATES;
+    } else if (req.task === "pitch-revision") {
+      payload = buildMockPitchRevision(rawPrompt);
+    } else if (req.task === "scenes") {
       payload = {
-        niche: "Space history and lost probes",
-        angle: "Forensic mission storytelling",
-        audience: "Curious science viewers",
-        tone: "Calm and suspenseful",
-        artStyle: {
-          name: "Retro Space Oil",
-          description: "Muted painterly sci-fi scenes",
-          basePrompt: "cinematic retro oil painting of deep space",
-          negativePrompt: "text, watermark, blurry",
-          palette: ["#0b132b", "#1c2541", "#e0fbfc"],
-          aspectRatio: "16:9",
-        },
-        motifs: [],
-        narrator: { voiceId: "onyx", style: "measured documentary", pace: "normal" },
-        hookPatterns: ["What happened to...", "The last signal...", "Nobody noticed...", "Forty years ago...", "The mystery of..."],
-        titleRules: ["Keep under 70 characters"],
-        thumbnailRules: ["Max 5 words"],
-        bannedTopics: ["conspiracy theories"],
-        length: { minMinutes: 8, maxMinutes: 12 },
-      };
-    } else if (prompt.includes("pitch")) {
-      payload = {
-        candidates: [
-          {
-            title: "The Last Signal From Mars Polar Lander",
-            topic: "mars polar lander disappearance 1999",
-            brief: {
-              hook: "Minutes before touchdown, NASA lost contact forever.",
-              story: "Engineers traced the silence back to a single software flaw.",
-              angle: "Forensic timeline of the final descent.",
-              ending: "The lessons shaped every Mars landing since.",
-            },
-          },
+        scenes: [
+          { no: 1, narration: "Minutes before touchdown, contact vanished.", overlayText: "1999", imagePrompt: "space probe descending over red planet", estSeconds: 8 },
+          { no: 2, narration: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", imagePrompt: "radio telescope dish under starry sky", estSeconds: 10 },
         ],
       };
+    } else if (req.task === "script") {
+      payload = {
+        hook: "Minutes before touchdown, every radio channel went silent.",
+        body: "Mission engineers examined the final telemetry frame. ".repeat(12).trim(),
+      };
+    } else if (req.task === "metadata") {
+      payload = {
+        title: "The Last Signal From Mars Polar Lander",
+        description: "A forensic look at a lost mission.\n\nThis content is AI-assisted.",
+        tags: ["space", "history"],
+        thumbText: "FINAL SIGNAL",
+      };
+    } else if (req.task === "research") {
+      payload = {
+        summary: "Forensic mission timeline and root-cause analysis.",
+        facts: ["Telemetry stopped minutes before touchdown."],
+        sources: [],
+      };
+    } else if (prompt.includes("bible")) {
+      payload = MOCK_BIBLE;
+    } else if (prompt.includes("pitch")) {
+      payload = MOCK_PITCH_CANDIDATES;
     } else if (prompt.includes("scenes") && prompt.includes("imageprompt")) {
       payload = {
         scenes: [
@@ -87,9 +212,8 @@ export class MockChatProvider implements ChatProvider {
       };
     }
 
-    const data = req.json ? JSON.stringify(payload) : JSON.stringify(payload);
     return {
-      data,
+      data: JSON.stringify(payload),
       usage: { usd: 0, inputTokens: 10, outputTokens: 20 },
     };
   }

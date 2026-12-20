@@ -6,7 +6,7 @@ import { z } from "zod";
 import { validateOutputDto } from "@vf/shared";
 
 // Runtime HTTP helpers
-import { layerErrorToHttp, toHttpResponse, type RouteDefinition } from "@vf/runtime";
+import { layerErrorToHttp, pathId, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Channels DTO contracts
 import { ModelSettingDtoSchema } from "@vf/channels/domain/model/model.schema";
@@ -18,7 +18,10 @@ export const listChannelModelsGetRoute: RouteDefinition = {
   method: "GET",
   path: "/channels/:id/models",
   async handler({ params, invoker, ctx }) {
-    const res = await invoker.call("application", "channels.query.models", { channelId: params.id }, ctx!);
+    const id = pathId(params.id);
+    if (!id) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid id", null);
+
+    const res = await invoker.call("application", "channels.query.models", { channelId: id }, ctx!);
     if (!res.ok) return layerErrorToHttp(res);
 
     const out = validateOutputDto(

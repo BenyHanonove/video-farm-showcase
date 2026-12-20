@@ -63,6 +63,15 @@ describe("channels domain", () => {
     const bad2 = validateCreateChannel({ name: "Space", nicheSeed: "" });
     assert.equal(bad2.ok, false);
     if (!bad2.ok) assert.equal(bad2.error.type, "Validation");
+
+    // Name > 100 chars and nicheSeed > 500 chars rejected
+    const longName = validateCreateChannel({ name: "A".repeat(101), nicheSeed: "space" });
+    assert.equal(longName.ok, false);
+    if (!longName.ok) assert.equal(longName.error.type, "Validation");
+
+    const longSeed = validateCreateChannel({ name: "Space", nicheSeed: "s".repeat(501) });
+    assert.equal(longSeed.ok, false);
+    if (!longSeed.ok) assert.equal(longSeed.error.type, "Validation");
   });
 
   it("validates ChannelBible shape and rejects missing hookPatterns", () => {
@@ -70,6 +79,45 @@ describe("channels domain", () => {
     const bad = validateBible({ ...validBible, hookPatterns: ["only-one"] });
     assert.equal(bad.ok, false);
     if (!bad.ok) assert.equal(bad.error.type, "Validation");
+
+    // Oversized bible (>30,000 serialized chars) rejected
+    const huge = validateBible({ ...validBible, niche: "x".repeat(31_000) });
+    assert.equal(huge.ok, false);
+    if (!huge.ok) assert.equal(huge.error.type, "Validation");
+  });
+
+  it("strictly validates ChannelBible bounds, strips unknown keys, and rejects invalid shapes", () => {
+    const invalidCases: Array<[string, object | null | Array<object>]> = [
+      ["null", null],
+      ["array", []],
+      ["empty object", {}],
+      ["missing length", { ...validBible, length: undefined }],
+      ["min > max", { ...validBible, length: { minMinutes: 20, maxMinutes: 5 } }],
+      ["huge minutes", { ...validBible, length: { minMinutes: 1, maxMinutes: 1e9 } }],
+      ["non-int minutes", { ...validBible, length: { minMinutes: 5.5, maxMinutes: 10 } }],
+      ["bad hex palette", { ...validBible, artStyle: { ...validBible.artStyle, palette: ["red"] } }],
+      ["empty palette", { ...validBible, artStyle: { ...validBible.artStyle, palette: [] } }],
+      ["31 bannedTopics", { ...validBible, bannedTopics: Array.from({ length: 31 }, (_, i) => `t${i}`) }],
+      ["40000-char niche", { ...validBible, niche: "n".repeat(40_000) }],
+      ["bad aspect ratio", { ...validBible, artStyle: { ...validBible.artStyle, aspectRatio: "4:3" } }],
+    ];
+    for (const [label, input] of invalidCases) {
+      const res = validateBible(input as never);
+      assert.equal(res.ok, false, `Expected failure for ${label}`);
+      if (!res.ok) assert.equal(res.error.type, "Validation");
+    }
+
+    // Extra keys are stripped and valid bible round-trips
+    const withExtra = validateBible({ ...validBible, isAdmin: true } as never);
+    assert.equal(withExtra.ok, true);
+    if (withExtra.ok) {
+      assert.equal("isAdmin" in withExtra.data, false);
+      assert.deepEqual(withExtra.data, validBible);
+    }
+
+    // Supports 9:16 and 1:1 aspect ratios
+    assert.equal(validateBible({ ...validBible, artStyle: { ...validBible.artStyle, aspectRatio: "9:16" } }).ok, true);
+    assert.equal(validateBible({ ...validBible, artStyle: { ...validBible.artStyle, aspectRatio: "1:1" } }).ok, true);
   });
 
   it("caps bible revisions to the last 10 entries", () => {
@@ -86,10 +134,25 @@ describe("channels domain", () => {
     assert.equal(isValidModelStep("bible"), true);
     assert.equal(isValidModelStep("unknownStep"), false);
 
-    assert.equal(validateSetModel("bible", { provider: "mock", model: "mock" }).ok, true);
-    const badProvider = validateSetModel("bible", { provider: "openai", model: "gpt-4" });
+    assert.equal(validateSetModel("bible", { provider: "mock", model: "mock" }, "dev").ok, true);
+    const mockOnLive = validateSetModel("image", { provider: "mock", model: "mock" }, "live");
+    assert.equal(mockOnLive.ok, false);
+    if (!mockOnLive.ok) assert.ok(mockOnLive.error.type === "Policy" || mockOnLive.error.type === "Validation");
+
+    const badParams = validateSetModel("image", { provider: "openrouter", model: "m", params: { model: "evil" } }, "live");
+    assert.equal(badParams.ok, false);
+    if (!badParams.ok) assert.equal(badParams.error.type, "Validation");
+
+    const longFallback = validateSetModel(
+      "bible",
+      { provider: "openrouter", model: "m", fallbackModel: "x".repeat(201) },
+      "live",
+    );
+    assert.equal(longFallback.ok, false);
+
+    const badProvider = validateSetModel("bible", { provider: "openai", model: "gpt-4" }, "dev");
     assert.equal(badProvider.ok, false);
-    const badStep = validateSetModel("bad", { provider: "mock", model: "mock" });
+    const badStep = validateSetModel("bad", { provider: "mock", model: "mock" }, "dev");
     assert.equal(badStep.ok, false);
   });
 

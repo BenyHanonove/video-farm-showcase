@@ -2,7 +2,7 @@
 import { DomainException, type JsonObject } from "@vf/shared";
 import { TimeoutError, withRetry } from "@vf/runtime/retry/index";
 
-// Provider interfaces, injectable fetch type, and OpenRouter constants/types
+// Provider interfaces, param sanitiser, injectable fetch type, and OpenRouter constants/types
 import {
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   DEFAULT_BASE_DELAY_MS,
@@ -12,6 +12,7 @@ import {
   NETWORK_ERROR_CODES,
   OPENROUTER_BASE,
 } from "@vf/providers/clients/src/consts/openrouter.consts";
+import { applyParams } from "@vf/providers/clients/src/modelParams.helper";
 import type { OpenRouterResilienceOptions } from "@vf/providers/clients/src/types/openrouter.types";
 import type {
   ChatProvider,
@@ -84,6 +85,23 @@ function authHeaders(apiKey: string, json = true): Record<string, string> {
   };
 }
 
+// PNG (8-byte) and JPEG (3-byte) magic signatures
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+
+// Verify an 8-byte PNG magic header
+export function isPng(bytes: Uint8Array): boolean {
+  if (bytes.length < PNG_MAGIC.length) return false;
+  for (let i = 0; i < PNG_MAGIC.length; i += 1) {
+    if (bytes[i] !== PNG_MAGIC[i]) return false;
+  }
+  return true;
+}
+
+// Verify a JPEG SOI/marker magic prefix
+function isJpeg(bytes: Uint8Array): boolean {
+  return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
+
 // Reject oversized responses declared via Content-Length with a typed Upstream error
 function assertMaxContentLength(res: Response, op: string): void {
   const raw = res.headers.get("content-length");
@@ -95,6 +113,54 @@ function assertMaxContentLength(res: Response, op: string): void {
       `OpenRouter ${op} response too large (${bytes} bytes exceeds ${MAX_RESPONSE_BYTES} byte limit)`,
     );
   }
+}
+
+// Stream response bytes while enforcing a hard byte cap even for chunked responses
+async function readCappedBytes(
+  res: Response,
+  op: string,
+  maxBytes = MAX_RESPONSE_BYTES,
+): Promise<Uint8Array> {
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      throw new DomainException(
+        "Upstream",
+        `OpenRouter ${op} response too large (${buf.byteLength} bytes exceeds ${maxBytes} byte limit)`,
+      );
+    }
+    return buf;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new DomainException(
+          "Upstream",
+          `OpenRouter ${op} streamed response too large (${total} bytes exceeds ${maxBytes} byte limit)`,
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 // Throw a concise error containing HTTP status when OpenRouter responds non-2xx
@@ -214,12 +280,16 @@ export class OpenRouterChatProvider implements ChatProvider {
       "chat",
       req.model,
       req.fallbackModel ?? this.options.fallbackModel,
-      (model) => ({
-        model,
-        messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
-        ...(req.json ? { response_format: { type: "json_object" } } : {}),
-        ...(req.params ?? {}),
-      }),
+      (model) =>
+        applyParams(
+          {
+            model,
+            messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+            ...(req.json ? { response_format: { type: "json_object" } } : {}),
+          },
+          req.params,
+          "chat",
+        ),
       this.options,
     );
 
@@ -267,17 +337,22 @@ export class OpenRouterImageProvider implements ImageProvider {
       "image",
       req.model,
       req.fallbackModel ?? this.options.fallbackModel,
-      (model) => ({
-        model,
-        modalities: ["image", "text"],
-        messages: [{ role: "user", content: req.prompt }],
-        image_config: { size: req.size },
-        ...(req.params ?? {}),
-      }),
+      (model) =>
+        applyParams(
+          {
+            model,
+            modalities: ["image", "text"],
+            messages: [{ role: "user", content: req.prompt }],
+            image_config: { size: req.size },
+          },
+          req.params,
+          "image",
+        ),
       this.options,
     );
 
-    const body = (await res.json()) as {
+    const rawBytes = await readCappedBytes(res, "image");
+    let body: {
       choices?: Array<{
         message?: {
           images?: Array<{ image_url?: { url?: string } }>;
@@ -285,13 +360,29 @@ export class OpenRouterImageProvider implements ImageProvider {
       }>;
       usage?: { cost?: number };
     };
+    try {
+      body = JSON.parse(new TextDecoder().decode(rawBytes)) as typeof body;
+    } catch {
+      throw new DomainException("Upstream", "OpenRouter image response is not valid JSON");
+    }
+
     const dataUrl = body.choices?.[0]?.message?.images?.[0]?.image_url?.url;
     if (!dataUrl || !dataUrl.includes(",")) {
-      throw new Error("OpenRouter image response missing base64 image data");
+      throw new DomainException("Upstream", "OpenRouter image response missing base64 image data");
     }
     const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+    const decoded = new Uint8Array(Buffer.from(base64, "base64"));
+    if (decoded.byteLength > MAX_RESPONSE_BYTES) {
+      throw new DomainException(
+        "Upstream",
+        `OpenRouter decoded image too large (${decoded.byteLength} bytes exceeds ${MAX_RESPONSE_BYTES} byte limit)`,
+      );
+    }
+    if (!isPng(decoded) && !isJpeg(decoded)) {
+      throw new DomainException("Upstream", "OpenRouter image response is not a valid PNG or JPEG");
+    }
     return {
-      data: new Uint8Array(Buffer.from(base64, "base64")),
+      data: decoded,
       usage: {
         usd: body.usage?.cost,
         images: 1,
@@ -324,17 +415,21 @@ export class OpenRouterSpeechProvider implements SpeechProvider {
       "speech",
       req.model,
       req.fallbackModel ?? this.options.fallbackModel,
-      (model) => ({
-        model,
-        voice: req.voice,
-        input: req.text,
-        response_format: "mp3",
-        ...(req.params ?? {}),
-      }),
+      (model) =>
+        applyParams(
+          {
+            model,
+            voice: req.voice,
+            input: req.text,
+            response_format: "mp3",
+          },
+          req.params,
+          "speech",
+        ),
       this.options,
     );
 
-    const bytes = new Uint8Array(await res.arrayBuffer());
+    const bytes = await readCappedBytes(res, "speech");
     return {
       data: bytes,
       usage: {

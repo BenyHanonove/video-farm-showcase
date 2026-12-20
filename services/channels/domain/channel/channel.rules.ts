@@ -43,6 +43,7 @@ export function toChannelDto(record: Omit<ChannelRecord, "lastEditor"> & { lastE
     nicheSeed: record.nicheSeed,
     status: record.status,
     bibleStatus: record.bibleStatus,
+    ...(record.bibleError ? { bibleError: record.bibleError } : {}),
     ...(record.bible ? { bible: record.bible } : {}),
     ...(record.bibleRevisions ? { bibleRevisions: record.bibleRevisions } : {}),
     youtubeLinked: record.youtubeLinked,

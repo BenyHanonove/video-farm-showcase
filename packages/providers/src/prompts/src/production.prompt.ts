@@ -1,5 +1,9 @@
-// Chat message type
+// Chat message type and untrusted delimiter helpers
 import type { ChatMessage } from "@vf/providers/clients/src/types/providers.types";
+import {
+  UNTRUSTED_DATA_INSTRUCTION,
+  wrapUntrusted,
+} from "@vf/providers/prompts/src/promptDelimiters.helper";
 
 // Build research notes prompt for an approved pitch
 export function buildResearchPrompt(input: {
@@ -10,11 +14,11 @@ export function buildResearchPrompt(input: {
   return [
     {
       role: "system",
-      content: "Return JSON research notes with facts, timeline, and 3 narrative angles.",
+      content: `Return JSON research notes with facts, timeline, and 3 narrative angles. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
-      content: `Research video "${input.title}".\nTone: ${input.tone}\nBrief: ${input.briefJson}`,
+      content: `Research video:\n${wrapUntrusted(input.title)}\nTone:\n${wrapUntrusted(input.tone)}\nBrief:\n${wrapUntrusted(input.briefJson)}`,
     },
   ];
 }
@@ -31,11 +35,11 @@ export function buildScriptPrompt(input: {
   return [
     {
       role: "system",
-      content: "Return JSON script with hook, sections, and ending at ~150 words per minute.",
+      content: `Return JSON script with hook, sections, and ending at ~150 words per minute. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
-      content: `Write script for "${input.title}". Length: ${input.minMinutes}-${input.maxMinutes} minutes.\nBanned topics: ${banned}\nResearch:\n${input.researchJson}`,
+      content: `Write script for:\n${wrapUntrusted(input.title)}\nLength: ${input.minMinutes}-${input.maxMinutes} minutes.\nBanned topics:\n${wrapUntrusted(banned)}\nResearch:\n${wrapUntrusted(input.researchJson)}`,
     },
   ];
 }
@@ -48,11 +52,11 @@ export function buildScenesPrompt(input: {
   return [
     {
       role: "system",
-      content: "Split the script into ordered 6-14s scenes with narration, overlayText, and imagePrompt.",
+      content: `Split the script into ordered 6-14s scenes with narration, overlayText, and imagePrompt. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
-      content: `Base visual style: ${input.basePrompt}\nScript:\n${input.scriptJson}`,
+      content: `Base visual style:\n${wrapUntrusted(input.basePrompt)}\nScript:\n${wrapUntrusted(input.scriptJson)}`,
     },
   ];
 }
@@ -66,11 +70,11 @@ export function buildMetadataPrompt(input: {
   return [
     {
       role: "system",
-      content: "Return JSON with title (<=70 chars), description (include AI-assisted disclosure), tags, and thumbText (<=5 words).",
+      content: `Return JSON with title (<=70 chars), description (include AI-assisted disclosure), tags, and thumbText (<=5 words). ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
-      content: `Video title: ${input.title}\nSummary: ${input.scriptSummary}\nChapters:\n${input.chapters.join("\n")}`,
+      content: `Video title:\n${wrapUntrusted(input.title)}\nSummary:\n${wrapUntrusted(input.scriptSummary)}\nChapters:\n${wrapUntrusted(input.chapters.join("\n"))}`,
     },
   ];
 }

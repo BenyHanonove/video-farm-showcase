@@ -19,5 +19,6 @@ export async function editBibleCommand(
     bible: validated.data,
     timestamp: input.timestamp,
     lastEditor: "api",
+    mode: "edit",
   }, ctx);
 }

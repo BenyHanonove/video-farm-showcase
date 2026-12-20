@@ -2,8 +2,9 @@
 import * as aws from "@pulumi/aws";
 import type { Output } from "@pulumi/pulumi";
 
-// Shared stage type and SSM ARN builder
+// Shared stage type, SSM ARN builder, and OpenRouter secret parameter path
 import { buildSsmParameterArn, type Stage } from "@vf/shared";
+import { openRouterKeyParam } from "@vf/runtime";
 
 // Provision the 4 layer Lambdas with strict nested timeouts and least-privilege IAM
 export function createChannelsLayers(
@@ -18,6 +19,9 @@ export function createChannelsLayers(
   const region = aws.getRegionOutput().region;
   const defaultsParamArn = region.apply((r) =>
     buildSsmParameterArn(r, accountId, `/vf/${stage}/defaults/*`),
+  );
+  const openRouterKeyArn = region.apply((r) =>
+    buildSsmParameterArn(r, accountId, openRouterKeyParam(stage)),
   );
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
@@ -50,13 +54,27 @@ export function createChannelsLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn],
-      },
-      {
-        actions: ["events:PutEvents"],
-        resources: [eventBusArn],
+        resources: [defaultsParamArn, openRouterKeyArn],
       },
     ],
+  });
+
+  // Restrict EventBridge PutEvents to this service's source string only
+  new aws.iam.RolePolicy("ChannelsPutEventsSourcePolicy", {
+    role: infraFn.nodes.role.name,
+    policy: JSON.stringify({
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Action: ["events:PutEvents"],
+          Resource: eventBusArn,
+          Condition: {
+            StringEquals: { "events:source": "vf.channels" },
+          },
+        },
+      ],
+    }),
   });
 
   // Application orchestration: invokes only its own infrastructure and domain Lambdas

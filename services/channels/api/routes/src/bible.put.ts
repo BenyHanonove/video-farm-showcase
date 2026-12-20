@@ -3,10 +3,18 @@ import { StatusCodes } from "http-status-codes";
 import type { z } from "zod";
 
 // Shared DTO validation helpers
-import { parseInputDto, validateOutputDto } from "@vf/shared";
+import { parseInputDto, validateOutputDto, type JsonObject } from "@vf/shared";
 
 // Runtime HTTP helpers
-import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition } from "@vf/runtime";
+import {
+  layerErrorToHttp,
+  mergePathParams,
+  parseJsonBody,
+  pathId,
+  requireTimestamp,
+  toHttpResponse,
+  type RouteDefinition,
+} from "@vf/runtime";
 
 // Channels DTO contracts
 import { ChannelDtoSchema } from "@vf/channels/domain/channel/channel.schema";
@@ -17,8 +25,14 @@ export const updateBiblePutRoute: RouteDefinition = {
   method: "PUT",
   path: "/channels/:id/bible",
   async handler({ event, params, invoker, ctx }) {
+    const id = pathId(params.id);
+    if (!id) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid id", null);
+
     const parsed = parseJsonBody(event.body);
-    if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+    if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, parsed.message, null);
+
+    const ts = requireTimestamp(parsed.data.timestamp);
+    if (!ts.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, ts.message, null);
 
     const dto = parseInputDto(UpdateBibleRequestSchema, parsed.data, "UpdateBibleRequest");
     if (!dto.ok) return layerErrorToHttp(dto);
@@ -26,7 +40,7 @@ export const updateBiblePutRoute: RouteDefinition = {
     const res = await invoker.call(
       "application",
       "channels.command.editBible",
-      { id: params.id, ...dto.data },
+      mergePathParams(dto.data as JsonObject, { id }),
       ctx!,
     );
     if (!res.ok) return layerErrorToHttp(res);

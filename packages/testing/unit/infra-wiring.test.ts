@@ -253,4 +253,73 @@ describe("infra hardcoded region and coupling guards", () => {
     scanDir(join(REPO_ROOT, "services"));
     assert.deepEqual(offenders, [], `Found fail-open STAGE ternary in: ${offenders.join(", ")}`);
   });
+
+  it("channels and pitches infrastructure Lambdas may read only the OpenRouter key parameter", () => {
+    for (const svc of ["channels", "pitches"]) {
+      const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
+      const src = readFileSync(file, "utf8");
+      assert.match(src, /openRouterKeyParam\(/, `services/${svc}/infra/layers.infrastructure.ts must wire openRouterKeyParam`);
+    }
+  });
+
+  it("no service reads process.env.OPENROUTER_API_KEY in channels or pitches", () => {
+    const skipDirs = new Set(["node_modules", ".sst", "dist"]);
+    const offenders: string[] = [];
+    const scanDir = (dir: string): void => {
+      for (const entry of readdirSync(dir)) {
+        if (skipDirs.has(entry)) continue;
+        const full = join(dir, entry);
+        const st = statSync(full);
+        if (st.isDirectory()) {
+          scanDir(full);
+        } else if (entry.endsWith(".ts") && !entry.endsWith(".d.ts")) {
+          const src = readFileSync(full, "utf8");
+          if (src.includes("OPENROUTER_API_KEY") || src.includes("EnvKey.OpenRouterApiKey")) {
+            offenders.push(full.slice(REPO_ROOT.length + 1));
+          }
+        }
+      }
+    };
+    scanDir(join(REPO_ROOT, "services", "channels"));
+    scanDir(join(REPO_ROOT, "services", "pitches"));
+    assert.deepEqual(offenders, [], `Found OPENROUTER_API_KEY env reads in: ${offenders.join(", ")}`);
+  });
+
+  it("channels and pitches api infra configure async job DLQ, EventBridge deadLetterConfig, and FunctionEventInvokeConfig", () => {
+    for (const svc of ["channels", "pitches"]) {
+      const file = join(REPO_ROOT, "services", svc, "infra", "api.infrastructure.ts");
+      const src = readFileSync(file, "utf8");
+      assert.match(src, /FunctionEventInvokeConfig/, `services/${svc}/infra/api.infrastructure.ts missing FunctionEventInvokeConfig`);
+      assert.match(src, /deadLetterConfig/, `services/${svc}/infra/api.infrastructure.ts missing deadLetterConfig`);
+      assert.match(src, /jobs-dlq/, `services/${svc}/infra/api.infrastructure.ts missing jobs-dlq`);
+    }
+  });
+
+  it("channels, pitches, and insights infrastructure PutEvents policies restrict events:source", () => {
+    for (const svc of ["channels", "pitches", "insights"]) {
+      const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
+      const src = readFileSync(file, "utf8");
+      assert.match(
+        src,
+        new RegExp(`"events:source"\\s*:\\s*"vf\\.${svc}"`),
+        `services/${svc}/infra/layers.infrastructure.ts must condition PutEvents on events:source = vf.${svc}`,
+      );
+    }
+  });
+
+  it("channels and pitches api infra configure default route throttling and access logs (F45)", () => {
+    for (const svc of ["channels", "pitches"]) {
+      const file = join(REPO_ROOT, "services", svc, "infra", "api.infrastructure.ts");
+      const src = readFileSync(file, "utf8");
+      assert.match(src, /throttlingBurstLimit/, `services/${svc}/infra/api.infrastructure.ts missing throttlingBurstLimit`);
+      assert.match(src, /throttlingRateLimit/, `services/${svc}/infra/api.infrastructure.ts missing throttlingRateLimit`);
+      assert.match(src, /accessLogSettings/, `services/${svc}/infra/api.infrastructure.ts missing accessLogSettings`);
+    }
+  });
+
+  it("insights layers infra does not grant unused Video table read access (F45)", () => {
+    const file = join(REPO_ROOT, "services/insights/infra/layers.infrastructure.ts");
+    const src = readFileSync(file, "utf8");
+    assert.equal(src.includes("videoTableArn"), false, "services/insights/infra/layers.infrastructure.ts must not reference unused videoTableArn");
+  });
 });

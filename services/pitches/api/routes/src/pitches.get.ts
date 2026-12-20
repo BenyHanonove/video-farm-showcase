@@ -6,31 +6,45 @@ import { z } from "zod";
 import { validateOutputDto } from "@vf/shared";
 
 // Runtime HTTP helpers
-import { layerErrorToHttp, toHttpResponse, type RouteDefinition } from "@vf/runtime";
+import { layerErrorToHttp, parseLimit, pathId, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Pitches DTO contracts
 import { PitchDtoSchema } from "@vf/pitches/domain/pitches.contract";
 
-const PitchDtoListSchema = z.array(PitchDtoSchema);
+const PitchListResponseSchema = z
+  .object({
+    items: z.array(PitchDtoSchema),
+    nextCursor: z.string().min(1).optional(),
+  })
+  .strict();
 
-// GET /pitches — list pitches with optional filters
+// GET /pitches — list pitches with optional filters and cursor pagination
 export const pitchesGetRoute: RouteDefinition = {
   method: "GET",
   path: "/pitches",
   async handler({ query, invoker, ctx }) {
-    const limit = query.limit ? Number(query.limit) : undefined;
+    const lim = parseLimit(query.limit, { default: 50, max: 100 });
+    if (!lim.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, lim.message, null);
+
+    let channelId: string | undefined;
+    if (query.channelId !== undefined) {
+      const validId = pathId(query.channelId);
+      if (!validId) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid channelId", null);
+      channelId = validId;
+    }
+
     const res = await invoker.call(
       "application",
       "pitches.query.list",
-      { status: query.status, channelId: query.channelId, limit },
+      { status: query.status, channelId, limit: lim.value, cursor: query.cursor },
       ctx!,
     );
     if (!res.ok) return layerErrorToHttp(res);
 
     const out = validateOutputDto(
-      PitchDtoListSchema,
-      res.data as z.input<typeof PitchDtoListSchema>,
-      "PitchDto[]",
+      PitchListResponseSchema,
+      res.data as z.input<typeof PitchListResponseSchema>,
+      "PitchListResponse",
     );
     if (!out.ok) return layerErrorToHttp(out);
 

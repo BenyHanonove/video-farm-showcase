@@ -16,6 +16,7 @@ export interface ChannelRecord {
   nicheSeed: string;
   status: ChannelStatus;
   bibleStatus: BibleStatus;
+  bibleError?: string;
   bible?: ChannelBible;
   bibleRevisions?: BibleRevision[];
   youtubeLinked: boolean;
@@ -32,6 +33,7 @@ export interface ChannelDto {
   nicheSeed: string;
   status: ChannelStatus;
   bibleStatus: BibleStatus;
+  bibleError?: string;
   bible?: ChannelBible;
   bibleRevisions?: BibleRevision[];
   youtubeLinked: boolean;

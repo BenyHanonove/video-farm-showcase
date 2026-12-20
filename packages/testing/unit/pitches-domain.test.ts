@@ -8,6 +8,8 @@ import {
   dedupePitchCandidates,
   normalizeTopicKey,
   tokenJaccard,
+  validatePitchCandidate,
+  validatePitchRevision,
   type PitchCandidate,
 } from "@vf/pitches/domain/pitch.domain";
 import {
@@ -53,10 +55,32 @@ const validPitchDto = {
 };
 
 describe("pitches domain", () => {
-  it("normalizes topic keys and computes token-Jaccard similarity", () => {
+  it("normalizes topic keys (including Unicode/Hebrew/accents) and computes token-Jaccard similarity", () => {
     assert.equal(normalizeTopicKey("Mars Polar Lander, 1999!"), "mars polar lander 1999");
+    assert.equal(normalizeTopicKey("Café Mars!"), "cafe mars");
+    const hebrew = normalizeTopicKey("מה קרה לחללית?");
+    assert.ok(hebrew.length > 0);
+    assert.equal(hebrew, normalizeTopicKey("מה   קרה לחללית!"));
     assert.equal(tokenJaccard("mars polar lander 1999", "mars polar lander"), 0.75);
     assert.equal(tokenJaccard("apollo 13 oxygen tank", "voyager golden record"), 0);
+  });
+
+  it("matches banned topics as contiguous token sequences without substring false positives", () => {
+    const kept = dedupePitchCandidates({
+      candidates: [
+        // "war" must NOT match "software"
+        { title: "The Software Bug That Ended A Mars Mission", topic: "software flight computer bug", brief },
+        // "cold war" MUST match contiguous phrase
+        { title: "Inside The Cold War Space Race Secrets", topic: "inside the cold war era", brief },
+        // Hebrew banned phrase MUST match
+        { title: "הסיפור האמיתי מאחורי תיאוריית קשר בחלל העמוק", topic: "תיאוריית קשר בחלל", brief },
+      ],
+      existingTopicKeys: [],
+      bannedTopics: ["war", "cold war", "תיאוריית קשר"],
+      count: 5,
+    });
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0]!.topicKey, "software flight computer bug");
   });
 
   it("dedupes candidates against existing topics, self-duplicates, banned topics, and title length", () => {
@@ -87,6 +111,43 @@ describe("pitches domain", () => {
     assert.equal(kept[1]!.topicKey, "lunar orbiter silent satellite");
   });
 
+  it("validatePitchCandidate, validatePitchRevision, and dedupe drop malformed candidates without throwing", () => {
+    const valid = validatePitchCandidate({
+      title: "Why The Galileo Antenna Never Opened Fully",
+      topic: "galileo antenna failure",
+      brief,
+      extraField: "ignored",
+    } as never);
+    assert.equal(valid.ok, true);
+    if (valid.ok) assert.equal("extraField" in valid.data, false);
+
+    assert.equal(validatePitchCandidate({ topic: "x", brief } as never).ok, false);
+    assert.equal(validatePitchCandidate({ title: "short", topic: "valid topic", brief }).ok, false);
+    assert.equal(validatePitchCandidate({ title: "Why The Galileo Antenna Never Opened Fully", topic: 123, brief } as never).ok, false);
+
+    // dedupe drops malformed entries (missing title, numeric topic, short title) without throwing
+    const kept = dedupePitchCandidates({
+      candidates: [
+        { topic: "no title here", brief } as never,
+        { title: "short", topic: "too short title", brief },
+        { title: "Why The Galileo Antenna Never Opened Fully", topic: 42, brief } as never,
+        { title: "Why The Galileo Antenna Never Opened Fully", topic: "galileo antenna failure", brief },
+      ],
+      existingTopicKeys: [],
+      bannedTopics: [],
+      count: 3,
+    });
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0]!.topicKey, "galileo antenna failure");
+
+    // validatePitchRevision rejects missing title and accepts valid revision
+    assert.equal(validatePitchRevision({ brief } as never).ok, false);
+    assert.equal(
+      validatePitchRevision({ title: "Why The Galileo Antenna Never Opened Fully", brief }).ok,
+      true,
+    );
+  });
+
   it("enforces allowed pitch status transitions", () => {
     assert.equal(canTransitionPitch("generating", "pending_review"), true);
     assert.equal(canTransitionPitch("pending_review", "revising"), true);
@@ -96,12 +157,13 @@ describe("pitches domain", () => {
     assert.equal(canTransitionPitch("rejected", "approved"), false);
   });
 
-  it("defines PitchTableSchema with channelId/id keys and byStatus GSI", () => {
+  it("defines PitchTableSchema with channelId/id keys and byStatus + byId GSIs", () => {
     assert.equal(PitchTableSchema.logicalName, "Pitch");
     assert.equal(PitchTableSchema.hashKey, "channelId");
     assert.equal(PitchTableSchema.rangeKey, "id");
     assert.deepEqual(PitchTableSchema.gsis, [
       { name: "byStatus", hashKey: "owner", rangeKey: "statusCreatedAt" },
+      { name: "byId", hashKey: "id" },
     ]);
   });
 
@@ -130,16 +192,17 @@ describe("pitches domain", () => {
     assert.equal(ApproveRejectPitchRequestSchema.safeParse({ timestamp: 1, reason: "dup" }).success, true);
     assert.equal(ApproveRejectPitchRequestSchema.safeParse({ reason: "dup" }).success, false);
 
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1"], timestamp: 1 }).success, true);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [], timestamp: 1 }).success, false);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ reject: [], timestamp: 1 }).success, false);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ timestamp: 1 }).success, false);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1", "p1"], timestamp: 1 }).success, false);
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1"], reject: ["p1"], timestamp: 1 }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID] }).success, true);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID], timestamp: 1 }).success, true);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [] }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ reject: [] }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({}).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["not-a-ulid"] }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID, VALID_PITCH_ID] }).success, false);
+    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID], reject: [VALID_PITCH_ID] }).success, false);
     assert.equal(
-      BatchPitchesRequestSchema.safeParse({ approve: ["p1"], comments: { p1: "fix" }, timestamp: 1 }).success,
+      BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID], comments: { [VALID_PITCH_ID]: "fix" } }).success,
       false,
     );
-    assert.equal(BatchPitchesRequestSchema.safeParse({ approve: ["p1"] }).success, false);
   });
 });

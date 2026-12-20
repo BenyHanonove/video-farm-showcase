@@ -2,72 +2,151 @@
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
 // Shared helpers, provider factory, cache, and prompt templates
-import { EnvKey, err, ok, type JsonValue, type LayerResponse, type ModelStepConfig } from "@vf/shared";
+import { ConfigError, err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStepConfig, type ProviderName } from "@vf/shared";
 import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
   createProviders,
   ModelsCache,
+  type ChatMessage,
+  type ChatTask,
   type OpenRouterModel,
   type OutputModality,
+  type ProviderBundle,
 } from "@vf/providers";
 
-// Domain bible types
+// Domain bible types and strict validator
+import { validateBible } from "@vf/channels/domain/bible/bible.rules";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
 const modelsCache = new ModelsCache();
 
+export type ProviderKeyResolver = (provider: ProviderName) => Promise<string | undefined>;
+export type ProviderFactory = (provider: ProviderName, apiKey?: string) => ProviderBundle;
+
+// Resolve OpenRouter API key via SSM reader seam and instantiate providers
+async function loadProviders(
+  provider: ProviderName,
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory,
+): Promise<LayerResponse<ProviderBundle>> {
+  try {
+    const apiKey = provider === "mock" ? undefined : await resolveKey(provider);
+    return ok(factory(provider, apiKey));
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      return err("Upstream", "OpenRouter API key is not configured for this stage");
+    }
+    throw error;
+  }
+}
+
+// Complete a chat prompt, parse and validate JSON, and re-ask once on failure
+async function completeValidated<T>(
+  providers: ProviderBundle,
+  setting: ModelStepConfig,
+  task: ChatTask,
+  messages: ChatMessage[],
+  validator: (raw: JsonValue) => LayerResponse<T>,
+  label: string,
+): Promise<LayerResponse<T>> {
+  let currentMessages = messages;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await providers.chat.complete({
+      model: setting.model,
+      fallbackModel: setting.fallbackModel,
+      task,
+      messages: currentMessages,
+      json: true,
+      params: setting.params,
+    });
+
+    let parsed: JsonValue;
+    try {
+      parsed = parseModelJson(res.data);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Invalid JSON";
+      if (attempt === 0) {
+        currentMessages = [
+          ...messages,
+          { role: "user", content: `Your previous reply was invalid: ${msg}. Return only the corrected JSON.` },
+        ];
+        continue;
+      }
+      return err("Upstream", `Model returned an invalid ${label}`);
+    }
+
+    const validated = validator(parsed);
+    if (validated.ok) return validated;
+    if (attempt === 0) {
+      currentMessages = [
+        ...messages,
+        { role: "user", content: `Your previous reply was invalid: ${validated.error.message}. Return only the corrected JSON.` },
+      ];
+      continue;
+    }
+    return err("Upstream", `Model returned an invalid ${label}`);
+  }
+  return err("Upstream", `Model returned an invalid ${label}`);
+}
+
 // Generate a channel bible using the resolved provider and model
-export async function aiGenerateBible(input: {
-  channel: ChannelDto;
-  hint?: string;
-  setting: ModelStepConfig;
-}): Promise<LayerResponse<{ bible: ChannelBible }>> {
-  const apiKey = process.env[EnvKey.OpenRouterApiKey];
-  const providers = createProviders(input.setting.provider, apiKey);
+export async function aiGenerateBible(
+  input: {
+    channel: ChannelDto;
+    hint?: string;
+    setting: ModelStepConfig;
+  },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
+): Promise<LayerResponse<{ bible: ChannelBible }>> {
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
   const messages = buildBiblePrompt({
     name: input.channel.name,
     nicheSeed: input.channel.nicheSeed,
     language: input.channel.language,
     hint: input.hint,
   });
-  const res = await providers.chat.complete({
-    model: input.setting.model,
+  const validated = await completeValidated(
+    loaded.data,
+    input.setting,
+    "bible",
     messages,
-    json: true,
-    params: input.setting.params,
-  });
-  try {
-    return ok({ bible: JSON.parse(res.data) as ChannelBible });
-  } catch {
-    return err("Upstream", "Model returned invalid bible JSON");
-  }
+    (raw) => validateBible(raw),
+    "bible",
+  );
+  if (!validated.ok) return validated;
+  return ok({ bible: validated.data });
 }
 
 // Revise an existing channel bible using the resolved provider and model
-export async function aiReviseBible(input: {
-  currentBible: ChannelBible;
-  comment: string;
-  setting: ModelStepConfig;
-}): Promise<LayerResponse<{ bible: ChannelBible }>> {
-  const apiKey = process.env[EnvKey.OpenRouterApiKey];
-  const providers = createProviders(input.setting.provider, apiKey);
+export async function aiReviseBible(
+  input: {
+    currentBible: ChannelBible;
+    comment: string;
+    setting: ModelStepConfig;
+  },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
+): Promise<LayerResponse<{ bible: ChannelBible }>> {
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
   const messages = buildBibleRevisionPrompt({
     currentBibleJson: JSON.stringify(input.currentBible),
     comment: input.comment,
   });
-  const res = await providers.chat.complete({
-    model: input.setting.model,
+  const validated = await completeValidated(
+    loaded.data,
+    input.setting,
+    "bible-revision",
     messages,
-    json: true,
-    params: input.setting.params,
-  });
-  try {
-    return ok({ bible: JSON.parse(res.data) as ChannelBible });
-  } catch {
-    return err("Upstream", "Model returned invalid revised bible JSON");
-  }
+    (raw) => validateBible(raw),
+    "revised bible",
+  );
+  if (!validated.ok) return validated;
+  return ok({ bible: validated.data });
 }
 
 // Validate a provider/model pair using the 1-hour models cache
@@ -93,7 +172,7 @@ export async function publishChannelEvent(
   detailType: string,
   detail: JsonValue | object,
 ): Promise<LayerResponse<{ published: boolean }>> {
-  await events.send(
+  const res = await events.send(
     new PutEventsCommand({
       Entries: [
         {
@@ -105,5 +184,8 @@ export async function publishChannelEvent(
       ],
     }),
   );
+  if ((res.FailedEntryCount ?? 0) > 0) {
+    return err("Upstream", `Failed to publish channel event "${detailType}"`);
+  }
   return ok({ published: true });
 }

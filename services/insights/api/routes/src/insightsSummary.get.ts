@@ -16,10 +16,17 @@ export const insightsSummaryGetRoute: RouteDefinition = {
   method: "GET",
   path: "/insights/summary",
   async handler({ query, invoker, ctx }) {
+    const parsedDays =
+      query.days === undefined
+        ? undefined
+        : /^\d+$/.test(query.days.trim())
+          ? Number.parseInt(query.days.trim(), 10)
+          : Number.NaN;
+
     const queryDto = parseInputDto(
       SummaryQuerySchema,
       {
-        ...(query.days !== undefined ? { days: Number(query.days) } : {}),
+        ...(parsedDays !== undefined ? { days: parsedDays } : {}),
         ...(query.channelIds !== undefined
           ? { channelIds: query.channelIds.split(",").map((id) => id.trim()) }
           : {}),

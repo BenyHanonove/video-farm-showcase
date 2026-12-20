@@ -10,9 +10,12 @@ import { approveBibleCommand } from "@vf/channels/application/commands/bible/bib
 import { createChannelCommand } from "@vf/channels/application/commands/channel/channel.create";
 import { editBibleCommand } from "@vf/channels/application/commands/bible/bible.edit";
 import { generateBibleCommand } from "@vf/channels/application/commands/bible/bible.generate";
+import { reviseBibleCommand } from "@vf/channels/application/commands/bible/bible.revise";
 import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
 import { runGenerateBibleJob } from "@vf/channels/application/jobs/bible/bible.generate.job";
+import { runReviseBibleJob } from "@vf/channels/application/jobs/bible/bible.revise.job";
 import { listChannelsQuery } from "@vf/channels/application/queries/channel/channel.list";
+import { getChannelModelsQuery } from "@vf/channels/application/queries/model/model.get";
 
 const ctx: RequestContext = {
   requestId: "req-1",
@@ -143,6 +146,7 @@ describe("channels application CQRS commands & queries", () => {
     const fakeInvoker: Invoker = {
       async call(_target, op) {
         calls.push(op);
+        if (op === "channelRepo.get") return ok(sampleChannel) as never;
         if (op === "channel.validateSetModel") return ok({ step: "bible", provider: "mock", model: "mock", params: {} }) as never;
         if (op === "modelRepo.isModelValid") return ok({ valid: true }) as never;
         if (op === "modelRepo.put") return ok({ channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock", params: {}, timestamp: 1 }) as never;
@@ -152,7 +156,36 @@ describe("channels application CQRS commands & queries", () => {
 
     const res = await setModelCommand(fakeInvoker, { channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock" }, ctx);
     assert.equal(res.ok, true);
-    assert.deepEqual(calls, ["channel.validateSetModel", "modelRepo.isModelValid", "modelRepo.put"]);
+    assert.deepEqual(calls, ["channelRepo.get", "channel.validateSetModel", "modelRepo.isModelValid", "modelRepo.put"]);
+  });
+
+  it("refuses setModel and getChannelModels with NotFound when caller does not own the channel", async () => {
+    const setCalls: string[] = [];
+    const notFoundInvoker: Invoker = {
+      async call(_target, op) {
+        setCalls.push(op);
+        if (op === "channelRepo.get") return err("NotFound", "Channel not found");
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+
+    const setRes = await setModelCommand(notFoundInvoker, { channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock" }, ctx);
+    assert.equal(setRes.ok, false);
+    if (!setRes.ok) assert.equal(setRes.error.type, "NotFound");
+    assert.deepEqual(setCalls, ["channelRepo.get"]);
+
+    const getCalls: string[] = [];
+    const getInvoker: Invoker = {
+      async call(_target, op) {
+        getCalls.push(op);
+        if (op === "channelRepo.get") return err("NotFound", "Channel not found");
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const getRes = await getChannelModelsQuery(getInvoker, { channelId: sampleChannel.id }, ctx);
+    assert.equal(getRes.ok, false);
+    if (!getRes.ok) assert.equal(getRes.error.type, "NotFound");
+    assert.deepEqual(getCalls, ["channelRepo.get"]);
   });
 
   it("delegates listChannelsQuery to infrastructure channelRepo.list", async () => {
@@ -167,5 +200,111 @@ describe("channels application CQRS commands & queries", () => {
     const res = await listChannelsQuery(fakeInvoker, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, [{ target: "infrastructure", op: "channelRepo.list" }]);
+  });
+
+  it("compensates with markBibleFailed when dispatch fails in generateBible and reviseBible", async () => {
+    const genCalls: string[] = [];
+    const genInvoker: Invoker = {
+      async call(_target, op) {
+        genCalls.push(op);
+        if (op === "channelRepo.setBibleGenerating") return ok({ ...sampleChannel, bibleStatus: "generating" }) as never;
+        if (op === "jobs.dispatch") return err("Upstream", "EventBridge unavailable");
+        if (op === "channelRepo.markBibleFailed") return ok({ ...sampleChannel, bibleStatus: "failed" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const genRes = await generateBibleCommand(genInvoker, { id: sampleChannel.id }, ctx);
+    assert.equal(genRes.ok, false);
+    assert.deepEqual(genCalls, ["channelRepo.setBibleGenerating", "jobs.dispatch", "channelRepo.markBibleFailed"]);
+
+    const revCalls: string[] = [];
+    const revInvoker: Invoker = {
+      async call(_target, op) {
+        revCalls.push(op);
+        if (op === "channelRepo.setBibleGenerating") return ok({ ...sampleChannel, bibleStatus: "generating" }) as never;
+        if (op === "jobs.dispatch") return err("Upstream", "EventBridge unavailable");
+        if (op === "channelRepo.markBibleFailed") return ok({ ...sampleChannel, bibleStatus: "failed" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const revRes = await reviseBibleCommand(revInvoker, { id: sampleChannel.id, text: "tighter", timestamp: 200 }, ctx);
+    assert.equal(revRes.ok, false);
+    assert.deepEqual(revCalls, ["channelRepo.setBibleGenerating", "jobs.dispatch", "channelRepo.markBibleFailed"]);
+  });
+
+  it("marks bible failed when ai.generateBible or ai.reviseBible fails in async job", async () => {
+    const genCalls: string[] = [];
+    const genInvoker: Invoker = {
+      async call(_target, op) {
+        genCalls.push(op);
+        if (op === "channelRepo.get") return ok({ ...sampleChannel, bibleStatus: "generating" }) as never;
+        if (op === "modelRepo.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "ai.generateBible") return err("Upstream", "Model error");
+        if (op === "channelRepo.markBibleFailed") return ok({ ...sampleChannel, bibleStatus: "failed" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const genRes = await runGenerateBibleJob(genInvoker, { id: sampleChannel.id }, ctx);
+    assert.equal(genRes.ok, false);
+    assert.equal(genCalls.filter((c) => c === "channelRepo.markBibleFailed").length, 1);
+
+    const revCalls: string[] = [];
+    const revInvoker: Invoker = {
+      async call(_target, op) {
+        revCalls.push(op);
+        if (op === "channelRepo.get") return ok({ ...sampleChannel, bibleStatus: "generating", bible: { niche: "x" } }) as never;
+        if (op === "modelRepo.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "ai.reviseBible") return err("Upstream", "Model error");
+        if (op === "channelRepo.markBibleFailed") return ok({ ...sampleChannel, bibleStatus: "failed" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const revRes = await runReviseBibleJob(revInvoker, { id: sampleChannel.id, text: "sharper" }, ctx);
+    assert.equal(revRes.ok, false);
+    assert.equal(revCalls.filter((c) => c === "channelRepo.markBibleFailed").length, 1);
+  });
+
+  it("returns ok without calling AI when bible jobs are replayed after channel left generating state", async () => {
+    const genCalls: string[] = [];
+    const genInvoker: Invoker = {
+      async call(_target, op) {
+        genCalls.push(op);
+        if (op === "channelRepo.get") return ok({ ...sampleChannel, bibleStatus: "ready" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const genRes = await runGenerateBibleJob(genInvoker, { id: sampleChannel.id }, ctx);
+    assert.equal(genRes.ok, true);
+    assert.deepEqual(genCalls, ["channelRepo.get"]);
+
+    const revCalls: string[] = [];
+    const revInvoker: Invoker = {
+      async call(_target, op) {
+        revCalls.push(op);
+        if (op === "channelRepo.get") return ok({ ...sampleChannel, bibleStatus: "ready", bible: { niche: "x" } }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const revRes = await runReviseBibleJob(revInvoker, { id: sampleChannel.id, text: "tighter" }, ctx);
+    assert.equal(revRes.ok, true);
+    assert.deepEqual(revCalls, ["channelRepo.get"]);
+  });
+
+  it("passes mode: edit when editing bible and surfaces Conflict if generating", async () => {
+    let seenMode: string | undefined;
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "channel.validateBible") return ok({ tone: "calm" }) as never;
+        if (op === "channelRepo.saveBible") {
+          seenMode = (payload as { mode?: string }).mode;
+          return err("Conflict", "Cannot edit bible while generation is in progress");
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const res = await editBibleCommand(invoker, { id: sampleChannel.id, bible: {}, timestamp: 200 }, ctx);
+    assert.equal(seenMode, "edit");
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.type, "Conflict");
   });
 });

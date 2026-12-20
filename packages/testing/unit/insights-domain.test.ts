@@ -20,16 +20,19 @@ import {
 } from "@vf/insights/domain/insights.contract";
 
 describe("insights domain", () => {
-  it("builds Google OAuth consent URL with required offline scopes", () => {
+  it("builds Google OAuth consent URL with required offline scopes and S256 PKCE challenge", () => {
     const url = buildYoutubeConsentUrl({
       clientId: "cid-123",
       redirectUri: "https://api.example.com/youtube/oauth/callback",
       state: "st-abc",
+      codeChallenge: "pkce-challenge-xyz",
     });
     assert.match(url, /access_type=offline/);
     assert.match(url, /prompt=consent/);
     assert.match(url, /state=st-abc/);
     assert.match(url, /yt-analytics\.readonly/);
+    assert.match(url, /code_challenge=pkce-challenge-xyz/);
+    assert.match(url, /code_challenge_method=S256/);
   });
 
   it("summarizes channel totals and sorts video leaderboard by views descending", () => {
@@ -78,7 +81,16 @@ describe("insights domain", () => {
     assert.equal(MetricsQuerySchema.safeParse({ from: "2026-13-01" }).success, false);
     assert.equal(MetricsQuerySchema.safeParse({ from: "12-01-2026" }).success, false);
 
-    assert.equal(SummaryQuerySchema.safeParse({ days: 28, channelIds: ["c1"] }).success, true);
+    const validUlid = "01J123456789ABCDEFGHJKMNPQ";
+    assert.equal(SummaryQuerySchema.safeParse({ days: 28, channelIds: [validUlid] }).success, true);
+    assert.equal(SummaryQuerySchema.safeParse({ days: 28, channelIds: ["not-a-ulid"] }).success, false);
+    assert.equal(
+      SummaryQuerySchema.safeParse({
+        days: 28,
+        channelIds: Array.from({ length: 51 }, () => validUlid),
+      }).success,
+      false,
+    );
     assert.equal(SummaryQuerySchema.safeParse({ days: 0 }).success, false);
     assert.equal(SummaryQuerySchema.safeParse({ days: 366 }).success, false);
     assert.equal(SummaryQuerySchema.safeParse({ channelIds: [""] }).success, false);

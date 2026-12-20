@@ -2,8 +2,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-// External AWS S3 client type
+// External AWS SDK client types
+import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { S3Client } from "@aws-sdk/client-s3";
+import type { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared layer contracts and error helpers
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
@@ -13,15 +15,18 @@ import type { DynamoReadClient } from "@vf/runtime";
 
 // Application commands, jobs, and queries under test
 import { approvePitchCommand } from "@vf/pitches/application/commands/pitch/pitch.approve";
+import { commentPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.comment";
 import { batchPitchesCommand } from "@vf/pitches/application/commands/pitches/pitches.batch";
 import { generatePitchesCommand } from "@vf/pitches/application/commands/pitches/pitches.generate";
 import { rejectPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.reject";
 import { runGeneratePitchesJob } from "@vf/pitches/application/jobs/generatePitches.job";
+import { runRevisePitchJob } from "@vf/pitches/application/jobs/revisePitch.job";
 import { getPitchQuery } from "@vf/pitches/application/queries/pitch/pitch.get";
 import { listPitchesQuery } from "@vf/pitches/application/queries/pitches/pitches.list";
 
-// Infrastructure CQRS read repo under test
+// Infrastructure CQRS read repo and AI ops under test
 import { listPitches } from "@vf/pitches/infrastructure/pitch/read.repository";
+import { resolveModelUpstream } from "@vf/pitches/infrastructure/ai/ai.ops";
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";
@@ -50,7 +55,8 @@ describe("pitches application commands and queries", () => {
     const activeInvoker: Invoker = {
       async call(_target, op) {
         okCalls.push(op);
-        if (op === "channelRead.get") return ok({ id: "c1", status: "active" }) as never;
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved" }) as never;
+        if (op === "pitchRepo.list") return ok([]) as never;
         if (op === "pitchRepo.createPlaceholders") return ok(["p1", "p2"]) as never;
         if (op === "jobs.dispatch") return ok({ dispatched: true }) as never;
         return err("Validation", `unexpected ${op}`);
@@ -58,7 +64,7 @@ describe("pitches application commands and queries", () => {
     };
     const allowed = await generatePitchesCommand(activeInvoker, { channelId: "c1", count: 2 }, ctx);
     assert.equal(allowed.ok, true);
-    assert.deepEqual(okCalls, ["channelRead.get", "pitchRepo.createPlaceholders", "jobs.dispatch"]);
+    assert.deepEqual(okCalls, ["channelRead.get", "pitchRepo.list", "pitchRepo.createPlaceholders", "jobs.dispatch"]);
   });
 
   it("dedupes candidates, renders concept thumbs, and saves pending_review items in async job", async () => {
@@ -113,6 +119,64 @@ describe("pitches application commands and queries", () => {
     assert.deepEqual(calls, ["pitchRepo.approve", "events.publish"]);
   });
 
+  it("handles concurrent or retried approve idempotently and surfaces publish failures", async () => {
+    // Two sequential approves: second repo call returns Conflict, getById returns approved -> re-publishes and returns ok
+    let approveCalls = 0;
+    let publishCalls = 0;
+    const retryInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "pitchRepo.approve") {
+          approveCalls += 1;
+          if (approveCalls === 1) return ok({ id: "p1", channelId: "c1", revision: 2, status: "approved" }) as never;
+          return err("Conflict", "Pitch is no longer in the expected state");
+        }
+        if (op === "pitchRepo.getById") {
+          return ok({ id: "p1", channelId: "c1", revision: 2, status: "approved" }) as never;
+        }
+        if (op === "events.publish") {
+          publishCalls += 1;
+          return ok({ published: true }) as never;
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const first = await approvePitchCommand(retryInvoker, { id: "p1", timestamp: 100 }, ctx);
+    const second = await approvePitchCommand(retryInvoker, { id: "p1", timestamp: 100 }, ctx);
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    assert.equal(publishCalls, 2);
+
+    // Publish failure surfaces Upstream error so caller can retry
+    const failPublishInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "pitchRepo.approve") return ok({ id: "p1", channelId: "c1", revision: 2, status: "approved" }) as never;
+        if (op === "events.publish") return err("Upstream", "EventBridge failed");
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const failedPub = await approvePitchCommand(failPublishInvoker, { id: "p1", timestamp: 100 }, ctx);
+    assert.equal(failedPub.ok, false);
+    if (!failedPub.ok) assert.equal(failedPub.error.type, "Upstream");
+
+    // Conflict where pitch is rejected stays Conflict and never publishes
+    let publishedOnRejected = false;
+    const rejectedInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "pitchRepo.approve") return err("Conflict", "Pitch is no longer in the expected state");
+        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", revision: 2, status: "rejected" }) as never;
+        if (op === "events.publish") {
+          publishedOnRejected = true;
+          return ok({ published: true }) as never;
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const conflictRes = await approvePitchCommand(rejectedInvoker, { id: "p1", timestamp: 100 }, ctx);
+    assert.equal(conflictRes.ok, false);
+    if (!conflictRes.ok) assert.equal(conflictRes.error.type, "Conflict");
+    assert.equal(publishedOnRejected, false);
+  });
+
   it("handles reject and batch decisions independently", async () => {
     const invoker: Invoker = {
       async call(_target, op, payload) {
@@ -127,8 +191,81 @@ describe("pitches application commands and queries", () => {
     const rej = await rejectPitchCommand(invoker, { id: "p2", timestamp: 100, reason: "dup" }, ctx);
     assert.equal(rej.ok, true);
 
-    const batch = await batchPitchesCommand(invoker, { approve: ["p1"], reject: ["p2"] }, ctx);
+    const id1 = "01J00000000000000000000011";
+    const id2 = "01J00000000000000000000012";
+    const batch = await batchPitchesCommand(invoker, { approve: [id1], reject: [id2] }, ctx);
     assert.equal(batch.ok, true);
+    if (batch.ok) {
+      assert.deepEqual(batch.data, [
+        { id: id1, action: "approve", ok: true, status: "approved" },
+        { id: id2, action: "reject", ok: true, status: "rejected" },
+      ]);
+    }
+  });
+
+  it("batchPitchesCommand enforces max 20 items, ULID keys, no duplicates, order preservation, and 20 s deadline", async () => {
+    let called = false;
+    const guardInvoker: Invoker = {
+      async call() {
+        called = true;
+        return ok({}) as never;
+      },
+    };
+
+    const makeUlid = (n: number) => `01J0000000000000000000${String(n).padStart(4, "0")}`;
+
+    // 21 ids rejected with no repo call
+    const tooMany = await batchPitchesCommand(
+      guardInvoker,
+      { approve: Array.from({ length: 21 }, (_, i) => makeUlid(i + 1)) },
+      ctx,
+    );
+    assert.equal(tooMany.ok, false);
+    if (!tooMany.ok) assert.equal(tooMany.error.type, "Validation");
+
+    // Non-array approve rejected
+    const nonArray = await batchPitchesCommand(guardInvoker, { approve: "not-array" as never }, ctx);
+    assert.equal(nonArray.ok, false);
+
+    // Same id in both approve and reject rejected naming the id
+    const dupId = makeUlid(1);
+    const dup = await batchPitchesCommand(guardInvoker, { approve: [dupId], reject: [dupId] }, ctx);
+    assert.equal(dup.ok, false);
+    if (!dup.ok) {
+      assert.equal(dup.error.type, "Validation");
+      assert.ok(dup.error.message.includes(dupId));
+    }
+
+    // Prototype pollution key in comments rejected (not a ULID)
+    const protoComments = JSON.parse('{"__proto__":"x"}') as Record<string, string>;
+    const badProto = await batchPitchesCommand(guardInvoker, { comments: protoComments }, ctx);
+    assert.equal(badProto.ok, false);
+    if (!badProto.ok) assert.equal(badProto.error.type, "Validation");
+
+    assert.equal(called, false);
+
+    // Deadline test with injected clock: first item runs, second exceeds 20 s budget and is skipped
+    let now = 1_000;
+    const timedInvoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "pitchRepo.approve") {
+          now += 21_000;
+          return ok({ id: (payload as { id: string }).id, channelId: "c1", revision: 1, status: "approved" }) as never;
+        }
+        if (op === "events.publish") return ok({ published: true }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const a1 = makeUlid(10);
+    const a2 = makeUlid(11);
+    const timed = await batchPitchesCommand(timedInvoker, { approve: [a1, a2] }, ctx, () => now);
+    assert.equal(timed.ok, true);
+    if (timed.ok) {
+      assert.deepEqual(timed.data, [
+        { id: a1, action: "approve", ok: true, status: "approved" },
+        { id: a2, action: "approve", ok: false, error: "skipped: time budget exceeded" },
+      ]);
+    }
   });
 
   it("validates byStatus GSI query items through DynamoReadModel in pitch-read-repo", async () => {
@@ -156,9 +293,9 @@ describe("pitches application commands and queries", () => {
     const okRes = await listPitches(validClient, fakeS3, "pitches-table", "", { status: "pending_review" }, ctx);
     assert.equal(okRes.ok, true);
     if (okRes.ok) {
-      assert.equal(okRes.data.length, 1);
-      assert.equal("owner" in okRes.data[0]!, false);
-      assert.equal("statusCreatedAt" in okRes.data[0]!, false);
+      assert.equal(okRes.data.items.length, 1);
+      assert.equal("owner" in okRes.data.items[0]!, false);
+      assert.equal("statusCreatedAt" in okRes.data.items[0]!, false);
     }
 
     const corruptClient: DynamoReadClient = {
@@ -180,5 +317,215 @@ describe("pitches application commands and queries", () => {
     if (!badRes.ok) {
       assert.equal(badRes.error.type, "Upstream");
     }
+  });
+
+  it("resolveModelUpstream rejects a stored mock setting on live with Policy and ignores other owners", async () => {
+    const fakeDoc = {
+      async send() {
+        return { Item: { channelId: VALID_CHANNEL_ID, step: "pitch", owner: "owner-1", provider: "mock", model: "mock", params: {} } };
+      },
+    } as object as DynamoDBDocumentClient;
+    const fakeSsm = {
+      async send() {
+        return { Parameter: { Value: JSON.stringify({ provider: "openrouter", model: "default-live", params: {} }) } };
+      },
+    } as object as SSMClient;
+    const res = await resolveModelUpstream(fakeDoc, fakeSsm, "ModelSetting", "live", VALID_CHANNEL_ID, "pitch", "owner-1");
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.type, "Policy");
+
+    // Different owner's record is ignored and falls back to SSM default
+    const otherOwner = await resolveModelUpstream(fakeDoc, fakeSsm, "ModelSetting", "live", VALID_CHANNEL_ID, "pitch", "owner-2");
+    assert.equal(otherOwner.ok, true);
+    if (otherOwner.ok) assert.equal(otherOwner.data.model, "default-live");
+  });
+
+  it("compensates placeholders and revising state when dispatch fails", async () => {
+    const failedIds: string[] = [];
+    const genInvoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved" }) as never;
+        if (op === "pitchRepo.list") return ok([]) as never;
+        if (op === "pitchRepo.createPlaceholders") return ok(["p1", "p2"]) as never;
+        if (op === "jobs.dispatch") return err("Upstream", "bus down");
+        if (op === "pitchRepo.markFailed") {
+          failedIds.push((payload as { id: string }).id);
+          return ok({ failed: true }) as never;
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const genRes = await generatePitchesCommand(genInvoker, { channelId: "c1", count: 2 }, ctx);
+    assert.equal(genRes.ok, false);
+    assert.deepEqual(failedIds, ["p1", "p2"]);
+
+    const commentCalls: string[] = [];
+    const commentInvoker: Invoker = {
+      async call(_target, op) {
+        commentCalls.push(op);
+        if (op === "pitchRepo.setRevising") return ok({ id: "p1", channelId: "c1", status: "revising" }) as never;
+        if (op === "jobs.dispatch") return err("Upstream", "bus down");
+        if (op === "pitchRepo.revertRevising") return ok({ id: "p1", channelId: "c1", status: "pending_review" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const commentRes = await commentPitchCommand(commentInvoker, { id: "p1", text: "tighter", timestamp: 100 }, ctx);
+    assert.equal(commentRes.ok, false);
+    assert.deepEqual(commentCalls, ["pitchRepo.setRevising", "jobs.dispatch", "pitchRepo.revertRevising"]);
+  });
+
+  it("runGeneratePitchesJob marks all remaining placeholders failed on ai failure and handles dedupe shortfall", async () => {
+    const failedOnAi: string[] = [];
+    const failInvoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible: { bannedTopics: [] } }) as never;
+        if (op === "pitchRepo.listTopics") return ok([]) as never;
+        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "ai.generatePitches") return err("Upstream", "LLM timeout");
+        if (op === "pitchRepo.markFailed") {
+          failedOnAi.push((payload as { id: string }).id);
+          return ok({ failed: true }) as never;
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const failRes = await runGeneratePitchesJob(failInvoker, { channelId: "c1", pitchIds: ["p1", "p2", "p3"], count: 3 }, ctx);
+    assert.equal(failRes.ok, false);
+    assert.deepEqual(failedOnAi, ["p1", "p2", "p3"]);
+
+    const failedShortfall: string[] = [];
+    const shortfallInvoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible: { bannedTopics: [], artStyle: { basePrompt: "oil" } } }) as never;
+        if (op === "pitchRepo.listTopics") return ok([]) as never;
+        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "ai.generatePitches") return ok({ candidates: [{ title: "Only One Candidate Survived Long Enough", topic: "one", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }] }) as never;
+        if (op === "pitch.dedupe") return ok([{ title: "Only One Candidate Survived Long Enough", topicKey: "one", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }]) as never;
+        if (op === "ai.generateConceptThumb") return ok({ key: "pitches/c1/p1/concept-r1.png" }) as never;
+        if (op === "pitchRepo.saveGenerated") return ok({ id: "p1", status: "pending_review" }) as never;
+        if (op === "pitchRepo.markFailed") {
+          failedShortfall.push((payload as { id: string }).id);
+          return ok({ failed: true }) as never;
+        }
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const okRes = await runGeneratePitchesJob(shortfallInvoker, { channelId: "c1", pitchIds: ["p1", "p2", "p3"], count: 3 }, ctx);
+    assert.equal(okRes.ok, true);
+    assert.deepEqual(failedShortfall, ["p2", "p3"]);
+
+    // runRevisePitchJob reverts revising state on AI failure
+    const revCalls: string[] = [];
+    const revFailInvoker: Invoker = {
+      async call(_target, op) {
+        revCalls.push(op);
+        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "revising", revision: 1, title: "T", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }) as never;
+        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "ai.revisePitch") return err("Upstream", "LLM failed");
+        if (op === "pitchRepo.revertRevising") return ok({ id: "p1", status: "pending_review" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const revFail = await runRevisePitchJob(revFailInvoker, { id: "p1", channelId: "c1", text: "fix" }, ctx);
+    assert.equal(revFail.ok, false);
+    assert.ok(revCalls.includes("pitchRepo.revertRevising"));
+  });
+
+  it("rejects non-string or over-length text/hint/reason with Validation without throwing", async () => {
+    let called = false;
+    const invoker: Invoker = {
+      async call() {
+        called = true;
+        return ok({}) as never;
+      },
+    };
+    const badComment = await commentPitchCommand(
+      invoker,
+      { id: VALID_PITCH_ID, text: 5 as never, timestamp: 100 },
+      ctx,
+    );
+    assert.equal(badComment.ok, false);
+    if (!badComment.ok) assert.equal(badComment.error.type, "Validation");
+
+    const longComment = await commentPitchCommand(
+      invoker,
+      { id: VALID_PITCH_ID, text: "a".repeat(2001), timestamp: 100 },
+      ctx,
+    );
+    assert.equal(longComment.ok, false);
+    if (!longComment.ok) assert.equal(longComment.error.type, "Validation");
+
+    const badHint = await generatePitchesCommand(
+      invoker,
+      { channelId: VALID_CHANNEL_ID, count: 1, hint: "a".repeat(2001) },
+      ctx,
+    );
+    assert.equal(badHint.ok, false);
+    if (!badHint.ok) assert.equal(badHint.error.type, "Validation");
+
+    const badReason = await rejectPitchCommand(
+      invoker,
+      { id: VALID_PITCH_ID, timestamp: 100, reason: 42 as never },
+      ctx,
+    );
+    assert.equal(badReason.ok, false);
+    if (!badReason.ok) assert.equal(badReason.error.type, "Validation");
+
+    assert.equal(called, false);
+  });
+
+  it("enforces bible approval gate and in-flight pitch guard and skips already-saved pitches on replay", async () => {
+    // Active channel with unapproved (ready) bible -> Policy
+    const unapprovedInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "ready" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const unapproved = await generatePitchesCommand(unapprovedInvoker, { channelId: "c1", count: 1 }, ctx);
+    assert.equal(unapproved.ok, false);
+    if (!unapproved.ok) assert.equal(unapproved.error.type, "Policy");
+
+    // In-flight generating placeholder exists -> Conflict
+    const inFlightInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved" }) as never;
+        if (op === "pitchRepo.list") return ok([{ id: "p-old", status: "generating" }]) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const conflict = await generatePitchesCommand(inFlightInvoker, { channelId: "c1", count: 1 }, ctx);
+    assert.equal(conflict.ok, false);
+    if (!conflict.ok) assert.equal(conflict.error.type, "Conflict");
+
+    // Replay of runGeneratePitchesJob: Conflict on saveGenerated is counted as saved and does not fail
+    const replayInvoker: Invoker = {
+      async call(_target, op) {
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved", bible: { bannedTopics: [], artStyle: { basePrompt: "oil" } } }) as never;
+        if (op === "pitchRepo.listTopics") return ok([]) as never;
+        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "ai.generatePitches") return ok({ candidates: [{ title: "Why The Galileo Antenna Never Opened Fully", topic: "galileo", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }] }) as never;
+        if (op === "pitch.dedupe") return ok([{ title: "Why The Galileo Antenna Never Opened Fully", topicKey: "galileo", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }]) as never;
+        if (op === "ai.generateConceptThumb") return ok({ key: "pitches/c1/p1/concept-r1.png" }) as never;
+        if (op === "pitchRepo.saveGenerated") return err("Conflict", "Pitch is no longer in the expected state");
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const replay = await runGeneratePitchesJob(replayInvoker, { channelId: "c1", pitchIds: ["p1"], count: 1 }, ctx);
+    assert.equal(replay.ok, true);
+    if (replay.ok) assert.equal(replay.data.saved, 1);
+
+    // Replay of runRevisePitchJob when pitch is no longer revising returns ok without calling AI
+    const revCalls: string[] = [];
+    const revReplayInvoker: Invoker = {
+      async call(_target, op) {
+        revCalls.push(op);
+        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "pending_review", revision: 2 }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const revReplay = await runRevisePitchJob(revReplayInvoker, { id: "p1", channelId: "c1", text: "fix" }, ctx);
+    assert.equal(revReplay.ok, true);
+    assert.deepEqual(revCalls, ["pitchRepo.getById"]);
   });
 });

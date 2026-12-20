@@ -47,13 +47,13 @@ export const PitchFailureSchema = z.object({
 export const GeneratePitchesRequestSchema = z
   .object({
     count: z.number().int().min(1).max(10),
-    hint: z.string().trim().min(1).optional(),
+    hint: z.string().trim().min(1).max(2000, "hint must be at most 2000 characters").optional(),
   })
   .strict();
 
 export const CommentPitchRequestSchema = z
   .object({
-    text: z.string().trim().min(1, "Comment text is required"),
+    text: z.string().trim().min(1, "Comment text is required").max(2000, "text must be at most 2000 characters"),
     timestamp: TimestampSchema,
   })
   .strict();
@@ -61,27 +61,36 @@ export const CommentPitchRequestSchema = z
 export const ApproveRejectPitchRequestSchema = z
   .object({
     timestamp: TimestampSchema,
-    reason: z.string().trim().min(1).optional(),
+    reason: z.string().trim().min(1).max(2000, "reason must be at most 2000 characters").optional(),
   })
   .strict();
 
 export const BatchPitchesRequestSchema = z
   .object({
-    approve: z.array(z.string().min(1)).min(1).optional(),
-    reject: z.array(z.string().min(1)).min(1).optional(),
-    comments: z.record(z.string().min(1), z.string().trim().min(1)).optional(),
-    timestamp: TimestampSchema,
+    approve: z.array(UlidSchema).min(1).max(20).optional(),
+    reject: z.array(UlidSchema).min(1).max(20).optional(),
+    comments: z.record(UlidSchema, z.string().trim().min(1).max(2000)).optional(),
+    timestamp: TimestampSchema.optional(),
   })
   .strict()
   .superRefine((val, ctx) => {
     const approveIds = val.approve ?? [];
     const rejectIds = val.reject ?? [];
     const commentIds = Object.keys(val.comments ?? {});
+    const total = approveIds.length + rejectIds.length + commentIds.length;
 
-    if (approveIds.length === 0 && rejectIds.length === 0 && commentIds.length === 0) {
+    if (total === 0) {
       ctx.addIssue({
         code: "custom",
         message: "At least one approve, reject, or comment decision is required",
+      });
+      return;
+    }
+
+    if (total > 20) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Batch request may contain at most 20 items",
       });
       return;
     }
@@ -97,6 +106,19 @@ export const BatchPitchesRequestSchema = z
       seen.add(id);
     }
   });
+
+// Outbound batch outcome DTO schema
+export const BatchPitchOutcomeSchema = z
+  .object({
+    id: UlidSchema,
+    action: z.enum(["approve", "reject", "comment"]),
+    ok: z.boolean(),
+    status: z.string().optional(),
+    error: z.string().optional(),
+  })
+  .strict();
+
+export const BatchPitchesResponseSchema = z.array(BatchPitchOutcomeSchema);
 
 // Outbound public DTO schema (strict; excludes storage-only owner, statusCreatedAt, lastEditor, rejectReason)
 export const PitchDtoSchema = z
@@ -133,7 +155,10 @@ export const PitchTableSchema = defineDynamoTable({
   hashKey: "channelId",
   rangeKey: "id",
   recordSchema: PitchRecordSchema,
-  gsis: [{ name: "byStatus", hashKey: "owner", rangeKey: "statusCreatedAt" }],
+  gsis: [
+    { name: "byStatus", hashKey: "owner", rangeKey: "statusCreatedAt" },
+    { name: "byId", hashKey: "id" },
+  ],
   buildKey: (key: { channelId: string; id: string }) => ({
     channelId: key.channelId,
     id: key.id,

@@ -1,9 +1,10 @@
-// External AWS S3 client and presigner
+// External AWS DynamoDB query command and S3 client/presigner
+import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { GetObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 // Shared response helpers and request context
-import { err, ok, type LayerResponse, type RequestContext } from "@vf/shared";
+import { err, ok, parseJsonValue, type JsonValue, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Runtime CQRS read model enforcing PitchTableSchema validation on reads
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
@@ -12,14 +13,33 @@ import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 import { toPitchDto, type PitchDto } from "@vf/pitches/domain/pitch.domain";
 import { PitchTableSchema, type PitchRecordContract } from "@vf/pitches/domain/pitches.contract";
 
-const PITCH_STATUSES = [
-  "pending_review",
-  "generating",
-  "revising",
-  "approved",
-  "rejected",
-  "failed",
-] as const;
+const MAX_TOPIC_KEYS = 200;
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+
+// Encode a DynamoDB ExclusiveStartKey as an opaque base64url cursor
+function encodeCursor(key: Record<string, string | number>): string {
+  return Buffer.from(JSON.stringify(key), "utf8").toString("base64url");
+}
+
+// Decode and validate a base64url pagination cursor
+function decodeCursor(raw: string): Record<string, string | number> | null {
+  if (!raw || raw.length > 2048 || !BASE64URL_RE.test(raw)) return null;
+  let parsed: JsonValue;
+  try {
+    parsed = parseJsonValue(Buffer.from(raw, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const entries = Object.entries(parsed);
+  if (entries.length === 0) return null;
+  const out: Record<string, string | number> = {};
+  for (const [k, v] of entries) {
+    if (typeof v !== "string" && typeof v !== "number") return null;
+    out[k] = v;
+  }
+  return out;
+}
 
 // Presign an S3 concept thumbnail key for 15 minutes
 async function presignThumb(s3: S3Client, bucket: string, key?: string): Promise<string | undefined> {
@@ -27,22 +47,41 @@ async function presignThumb(s3: S3Client, bucket: string, key?: string): Promise
   return getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 900 });
 }
 
-// Fetch the last 200 topicKeys for a channel for dedupe
+// Fetch the newest 200 topicKeys for a channel for dedupe (descending, projected, paged)
 export async function listTopicKeys(
   client: DynamoReadClient,
   tableName: string,
   channelId: string,
 ): Promise<LayerResponse<string[]>> {
-  const model = new DynamoReadModel(client, tableName, PitchTableSchema);
-  const res = await model.query({
-    KeyConditionExpression: "channelId = :cid",
-    ExpressionAttributeValues: { ":cid": channelId },
-    Limit: 200,
-  });
-  if (!res.ok) return res;
-  const topics = res.data.items
-    .map((item) => item.topicKey)
-    .filter((t): t is string => typeof t === "string" && t.length > 0);
+  const topics: string[] = [];
+  let exclusiveStartKey: Record<string, string | number> | undefined;
+
+  while (topics.length < MAX_TOPIC_KEYS) {
+    const res = await client.send(
+      new QueryCommand({
+        TableName: tableName,
+        KeyConditionExpression: "channelId = :cid",
+        ExpressionAttributeValues: { ":cid": channelId },
+        ScanIndexForward: false,
+        ProjectionExpression: "topicKey",
+        FilterExpression: "attribute_exists(topicKey)",
+        Limit: MAX_TOPIC_KEYS - topics.length,
+        ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
+      }),
+    );
+
+    for (const item of res.Items ?? []) {
+      const tk = (item as { topicKey?: JsonValue }).topicKey;
+      if (typeof tk === "string" && tk.length > 0) {
+        topics.push(tk);
+        if (topics.length >= MAX_TOPIC_KEYS) break;
+      }
+    }
+
+    if (!res.LastEvaluatedKey) break;
+    exclusiveStartKey = res.LastEvaluatedKey;
+  }
+
   return ok(topics);
 }
 
@@ -60,7 +99,7 @@ export async function getPitchRecordByKey(
   return ok(res.data);
 }
 
-// Find a pitch record owned by the caller using the byStatus GSI (validated by DynamoReadModel)
+// Find a pitch record owned by the caller in one Query on the byId GSI
 export async function findPitchById(
   client: DynamoReadClient,
   tableName: string,
@@ -68,18 +107,16 @@ export async function findPitchById(
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchRecordContract | null>> {
   const model = new DynamoReadModel(client, tableName, PitchTableSchema);
-  for (const status of PITCH_STATUSES) {
-    const res = await model.query({
-      IndexName: "byStatus",
-      KeyConditionExpression: "#owner = :owner AND begins_with(statusCreatedAt, :prefix)",
-      ExpressionAttributeNames: { "#owner": "owner" },
-      ExpressionAttributeValues: { ":owner": ctx.ownerId, ":prefix": `${status}#` },
-    });
-    if (!res.ok) return res;
-    const hit = res.data.items.find((item) => item.id === id);
-    if (hit) return ok(hit);
-  }
-  return ok(null);
+  const res = await model.query({
+    IndexName: "byId",
+    KeyConditionExpression: "id = :id",
+    ExpressionAttributeValues: { ":id": id },
+    Limit: 1,
+  });
+  if (!res.ok) return res;
+  const hit = res.data.items[0];
+  if (!hit || hit.owner !== ctx.ownerId) return ok(null);
+  return ok(hit);
 }
 
 // Get a single pitch with a presigned concept thumbnail URL
@@ -98,31 +135,63 @@ export async function getPitchById(
   return ok(toPitchDto(found.data, url));
 }
 
-// List pitches by status (newest first) and optional channelId via byStatus GSI
+// List pitches by status (newest first) with optional channelId filter and opaque cursor pagination
 export async function listPitches(
   client: DynamoReadClient,
   s3: S3Client,
   tableName: string,
   bucket: string,
-  input: { status: string; channelId?: string; limit?: number },
+  input: { status: string; channelId?: string; limit?: number; cursor?: string },
   ctx: RequestContext,
-): Promise<LayerResponse<PitchDto[]>> {
+): Promise<LayerResponse<{ items: PitchDto[]; nextCursor?: string }>> {
+  let exclusiveStartKey: Record<string, string | number> | undefined;
+  if (input.cursor !== undefined) {
+    const decoded = decodeCursor(input.cursor);
+    if (!decoded) return err("Validation", "Invalid cursor");
+    exclusiveStartKey = decoded;
+  }
+
+  const limit = input.limit ?? 50;
   const model = new DynamoReadModel(client, tableName, PitchTableSchema);
-  const res = await model.query({
-    IndexName: "byStatus",
-    KeyConditionExpression: "#owner = :owner AND begins_with(statusCreatedAt, :prefix)",
-    ExpressionAttributeNames: { "#owner": "owner" },
-    ExpressionAttributeValues: { ":owner": ctx.ownerId, ":prefix": `${input.status}#` },
-    ScanIndexForward: false,
-    Limit: input.limit ?? 50,
-  });
-  if (!res.ok) return res;
-  const rows = res.data.items.filter((r) =>
-    input.channelId ? r.channelId === input.channelId : true,
-  );
+  const collected: PitchRecordContract[] = [];
+  let lastKey: Record<string, string | number> | undefined;
+
+  while (collected.length < limit) {
+    const res = await model.query({
+      IndexName: "byStatus",
+      KeyConditionExpression: "#owner = :owner AND begins_with(statusCreatedAt, :prefix)",
+      ...(input.channelId ? { FilterExpression: "channelId = :cid" } : {}),
+      ExpressionAttributeNames: { "#owner": "owner" },
+      ExpressionAttributeValues: {
+        ":owner": ctx.ownerId,
+        ":prefix": `${input.status}#`,
+        ...(input.channelId ? { ":cid": input.channelId } : {}),
+      },
+      ScanIndexForward: false,
+      Limit: limit - collected.length,
+      ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
+    });
+    if (!res.ok) return res;
+
+    for (const row of res.data.items) {
+      if (!input.channelId || row.channelId === input.channelId) {
+        collected.push(row);
+        if (collected.length >= limit) break;
+      }
+    }
+
+    lastKey = res.data.lastEvaluatedKey;
+    if (!lastKey) break;
+    exclusiveStartKey = lastKey;
+  }
+
   const dtos: PitchDto[] = [];
-  for (const row of rows) {
+  for (const row of collected) {
     dtos.push(toPitchDto(row, await presignThumb(s3, bucket, row.conceptThumbKey)));
   }
-  return ok(dtos);
+
+  return ok({
+    items: dtos,
+    ...(lastKey ? { nextCursor: encodeCursor(lastKey) } : {}),
+  });
 }

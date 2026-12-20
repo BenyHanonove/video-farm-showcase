@@ -1,5 +1,9 @@
-// Chat message type
+// Chat message type and untrusted delimiter helpers
 import type { ChatMessage } from "@vf/providers/clients/src/types/providers.types";
+import {
+  UNTRUSTED_DATA_INSTRUCTION,
+  wrapUntrusted,
+} from "@vf/providers/prompts/src/promptDelimiters.helper";
 
 // Build prompt to generate an initial channel bible as strict JSON
 export function buildBiblePrompt(input: {
@@ -8,15 +12,15 @@ export function buildBiblePrompt(input: {
   language: string;
   hint?: string;
 }): ChatMessage[] {
-  const hintLine = input.hint ? `\nOwner hint: ${input.hint}` : "";
+  const hintLine = input.hint ? `\nOwner hint:\n${wrapUntrusted(input.hint)}` : "";
   return [
     {
       role: "system",
-      content: "You design structured YouTube channel bibles. Return valid JSON only matching ChannelBibleDto.",
+      content: `You design structured YouTube channel bibles. Return valid JSON only matching ChannelBibleDto. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
-      content: `Create a channel bible for "${input.name}".\nNiche seed: ${input.nicheSeed}\nLanguage: ${input.language}${hintLine}`,
+      content: `Create a channel bible for:\n${wrapUntrusted(input.name)}\nNiche seed:\n${wrapUntrusted(input.nicheSeed)}\nLanguage:\n${wrapUntrusted(input.language)}${hintLine}`,
     },
   ];
 }
@@ -29,11 +33,11 @@ export function buildBibleRevisionPrompt(input: {
   return [
     {
       role: "system",
-      content: "You revise an existing YouTube channel bible JSON according to the owner's comment. Return valid JSON only.",
+      content: `You revise an existing YouTube channel bible JSON according to the owner's comment. Return valid JSON only. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
-      content: `Current bible:\n${input.currentBibleJson}\n\nOwner comment: ${input.comment}`,
+      content: `Current bible:\n${wrapUntrusted(input.currentBibleJson)}\n\nOwner comment:\n${wrapUntrusted(input.comment)}`,
     },
   ];
 }

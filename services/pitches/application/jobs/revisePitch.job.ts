@@ -1,20 +1,33 @@
-// Shared invoker port, response types, and config types
-import type { Invoker, LayerResponse, ModelStepConfig, RequestContext } from "@vf/shared";
+// Shared invoker port, response helpers, and config types
+import { ok, type Invoker, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
 
 // Domain pitch types
 import type { PitchBrief, PitchDto } from "@vf/pitches/domain/pitch.domain";
 
-// Background job: revise pitch title/brief/thumbnail and return to pending_review
+// Background job: revise pitch title/brief/thumbnail and return to pending_review (revert revising on failure)
 export async function runRevisePitchJob(
   invoker: Invoker,
   input: { id: string; channelId: string; text: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
+  const fail = async <T>(res: LayerResponse<T>): Promise<LayerResponse<PitchDto>> => {
+    if (!res.ok) {
+      await invoker.call("infrastructure", "pitchRepo.revertRevising", {
+        id: input.id,
+        channelId: input.channelId,
+      }, ctx);
+      return res;
+    }
+    return res as object as LayerResponse<PitchDto>;
+  };
+
   const pitch = await invoker.call<PitchDto>("infrastructure", "pitchRepo.getById", { id: input.id }, ctx);
-  if (!pitch.ok) return pitch;
+  if (!pitch.ok) return fail(pitch);
+  // Idempotent replay: pitch already left revising state
+  if (pitch.data.status !== "revising") return ok(pitch.data);
 
   const setting = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "revision" }, ctx);
-  if (!setting.ok) return setting;
+  if (!setting.ok) return fail(setting);
 
   const revised = await invoker.call<{ title: string; brief: PitchBrief }>("infrastructure", "ai.revisePitch", {
     title: pitch.data.title ?? "",
@@ -22,10 +35,10 @@ export async function runRevisePitchJob(
     comment: input.text,
     setting: setting.data,
   }, ctx);
-  if (!revised.ok) return revised;
+  if (!revised.ok) return fail(revised);
 
   const imageModel = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "image" }, ctx);
-  if (!imageModel.ok) return imageModel;
+  if (!imageModel.ok) return fail(imageModel);
 
   const nextRev = pitch.data.revision + 1;
   const thumb = await invoker.call<{ key: string }>("infrastructure", "ai.generateConceptThumb", {
@@ -35,9 +48,9 @@ export async function runRevisePitchJob(
     prompt: revised.data.title,
     setting: imageModel.data,
   }, ctx);
-  if (!thumb.ok) return thumb;
+  if (!thumb.ok) return fail(thumb);
 
-  return invoker.call<PitchDto>("infrastructure", "pitchRepo.saveRevision", {
+  const saved = await invoker.call<PitchDto>("infrastructure", "pitchRepo.saveRevision", {
     channelId: input.channelId,
     id: input.id,
     revision: nextRev,
@@ -46,4 +59,9 @@ export async function runRevisePitchJob(
     conceptThumbKey: thumb.data.key,
     comment: input.text,
   }, ctx);
+  if (!saved.ok) {
+    if (saved.error.type === "Conflict") return ok(pitch.data);
+    return fail(saved);
+  }
+  return saved;
 }

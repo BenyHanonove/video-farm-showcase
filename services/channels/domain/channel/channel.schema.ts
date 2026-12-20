@@ -22,11 +22,13 @@ export const ChannelStatusSchema = z.enum(["draft", "active", "paused"]);
 // Inbound request DTO schemas (strict to reject unexpected fields)
 export const CreateChannelRequestSchema = z
   .object({
-    name: z.string().trim().min(1, "Channel name is required"),
-    nicheSeed: z.string().trim().min(1, "Channel nicheSeed is required"),
+    name: z.string().trim().min(1, "Channel name is required").max(100, "Channel name must be at most 100 characters"),
+    nicheSeed: z.string().trim().min(1, "Channel nicheSeed is required").max(500, "Channel nicheSeed must be at most 500 characters"),
     language: z
       .string()
       .trim()
+      .min(2)
+      .max(16)
       .regex(/^[a-z]{2}(-[A-Z]{2})?$/, "language must be a valid ISO code like 'en' or 'en-US'")
       .default("en"),
   })
@@ -41,6 +43,7 @@ export const ChannelDtoSchema = z
     nicheSeed: z.string().min(1),
     status: ChannelStatusSchema,
     bibleStatus: BibleStatusSchema,
+    bibleError: z.string().max(1000).optional(),
     bible: ChannelBibleSchema.optional(),
     bibleRevisions: z.array(BibleRevisionSchema).optional(),
     youtubeLinked: z.boolean(),

@@ -5,11 +5,14 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelStep, type ModelStepConfig, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelStep, type ModelStepConfig, type ProviderName, type Stage } from "@vf/shared";
 
-// Runtime layer handler wrapper and CQRS DynamoDB client interfaces
+// Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
+  createCachedReader,
   createLayerHandler,
+  createSsmSecureReader,
+  resolveProviderKey,
   type DynamoReadClient,
   type DynamoWriteClient,
 } from "@vf/runtime";
@@ -25,6 +28,7 @@ import {
 } from "@vf/channels/infrastructure/channel/read.repository";
 import {
   approveBible,
+  markBibleFailed,
   putChannel,
   saveBible,
   setBibleGenerating,
@@ -53,6 +57,8 @@ const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
 const modelTable = process.env[EnvKey.ModelTableName] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
+const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
+const resolveKey = (provider: ProviderName) => resolveProviderKey(provider, stage, cachedSecretReader);
 
 // Composition root for vf-[dev-]channels-infrastructure
 export const handler = createLayerHandler({
@@ -66,25 +72,34 @@ export const handler = createLayerHandler({
       writeClient,
       readClient,
       channelTable,
-      payload as { id: string; bible: ChannelBible; comment?: string; timestamp?: number; lastEditor: LastEditor },
+      payload as {
+        id: string;
+        bible: ChannelBible;
+        comment?: string;
+        timestamp?: number;
+        lastEditor: LastEditor;
+        mode?: "job" | "edit";
+      },
       ctx,
     ),
   "channelRepo.approveBible": (payload, ctx) =>
     approveBible(writeClient, channelTable, payload as { id: string; timestamp: number }, ctx),
-  "modelRepo.put": (payload) =>
-    putModelSetting(writeClient, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig),
-  "modelRepo.resolveStep": (payload) => {
+  "channelRepo.markBibleFailed": (payload, ctx) =>
+    markBibleFailed(writeClient, channelTable, payload as { id: string; message: string }, ctx),
+  "modelRepo.put": (payload, ctx) =>
+    putModelSetting(writeClient, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig, ctx),
+  "modelRepo.resolveStep": (payload, ctx) => {
     const p = payload as { channelId: string; step: ModelStep };
-    return resolveModelStep(readClient, ssm, modelTable, stage, p.channelId, p.step);
+    return resolveModelStep(readClient, ssm, modelTable, stage, p.channelId, p.step, ctx);
   },
-  "modelRepo.listEffective": (payload) =>
-    listEffectiveModels(readClient, ssm, modelTable, stage, (payload as { channelId: string }).channelId),
+  "modelRepo.listEffective": (payload, ctx) =>
+    listEffectiveModels(readClient, ssm, modelTable, stage, (payload as { channelId: string }).channelId, ctx),
   "modelRepo.isModelValid": (payload) =>
     aiIsModelValid(payload as { provider: "mock" | "openrouter"; model: string }),
   "ai.generateBible": (payload) =>
-    aiGenerateBible(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }),
+    aiGenerateBible(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }, resolveKey),
   "ai.reviseBible": (payload) =>
-    aiReviseBible(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }),
+    aiReviseBible(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }, resolveKey),
   "ai.listModels": (payload) => aiListModels((payload ?? {}) as { output?: string }),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue | object };

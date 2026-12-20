@@ -70,11 +70,12 @@ const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/yt-analytics-monetary.readonly",
 ];
 
-// Build Google OAuth consent URL with offline access and forced consent prompt
+// Build Google OAuth consent URL with offline access, forced consent prompt, and S256 PKCE challenge
 export function buildYoutubeConsentUrl(input: {
   clientId: string;
   redirectUri: string;
   state: string;
+  codeChallenge: string;
 }): string {
   const params = new URLSearchParams({
     client_id: input.clientId,
@@ -84,6 +85,8 @@ export function buildYoutubeConsentUrl(input: {
     access_type: "offline",
     prompt: "consent",
     state: input.state,
+    code_challenge: input.codeChallenge,
+    code_challenge_method: "S256",
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 }

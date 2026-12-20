@@ -17,7 +17,7 @@ export const createChannelPostRoute: RouteDefinition = {
   path: "/channels",
   async handler({ event, invoker, ctx }) {
     const parsed = parseJsonBody(event.body);
-    if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
+    if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, parsed.message, null);
 
     const dto = parseInputDto(CreateChannelRequestSchema, parsed.data, "CreateChannelRequest");
     if (!dto.ok) return layerErrorToHttp(dto);
