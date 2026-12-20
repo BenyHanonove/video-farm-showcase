@@ -8,6 +8,7 @@ import {
   buildBibleRevisionPrompt,
   createProviders,
   ModelsCache,
+  type OpenRouterModel,
   type OutputModality,
 } from "@vf/providers";
 
@@ -78,7 +79,7 @@ export async function aiIsModelValid(input: {
 }
 
 // List models optionally filtered by output modality
-export async function aiListModels(input: { output?: string }): Promise<LayerResponse<unknown>> {
+export async function aiListModels(input: { output?: string }): Promise<LayerResponse<OpenRouterModel[]>> {
   const out = input.output as OutputModality | undefined;
   const models = await modelsCache.list(out);
   return ok(models);

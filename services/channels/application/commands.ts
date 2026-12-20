@@ -158,7 +158,7 @@ export async function setModelCommand(
   invoker: Invoker,
   input: { channelId: string; step: string; provider?: unknown; model?: unknown; params?: unknown; fallbackModel?: unknown },
   ctx: RequestContext,
-): Promise<LayerResponse<unknown>> {
+): Promise<LayerResponse<JsonValue | object>> {
   const { channelId, step, ...body } = input;
   const validated = await invoker.call<ValidatedSetModel>("domain", "channel.validateSetModel", {
     step,

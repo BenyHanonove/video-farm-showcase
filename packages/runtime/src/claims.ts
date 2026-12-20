@@ -9,7 +9,7 @@ export interface AuthClaims {
 }
 
 // Parse Cognito group claims from array or serialized string forms
-function parseGroups(raw: unknown): string[] {
+function parseGroups(raw: string | number | boolean | string[] | undefined): string[] {
   if (Array.isArray(raw)) {
     return raw.filter((item): item is string => typeof item === "string");
   }

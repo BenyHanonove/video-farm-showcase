@@ -1,3 +1,6 @@
+// Shared strict JSON types (no unknown/any)
+import type { JsonObject } from "@vf/shared/json-types";
+
 // Shared fetch signature for injectable HTTP fixtures in unit tests
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -42,7 +45,7 @@ export interface ChatRequest {
   model: string;
   messages: ChatMessage[];
   json?: boolean;
-  params?: Record<string, unknown>;
+  params?: JsonObject;
   fallbackModel?: string;
 }
 
@@ -50,7 +53,7 @@ export interface ImageRequest {
   model: string;
   prompt: string;
   size: string;
-  params?: Record<string, unknown>;
+  params?: JsonObject;
   fallbackModel?: string;
 }
 
@@ -58,7 +61,7 @@ export interface SpeechRequest {
   model: string;
   voice: string;
   text: string;
-  params?: Record<string, unknown>;
+  params?: JsonObject;
   fallbackModel?: string;
 }
 

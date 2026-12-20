@@ -1,5 +1,5 @@
-// Shared typed errors and retry/timeout primitives (no AWS imports)
-import { DomainException } from "@vf/shared";
+// Shared typed errors, strict JSON types, and retry/timeout primitives (no AWS imports)
+import { DomainException, type JsonObject } from "@vf/shared";
 import { TimeoutError, withRetry } from "@vf/runtime/retry";
 
 // Provider interfaces and injectable fetch type
@@ -75,23 +75,20 @@ function parseRetryAfterMs(headerValue: string | null): number | undefined {
 }
 
 // Classify errors eligible for retry (HTTP 429/5xx, network errors, TimeoutError)
-function isRetryableOpenRouterError(error: unknown): boolean {
+function isRetryableOpenRouterError(error: Error & { code?: string }): boolean {
   if (error instanceof DomainException) return false;
   if (error instanceof OpenRouterHttpError) return error.retryable;
   if (error instanceof TimeoutError) return true;
   if (error instanceof TypeError) return true;
-  if (typeof error === "object" && error !== null) {
-    const candidate = error as { name?: unknown; code?: unknown };
-    if (
-      candidate.name === "TimeoutError" ||
-      candidate.name === "AbortError" ||
-      candidate.name === "FetchError"
-    ) {
-      return true;
-    }
-    if (typeof candidate.code === "string" && NETWORK_ERROR_CODES.has(candidate.code)) {
-      return true;
-    }
+  if (
+    error.name === "TimeoutError" ||
+    error.name === "AbortError" ||
+    error.name === "FetchError"
+  ) {
+    return true;
+  }
+  if (typeof error.code === "string" && NETWORK_ERROR_CODES.has(error.code)) {
+    return true;
   }
   return false;
 }
@@ -134,7 +131,7 @@ async function fetchWithRetry(
   fetchFn: FetchLike,
   url: string,
   apiKey: string,
-  body: Record<string, unknown>,
+  body: JsonObject,
   op: string,
   options: OpenRouterResilienceOptions,
 ): Promise<Response> {
@@ -190,7 +187,7 @@ async function fetchWithFallback(
   op: string,
   primaryModel: string,
   fallbackModel: string | undefined,
-  buildBody: (model: string) => Record<string, unknown>,
+  buildBody: (model: string) => JsonObject,
   options: OpenRouterResilienceOptions,
 ): Promise<Response> {
   try {
@@ -236,7 +233,7 @@ export class OpenRouterChatProvider implements ChatProvider {
       req.fallbackModel ?? this.options.fallbackModel,
       (model) => ({
         model,
-        messages: req.messages,
+        messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
         ...(req.json ? { response_format: { type: "json_object" } } : {}),
         ...(req.params ?? {}),
       }),

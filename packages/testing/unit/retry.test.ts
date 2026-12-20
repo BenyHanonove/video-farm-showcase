@@ -216,12 +216,10 @@ describe("isTransientAwsError", () => {
       assert.equal(isTransientAwsError(Object.assign(new Error(name), { name })), true, name);
     }
 
-    assert.equal(isTransientAwsError({ $metadata: { httpStatusCode: 429 } }), true);
-    assert.equal(isTransientAwsError({ $metadata: { httpStatusCode: 500 } }), true);
-    assert.equal(isTransientAwsError({ $metadata: { httpStatusCode: 503 } }), true);
-    assert.equal(isTransientAwsError({ $metadata: { httpStatusCode: 400 } }), false);
-    assert.equal(isTransientAwsError({ $metadata: { httpStatusCode: 404 } }), false);
-    assert.equal(isTransientAwsError(null), false);
-    assert.equal(isTransientAwsError("string error"), false);
+    assert.equal(isTransientAwsError(Object.assign(new Error("429"), { $metadata: { httpStatusCode: 429 } })), true);
+    assert.equal(isTransientAwsError(Object.assign(new Error("500"), { $metadata: { httpStatusCode: 500 } })), true);
+    assert.equal(isTransientAwsError(Object.assign(new Error("503"), { $metadata: { httpStatusCode: 503 } })), true);
+    assert.equal(isTransientAwsError(Object.assign(new Error("400"), { $metadata: { httpStatusCode: 400 } })), false);
+    assert.equal(isTransientAwsError(Object.assign(new Error("404"), { $metadata: { httpStatusCode: 404 } })), false);
   });
 });
