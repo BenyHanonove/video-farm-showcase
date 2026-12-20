@@ -79,3 +79,15 @@ export interface Invoker {
 export interface LayerClient {
   call<Res>(op: string, payload: JsonValue | object): Promise<LayerResponse<Res>>;
 }
+
+// Layer operation payload value
+export type LayerPayload = JsonValue | object;
+
+// Single layer operation handler signature
+export type OpHandler<P = LayerPayload, R = LayerPayload | void | undefined> = (
+  payload: P,
+  ctx: RequestContext,
+) => Promise<LayerResponse<R>>;
+
+// Map of operation names to their handlers
+export type LayerRegistry = Record<string, OpHandler<LayerPayload, LayerPayload | void | undefined>>;

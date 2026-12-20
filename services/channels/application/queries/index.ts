@@ -1,0 +1,20 @@
+// Shared types
+import type { Invoker, LayerRegistry } from "@vf/shared";
+
+// Query handlers
+import { getChannelQuery } from "@vf/channels/application/queries/channel/channel.get";
+import { listChannelsQuery } from "@vf/channels/application/queries/channel/channel.list";
+import { getChannelModelsQuery } from "@vf/channels/application/queries/model/model.get";
+import { listModelsQuery } from "@vf/channels/application/queries/model/models.list";
+
+// Register all channels query handlers
+export function channelsQueries(invoker: Invoker): LayerRegistry {
+  return {
+    "channels.query.list": (_payload, ctx) => listChannelsQuery(invoker, ctx),
+    "channels.query.get": (payload, ctx) => getChannelQuery(invoker, payload as { id: string }, ctx),
+    "channels.query.models": (payload, ctx) =>
+      getChannelModelsQuery(invoker, payload as { channelId: string }, ctx),
+    "channels.query.listModels": (payload, ctx) =>
+      listModelsQuery(invoker, payload as { output?: string }, ctx),
+  };
+}

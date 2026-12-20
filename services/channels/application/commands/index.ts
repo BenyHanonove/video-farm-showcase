@@ -1,0 +1,31 @@
+// Shared types
+import type { Invoker, JsonValue, LayerRegistry } from "@vf/shared";
+
+// Domain input types
+import type { CreateChannelInput } from "@vf/channels/domain/channel.domain";
+
+// Command handlers
+import { approveBibleCommand } from "@vf/channels/application/commands/bible/bible.approve";
+import { editBibleCommand } from "@vf/channels/application/commands/bible/bible.edit";
+import { generateBibleCommand } from "@vf/channels/application/commands/bible/bible.generate";
+import { reviseBibleCommand } from "@vf/channels/application/commands/bible/bible.revise";
+import { createChannelCommand } from "@vf/channels/application/commands/channel/channel.create";
+import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
+
+// Register all channels command handlers
+export function channelsCommands(invoker: Invoker): LayerRegistry {
+  return {
+    "channels.command.create": (payload, ctx) =>
+      createChannelCommand(invoker, payload as CreateChannelInput, ctx),
+    "channels.command.generateBible": (payload, ctx) =>
+      generateBibleCommand(invoker, payload as { id: string; hint?: string }, ctx),
+    "channels.command.reviseBible": (payload, ctx) =>
+      reviseBibleCommand(invoker, payload as { id: string; text: string; timestamp: number }, ctx),
+    "channels.command.editBible": (payload, ctx) =>
+      editBibleCommand(invoker, payload as { id: string; bible: JsonValue; timestamp: number }, ctx),
+    "channels.command.approveBible": (payload, ctx) =>
+      approveBibleCommand(invoker, payload as { id: string; timestamp: number }, ctx),
+    "channels.command.setModel": (payload, ctx) =>
+      setModelCommand(invoker, payload as { channelId: string; step: string }, ctx),
+  };
+}
