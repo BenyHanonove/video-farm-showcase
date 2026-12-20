@@ -16,14 +16,16 @@ import { createLayerHandler } from "@vf/runtime";
 // Domain video types
 import type { RawScene, VideoStatus } from "@vf/production/domain/video";
 
-// Infrastructure repository and build step operations
+// Infrastructure CQRS repositories and build step operations
+import {
+  getVideoById,
+  listCostEntries,
+  listVideos,
+} from "@vf/production/infrastructure/video-read-repo";
 import {
   addReviewComment,
   approveVideo,
   createQueuedVideo,
-  getVideoById,
-  listCostEntries,
-  listVideos,
   markQueuedFailed,
   markVideoFailed,
   markVideoPublished,
@@ -31,7 +33,7 @@ import {
   setExecutionArn,
   setQueuedForRetry,
   updateVideoStatus,
-} from "@vf/production/infrastructure/video-repo";
+} from "@vf/production/infrastructure/video-write-repo";
 import {
   buildEnqueueRender,
   buildFinalize,
@@ -75,7 +77,7 @@ const deps: BuildDeps = {
 // Composition root for vf-[dev-]production-infrastructure
 export const handler = createLayerHandler({
   "videoRepo.createQueued": (payload, ctx) =>
-    createQueuedVideo(deps.doc, deps.videoTable, payload as { channelId: string; pitchId: string }, ctx),
+    createQueuedVideo(deps.doc, deps.doc, deps.videoTable, payload as { channelId: string; pitchId: string }, ctx),
   "videoRepo.setExecutionArn": (payload) =>
     setExecutionArn(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string }),
   "videoRepo.updateStatus": (payload) =>
@@ -119,13 +121,13 @@ export const handler = createLayerHandler({
   },
   "fleet.status": () => getFleetStatus(deps.doc, sqs, renderJobTable, renderQueueUrl),
   "videoRepo.approve": (payload, ctx) =>
-    approveVideo(deps.doc, deps.videoTable, payload as { id: string; timestamp: number }, ctx),
+    approveVideo(deps.doc, deps.doc, deps.videoTable, payload as { id: string; timestamp: number }, ctx),
   "videoRepo.addComment": (payload, ctx) =>
-    addReviewComment(deps.doc, deps.videoTable, payload as { id: string; text: string; scope: string; timestamp: number }, ctx),
+    addReviewComment(deps.doc, deps.doc, deps.videoTable, payload as { id: string; text: string; scope: string; timestamp: number }, ctx),
   "videoRepo.reject": (payload, ctx) =>
-    rejectVideo(deps.doc, deps.videoTable, payload as { id: string; timestamp: number; reason?: string }, ctx),
+    rejectVideo(deps.doc, deps.doc, deps.videoTable, payload as { id: string; timestamp: number; reason?: string }, ctx),
   "videoRepo.markPublished": (payload, ctx) =>
-    markVideoPublished(deps.doc, deps.videoTable, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
+    markVideoPublished(deps.doc, deps.doc, deps.videoTable, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
   "drive.uploadFromS3": async (payload) => {
     try {
       return await uploadFromS3Fixture(payload as { channelId: string; videoId: string }, deps.stage);

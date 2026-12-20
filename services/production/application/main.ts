@@ -1,18 +1,20 @@
 // Runtime layer handler and Lambda invoker
 import { createLayerHandler, LambdaInvoker } from "@vf/runtime";
 
-// Application use cases and workflow step handlers
+// Application CQRS queries and commands
 import {
-  approveVideoUseCase,
-  getCostsUseCase,
-  getFleetUseCase,
-  getVideoUseCase,
-  listVideosUseCase,
-  markPublishedUseCase,
-  rejectVideoUseCase,
-  requestChangesUseCase,
-  retryVideoUseCase,
-  startBuildUseCase,
+  getCostsQuery,
+  getFleetQuery,
+  getVideoQuery,
+  listVideosQuery,
+} from "@vf/production/application/queries";
+import {
+  approveVideoCommand,
+  markPublishedCommand,
+  rejectVideoCommand,
+  requestChangesCommand,
+  retryVideoCommand,
+  startBuildCommand,
   stepAssets,
   stepBuildManifest,
   stepEnqueueRender,
@@ -24,7 +26,7 @@ import {
   stepResearch,
   stepScript,
   type BuildInput,
-} from "@vf/production/application/use-cases";
+} from "@vf/production/application/commands";
 
 // Shared invoker reused across warm invocations
 const invoker = new LambdaInvoker();
@@ -32,22 +34,27 @@ const invoker = new LambdaInvoker();
 // Composition root for vf-[dev-]production-application
 export const handler = createLayerHandler({
   "production.command.startBuild": (payload, ctx) =>
-    startBuildUseCase(invoker, payload as { channelId: string; pitchId: string }, ctx),
+    startBuildCommand(invoker, payload as { channelId: string; pitchId: string }, ctx),
   "production.query.list": (payload, ctx) =>
-    listVideosUseCase(invoker, (payload ?? {}) as { channelId?: string; status?: string }, ctx),
-  "production.query.get": (payload, ctx) => getVideoUseCase(invoker, payload as { id: string }, ctx),
-  "production.command.retry": (payload, ctx) => retryVideoUseCase(invoker, payload as { id: string }, ctx),
+    listVideosQuery(invoker, (payload ?? {}) as { channelId?: string; status?: string }, ctx),
+  "production.query.get": (payload, ctx) => getVideoQuery(invoker, payload as { id: string }, ctx),
+  "production.command.retry": (payload, ctx) =>
+    retryVideoCommand(invoker, payload as { id: string; resumeFrom?: string }, ctx),
   "production.command.approve": (payload, ctx) =>
-    approveVideoUseCase(invoker, payload as { id: string; timestamp: number }, ctx),
+    approveVideoCommand(invoker, payload as { id: string; timestamp: number }, ctx),
   "production.command.requestChanges": (payload, ctx) =>
-    requestChangesUseCase(invoker, payload as { id: string; text: string; scope: "metadata" | "thumbnail" | "rebuild"; timestamp: number }, ctx),
+    requestChangesCommand(
+      invoker,
+      payload as { id: string; text: string; scope: "metadata" | "thumbnail" | "rebuild"; timestamp: number },
+      ctx,
+    ),
   "production.command.reject": (payload, ctx) =>
-    rejectVideoUseCase(invoker, payload as { id: string; timestamp: number; reason?: string }, ctx),
+    rejectVideoCommand(invoker, payload as { id: string; timestamp: number; reason?: string }, ctx),
   "production.command.markPublished": (payload, ctx) =>
-    markPublishedUseCase(invoker, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
+    markPublishedCommand(invoker, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
   "production.query.costs": (payload, ctx) =>
-    getCostsUseCase(invoker, (payload ?? {}) as { channelId?: string; from?: string; to?: string }, ctx),
-  "production.query.fleet": (_payload, ctx) => getFleetUseCase(invoker, ctx),
+    getCostsQuery(invoker, (payload ?? {}) as { channelId?: string; from?: string; to?: string }, ctx),
+  "production.query.fleet": (_payload, ctx) => getFleetQuery(invoker, ctx),
   "production.step.loadContext": (payload, ctx) => stepLoadContext(invoker, payload as BuildInput, ctx),
   "production.step.research": (payload, ctx) => stepResearch(invoker, payload as BuildInput, ctx),
   "production.step.script": (payload, ctx) => stepScript(invoker, payload as BuildInput, ctx),

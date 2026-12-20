@@ -1,0 +1,254 @@
+// External schema validation library
+import { z } from "zod";
+
+// Shared DTO primitives and DynamoDB table schema helper
+import {
+  defineDynamoTable,
+  LastEditorSchema,
+  TimestampSchema,
+  UlidSchema,
+} from "@vf/shared";
+
+// Allowed Video lifecycle statuses
+export const VideoStatusSchema = z.enum([
+  "queued",
+  "preparing",
+  "rendering",
+  "archiving",
+  "awaiting_approval",
+  "approved",
+  "published",
+  "changes_requested",
+  "rejected",
+  "failed",
+]);
+
+// Allowed resumable workflow steps for retries
+export const ResumableStepSchema = z.enum([
+  "research",
+  "script",
+  "planScenes",
+  "assets",
+  "finalize",
+  "manifest",
+  "render",
+]);
+
+// Allowed change request scopes
+export const ChangeScopeSchema = z.enum(["metadata", "thumbnail", "rebuild"]);
+
+// Cost entry schema recorded per pipeline step/model invocation
+export const CostEntrySchema = z
+  .object({
+    step: z.string().min(1),
+    provider: z.string().min(1),
+    model: z.string().min(1),
+    usd: z.number().finite().nonnegative(),
+    units: z.number().finite().nonnegative(),
+    key: z.string().optional(),
+  })
+  .strict();
+
+// Build step state schema
+export const StepStateSchema = z
+  .object({
+    status: z.enum(["running", "done", "failed"]),
+    startedAt: z.number().int().nonnegative(),
+    finishedAt: z.number().int().nonnegative().optional(),
+    attempts: z.number().int().nonnegative(),
+    costUsd: z.number().finite().nonnegative(),
+  })
+  .strict();
+
+// Video package metadata schema
+export const VideoPackageSchema = z
+  .object({
+    title: z.string(),
+    description: z.string(),
+    tags: z.array(z.string()),
+    thumbKey: z.string(),
+    thumbText: z.string(),
+    videoKey: z.string(),
+  })
+  .strict();
+
+// Public Video package schema with optional presigned URLs
+export const VideoPackageDtoSchema = VideoPackageSchema.extend({
+  videoUrl: z.string().optional(),
+  thumbUrl: z.string().optional(),
+}).strict();
+
+// Drive archive reference schema
+export const DriveArchiveSchema = z
+  .object({
+    fileId: z.string(),
+    folderId: z.string(),
+    webViewLink: z.string(),
+  })
+  .strict();
+
+// Review comment schema
+export const ReviewCommentSchema = z
+  .object({
+    at: z.number().int().nonnegative(),
+    text: z.string(),
+    scope: z.string(),
+  })
+  .strict();
+
+// Failure metadata schema
+export const VideoFailureSchema = z
+  .object({
+    step: z.string(),
+    message: z.string(),
+  })
+  .strict();
+
+// Inbound request DTO schemas (strict to reject unexpected fields)
+export const RetryVideoRequestSchema = z
+  .object({
+    resumeFrom: ResumableStepSchema.optional(),
+  })
+  .strict();
+
+export const ChangesRequestSchema = z
+  .object({
+    text: z.string().trim().min(1, "Change request text is required").max(2000),
+    scope: ChangeScopeSchema,
+    timestamp: TimestampSchema,
+  })
+  .strict();
+
+export const ApproveRejectVideoRequestSchema = z
+  .object({
+    timestamp: TimestampSchema,
+    reason: z.string().trim().min(1).max(2000).optional(),
+  })
+  .strict();
+
+export const MarkPublishedRequestSchema = z
+  .object({
+    youtubeVideoId: z.string().trim().min(1, "youtubeVideoId is required").max(128),
+    timestamp: TimestampSchema,
+  })
+  .strict();
+
+// Outbound public Video DTO schema (strict; strips owner, lastEditor, executionArn, and raw costs map)
+export const VideoDtoSchema = z
+  .object({
+    id: UlidSchema,
+    channelId: UlidSchema,
+    pitchId: UlidSchema,
+    status: VideoStatusSchema,
+    attempt: z.number().int().positive().optional(),
+    steps: z.record(z.string(), StepStateSchema),
+    scriptKey: z.string().optional(),
+    scenesKey: z.string().optional(),
+    manifestKey: z.string().optional(),
+    sceneCount: z.number().int().nonnegative().optional(),
+    durationSec: z.number().finite().nonnegative().optional(),
+    costEntries: z.array(CostEntrySchema),
+    totalCostUsd: z.number().finite().nonnegative(),
+    package: VideoPackageDtoSchema.optional(),
+    drive: DriveArchiveSchema.optional(),
+    reviewComments: z.array(ReviewCommentSchema),
+    youtubeVideoId: z.string().optional(),
+    failure: VideoFailureSchema.optional(),
+    createdAt: TimestampSchema,
+    timestamp: TimestampSchema,
+  })
+  .strict();
+
+// Full DynamoDB Video record schema (including storage-only fields)
+export const VideoRecordSchema = z
+  .object({
+    owner: z.string().min(1),
+    channelId: z.string().min(1),
+    id: z.string().min(1),
+    pitchId: z.string().min(1),
+    status: VideoStatusSchema,
+    executionArn: z.string().optional(),
+    attempt: z.number().int().positive().optional(),
+    steps: z.record(z.string(), StepStateSchema).default({}),
+    scriptKey: z.string().optional(),
+    scenesKey: z.string().optional(),
+    manifestKey: z.string().optional(),
+    sceneCount: z.number().int().nonnegative().optional(),
+    durationSec: z.number().finite().nonnegative().optional(),
+    costEntries: z.array(CostEntrySchema).default([]),
+    package: VideoPackageSchema.optional(),
+    drive: DriveArchiveSchema.optional(),
+    reviewComments: z.array(ReviewCommentSchema).default([]),
+    youtubeVideoId: z.string().optional(),
+    failure: VideoFailureSchema.optional(),
+    createdAt: TimestampSchema,
+    timestamp: TimestampSchema,
+    lastEditor: LastEditorSchema,
+  })
+  .strict();
+
+// Declarative DynamoDB table schema for videos
+export const VideoTableSchema = defineDynamoTable({
+  logicalName: "Video",
+  hashKey: "channelId",
+  rangeKey: "id",
+  recordSchema: VideoRecordSchema,
+  buildKey: (key: { channelId: string; id: string }) => ({
+    channelId: key.channelId,
+    id: key.id,
+  }),
+});
+
+// Allowed RenderJob lifecycle statuses
+export const RenderJobStatusSchema = z.enum(["queued", "running", "done", "failed"]);
+
+// Outbound public RenderJob DTO schema
+export const RenderJobDtoSchema = z
+  .object({
+    id: UlidSchema,
+    videoId: UlidSchema,
+    channelId: UlidSchema,
+    status: RenderJobStatusSchema,
+    attempts: z.number().int().nonnegative(),
+    manifestKey: z.string().min(1),
+    outputKey: z.string().min(1),
+    enqueuedAt: TimestampSchema,
+    startedAt: TimestampSchema.optional(),
+    finishedAt: TimestampSchema.optional(),
+    error: z.string().optional(),
+  })
+  .strict();
+
+// Full DynamoDB RenderJob record schema
+export const RenderJobRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    videoId: z.string().min(1),
+    channelId: z.string().min(1),
+    status: RenderJobStatusSchema,
+    attempts: z.number().int().nonnegative(),
+    manifestKey: z.string().min(1),
+    outputKey: z.string().min(1),
+    enqueuedAt: TimestampSchema,
+    startedAt: TimestampSchema.optional(),
+    finishedAt: TimestampSchema.optional(),
+    error: z.string().optional(),
+  })
+  .strict();
+
+// Declarative DynamoDB table schema for render jobs
+export const RenderJobTableSchema = defineDynamoTable({
+  logicalName: "RenderJob",
+  hashKey: "id",
+  recordSchema: RenderJobRecordSchema,
+  buildKey: (key: { id: string }) => ({ id: key.id }),
+});
+
+export type RetryVideoRequest = z.infer<typeof RetryVideoRequestSchema>;
+export type ChangesRequest = z.infer<typeof ChangesRequestSchema>;
+export type ApproveRejectVideoRequest = z.infer<typeof ApproveRejectVideoRequestSchema>;
+export type MarkPublishedRequest = z.infer<typeof MarkPublishedRequestSchema>;
+export type VideoDtoContract = z.infer<typeof VideoDtoSchema>;
+export type VideoRecordContract = z.infer<typeof VideoRecordSchema>;
+export type RenderJobDtoContract = z.infer<typeof RenderJobDtoSchema>;
+export type RenderJobRecordContract = z.infer<typeof RenderJobRecordSchema>;

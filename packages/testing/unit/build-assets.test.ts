@@ -46,10 +46,17 @@ function makeFakeDeps(
         if (table === "VF-Dev-Video") {
           return {
             Item: {
+              owner: "owner-1",
               channelId: cmd.input.Key?.channelId,
               id: cmd.input.Key?.id,
+              pitchId: cmd.input.Key?.id,
+              status: "preparing",
               costEntries: [...store.costEntries],
               steps: { ...store.steps },
+              reviewComments: [],
+              createdAt: 1000,
+              timestamp: 1000,
+              lastEditor: "workflow",
             },
           };
         }

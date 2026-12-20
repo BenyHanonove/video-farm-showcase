@@ -5,14 +5,17 @@ import assert from "node:assert/strict";
 // Shared layer contracts
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 
-// Drive chunk helper and review loop use cases under test
+// Drive chunk helper, review loop commands, and read/write repos under test
 import { buildDriveUploadChunks } from "@vf/production/infrastructure/drive-ops";
 import {
-  approveVideoUseCase,
-  markPublishedUseCase,
-  rejectVideoUseCase,
-  requestChangesUseCase,
-} from "@vf/production/application/use-cases";
+  approveVideoCommand,
+  markPublishedCommand,
+  rejectVideoCommand,
+  requestChangesCommand,
+} from "@vf/production/application/commands";
+import { listVideos } from "@vf/production/infrastructure/video-read-repo";
+import { markQueuedFailed } from "@vf/production/infrastructure/video-write-repo";
+import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 
 const ctx: RequestContext = {
   requestId: "req-1",
@@ -32,7 +35,7 @@ describe("Drive resumable upload chunking", () => {
   });
 });
 
-describe("production review loop use cases", () => {
+describe("production review loop commands", () => {
   it("approves video and publishes video.approved", async () => {
     const calls: string[] = [];
     const invoker: Invoker = {
@@ -44,7 +47,7 @@ describe("production review loop use cases", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const res = await approveVideoUseCase(invoker, { id: "v1", timestamp: 10 }, ctx);
+    const res = await approveVideoCommand(invoker, { id: "v1", timestamp: 10 }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, ["videoRepo.getById", "videoRepo.approve", "events.publish"]);
   });
@@ -61,7 +64,7 @@ describe("production review loop use cases", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const res = await requestChangesUseCase(invoker, { id: "v1", text: "brighter thumb", scope: "metadata", timestamp: 10 }, ctx);
+    const res = await requestChangesCommand(invoker, { id: "v1", text: "brighter thumb", scope: "metadata", timestamp: 10 }, ctx);
     assert.equal(res.ok, true);
     assert.ok(calls.includes("build.finalize"));
     assert.ok(calls.includes("videoRepo.updateStatus"));
@@ -84,7 +87,7 @@ describe("production review loop use cases", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const res = await requestChangesUseCase(invoker, { id: "v1", text: "redo script", scope: "rebuild", timestamp: 10 }, ctx);
+    const res = await requestChangesCommand(invoker, { id: "v1", text: "redo script", scope: "rebuild", timestamp: 10 }, ctx);
     assert.equal(res.ok, true);
     const startCall = calls.find((c) => c.op === "workflow.start");
     assert.ok(startCall);
@@ -113,7 +116,7 @@ describe("production review loop use cases", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const res = await requestChangesUseCase(invoker, { id: "v1", text: "redo", scope: "rebuild", timestamp: 10 }, ctx);
+    const res = await requestChangesCommand(invoker, { id: "v1", text: "redo", scope: "rebuild", timestamp: 10 }, ctx);
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.type, "Upstream");
     assert.deepEqual(ops, ["videoRepo.addComment", "workflow.start"]);
@@ -130,8 +133,50 @@ describe("production review loop use cases", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    assert.equal((await rejectVideoUseCase(invoker, { id: "v1", timestamp: 10, reason: "no" }, ctx)).ok, true);
-    assert.equal((await markPublishedUseCase(invoker, { id: "v2", youtubeVideoId: "yt123", timestamp: 10 }, ctx)).ok, true);
+    assert.equal((await rejectVideoCommand(invoker, { id: "v1", timestamp: 10, reason: "no" }, ctx)).ok, true);
+    assert.equal((await markPublishedCommand(invoker, { id: "v2", youtubeVideoId: "yt123", timestamp: 10 }, ctx)).ok, true);
     assert.ok(calls.includes("events.publish"));
+  });
+
+  it("enforces DynamoReadClient vs DynamoWriteClient separation in video repos", async () => {
+    const readClient: DynamoReadClient = {
+      async send() {
+        return {
+          Items: [
+            {
+              owner: "owner-1",
+              channelId: "01J00000000000000000000002",
+              id: "01J00000000000000000000001",
+              pitchId: "01J00000000000000000000003",
+              status: "queued",
+              steps: {},
+              costEntries: [],
+              reviewComments: [],
+              createdAt: 1000,
+              timestamp: 1000,
+              lastEditor: "workflow",
+            },
+          ],
+        };
+      },
+    };
+    const listed = await listVideos(readClient, "VF-Dev-Video", { channelId: "01J00000000000000000000002" }, ctx);
+    assert.equal(listed.ok, true);
+    if (listed.ok) {
+      assert.equal(listed.data.length, 1);
+      assert.equal(listed.data[0]?.id, "01J00000000000000000000001");
+    }
+
+    const writeClient: DynamoWriteClient = {
+      async send() {
+        return {};
+      },
+    };
+    const failed = await markQueuedFailed(writeClient, "VF-Dev-Video", {
+      channelId: "01J00000000000000000000002",
+      id: "01J00000000000000000000001",
+      reason: "timeout",
+    });
+    assert.equal(failed.ok, true);
   });
 });

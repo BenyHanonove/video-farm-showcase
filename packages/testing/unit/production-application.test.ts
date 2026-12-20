@@ -5,11 +5,17 @@ import assert from "node:assert/strict";
 // Shared layer contracts and error helpers
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 
-// Application use cases under test
+// Application commands and queries under test
 import {
-  retryVideoUseCase,
-  startBuildUseCase,
-} from "@vf/production/application/use-cases";
+  retryVideoCommand,
+  startBuildCommand,
+} from "@vf/production/application/commands";
+import {
+  getCostsQuery,
+  getFleetQuery,
+  getVideoQuery,
+  listVideosQuery,
+} from "@vf/production/application/queries";
 
 const ctx: RequestContext = {
   requestId: "req-1",
@@ -17,7 +23,7 @@ const ctx: RequestContext = {
   stage: "dev",
 };
 
-describe("production application use cases", () => {
+describe("production application CQRS", () => {
   it("creates Video idempotently and starts build workflow once", async () => {
     const calls: string[] = [];
     const invoker: Invoker = {
@@ -29,7 +35,7 @@ describe("production application use cases", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const res = await startBuildUseCase(invoker, { channelId: "c1", pitchId: "p1" }, ctx);
+    const res = await startBuildCommand(invoker, { channelId: "c1", pitchId: "p1" }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, ["videoRepo.createQueued", "workflow.start", "videoRepo.setExecutionArn"]);
 
@@ -41,7 +47,7 @@ describe("production application use cases", () => {
         return ok({ created: false }) as never;
       },
     };
-    const dup = await startBuildUseCase(dupInvoker, { channelId: "c1", pitchId: "p1" }, ctx);
+    const dup = await startBuildCommand(dupInvoker, { channelId: "c1", pitchId: "p1" }, ctx);
     assert.equal(dup.ok, true);
     assert.deepEqual(dupCalls, ["videoRepo.createQueued"]);
   });
@@ -53,8 +59,34 @@ describe("production application use cases", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const res = await retryVideoUseCase(invoker, { id: "v1" }, ctx);
+    const res = await retryVideoCommand(invoker, { id: "v1" }, ctx);
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.type, "Conflict");
+  });
+
+  it("routes read-only queries to infrastructure read ops and domain cost aggregation", async () => {
+    const calls: string[] = [];
+    const invoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        if (op === "videoRepo.list") return ok([]) as never;
+        if (op === "videoRepo.getById") return ok({ id: "v1" }) as never;
+        if (op === "videoRepo.listCostEntries") return ok({ entries: [] }) as never;
+        if (op === "cost.compute") return ok({ totalUsd: 0, byStep: {}, byModel: {} }) as never;
+        if (op === "fleet.status") return ok({ queueDepth: 0 }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    assert.equal((await listVideosQuery(invoker, { channelId: "c1" }, ctx)).ok, true);
+    assert.equal((await getVideoQuery(invoker, { id: "v1" }, ctx)).ok, true);
+    assert.equal((await getCostsQuery(invoker, { channelId: "c1" }, ctx)).ok, true);
+    assert.equal((await getFleetQuery(invoker, ctx)).ok, true);
+    assert.deepEqual(calls, [
+      "videoRepo.list",
+      "videoRepo.getById",
+      "videoRepo.listCostEntries",
+      "cost.compute",
+      "fleet.status",
+    ]);
   });
 });

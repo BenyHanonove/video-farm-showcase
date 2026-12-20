@@ -8,8 +8,31 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 // Shared layer contracts
 import { ok, type Invoker } from "@vf/shared";
 
-// API route handler under test
+// API route handler and DTO contracts under test
 import { createProductionApiHandler } from "@vf/production/api/routes";
+import {
+  RenderJobTableSchema,
+  VideoDtoSchema,
+  VideoTableSchema,
+} from "@vf/production/domain/contracts";
+
+const VALID_VIDEO_ID = "01J00000000000000000000001";
+const VALID_CHANNEL_ID = "01J00000000000000000000002";
+const VALID_PITCH_ID = "01J00000000000000000000003";
+
+const validVideoDto = {
+  id: VALID_VIDEO_ID,
+  channelId: VALID_CHANNEL_ID,
+  pitchId: VALID_PITCH_ID,
+  status: "awaiting_approval" as const,
+  attempt: 1,
+  steps: {},
+  costEntries: [],
+  totalCostUsd: 0,
+  reviewComments: [],
+  createdAt: 1000,
+  timestamp: 1000,
+};
 
 function makeEvent(
   method: string,
@@ -58,25 +81,51 @@ describe("production API layer", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         ops.push(op);
+        if (op === "production.query.list") return ok([validVideoDto]) as never;
+        if (
+          op === "production.query.get" ||
+          op === "production.command.approve" ||
+          op === "production.command.requestChanges" ||
+          op === "production.command.reject" ||
+          op === "production.command.markPublished"
+        ) {
+          return ok(validVideoDto) as never;
+        }
         return ok({ ok: true }) as never;
       },
     };
     const handler = createProductionApiHandler(invoker, "dev");
 
     assert.equal((await handler(makeEvent("GET", "/videos", { claims: adminClaims }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("GET", "/videos/v1", { claims: adminClaims }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("POST", "/videos/v1/retry", { claims: adminClaims }))).statusCode, 202);
+    assert.equal((await handler(makeEvent("GET", `/videos/${VALID_VIDEO_ID}`, { claims: adminClaims }))).statusCode, 200);
+    assert.equal((await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/retry`, { claims: adminClaims }))).statusCode, 202);
+    assert.equal(
+      (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/approve`, { claims: adminClaims, body: { timestamp: 1000 } }))).statusCode,
+      200,
+    );
+    assert.equal(
+      (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/changes`, { claims: adminClaims, body: { text: "brighter thumb", scope: "thumbnail", timestamp: 1000 } }))).statusCode,
+      200,
+    );
+    assert.equal(
+      (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/reject`, { claims: adminClaims, body: { timestamp: 1000, reason: "off topic" } }))).statusCode,
+      200,
+    );
+    assert.equal(
+      (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/mark-published`, { claims: adminClaims, body: { youtubeVideoId: "yt123", timestamp: 1000 } }))).statusCode,
+      200,
+    );
     assert.equal((await handler(makeEvent("GET", "/costs", { claims: adminClaims }))).statusCode, 200);
 
     await handler({
       source: "vf.pitches",
       "detail-type": "pitch.approved",
-      detail: { channelId: "c1", pitchId: "p1", revision: 1, ownerId: "owner-1" },
+      detail: { channelId: VALID_CHANNEL_ID, pitchId: VALID_PITCH_ID, revision: 1, ownerId: "owner-1" },
     });
 
     await handler({
       op: "production.step.loadContext",
-      payload: { channelId: "c1", videoId: "p1", pitchId: "p1" },
+      payload: { channelId: VALID_CHANNEL_ID, videoId: VALID_PITCH_ID, pitchId: VALID_PITCH_ID },
       ctx: { requestId: "r1", ownerId: "owner-1", stage: "dev" },
     });
 
@@ -84,9 +133,88 @@ describe("production API layer", () => {
       "production.query.list",
       "production.query.get",
       "production.command.retry",
+      "production.command.approve",
+      "production.command.requestChanges",
+      "production.command.reject",
+      "production.command.markPublished",
       "production.query.costs",
       "production.command.startBuild",
       "production.step.loadContext",
     ]);
+  });
+
+  it("rejects invalid inbound DTO payloads with 400", async () => {
+    const invoker: Invoker = {
+      async call() {
+        return ok(validVideoDto) as never;
+      },
+    };
+    const handler = createProductionApiHandler(invoker, "dev");
+
+    // Invalid resumeFrom on retry
+    const badRetry = await handler(
+      makeEvent("POST", `/videos/${VALID_VIDEO_ID}/retry`, { claims: adminClaims, body: { resumeFrom: "bogus" } }),
+    );
+    assert.equal(badRetry.statusCode, 400);
+
+    // Invalid scope or missing timestamp on changes
+    const badChanges = await handler(
+      makeEvent("POST", `/videos/${VALID_VIDEO_ID}/changes`, { claims: adminClaims, body: { text: "x", scope: "audio" } }),
+    );
+    assert.equal(badChanges.statusCode, 400);
+
+    // Missing timestamp on approve
+    const badApprove = await handler(
+      makeEvent("POST", `/videos/${VALID_VIDEO_ID}/approve`, { claims: adminClaims, body: {} }),
+    );
+    assert.equal(badApprove.statusCode, 400);
+
+    // Overlong reason on reject
+    const badReject = await handler(
+      makeEvent("POST", `/videos/${VALID_VIDEO_ID}/reject`, { claims: adminClaims, body: { timestamp: 1000, reason: "x".repeat(2001) } }),
+    );
+    assert.equal(badReject.statusCode, 400);
+
+    // Missing youtubeVideoId on mark-published
+    const badPublish = await handler(
+      makeEvent("POST", `/videos/${VALID_VIDEO_ID}/mark-published`, { claims: adminClaims, body: { timestamp: 1000 } }),
+    );
+    assert.equal(badPublish.statusCode, 400);
+
+    // Malformed JSON
+    const badJsonEvent = makeEvent("POST", `/videos/${VALID_VIDEO_ID}/approve`, { claims: adminClaims });
+    badJsonEvent.body = "{not-json";
+    assert.equal((await handler(badJsonEvent)).statusCode, 400);
+  });
+
+  it("rejects leaked internal fields on outbound VideoDtoSchema.strict()", async () => {
+    const leakedOwner = { ...validVideoDto, owner: "owner-1" };
+    assert.equal(VideoDtoSchema.safeParse(leakedOwner).success, false);
+
+    const leakedCosts = { ...validVideoDto, costs: { script: 0.02 } };
+    assert.equal(VideoDtoSchema.safeParse(leakedCosts).success, false);
+
+    const leakedArn = { ...validVideoDto, executionArn: "arn:aws:states:exec-1" };
+    assert.equal(VideoDtoSchema.safeParse(leakedArn).success, false);
+
+    const invoker: Invoker = {
+      async call(_target, op) {
+        if (op === "production.query.get") {
+          return ok(leakedOwner) as never;
+        }
+        return ok({ ok: true }) as never;
+      },
+    };
+    const handler = createProductionApiHandler(invoker, "dev");
+    const res = await handler(makeEvent("GET", `/videos/${VALID_VIDEO_ID}`, { claims: adminClaims }));
+    assert.equal(res.statusCode, 502);
+  });
+
+  it("declares VideoTableSchema and RenderJobTableSchema with expected keys", () => {
+    assert.equal(VideoTableSchema.logicalName, "Video");
+    assert.equal(VideoTableSchema.hashKey, "channelId");
+    assert.equal(VideoTableSchema.rangeKey, "id");
+    assert.equal(RenderJobTableSchema.logicalName, "RenderJob");
+    assert.equal(RenderJobTableSchema.hashKey, "id");
   });
 });
