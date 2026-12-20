@@ -28,3 +28,15 @@ export interface ModelStepConfig {
   params: JsonObject;
   fallbackModel?: string;
 }
+
+// Field specification for a single environment variable
+export interface ConfigFieldSpec {
+  required: boolean;
+  default?: string;
+  allowedEmpty?: false;
+}
+
+// Map of output config keys to their validation specs
+export type ConfigSpec<T extends Record<string, string>> = {
+  [K in keyof T]: ConfigFieldSpec;
+};

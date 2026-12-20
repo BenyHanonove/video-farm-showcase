@@ -1,17 +1,8 @@
 // Typed configuration error
 import { ConfigError } from "@vf/shared/errors/index";
 
-// Field specification for a single environment variable
-export interface ConfigFieldSpec {
-  required: boolean;
-  default?: string;
-  allowedEmpty?: false;
-}
-
-// Map of output config keys to their validation specs
-export type ConfigSpec<T extends Record<string, string>> = {
-  [K in keyof T]: ConfigFieldSpec;
-};
+// Internal config types
+import type { ConfigFieldSpec } from "@vf/shared/config/src/types/config.types";
 
 // Validate and materialize environment variables; throws ConfigError naming all missing keys
 export function loadConfig<T extends Record<string, ConfigFieldSpec>>(

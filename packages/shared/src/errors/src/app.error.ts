@@ -1,24 +1,6 @@
 // Shared layer contract and JSON value types
-import type { JsonValue } from "@vf/shared/json/index";
 import type { DomainErrorType } from "@vf/shared/contracts/index";
-
-// Standard HTTP API response wrapper
-export interface ApiResponse<T> {
-  message: string;
-  data: T | null;
-}
-
-// Map domain error categories to HTTP status codes
-export const ERROR_HTTP_STATUS: Record<DomainErrorType, number> = {
-  Validation: 400,
-  Forbidden: 403,
-  NotFound: 404,
-  AlreadyExists: 409,
-  Conflict: 409,
-  Policy: 422,
-  Upstream: 502,
-  NotImplemented: 501,
-};
+import type { JsonValue } from "@vf/shared/json/index";
 
 // Typed exception for structured domain failures
 export class DomainException extends Error {

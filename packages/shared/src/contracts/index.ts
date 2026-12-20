@@ -1,31 +1,26 @@
-// Contracts subject: DTO validation schemas, DynamoDB table schemas, and layer contracts
+// Contracts subject: DTO schemas, validation helpers, table schemas, and layer contracts
+import { parseInputDto, validateOutputDto, zodIssuesToJson } from "@vf/shared/contracts/src/base.dto";
 import {
   LastEditorSchema,
-  parseInputDto,
   StageSchema,
   TimestampSchema,
   UlidSchema,
-  validateOutputDto,
-  zodIssuesToJson,
-} from "@vf/shared/contracts/src/base.dto";
-import {
-  defineDynamoTable,
-  type DynamoTableSchema,
-  type GsiDefinition,
-} from "@vf/shared/contracts/src/dynamo.schema";
-import {
-  err,
-  ok,
-  type DomainErrorType,
-  type Invoker,
-  type LayerClient,
-  type LayerError,
-  type LayerRequest,
-  type LayerResponse,
-  type LayerTarget,
-  type RequestContext,
-  type Stage,
-} from "@vf/shared/contracts/src/layer.contract";
+} from "@vf/shared/contracts/src/consts/base.consts";
+import { defineDynamoTable } from "@vf/shared/contracts/src/dynamo.schema";
+import { err, ok } from "@vf/shared/contracts/src/layer.contract";
+import type {
+  DomainErrorType,
+  DynamoTableSchema,
+  GsiDefinition,
+  Invoker,
+  LayerClient,
+  LayerError,
+  LayerRequest,
+  LayerResponse,
+  LayerTarget,
+  RequestContext,
+  Stage,
+} from "@vf/shared/contracts/src/types/contracts.types";
 
 export {
   defineDynamoTable,
