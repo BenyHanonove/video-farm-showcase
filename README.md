@@ -22,6 +22,7 @@ Shared workspace packages:
 - Strict TypeScript, no `any`, no `console.*` in catch blocks (`logger.error(err)`).
 - Always write short single-line `//` comments grouped by subject (including import groups and sections), matching **BarOps** (`BenyHanonove/BarOps`).
 - Always use `@` path aliases (`@vf/shared`, `@vf/runtime`, `@vf/providers`, `@vf/<service>/*`).
+- Folder structure, file naming (`<camelCaseBase>.<role>.ts`), layer and CQRS rules, and the pre-commit gate are documented in [CLAUDE.md](CLAUDE.md); `npm run layer-check` enforces them.
 
 ## Commands
 
@@ -44,13 +45,13 @@ npm run pipeline
 2. **CI/CD OIDC bootstrap**:
    ```bash
    AWS_PROFILE=benjamin AWS_REGION=eu-west-1 GITHUB_REPO=<owner/repo> AWS_ACCOUNT_ID=<account-id> \
-     npx tsx scripts/bootstrap-ci.ts
+     npx tsx scripts/bootstrapCi/index.ts
    ```
    Save printed `AWS_ROLE_DEV` and `AWS_ROLE_LIVE` as GitHub repository variables; set `E2E_EMAIL` and `E2E_PASSWORD` as GitHub secrets.
 3. **Create single admin user (per stage, after `vf-core` deploys)**:
    ```bash
    AWS_PROFILE=benjamin AWS_REGION=eu-west-1 USER_POOL_ID=<from /vf/<stage>/cognito/user-pool-id> \
-     npx tsx scripts/create-admin.ts
+     npx tsx scripts/createAdmin/index.ts
    aws ssm put-parameter --profile benjamin --region eu-west-1 --type String --overwrite \
      --name /vf/<stage>/auth/allowed-emails --value "<your-email>"
    ```
@@ -62,14 +63,14 @@ npm run pipeline
    ```
 5. **Render Worker AMI (before enabling real EC2 rendering)**:
    ```bash
-   npx tsx scripts/build-render-ami.ts --stage <dev|live>
+   npx tsx scripts/buildRenderAmi/index.ts --stage <dev|live>
    ```
-   `scripts/build-render-ami.ts` is an **instruction-only** script that prints the manual AMI build steps. Until `/vf/<stage>/production/render-ami-id` is set to a real AMI ID (no longer `"unconfigured"`), `launchRenderWorker` refuses to launch instances and `FleetScaler` safely skips launches. The build state machine dispatches renders via `PrepareRender` + SQS `waitForTaskToken` `Render` (no `RenderStub`). The fleet scales up via `FleetScaler` (`rate(1 minute)`, counting live EC2 instances tagged `vf:role=render-worker`, capped at `MAX_RENDER_INSTANCES` / `/vf/<stage>/render/max-instances`, default `2`) and cleans up stuck or idle workers via `FleetReaper` (`rate(5 minutes)`, 3h max age / 15m idle). To halt new launches immediately, set `/vf/<stage>/render/max-instances` to `0` (see [docs/RUNBOOK.md](docs/RUNBOOK.md)).
+   `scripts/buildRenderAmi/index.ts` is an **instruction-only** script that prints the manual AMI build steps. Until `/vf/<stage>/production/render-ami-id` is set to a real AMI ID (no longer `"unconfigured"`), `launchRenderWorker` refuses to launch instances and `FleetScaler` safely skips launches. The build state machine dispatches renders via `PrepareRender` + SQS `waitForTaskToken` `Render` (no `RenderStub`). The fleet scales up via `FleetScaler` (`rate(1 minute)`, counting live EC2 instances tagged `vf:role=render-worker`, capped at `MAX_RENDER_INSTANCES` / `/vf/<stage>/render/max-instances`, default `2`) and cleans up stuck or idle workers via `FleetReaper` (`rate(5 minutes)`, 3h max age / 15m idle). To halt new launches immediately, set `/vf/<stage>/render/max-instances` to `0` (see [docs/RUNBOOK.md](docs/RUNBOOK.md)).
 6. **Google Drive archive & YouTube linking (not yet implemented in `live`)**:
    ```bash
-   npx tsx scripts/link-drive.ts --stage <dev|live>
+   npx tsx scripts/linkDrive/index.ts --stage <dev|live>
    ```
-   `scripts/link-drive.ts` is an **instruction-only** script that prints the manual Google Cloud / Secrets Manager setup steps. Drive archiving (`drive.uploadFromS3` / `uploadFromS3Fixture`) is **not implemented in `live`** and returns `501 NotImplemented` (`"Drive archive not implemented"`); `dev` returns a fixture payload marked `source: "fixture"`. YouTube OAuth link/callback and metric sync (`POST /channels/{channelId}/youtube/link`, redirect URI = `<insights-api-url>/youtube/oauth/callback`) are likewise **not implemented in `live`** and return `501 NotImplemented` outside `YOUTUBE_FIXTURE=1` fixture mode on `dev`.
+   `scripts/linkDrive/index.ts` is an **instruction-only** script that prints the manual Google Cloud / Secrets Manager setup steps. Drive archiving (`drive.uploadFromS3` / `uploadFromS3Fixture`) is **not implemented in `live`** and returns `501 NotImplemented` (`"Drive archive not implemented"`); `dev` returns a fixture payload marked `source: "fixture"`. YouTube OAuth link/callback and metric sync (`POST /channels/{channelId}/youtube/link`, redirect URI = `<insights-api-url>/youtube/oauth/callback`) are likewise **not implemented in `live`** and return `501 NotImplemented` outside `YOUTUBE_FIXTURE=1` fixture mode on `dev`.
 7. **Publish**: once a video has real render output (videos carrying the `VF_RENDER_STUB_MP4` marker cannot be approved), upload the approved video to YouTube manually, then call `POST /videos/{id}/mark-published`.
 
 See [docs/RUNBOOK.md](docs/RUNBOOK.md) for incident recovery.
