@@ -11,6 +11,9 @@ export const CI_ROLE_NAMES = { dev: "gha-vf-dev", live: "gha-vf-live" } as const
 export type CiEnvironment = "dev" | "production";
 export type CiStage = "dev" | "live";
 
+// SST v4 service names that produce vf-<svc>-dev-* IAM role names
+const DEV_SERVICES = ["core", "channels", "pitches", "production", "insights"] as const;
+
 // Strict IAM policy JSON shapes (JsonObject-compatible without unknown/any)
 export type IamConditionMap = {
   [operator: string]: {
@@ -312,7 +315,10 @@ export function buildDeployStatements(
       ];
 
   const tablePrefix = isDev ? "VF-Dev-*" : "VF-*";
-  const stageRolePrefix = isDev ? "role/vf-dev-*" : "role/vf-*";
+  const devServiceRoleArns = DEV_SERVICES.map((svc) => `arn:aws:iam::${acct}:role/vf-${svc}-dev-*`);
+  const stageRoleArns = isDev
+    ? [`arn:aws:iam::${acct}:role/vf-dev-*`, ...devServiceRoleArns]
+    : [`arn:aws:iam::${acct}:role/vf-*`];
   const stagePolicyPrefix = isDev ? "policy/vf-dev-*" : "policy/vf-*";
   const ssmStagePrefix = isDev ? "/vf/dev/*" : "/vf/live/*";
   const secretStagePrefix = isDev ? "vf/dev/*" : "vf/live/*";
@@ -639,6 +645,9 @@ export function buildDeployStatements(
         "budgets:CreateBudget",
         "budgets:DeleteBudget",
         "budgets:DescribeBudget",
+        "budgets:ListTagsForResource",
+        "budgets:TagResource",
+        "budgets:UntagResource",
       ],
       Resource: "*",
     },
@@ -698,7 +707,7 @@ export function buildDeployStatements(
         "iam:DetachRolePolicy",
       ],
       Resource: [
-        `arn:aws:iam::${acct}:${stageRolePrefix}`,
+        ...stageRoleArns,
         `arn:aws:iam::${acct}:role/sst-*`,
       ],
       Condition: {
@@ -722,7 +731,7 @@ export function buildDeployStatements(
         "iam:ListPolicyVersions",
       ],
       Resource: [
-        `arn:aws:iam::${acct}:${stageRolePrefix}`,
+        ...stageRoleArns,
         `arn:aws:iam::${acct}:role/sst-*`,
         `arn:aws:iam::${acct}:${stagePolicyPrefix}`,
         `arn:aws:iam::${acct}:policy/sst-*`,
@@ -762,7 +771,7 @@ export function buildDeployStatements(
       Effect: "Allow",
       Action: ["iam:PassRole"],
       Resource: [
-        `arn:aws:iam::${acct}:${stageRolePrefix}`,
+        ...stageRoleArns,
         `arn:aws:iam::${acct}:role/sst-*`,
       ],
       Condition: {
@@ -814,6 +823,7 @@ export function buildDeployStatements(
         `arn:aws:events:${region}:${acct}:rule/vf-dev-*`,
         `arn:aws:states:${region}:${acct}:stateMachine:vf-dev-*`,
         `arn:aws:iam::${acct}:role/vf-dev-*`,
+        ...devServiceRoleArns,
         `arn:aws:iam::${acct}:policy/vf-dev-*`,
         `arn:aws:iam::${acct}:instance-profile/vf-dev-*`,
       ],

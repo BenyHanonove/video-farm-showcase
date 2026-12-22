@@ -314,6 +314,17 @@ describe("CI deploy policy and permissions boundary", () => {
           assert.equal(actions.includes("ec2:*"), false);
         }
       });
+
+      it("UnscopedBudgetsIaC allows tagging actions without wildcard", () => {
+        const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+        const stmt = statements.find((s) => s.Sid === "UnscopedBudgetsIaC");
+        assert.ok(stmt, `expected UnscopedBudgetsIaC statement in ${stage}`);
+        const actions = toList(stmt.Action);
+        assert.ok(actions.includes("budgets:ListTagsForResource"));
+        assert.ok(actions.includes("budgets:TagResource"));
+        assert.ok(actions.includes("budgets:UntagResource"));
+        assert.equal(actions.includes("budgets:*"), false);
+      });
     });
   }
 
@@ -323,12 +334,50 @@ describe("CI deploy policy and permissions boundary", () => {
     assert.equal(devText.includes("/vf/live"), false, "dev policy must not reference /vf/live");
   });
 
+  it("dev role statements cover SST v4 vf-<svc>-dev-* function roles", () => {
+    const devStatements = buildDeployStatements(ACCOUNT_ID, REGION, "dev");
+    const services = ["core", "channels", "pitches", "production", "insights"] as const;
+    for (const sid of ["ScopedIamRoleMutations", "ScopedIamReadOnly", "ScopedIamPassRole"]) {
+      const stmt = devStatements.find((s) => s.Sid === sid);
+      assert.ok(stmt, `expected ${sid} statement in dev`);
+      const resources = toList(stmt.Resource);
+      assert.ok(
+        resources.includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-dev-*`),
+        `${sid} missing role/vf-dev-*`,
+      );
+      for (const svc of services) {
+        assert.ok(
+          resources.includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-${svc}-dev-*`),
+          `${sid} missing role/vf-${svc}-dev-*`,
+        );
+      }
+      assert.equal(
+        resources.includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-*`),
+        false,
+        `${sid} must not use broad role/vf-* in dev`,
+      );
+    }
+  });
+
   it("live role denies dev names", () => {
     const liveStatements = buildDeployStatements(ACCOUNT_ID, REGION, "live");
     const liveDeniesText = JSON.stringify(liveStatements.filter((s) => s.Effect === "Deny"));
     assert.ok(liveDeniesText.includes("vf-dev-*"), "live policy must deny vf-dev-*");
     assert.ok(liveDeniesText.includes("VF-Dev-*"), "live policy must deny VF-Dev-*");
     assert.ok(liveDeniesText.includes("/vf/dev/*"), "live policy must deny /vf/dev/*");
+  });
+
+  it("live role denies SST v4 dev role prefixes", () => {
+    const liveStatements = buildDeployStatements(ACCOUNT_ID, REGION, "live");
+    const deny = liveStatements.find((s) => s.Sid === "DenyDevResourcesInLive");
+    assert.ok(deny, "expected DenyDevResourcesInLive statement in live");
+    const resources = toList(deny.Resource);
+    for (const svc of ["core", "channels", "pitches", "production", "insights"] as const) {
+      assert.ok(
+        resources.includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-${svc}-dev-*`),
+        `DenyDevResourcesInLive missing role/vf-${svc}-dev-*`,
+      );
+    }
   });
 
   it("boundary denies iam except worker PassRole", () => {
