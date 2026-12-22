@@ -17,6 +17,7 @@ import {
   buildPermissionsBoundary,
   buildTrustPolicy,
   formatRepoSubjectPrefix,
+  isStackNotFoundError,
   type IamPolicyStatement,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
@@ -104,6 +105,21 @@ describe("CI bootstrap input validation", () => {
       () => formatRepoSubjectPrefix("BenyHanonove/video-farm", undefined, "1507222668"),
       /GITHUB_OWNER_ID and GITHUB_REPO_ID/,
     );
+  });
+
+  it("isStackNotFoundError matches only CloudFormation missing-stack ValidationError", () => {
+    const missing = new Error("Stack with id vf-ci-bootstrap does not exist");
+    missing.name = "ValidationError";
+    assert.equal(isStackNotFoundError(missing), true);
+
+    const otherValidation = new Error("Rate exceeded");
+    otherValidation.name = "ValidationError";
+    assert.equal(isStackNotFoundError(otherValidation), false);
+
+    const networkErr = new Error("socket hang up");
+    assert.equal(isStackNotFoundError(networkErr), false);
+
+    assert.equal(isStackNotFoundError(undefined), false);
   });
 });
 

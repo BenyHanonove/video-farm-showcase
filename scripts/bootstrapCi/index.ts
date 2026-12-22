@@ -28,6 +28,7 @@ import {
   assertValidRepo,
   decideOidcOwnership,
   formatRepoSubjectPrefix,
+  isStackNotFoundError,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
 import type {
@@ -63,8 +64,12 @@ async function main(): Promise<void> {
     await cfn.send(new DescribeStacksCommand({ StackName: STACK_NAME }));
     const tpl = await cfn.send(new GetTemplateCommand({ StackName: STACK_NAME }));
     stackTemplate = tpl.TemplateBody;
-  } catch {
-    exists = false;
+  } catch (err: unknown) {
+    if (isStackNotFoundError(err instanceof Error ? err : undefined)) {
+      exists = false;
+    } else {
+      throw err;
+    }
   }
 
   const providerExists = await oidcProviderExists(iam);

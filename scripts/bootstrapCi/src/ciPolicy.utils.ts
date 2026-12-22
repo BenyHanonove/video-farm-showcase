@@ -71,6 +71,15 @@ export function decideOidcOwnership(input: OidcOwnershipInput): { createOidcProv
   return { createOidcProvider: true };
 }
 
+// Return true only when CloudFormation reports that a stack does not exist
+export function isStackNotFoundError(err: Error | undefined): boolean {
+  return (
+    err instanceof Error &&
+    err.name === "ValidationError" &&
+    err.message.includes("does not exist")
+  );
+}
+
 // Validate GITHUB_REPO as owner/repo without wildcards or control characters
 export function assertValidRepo(repo: string | undefined): string {
   if (!repo || !GITHUB_REPO_PATTERN.test(repo)) {
