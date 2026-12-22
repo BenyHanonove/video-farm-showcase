@@ -29,6 +29,7 @@ export function createRenderFleetInfrastructure(
     billingMode: "PAY_PER_REQUEST",
     hashKey: "id",
     attributes: [{ name: "id", type: "S" }],
+    ttl: { attributeName: "expiresAt", enabled: true },
     deletionProtectionEnabled: isLive,
     pointInTimeRecovery: { enabled: isLive },
   });
@@ -44,7 +45,7 @@ export function createRenderFleetInfrastructure(
     visibilityTimeoutSeconds: 900,
     receiveWaitTimeSeconds: 20,
     redrivePolicy: dlq.arn.apply((arn) =>
-      JSON.stringify({ deadLetterTargetArn: arn, maxReceiveCount: 3 }),
+      JSON.stringify({ deadLetterTargetArn: arn, maxReceiveCount: 5 }),
     ),
   });
 
@@ -168,6 +169,22 @@ export function createRenderFleetInfrastructure(
     treatMissingData: "notBreaching",
     dimensions: { Stage: stage },
     alarmDescription: `Running render instances exceeded MAX_RENDER_INSTANCES (${maxRenderInstances})`,
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
+
+  // CloudWatch alarm if scaler launches > 3 workers within 15 minutes (launch storm / boot crash loop)
+  new aws.cloudwatch.MetricAlarm("RenderLaunchStormAlarm", {
+    name: `vf-${stage}-render-launch-storm`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "WorkersLaunched",
+    namespace: "VideoFarm/Render",
+    period: 900,
+    statistic: "Sum",
+    threshold: 3,
+    treatMissingData: "notBreaching",
+    dimensions: { Stage: stage },
+    alarmDescription: "More than 3 render workers launched in 15 minutes",
     ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
   });
 

@@ -1,5 +1,5 @@
 // External AWS SDK clients
-import { CloudWatchClient, PutMetricDataCommand } from "@aws-sdk/client-cloudwatch";
+import { CloudWatchClient, GetMetricStatisticsCommand, PutMetricDataCommand } from "@aws-sdk/client-cloudwatch";
 import { EC2Client } from "@aws-sdk/client-ec2";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
@@ -9,23 +9,36 @@ import { ConfigError, loadConfig, logger, requireStage, type Stage } from "@vf/s
 
 // Shared EC2/SQS fleet helpers and pure scaling decision
 import {
+  ALLOWED_INSTANCE_TYPES,
   decideFleetAction,
   getRenderQueueCounts,
   launchRenderWorker,
   listRenderWorkerInstances,
+  type AllowedInstanceType,
   type FleetScalingAction,
   type RenderWorkerInstance,
 } from "@vf/production/infrastructure/fleet/fleet.ops";
 
 export const DEFAULT_MAX_RENDER_INSTANCES = 2;
+export const MAX_LAUNCHES_PER_15_MIN = 4;
+
+// Validate SSM instance type against ALLOWED_INSTANCE_TYPES
+export function validateInstanceType(raw: string | undefined): AllowedInstanceType | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  return ALLOWED_INSTANCE_TYPES.find((t) => t === trimmed);
+}
 
 export interface FleetScalerDeps {
   getQueueCounts(): Promise<{ visible: number; inFlight: number }>;
   listWorkerInstances(): Promise<RenderWorkerInstance[]>;
   getMaxWorkers(): Promise<number>;
   getMaxRenderInstances(): Promise<number>;
-  launchWorker(input: { jobId: string }): Promise<{ instanceId: string }>;
+  getRecentLaunches?(): Promise<number>;
+  getInstanceType?(): Promise<string | undefined>;
+  launchWorker(input: { jobId: string; instanceType?: AllowedInstanceType }): Promise<{ instanceId: string }>;
   emitMetric?(count: number): Promise<void>;
+  emitLaunched?(): Promise<void>;
 }
 
 // Parse a non-negative integer SSM setting; return fallback when unset, 0 (fail-safe) when malformed
@@ -56,10 +69,11 @@ export async function runFleetScaler(
     }
   }
 
-  const queueDepth = queue.visible + queue.inFlight;
-  if (queueDepth <= 0) {
+  // Only launch when visible messages are actually waiting (ignore in-flight messages)
+  if (queue.visible <= 0) {
     return { action: "noop", launched: 0 };
   }
+  const queueDepth = queue.visible;
 
   const [maxWorkers, maxRenderInstances] = await Promise.all([
     deps.getMaxWorkers(),
@@ -82,8 +96,25 @@ export async function runFleetScaler(
     return { action: "noop", launched: 0 };
   }
 
+  if (deps.getRecentLaunches) {
+    const recent = await deps.getRecentLaunches();
+    if (recent >= MAX_LAUNCHES_PER_15_MIN) {
+      logger.warn("launch circuit open", { recentLaunches: recent, cap: MAX_LAUNCHES_PER_15_MIN });
+      return { action: "noop", launched: 0 };
+    }
+  }
+
+  const rawInstanceType = deps.getInstanceType ? await deps.getInstanceType() : undefined;
+  const instanceType = validateInstanceType(rawInstanceType);
   const jobId = `scale-${Math.floor(nowMs / 60_000)}-${runningCount}`;
-  await deps.launchWorker({ jobId });
+  await deps.launchWorker({ jobId, ...(instanceType ? { instanceType } : {}) });
+  if (deps.emitLaunched) {
+    try {
+      await deps.emitLaunched();
+    } catch (err) {
+      logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "fleetScalerEmitLaunched" });
+    }
+  }
   return { action, launched: 1 };
 }
 
@@ -139,7 +170,39 @@ function getDefaultDeps(): FleetScalerDeps {
       const ssmCap = parseNonNegativeInt(raw, envCap);
       return Math.min(envCap, ssmCap);
     },
-    launchWorker: async ({ jobId }) => {
+    getRecentLaunches: async () => {
+      const end = new Date();
+      const start = new Date(end.getTime() - 15 * 60_000);
+      const res = await cloudwatch.send(
+        new GetMetricStatisticsCommand({
+          Namespace: "VideoFarm/Render",
+          MetricName: "WorkersLaunched",
+          Dimensions: [{ Name: "Stage", Value: stage }],
+          StartTime: start,
+          EndTime: end,
+          Period: 900,
+          Statistics: ["Sum"],
+        }),
+      );
+      return (res.Datapoints ?? []).reduce((acc, dp) => acc + (dp.Sum ?? 0), 0);
+    },
+    getInstanceType: () => readOptionalParam(ssm, `/vf/${stage}/render/instance-type`),
+    emitLaunched: async () => {
+      await cloudwatch.send(
+        new PutMetricDataCommand({
+          Namespace: "VideoFarm/Render",
+          MetricData: [
+            {
+              MetricName: "WorkersLaunched",
+              Value: 1,
+              Unit: "Count",
+              Dimensions: [{ Name: "Stage", Value: stage }],
+            },
+          ],
+        }),
+      );
+    },
+    launchWorker: async ({ jobId, instanceType }) => {
       const [renderAmiId, useSpotRaw] = await Promise.all([
         readOptionalParam(ssm, `/vf/${stage}/production/render-ami-id`),
         readOptionalParam(ssm, `/vf/${stage}/render/use-spot`),
@@ -154,7 +217,7 @@ function getDefaultDeps(): FleetScalerDeps {
           renderAmiId: renderAmiId ?? "unconfigured",
           stage,
         },
-        { jobId },
+        { jobId, ...(instanceType ? { instanceType } : {}) },
       );
     },
   };

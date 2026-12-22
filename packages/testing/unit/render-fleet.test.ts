@@ -901,7 +901,7 @@ describe("fleet reaper", () => {
         listWorkerInstances: async () => [
           {
             instanceId: "i-old",
-            launchedAtMs: nowMs - DEFAULT_MAX_AGE_MS - 60_000,
+            launchedAtMs: nowMs - 8 * 3600_000 - 60_000,
             tags: { "vf:role": "render-worker" },
           },
         ],
@@ -1167,7 +1167,7 @@ describe("fleet scaler", () => {
     // At 7 queued jobs for 1 worker (7 / 1 > 6 is true): scale_up
     const sevenJobs = await runFleetScaler(
       {
-        getQueueCounts: async () => ({ visible: 5, inFlight: 2 }),
+        getQueueCounts: async () => ({ visible: 7, inFlight: 0 }),
         listWorkerInstances: async () => [
           { instanceId: "i-first", launchedAtMs: nowMs - 10_000, tags: { "vf:role": "render-worker" } },
         ],

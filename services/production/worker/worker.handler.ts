@@ -34,6 +34,14 @@ const FFMPEG_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_RENDER_MAX_SECONDS = 5400;
 export const LEASE_MS = 5 * 60_000;
 
+// Thrown when a queued render job belongs to an older or non-active build attempt
+export class SupersededRenderJobError extends Error {
+  constructor(message = "superseded") {
+    super(message);
+    this.name = "SupersededRenderJobError";
+  }
+}
+
 // Parse RENDER_MAX_SECONDS as a positive integer; fall back to default (5400s) when unset or invalid
 export function parseRenderMaxSeconds(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === "") return DEFAULT_RENDER_MAX_SECONDS;
@@ -339,6 +347,7 @@ function startWorker(): void {
   const QUEUE_URL = workerConfig.RENDER_QUEUE_URL;
   const BUCKET = workerConfig.ASSETS_BUCKET;
   const RENDER_JOB_TABLE = workerConfig.RENDER_JOB_TABLE_NAME;
+  const VIDEO_TABLE = process.env.VIDEO_TABLE_NAME?.trim() || undefined;
   const RENDER_MAX_MS = parseRenderMaxSeconds(workerConfig.RENDER_MAX_SECONDS) * 1000;
 
   const sqs = new SQSClient({ region: REGION });
@@ -387,6 +396,26 @@ function startWorker(): void {
     }
     if (job.status !== "queued" && job.status !== "running") {
       throw new Error(`Validation: render job status "${String(job.status)}" is not renderable`);
+    }
+
+    // Dead-task skip: do not render a job whose parent build moved to a newer attempt
+    if (
+      VIDEO_TABLE &&
+      typeof job.channelId === "string" &&
+      typeof job.videoId === "string" &&
+      typeof job.attempt === "number"
+    ) {
+      const videoRes = await doc.send(
+        new GetCommand({
+          TableName: VIDEO_TABLE,
+          Key: { channelId: job.channelId, id: job.videoId },
+        }),
+      );
+      const video = videoRes.Item;
+      const validStatus = video?.status === "preparing" || video?.status === "rendering";
+      if (!video || !validStatus || video.attempt !== job.attempt) {
+        throw new SupersededRenderJobError("superseded");
+      }
     }
 
     const workDir = mkdtempSync(join(tmpdir(), "vf-render-"));

@@ -1005,6 +1005,7 @@ export async function buildEnqueueRender(
       attempts: 0,
       manifestKey,
       outputKey,
+      attempt,
       enqueuedAt: nowMs,
       expiresAt: Math.floor(nowMs / 1000) + RENDER_JOB_TTL_SECONDS,
     },

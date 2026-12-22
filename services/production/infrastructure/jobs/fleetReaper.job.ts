@@ -14,7 +14,8 @@ import {
   type RenderWorkerInstance,
 } from "@vf/production/infrastructure/fleet/fleet.ops";
 
-export const DEFAULT_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+export const DEFAULT_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+export const DEFAULT_ACTIVE_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 export const DEFAULT_IDLE_MAX_AGE_MS = 15 * 60 * 1000;
 
 export interface FleetReaperDeps {
@@ -24,16 +25,19 @@ export interface FleetReaperDeps {
   terminateInstances(instanceIds: string[]): Promise<void>;
 }
 
-// Terminate tagged render-worker instances past maxAgeMs, or idle > 15m with empty queue and no in-flight job
+// Terminate tagged render-worker instances past maxAgeMs (or 8h with active job), or idle > 15m
 export async function runFleetReaper(
   deps: FleetReaperDeps,
   nowMs: number,
   maxAgeMs: number = DEFAULT_MAX_AGE_MS,
   idleMaxAgeMs: number = DEFAULT_IDLE_MAX_AGE_MS,
+  stage?: Stage,
 ): Promise<{ terminated: string[] }> {
   const instances = await deps.listWorkerInstances();
   const tagged = instances.filter(
-    (inst) => inst.tags["vf:role"] === "render-worker" && Number.isFinite(inst.launchedAtMs),
+    (inst) =>
+      inst.tags["vf:role"] === "render-worker" &&
+      (stage === undefined || inst.tags["vf:stage"] === stage),
   );
   if (tagged.length === 0) return { terminated: [] };
 
@@ -43,8 +47,10 @@ export async function runFleetReaper(
 
   const toTerminate: string[] = [];
   for (const inst of tagged) {
-    const ageMs = nowMs - inst.launchedAtMs;
-    if (ageMs > maxAgeMs) {
+    // Missing/NaN launch timestamp is treated as expired so broken workers are reaped
+    const ageMs = Number.isFinite(inst.launchedAtMs) ? nowMs - inst.launchedAtMs : maxAgeMs + 1;
+    const ageLimit = hasActiveJob ? Math.max(maxAgeMs, DEFAULT_ACTIVE_MAX_AGE_MS) : maxAgeMs;
+    if (ageMs > ageLimit || (!Number.isFinite(inst.launchedAtMs) && ageMs > maxAgeMs)) {
       toTerminate.push(inst.instanceId);
     } else if (queueEmpty && !hasActiveJob && ageMs > idleMaxAgeMs) {
       toTerminate.push(inst.instanceId);
@@ -101,7 +107,13 @@ function getDefaultDeps(): FleetReaperDeps {
 
 // Scheduled Lambda handler invoked by EventBridge every 5 minutes
 export async function handler(): Promise<{ terminated: string[] }> {
-  const result = await runFleetReaper(getDefaultDeps(), Date.now(), DEFAULT_MAX_AGE_MS);
+  const result = await runFleetReaper(
+    getDefaultDeps(),
+    Date.now(),
+    DEFAULT_MAX_AGE_MS,
+    DEFAULT_IDLE_MAX_AGE_MS,
+    requireStage(process.env.STAGE),
+  );
   if (result.terminated.length > 0) {
     logger.warn("Reaped EC2 render worker instances", {
       terminated: result.terminated,

@@ -214,6 +214,19 @@ export async function processRenderMessage(
     if (leaseAbort.signal.aborted) {
       return;
     }
+    if (error instanceof Error && error.name === "SupersededRenderJobError") {
+      try {
+        await deps.markFailed(msg.jobId, "superseded");
+      } catch (err) {
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "markSuperseded" });
+      }
+      try {
+        await deps.deleteMessage(msg.receiptHandle);
+      } catch (err) {
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteSuperseded" });
+      }
+      return;
+    }
     // Release claim and requeue immediately on 2-minute spot interruption notice or shutdown abort
     if (deps.isSpotInterrupted() || opts?.signal?.aborted) {
       if (deps.releaseJob) {
