@@ -424,6 +424,65 @@ describe("CI deploy policy and permissions boundary", () => {
         );
       }
     });
+
+    it(`supports EC2 VPC attribute reads and IAM role tagging without unsupported boundary condition in ${stage}`, () => {
+      const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+      const ec2Stmt = statements.find((s) => s.Sid === "UnscopedEc2LaunchTemplatesAndDescribe");
+      assert.ok(ec2Stmt, `expected UnscopedEc2LaunchTemplatesAndDescribe in ${stage}`);
+      assert.ok(
+        toList(ec2Stmt.Action).includes("ec2:DescribeVpcAttribute"),
+        "UnscopedEc2LaunchTemplatesAndDescribe missing ec2:DescribeVpcAttribute",
+      );
+
+      const roleMutations = statements.find((s) => s.Sid === "ScopedIamRoleMutations");
+      assert.ok(roleMutations, `expected ScopedIamRoleMutations in ${stage}`);
+      assert.equal(
+        toList(roleMutations.Action).includes("iam:TagRole"),
+        false,
+        "iam:TagRole must not be conditioned on iam:PermissionsBoundary",
+      );
+      assert.equal(
+        toList(roleMutations.Action).includes("iam:UntagRole"),
+        false,
+        "iam:UntagRole must not be conditioned on iam:PermissionsBoundary",
+      );
+
+      const roleTagging = statements.find((s) => s.Sid === "ScopedIamRoleTagging");
+      assert.ok(roleTagging, `expected ScopedIamRoleTagging in ${stage}`);
+      assert.deepEqual(toList(roleTagging.Action), ["iam:TagRole", "iam:UntagRole"]);
+      assert.equal(
+        roleTagging.Condition?.StringEquals?.["iam:PermissionsBoundary"],
+        undefined,
+        "ScopedIamRoleTagging must not require iam:PermissionsBoundary",
+      );
+      assert.ok(
+        toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/sst-*`),
+        "ScopedIamRoleTagging must cover role/sst-*",
+      );
+      if (stage === "dev") {
+        assert.ok(
+          toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-production-dev-*`),
+          "dev ScopedIamRoleTagging must cover vf-production-dev-*",
+        );
+        assert.equal(
+          toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-*`),
+          false,
+          "dev ScopedIamRoleTagging must not use broad role/vf-*",
+        );
+      } else {
+        assert.ok(
+          toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-*`),
+          "live ScopedIamRoleTagging must cover role/vf-*",
+        );
+      }
+
+      const iamRead = statements.find((s) => s.Sid === "ScopedIamReadOnly");
+      assert.ok(iamRead, `expected ScopedIamReadOnly in ${stage}`);
+      assert.ok(
+        toList(iamRead.Action).includes("iam:ListRoleTags"),
+        "ScopedIamReadOnly missing iam:ListRoleTags",
+      );
+    });
   }
 
   it("covers all API Gateway and Step Functions log group prefixes in both stages", () => {
