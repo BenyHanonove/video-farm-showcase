@@ -43,12 +43,14 @@ export function createServiceHttpApi(config: ServiceHttpApiConfig) {
     throttlingRateLimit: number;
   }> = [];
 
+  const publicRouteResources: aws.apigatewayv2.Route[] = [];
+
   for (const pub of config.publicRoutes ?? []) {
-    new aws.apigatewayv2.Route(pub.resourceName, {
+    publicRouteResources.push(new aws.apigatewayv2.Route(pub.resourceName, {
       apiId: api.id,
       routeKey: pub.routeKey,
       target: interpolate`integrations/${integration.id}`,
-    });
+    }));
     if (pub.throttling) {
       routeSettings.push({
         routeKey: pub.routeKey,
@@ -78,6 +80,7 @@ export function createServiceHttpApi(config: ServiceHttpApiConfig) {
       })
     : undefined;
 
+  // Route settings name specific routes, so those routes must exist first
   new aws.apigatewayv2.Stage(`${resourcePrefix}ApiStage`, {
     apiId: api.id,
     name: "$default",
@@ -106,7 +109,7 @@ export function createServiceHttpApi(config: ServiceHttpApiConfig) {
           },
         }
       : {}),
-  });
+  }, { dependsOn: publicRouteResources });
 
   new aws.lambda.Permission(`AllowApiGatewayInvoke${resourcePrefix}Api`, {
     action: "lambda:InvokeFunction",
