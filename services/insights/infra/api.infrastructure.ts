@@ -28,6 +28,11 @@ export function createInsightsApi(
     protectedRoutes: PROTECTED_ROUTES,
     publicRoutes: [
       {
+        resourceName: "RouteHealth",
+        routeKey: "GET /health",
+        throttling: { burstLimit: 10, rateLimit: 5 },
+      },
+      {
         resourceName: "RouteYoutubeCallback",
         routeKey: "GET /youtube/oauth/callback",
         throttling: { burstLimit: 10, rateLimit: 5 },

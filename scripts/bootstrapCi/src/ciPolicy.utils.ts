@@ -598,6 +598,22 @@ export function buildDeployStatements(
           },
         ]
       : []),
+    // The live smoke test verifies the owner has TOTP MFA enabled (read-only)
+    ...(isDev
+      ? []
+      : [
+          {
+            Sid: "ScopedLiveCognitoMfaCheck",
+            Effect: "Allow" as const,
+            Action: ["cognito-idp:ListUsers", "cognito-idp:AdminGetUser"],
+            Resource: `arn:aws:cognito-idp:${region}:${acct}:userpool/*`,
+            Condition: {
+              StringEquals: {
+                "aws:ResourceTag/vf:stage": "live",
+              },
+            },
+          },
+        ]),
     // Stage-scoped SSM parameters and SST bootstrap parameters
     {
       Sid: "ScopedSsmParameters",
