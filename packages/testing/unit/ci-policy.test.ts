@@ -396,6 +396,12 @@ describe("CI deploy policy and permissions boundary", () => {
         findActions("UnscopedSsmDescribeParameters").includes("ssm:DescribeParameters"),
         "UnscopedSsmDescribeParameters missing ssm:DescribeParameters",
       );
+      for (const action of ["lambda:TagResource", "lambda:UntagResource", "lambda:ListTags"]) {
+        assert.ok(
+          findActions("UnscopedLambdaEventSourceMappings").includes(action),
+          `UnscopedLambdaEventSourceMappings missing ${action}`,
+        );
+      }
       for (const action of ["secretsmanager:GetResourcePolicy", "secretsmanager:ListSecretVersionIds"]) {
         assert.ok(findActions("ScopedSecretsManager").includes(action), `ScopedSecretsManager missing ${action}`);
       }
