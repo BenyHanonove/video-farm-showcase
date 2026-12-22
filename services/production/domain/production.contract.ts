@@ -123,13 +123,13 @@ export const ChangesRequestSchema = z
 export const ApproveRejectVideoRequestSchema = z
   .object({
     timestamp: TimestampSchema,
-    reason: z.string().trim().min(1).max(2000).optional(),
+    reason: z.string().trim().min(1).max(500).optional(),
   })
   .strict();
 
 export const MarkPublishedRequestSchema = z
   .object({
-    youtubeVideoId: z.string().trim().min(1, "youtubeVideoId is required").max(128),
+    youtubeVideoId: z.string().trim().regex(/^[A-Za-z0-9_-]{11}$/, "youtubeVideoId must be an 11 character YouTube id"),
     timestamp: TimestampSchema,
   })
   .strict();

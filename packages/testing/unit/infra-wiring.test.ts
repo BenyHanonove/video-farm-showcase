@@ -352,3 +352,13 @@ describe("ops Lambda alarms (H5 T12)", () => {
     }
   });
 });
+
+describe("production API stage settings (H5 T13)", () => {
+  it("production asks the shared API builder for throttling and access logs", () => {
+    const prod = readFileSync(join(REPO_ROOT, "services/production/infra/api.infrastructure.ts"), "utf8");
+    assert.match(prod, /stageDefaults:\s*\{[^}]*burstLimit: 20[^}]*accessLogs: true/);
+    const shared = readFileSync(join(REPO_ROOT, "packages/runtime/src/infra/httpApi.infra.ts"), "utf8");
+    assert.match(shared, /throttlingBurstLimit/);
+    assert.match(shared, /accessLogSettings/);
+  });
+});

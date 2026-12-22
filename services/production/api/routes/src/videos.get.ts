@@ -9,7 +9,7 @@ import { validateOutputDto } from "@vf/shared";
 import { layerErrorToHttp, parseLimit, pathId, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Production DTO contracts
-import { VideoDtoSchema } from "@vf/production/domain/production.contract";
+import { VideoDtoSchema, VideoStatusSchema } from "@vf/production/domain/production.contract";
 
 const VideoListResponseSchema = z
   .object({
@@ -33,10 +33,17 @@ export const videosGetRoute: RouteDefinition = {
       channelId = validId;
     }
 
+    let status: string | undefined;
+    if (query.status !== undefined) {
+      const parsedStatus = VideoStatusSchema.safeParse(query.status);
+      if (!parsedStatus.success) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid status", null);
+      status = parsedStatus.data;
+    }
+
     const res = await invoker.call(
       "application",
       "production.query.list",
-      { channelId, status: query.status, limit: lim.value, cursor: query.cursor },
+      { channelId, status, limit: lim.value, cursor: query.cursor },
       ctx!,
     );
     if (!res.ok) return layerErrorToHttp(res);

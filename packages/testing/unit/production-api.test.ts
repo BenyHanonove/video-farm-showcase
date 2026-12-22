@@ -119,7 +119,7 @@ describe("production API layer", () => {
       200,
     );
     assert.equal(
-      (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/mark-published`, { claims: adminClaims, body: { youtubeVideoId: "yt123", timestamp: 1000 } }))).statusCode,
+      (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/mark-published`, { claims: adminClaims, body: { youtubeVideoId: "dQw4w9WgXcQ", timestamp: 1000 } }))).statusCode,
       200,
     );
     assert.equal((await handler(makeEvent("GET", "/costs", { claims: adminClaims }))).statusCode, 200);
@@ -287,5 +287,35 @@ describe("pitch.approved trigger and job envelope (H5 T11/T10)", () => {
     assert.equal((ok1 as { statusCode: number }).statusCode, 200);
     assert.equal((bad as { statusCode: number }).statusCode, 400);
     assert.deepEqual(ops, ["production.job.reviseMetadata"]);
+  });
+});
+
+describe("production API input validation (H5 T13)", () => {
+  const invoker: Invoker = {
+    async call() {
+      return ok(validVideoDto) as never;
+    },
+  };
+  const handler = createProductionApiHandler(invoker, "dev");
+  const post = (path: string, body: object) =>
+    handler(makeEvent("POST", path, { claims: adminClaims, body })) as Promise<{ statusCode: number }>;
+
+  it("rejects a malformed path id", async () => {
+    const res = await post("/videos/not-a-ulid/approve", { timestamp: 1 });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it("validates youtubeVideoId and the reason length", async () => {
+    const base = `/videos/${VALID_VIDEO_ID}`;
+    assert.equal((await post(`${base}/mark-published`, { youtubeVideoId: "abc", timestamp: 1 })).statusCode, 400);
+    assert.equal((await post(`${base}/mark-published`, { youtubeVideoId: "abcdefghijk!", timestamp: 1 })).statusCode, 400);
+    assert.equal((await post(`${base}/mark-published`, { youtubeVideoId: "dQw4w9WgXcQ", timestamp: 1 })).statusCode, 200);
+    assert.equal((await post(`${base}/reject`, { timestamp: 1, reason: "x".repeat(501) })).statusCode, 400);
+  });
+
+  it("rejects a body id and an unknown list status", async () => {
+    assert.equal((await post(`/videos/${VALID_VIDEO_ID}/approve`, { timestamp: 1, id: "other" })).statusCode, 400);
+    const list = await handler(makeEvent("GET", "/videos", { claims: adminClaims, query: { status: "bogus" } }));
+    assert.equal((list as { statusCode: number }).statusCode, 400);
   });
 });

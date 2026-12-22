@@ -170,13 +170,13 @@ describe("production review loop commands", () => {
       async call(_target, op) {
         calls.push(op);
         if (op === "videoRepo.reject") return ok({ id: "v1", channelId: "c1", status: "rejected" }) as never;
-        if (op === "videoRepo.markPublished") return ok({ id: "v2", channelId: "c1", status: "published", youtubeVideoId: "yt123" }) as never;
+        if (op === "videoRepo.markPublished") return ok({ id: "v2", channelId: "c1", status: "published", youtubeVideoId: "dQw4w9WgXcQ" }) as never;
         if (op === "events.publish") return ok({ published: true }) as never;
         return err("Validation", `unexpected ${op}`);
       },
     };
     assert.equal((await rejectVideoCommand(invoker, { id: "v1", timestamp: 10, reason: "no" }, ctx)).ok, true);
-    assert.equal((await markPublishedCommand(invoker, { id: "v2", youtubeVideoId: "yt123", timestamp: 10 }, ctx)).ok, true);
+    assert.equal((await markPublishedCommand(invoker, { id: "v2", youtubeVideoId: "dQw4w9WgXcQ", timestamp: 10 }, ctx)).ok, true);
     assert.ok(calls.includes("events.publish"));
   });
 

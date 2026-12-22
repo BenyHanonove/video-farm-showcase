@@ -34,6 +34,7 @@ export function createProductionApi(
     userPoolId,
     clientId,
     protectedRoutes: PROTECTED_ROUTES,
+    stageDefaults: { burstLimit: 20, rateLimit: 10, accessLogs: true },
   });
 
   // SQS dead-letter queue (14-day retention) for events and async invocations that keep failing

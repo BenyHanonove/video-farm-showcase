@@ -11,11 +11,16 @@ import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition }
 // Production DTO contracts
 import { ApproveRejectVideoRequestSchema, VideoDtoSchema } from "@vf/production/domain/production.contract";
 
+// Validated path id
+import { videoIdFromPath } from "@vf/production/api/routes/src/videoPath.helper";
+
 // POST /videos/:id/reject — reject a video
 export const videoRejectPostRoute: RouteDefinition = {
   method: "POST",
   path: "/videos/:id/reject",
   async handler({ event, params, invoker, ctx }) {
+    const vid = videoIdFromPath(params.id);
+    if (!vid.ok) return vid.response;
     const parsed = parseJsonBody(event.body);
     if (!parsed.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid JSON body", null);
 
@@ -25,7 +30,7 @@ export const videoRejectPostRoute: RouteDefinition = {
     const res = await invoker.call(
       "application",
       "production.command.reject",
-      { id: params.id, ...dto.data },
+      { id: vid.id, ...dto.data },
       ctx!,
     );
     if (!res.ok) return layerErrorToHttp(res);
