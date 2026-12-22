@@ -1,5 +1,6 @@
-// Validation regexes for GitHub repository slug and 12-digit AWS account ID
+// Validation regexes for GitHub repository slug, numeric IDs, and 12-digit AWS account ID
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const GITHUB_NUMERIC_ID_PATTERN = /^\d+$/;
 const AWS_ACCOUNT_ID_PATTERN = /^\d{12}$/;
 
 // CI permissions boundary and role name constants (decision D3)
@@ -37,6 +38,8 @@ export type TrustPolicyInput = {
   repo: string;
   environment: CiEnvironment;
   workflowFile: string;
+  ownerId?: string;
+  repoId?: string;
 };
 
 // AWS service principals that CI roles may pass workload IAM roles to
@@ -83,6 +86,38 @@ export function assertValidAccountId(id: string | undefined): string {
   return id;
 }
 
+// Validate a GitHub numeric owner or repository ID
+export function assertValidGitHubNumericId(
+  label: "GITHUB_OWNER_ID" | "GITHUB_REPO_ID",
+  id: string | undefined,
+): string {
+  if (!id || !GITHUB_NUMERIC_ID_PATTERN.test(id)) {
+    throw new Error(`Invalid ${label}: expected a numeric GitHub ID.`);
+  }
+  return id;
+}
+
+// Format the GitHub OIDC sub prefix in legacy or immutable @ownerId/@repoId form
+export function formatRepoSubjectPrefix(
+  repo: string,
+  ownerId?: string,
+  repoId?: string,
+): string {
+  const validRepo = assertValidRepo(repo);
+  if (ownerId === undefined && repoId === undefined) {
+    return `repo:${validRepo}`;
+  }
+  if (ownerId === undefined || repoId === undefined) {
+    throw new Error(
+      "GITHUB_OWNER_ID and GITHUB_REPO_ID must both be set when using immutable OIDC subjects.",
+    );
+  }
+  const validOwnerId = assertValidGitHubNumericId("GITHUB_OWNER_ID", ownerId);
+  const validRepoId = assertValidGitHubNumericId("GITHUB_REPO_ID", repoId);
+  const [owner, name] = validRepo.split("/");
+  return `repo:${owner}@${validOwnerId}/${name}@${validRepoId}`;
+}
+
 // Construct the permissions boundary managed policy ARN for the target account
 export function boundaryArn(accountId: string): string {
   const validAccountId = assertValidAccountId(accountId);
@@ -92,6 +127,7 @@ export function boundaryArn(accountId: string): string {
 // Build a pinned GitHub OIDC trust policy using exact StringEquals conditions
 export function buildTrustPolicy(input: TrustPolicyInput): IamPolicyDocument {
   const repo = assertValidRepo(input.repo);
+  const subjectPrefix = formatRepoSubjectPrefix(repo, input.ownerId, input.repoId);
   return {
     Version: "2012-10-17",
     Statement: [
@@ -102,7 +138,7 @@ export function buildTrustPolicy(input: TrustPolicyInput): IamPolicyDocument {
         Condition: {
           StringEquals: {
             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-            "token.actions.githubusercontent.com:sub": `repo:${repo}:environment:${input.environment}`,
+            "token.actions.githubusercontent.com:sub": `${subjectPrefix}:environment:${input.environment}`,
             "token.actions.githubusercontent.com:job_workflow_ref": `${repo}/.github/workflows/${input.workflowFile}@refs/heads/main`,
           },
         },
