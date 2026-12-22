@@ -67,8 +67,8 @@ export async function listChannels(
 
   do {
     const res = await model.query({
-      KeyConditionExpression: "#owner = :owner",
-      FilterExpression: "NOT begins_with(#id, :namePrefix)",
+      // name# guard rows sort after every ULID, and DynamoDB rejects filters on key attributes
+      KeyConditionExpression: "#owner = :owner AND #id < :namePrefix",
       ProjectionExpression:
         "#owner, #id, #name, #language, nicheSeed, #status, bibleStatus, bibleError, youtubeLinked, createdAt, #ts, lastEditor",
       ExpressionAttributeNames: {

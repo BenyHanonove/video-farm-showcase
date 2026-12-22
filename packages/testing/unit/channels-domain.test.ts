@@ -281,8 +281,10 @@ describe("channels contracts & table schemas", () => {
       assert.equal("lastEditor" in res.data[0]!, false);
     }
 
-    const queryCmd = seenCommands[0] as { input?: { FilterExpression?: string; ExpressionAttributeValues?: Record<string, string> } };
-    assert.match(queryCmd.input?.FilterExpression ?? "", /begins_with/);
+    const queryCmd = seenCommands[0] as { input?: { KeyConditionExpression?: string; FilterExpression?: string; ExpressionAttributeValues?: Record<string, string> } };
+    // DynamoDB rejects key attributes in FilterExpression, so guard rows are excluded by key range
+    assert.equal(queryCmd.input?.KeyConditionExpression, "#owner = :owner AND #id < :namePrefix");
+    assert.equal(queryCmd.input?.FilterExpression, undefined);
     assert.equal(queryCmd.input?.ExpressionAttributeValues?.[":namePrefix"], "name#");
 
     const model = new DynamoReadModel(readClient, "VF-Channel", ChannelTableSchema);
