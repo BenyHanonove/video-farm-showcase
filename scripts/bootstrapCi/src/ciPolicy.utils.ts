@@ -646,6 +646,16 @@ export function buildDeployStatements(
         "s3:CreateBucket",
         "s3:DeleteBucket",
         "s3:HeadBucket",
+        // Read back by the provider after creating a bucket
+        "s3:GetBucketAcl",
+        "s3:GetBucketCORS",
+        "s3:GetBucketWebsite",
+        "s3:GetAccelerateConfiguration",
+        "s3:GetBucketRequestPayment",
+        "s3:GetBucketLogging",
+        "s3:GetReplicationConfiguration",
+        "s3:GetBucketObjectLockConfiguration",
+        "s3:GetBucketOwnershipControls",
         "s3:ListBucket",
         "s3:GetBucketLocation",
         "s3:GetBucketVersioning",
@@ -680,6 +690,13 @@ export function buildDeployStatements(
         "arn:aws:s3:::sst-asset-*",
         "arn:aws:s3:::sst-asset-*/*",
       ],
+    },
+    // SNS subscription reads do not support resource-level ARNs
+    {
+      Sid: "UnscopedSnsSubscriptionReads",
+      Effect: "Allow",
+      Action: ["sns:GetSubscriptionAttributes"],
+      Resource: "*",
     },
     // Stage-scoped SQS queues, SNS topics, EventBridge, Step Functions
     {
