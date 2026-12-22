@@ -6,6 +6,8 @@ export interface BootstrapTemplateInput {
   repo: string;
   accountId: string;
   createOidcProvider: boolean;
+  ownerId?: string;
+  repoId?: string;
 }
 
 // Minimal CloudFormation template shape

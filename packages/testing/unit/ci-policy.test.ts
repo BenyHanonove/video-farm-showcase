@@ -10,11 +10,13 @@ import {
   BOUNDARY_POLICY_NAME,
   CI_ROLE_NAMES,
   assertValidAccountId,
+  assertValidGitHubNumericId,
   assertValidRepo,
   boundaryArn,
   buildDeployStatements,
   buildPermissionsBoundary,
   buildTrustPolicy,
+  formatRepoSubjectPrefix,
   type IamPolicyStatement,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
@@ -75,6 +77,34 @@ describe("CI bootstrap input validation", () => {
       assert.throws(() => assertValidAccountId(bad), /AWS_ACCOUNT_ID/);
     }
   });
+
+  it("assertValidGitHubNumericId accepts digits only and rejects malformed values", () => {
+    assert.equal(assertValidGitHubNumericId("GITHUB_OWNER_ID", "103994462"), "103994462");
+
+    for (const bad of ["", "abc", "103994462\n", "123-456", undefined]) {
+      assert.throws(() => assertValidGitHubNumericId("GITHUB_OWNER_ID", bad), /GITHUB_OWNER_ID/);
+    }
+    assert.throws(() => assertValidGitHubNumericId("GITHUB_REPO_ID", undefined), /GITHUB_REPO_ID/);
+  });
+
+  it("formatRepoSubjectPrefix formats legacy and immutable subjects and rejects partial IDs", () => {
+    assert.equal(
+      formatRepoSubjectPrefix("BenyHanonove/video-farm"),
+      "repo:BenyHanonove/video-farm",
+    );
+    assert.equal(
+      formatRepoSubjectPrefix("BenyHanonove/video-farm", "103994462", "1507222668"),
+      "repo:BenyHanonove@103994462/video-farm@1507222668",
+    );
+    assert.throws(
+      () => formatRepoSubjectPrefix("BenyHanonove/video-farm", "103994462", undefined),
+      /GITHUB_OWNER_ID and GITHUB_REPO_ID/,
+    );
+    assert.throws(
+      () => formatRepoSubjectPrefix("BenyHanonove/video-farm", undefined, "1507222668"),
+      /GITHUB_OWNER_ID and GITHUB_REPO_ID/,
+    );
+  });
 });
 
 describe("CI trust policy builder", () => {
@@ -113,6 +143,27 @@ describe("CI trust policy builder", () => {
     const sub = stmt.Condition?.StringEquals?.["token.actions.githubusercontent.com:sub"];
     assert.equal(sub, "repo:BenyHanonove/video-farm:environment:dev");
     assert.equal(JSON.stringify(policy).includes("StringLike"), false);
+  });
+
+  it("pins immutable OIDC subject IDs with StringEquals while keeping job_workflow_ref name-based", () => {
+    const policy = buildTrustPolicy({
+      providerArn: { Ref: "GitHubOidcProvider" },
+      repo: "BenyHanonove/video-farm",
+      environment: "dev",
+      workflowFile: "deploy.yml",
+      ownerId: "103994462",
+      repoId: "1507222668",
+    });
+
+    const stmt = policy.Statement[0]!;
+    assert.equal(JSON.stringify(policy).includes("StringLike"), false);
+    assert.deepEqual(stmt.Condition?.StringEquals, {
+      "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+      "token.actions.githubusercontent.com:sub":
+        "repo:BenyHanonove@103994462/video-farm@1507222668:environment:dev",
+      "token.actions.githubusercontent.com:job_workflow_ref":
+        "BenyHanonove/video-farm/.github/workflows/deploy.yml@refs/heads/main",
+    });
   });
 });
 

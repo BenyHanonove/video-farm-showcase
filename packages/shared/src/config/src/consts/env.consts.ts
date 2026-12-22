@@ -43,5 +43,7 @@ export enum EnvKey {
   InsightsApiUrl = "INSIGHTS_API_URL",
   LogStacks = "LOG_STACKS",
   GithubRepo = "GITHUB_REPO",
+  GithubOwnerId = "GITHUB_OWNER_ID",
+  GithubRepoId = "GITHUB_REPO_ID",
   Ci = "CI",
 }

@@ -6,7 +6,7 @@ This document describes the least-privilege AWS IAM model for GitHub Actions dep
 
 - **Single-account stage isolation (decision D2):** Both `dev` and `live` currently run in one AWS account (`eu-west-1`). Isolation is enforced via four overlapping controls:
   1. **Role naming outside workload prefixes (decision D3):** The CI roles are named `gha-vf-dev` and `gha-vf-live` (replacing the old `vf-gha-*` names) so they do not match `role/vf-*` or `role/sst-*` patterns that deploy roles manage.
-  2. **Pinned OIDC trust policies (`StringEquals` only):** Each role trusts only `token.actions.githubusercontent.com` with `aud = sts.amazonaws.com`, `sub = repo:<owner>/<repo>:environment:<dev|production>`, and `job_workflow_ref = <owner>/<repo>/.github/workflows/deploy.yml@refs/heads/main`. `MaxSessionDuration` is capped at 3600 seconds.
+  2. **Pinned OIDC trust policies (`StringEquals` only):** Each role trusts only `token.actions.githubusercontent.com` with `aud = sts.amazonaws.com`, `sub = repo:<owner>/<repo>:environment:<dev|production>`, and `job_workflow_ref = <owner>/<repo>/.github/workflows/deploy.yml@refs/heads/main`. When GitHub immutable subjects are enabled (`use_immutable_subject: true`), `sub` uses `repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:<dev|production>` while `job_workflow_ref` stays name-based. `MaxSessionDuration` is capped at 3600 seconds.
   3. **Mandatory permissions boundary (`vf-ci-permissions-boundary`):** Every workload role created or modified by CI (`iam:CreateRole`, `PutRolePolicy`, `AttachRolePolicy`, `PutRolePermissionsBoundary`, `UpdateAssumeRolePolicy`) requires `Condition: StringEquals { "iam:PermissionsBoundary": arn:aws:iam::<accountId>:policy/vf-ci-permissions-boundary }`. All five `services/*/sst.config.ts` `$transform(sst.aws.Function, ...)` blocks and all explicit `aws.iam.Role` resources (`RenderWorkerRole`, `BuildWorkflowRole`) attach this boundary. The boundary allows only runtime workload services, restricts `iam:PassRole` to `role/vf-*-render-worker-role` (`ec2.amazonaws.com`), and explicitly denies all other `iam:*`, `organizations:*`, and `account:*`.
   4. **Explicit Denies and stage scoping:**
      - Both CI roles explicitly deny `iam:*` on `role/gha-vf-*` and `policy/vf-ci-permissions-boundary`, `iam:DeleteRolePermissionsBoundary` / `iam:DeleteUserPermissionsBoundary` on `*`, and `cloudformation:*` on stack `vf-ci-bootstrap/*`.
@@ -38,9 +38,16 @@ Note also that `ScopedApiGatewayV2` uses `arn:aws:apigateway:<region>::/*` becau
 Execute these steps in order using your own local admin AWS profile (never from an AI agent session):
 
 1. **Bootstrap IAM OIDC, permissions boundary, and CI roles:**
+   If GitHub immutable subjects are enabled on the repository (`use_immutable_subject: true`), look up the numeric owner and repo IDs first:
+   ```bash
+   gh api repos/BenyHanonove/video-farm/actions/oidc/customization/sub
+   ```
+   Then run the bootstrap script (passing `GITHUB_OWNER_ID` and `GITHUB_REPO_ID` when immutable subjects are enabled):
    ```bash
    AWS_PROFILE=<your-admin-profile> AWS_REGION=eu-west-1 \
-     GITHUB_REPO=BenyHanonove/video-farm AWS_ACCOUNT_ID=<12-digit-account-id> \
+     GITHUB_REPO=BenyHanonove/video-farm \
+     GITHUB_OWNER_ID=103994462 GITHUB_REPO_ID=1507222668 \
+     AWS_ACCOUNT_ID=<12-digit-account-id> \
      npx tsx scripts/bootstrapCi/index.ts
    ```
    If the `vf-ci-bootstrap` stack already existed under the old `vf-gha-*` role names, CloudFormation will replace them with `gha-vf-dev` and `gha-vf-live`. Re-run the command a second time to verify it logs `bootstrap already up to date` and does not touch `GitHubOidcProvider`.
