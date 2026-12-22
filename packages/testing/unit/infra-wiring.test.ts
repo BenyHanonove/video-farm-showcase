@@ -323,3 +323,42 @@ describe("infra hardcoded region and coupling guards", () => {
     assert.equal(src.includes("videoTableArn"), false, "services/insights/infra/layers.infrastructure.ts must not reference unused videoTableArn");
   });
 });
+
+describe("production S3 wiring (H5 T1)", () => {
+  const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), "utf8");
+  it("infrastructure Lambda may list work/ and videos/ prefixes", () => {
+    const src = read("services/production/infra/layers.infrastructure.ts");
+    assert.ok(src.includes("s3:ListBucket"));
+    assert.ok(src.includes("/work/*"));
+  });
+  it("render role may read work/*", () => {
+    assert.ok(read("services/production/infra/render.infrastructure.ts").includes("/work/*"));
+  });
+});
+
+describe("production OpenRouter key access (H5 T2)", () => {
+  it("production infrastructure Lambda reads only the OpenRouter key parameter", () => {
+    const src = readFileSync(join(REPO_ROOT, "services/production/infra/layers.infrastructure.ts"), "utf8");
+    assert.ok(src.includes("openRouterKeyParam(stage)"));
+    assert.ok(src.includes("defaultsParamArn, openRouterKeyArn"));
+  });
+});
+
+describe("ops Lambda alarms (H5 T12)", () => {
+  it("sst.config.ts defines an errors alarm for scaler, reaper, DLQ handler and reconciler", () => {
+    const text = readFileSync(join(REPO_ROOT, "services/production/sst.config.ts"), "utf8");
+    for (const slug of ["fleet-scaler", "fleet-reaper", "render-dlq-handler", "build-reconciler"]) {
+      assert.match(text, new RegExp(`createOpsLambdaAlarm\\(stage, "${slug}"`), slug);
+    }
+  });
+});
+
+describe("production API stage settings (H5 T13)", () => {
+  it("production asks the shared API builder for throttling and access logs", () => {
+    const prod = readFileSync(join(REPO_ROOT, "services/production/infra/api.infrastructure.ts"), "utf8");
+    assert.match(prod, /stageDefaults:\s*\{[^}]*burstLimit: 20[^}]*accessLogs: true/);
+    const shared = readFileSync(join(REPO_ROOT, "packages/runtime/src/infra/httpApi.infra.ts"), "utf8");
+    assert.match(shared, /throttlingBurstLimit/);
+    assert.match(shared, /accessLogSettings/);
+  });
+});

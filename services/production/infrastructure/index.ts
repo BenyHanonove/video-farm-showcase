@@ -11,7 +11,7 @@ import { SSMClient } from "@aws-sdk/client-ssm";
 import { EnvKey, err, NotImplementedError, requireStage, type JsonObject, type JsonValue } from "@vf/shared";
 
 // Runtime layer handler wrapper
-import { createLayerHandler } from "@vf/runtime";
+import { createCachedReader, createLayerHandler, createSsmSecureReader, resolveProviderKey } from "@vf/runtime";
 
 // Domain video types
 import type { RawScene, VideoStatus } from "@vf/production/domain/video.domain";
@@ -31,20 +31,25 @@ import {
   markVideoPublished,
   rejectVideo,
   setExecutionArn,
+  setPackageVideo,
   setQueuedForRetry,
   updateVideoStatus,
 } from "@vf/production/infrastructure/video/write.repository";
 import {
+  buildCheckArtifacts,
+  verifyPitchApproved,
   buildEnqueueRender,
   buildFinalize,
-  buildGenerateAssets,
   buildLoadContext,
+  buildListScenes,
   buildLoadManifestInputs,
   buildPlanScenesDraft,
   buildResearch,
   buildSaveManifest,
   buildSaveScenes,
+  buildSceneAssets,
   buildScript,
+  buildVerifyRender,
   publishProductionEvent,
   startWorkflow,
   type BuildDeps,
@@ -56,14 +61,19 @@ const sqs = new SQSClient({});
 const renderJobTable = process.env[EnvKey.RenderJobTableName] ?? "";
 const renderQueueUrl = process.env[EnvKey.RenderQueueUrl] ?? "";
 
+const ssm = new SSMClient({});
+const stage = requireStage(process.env[EnvKey.Stage]);
+const readSecret = createCachedReader(createSsmSecureReader(ssm));
+
 // Shared AWS clients reused across warm invocations
 const deps: BuildDeps = {
   doc: DynamoDBDocumentClient.from(new DynamoDBClient({})),
   s3: new S3Client({}),
-  ssm: new SSMClient({}),
+  ssm,
   sfn: new SFNClient({}),
   events: new EventBridgeClient({}),
-  stage: requireStage(process.env[EnvKey.Stage]),
+  stage,
+  resolveKey: (provider) => resolveProviderKey(provider, stage, readSecret),
   videoTable: process.env[EnvKey.VideoTableName] ?? "",
   channelTable: process.env[EnvKey.ChannelTableName] ?? "",
   modelTable: process.env[EnvKey.ModelTableName] ?? "",
@@ -81,40 +91,57 @@ export const handler = createLayerHandler({
   "videoRepo.setExecutionArn": (payload) =>
     setExecutionArn(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string }),
   "videoRepo.updateStatus": (payload) =>
-    updateVideoStatus(deps.doc, deps.videoTable, payload as { channelId: string; id: string; status: VideoStatus }),
+    updateVideoStatus(deps.doc, deps.videoTable, payload as { channelId: string; id: string; status: VideoStatus; from?: VideoStatus[]; expectedAttempt?: number }),
   "videoRepo.setQueuedForRetry": (payload) =>
     setQueuedForRetry(
       deps.doc,
       deps.videoTable,
-      payload as { channelId: string; id: string; executionArn: string; attempt?: number },
+      payload as { channelId: string; id: string; executionArn: string; attempt?: number; expectedAttempt?: number },
     ),
   "videoRepo.markQueuedFailed": (payload) =>
     markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),
   "videoRepo.markFailed": (payload) =>
-    markVideoFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; step: string; message: string }),
+    markVideoFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; step: string; message: string; attempt?: number }),
   "videoRepo.list": (payload, ctx) =>
-    listVideos(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string; status?: string }, ctx),
+    listVideos(
+      deps.doc,
+      deps.videoTable,
+      (payload ?? {}) as { channelId?: string; status?: string; limit?: number; cursor?: string },
+      ctx,
+    ),
   "videoRepo.getById": (payload, ctx) =>
     getVideoById(deps.doc, deps.s3, deps.videoTable, deps.assetsBucket, (payload as { id: string }).id, ctx),
   "videoRepo.listCostEntries": (payload, ctx) =>
-    listCostEntries(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string }, ctx),
+    listCostEntries(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string; from?: number; to?: number }, ctx),
   "workflow.start": (payload) => {
     const p = payload as { videoId?: string; attempt?: number } & JsonObject;
     return startWorkflow(deps, p, p.attempt ?? 1);
   },
   "build.loadContext": (payload, ctx) => buildLoadContext(deps, payload as { channelId: string }, ctx),
-  "build.research": (payload) => buildResearch(deps, payload as { channelId: string; videoId: string; pitchId: string }),
-  "build.script": (payload) => buildScript(deps, payload as { channelId: string; videoId: string }),
+  "build.research": (payload, ctx) =>
+    buildResearch(deps, payload as { channelId: string; videoId: string; pitchId: string }, ctx),
+  "build.script": (payload, ctx) => buildScript(deps, payload as { channelId: string; videoId: string }, ctx),
   "build.planScenesDraft": (payload, ctx) =>
     buildPlanScenesDraft(deps, payload as { channelId: string; videoId: string }, ctx),
   "build.saveScenes": (payload) =>
     buildSaveScenes(deps, payload as { channelId: string; videoId: string; scenes: RawScene[] }),
-  "build.generateAssets": (payload) => buildGenerateAssets(deps, payload as { channelId: string; videoId: string }),
-  "build.finalize": (payload) => buildFinalize(deps, payload as { channelId: string; videoId: string }),
+  "build.listScenes": (payload) => buildListScenes(deps, payload as { channelId: string; videoId: string }),
+  "build.sceneAssets": (payload, ctx) =>
+    buildSceneAssets(deps, payload as { channelId: string; videoId: string; no: number }, ctx),
+  "build.finalize": (payload, ctx) => buildFinalize(deps, payload as { channelId: string; videoId: string }, ctx),
   "build.loadManifestInputs": (payload) => buildLoadManifestInputs(deps, payload as { channelId: string; videoId: string }),
   "build.saveManifest": (payload) =>
     buildSaveManifest(deps, payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),
-  "build.enqueueRender": (payload) => buildEnqueueRender(deps, payload as { channelId: string; videoId: string }),
+  "build.enqueueRender": (payload) =>
+    buildEnqueueRender(deps, payload as { channelId: string; videoId: string; attempt?: number }),
+  "pitchRead.verifyApproved": (payload) =>
+    verifyPitchApproved(deps, payload as { channelId: string; pitchId: string }),
+  "build.checkArtifacts": (payload) =>
+    buildCheckArtifacts(deps, payload as { channelId: string; videoId: string; step: string }),
+  "build.verifyRender": (payload) => buildVerifyRender(deps, payload as { channelId: string; videoId: string }),
+  "videoRepo.setPackageVideo": (payload) =>
+    setPackageVideo(deps.doc, deps.videoTable, payload as { channelId: string; id: string; videoKey: string }),
+  "jobs.dispatch": (payload) => publishProductionEvent(deps.events, deps.busName, "production.job.requested", payload as JsonObject),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue };
     return publishProductionEvent(deps.events, deps.busName, p.detailType, p.detail);

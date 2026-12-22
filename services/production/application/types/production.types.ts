@@ -3,5 +3,6 @@ export interface BuildInput {
   channelId: string;
   videoId: string;
   pitchId: string;
+  attempt?: number;
   resumeFrom?: string;
 }

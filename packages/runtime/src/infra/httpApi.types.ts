@@ -39,4 +39,6 @@ export interface ServiceHttpApiConfig {
   protectedRoutes: readonly string[];
   publicRoutes?: readonly PublicHttpRoute[];
   eventRule?: EventRuleConfig;
+  // Default throttling and structured access logs for the whole stage
+  stageDefaults?: { burstLimit: number; rateLimit: number; accessLogs: boolean };
 }

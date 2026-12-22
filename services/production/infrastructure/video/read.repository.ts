@@ -1,7 +1,7 @@
 // External AWS DynamoDB, S3, and presigner clients
 import {
   type GetCommand,
-  type QueryCommand,
+  QueryCommand,
   ScanCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { GetObjectCommand, type S3Client } from "@aws-sdk/client-s3";
@@ -12,6 +12,9 @@ import { err, ok, zodIssuesToJson, type LayerResponse, type RequestContext } fro
 
 // Runtime CQRS read model enforcing VideoTableSchema validation on reads
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
+
+// Opaque pagination cursor helpers
+import { decodeCursor, encodeCursor } from "@vf/production/infrastructure/video/cursor.helper";
 
 // Domain video types, DTO projection, and table schema
 import { toVideoDto, type CostEntry, type VideoDto, type VideoRecord } from "@vf/production/domain/video.domain";
@@ -57,71 +60,104 @@ export async function getVideoRecordByKey(
   return model.get({ channelId, id });
 }
 
-// Scan videos table and validate all returned rows
-async function scanVideoRecords(
+// Default and maximum page sizes for video listings
+const DEFAULT_LIST_LIMIT = 50;
+const MAX_LIST_LIMIT = 100;
+
+// Collect owner-scoped video records page by page until `limit` items or exhaustion (Query by channel, else Scan)
+async function collectVideoPage(
   client: VideoScanClient,
   tableName: string,
-): Promise<LayerResponse<VideoRecordContract[]>> {
-  const items: VideoRecordContract[] = [];
-  let lastKey: Record<string, string | number> | undefined;
+  input: { channelId?: string; status?: string; limit: number; startKey?: Record<string, string | number> },
+  ctx: RequestContext,
+): Promise<LayerResponse<{ rows: VideoRecordContract[]; lastKey?: Record<string, string | number> }>> {
+  const rows: VideoRecordContract[] = [];
+  let lastKey = input.startKey;
+  const names: Record<string, string> = { "#owner": "owner" };
+  const values: Record<string, string> = { ":o": ctx.ownerId };
+  let filter = "#owner = :o";
+  if (input.status) {
+    names["#st"] = "status";
+    values[":s"] = input.status;
+    filter += " AND #st = :s";
+  }
   do {
+    const remaining = input.limit - rows.length;
     const res = await client.send(
-      new ScanCommand({
-        TableName: tableName,
-        ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
-      }),
+      input.channelId
+        ? new QueryCommand({
+            TableName: tableName,
+            KeyConditionExpression: "channelId = :cid",
+            FilterExpression: filter,
+            ExpressionAttributeNames: names,
+            ExpressionAttributeValues: { ...values, ":cid": input.channelId },
+            Limit: remaining,
+            ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
+          })
+        : new ScanCommand({
+            TableName: tableName,
+            FilterExpression: filter,
+            ExpressionAttributeNames: names,
+            ExpressionAttributeValues: values,
+            Limit: remaining,
+            ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
+          }),
     );
     for (const raw of res.Items ?? []) {
       const parsed = parseScannedVideo(raw);
       if (!parsed.ok) return parsed;
-      items.push(parsed.data);
+      rows.push(parsed.data);
     }
     lastKey = res.LastEvaluatedKey;
-  } while (lastKey);
-  return ok(items);
+  } while (lastKey && rows.length < input.limit);
+  return ok(lastKey ? { rows, lastKey } : { rows });
 }
 
-// Find raw video record by id owned by caller for OCC transitions
+// Find raw video record by id owned by caller in one Query on the byId GSI
 export async function findVideoRecord(
   client: VideoScanClient,
   tableName: string,
   id: string,
   ctx: RequestContext,
 ): Promise<LayerResponse<VideoRecordContract | null>> {
-  const scanned = await scanVideoRecords(client, tableName);
-  if (!scanned.ok) return scanned;
-  const hit = scanned.data.find((r) => r.id === id && r.owner === ctx.ownerId) ?? null;
+  const model = new DynamoReadModel(client, tableName, VideoTableSchema);
+  const res = await model.query({
+    IndexName: "byId",
+    KeyConditionExpression: "id = :id",
+    ExpressionAttributeValues: { ":id": id },
+    Limit: 1,
+  });
+  if (!res.ok) return res;
+  const hit = res.data.items[0];
+  if (!hit || hit.owner !== ctx.ownerId) return ok(null);
   return ok(hit);
 }
 
-// List videos owned by the caller with optional channelId and status filters
+// List videos owned by the caller (newest first within a page) with optional channelId and status filters and an opaque cursor
 export async function listVideos(
   client: DynamoReadClient | VideoScanClient,
   tableName: string,
-  input: { channelId?: string; status?: string },
+  input: { channelId?: string; status?: string; limit?: number; cursor?: string },
   ctx: RequestContext,
-): Promise<LayerResponse<VideoDto[]>> {
-  let rows: VideoRecordContract[];
-  if (input.channelId) {
-    const model = new DynamoReadModel(client, tableName, VideoTableSchema);
-    const res = await model.query({
-      KeyConditionExpression: "channelId = :cid",
-      ExpressionAttributeValues: { ":cid": input.channelId },
-    });
-    if (!res.ok) return res;
-    rows = res.data.items;
-  } else {
-    const scanned = await scanVideoRecords(client as VideoScanClient, tableName);
-    if (!scanned.ok) return scanned;
-    rows = scanned.data;
+): Promise<LayerResponse<{ items: VideoDto[]; nextCursor?: string }>> {
+  const limit = Math.min(Math.max(1, input.limit ?? DEFAULT_LIST_LIMIT), MAX_LIST_LIMIT);
+  let startKey: Record<string, string | number> | undefined;
+  if (input.cursor !== undefined) {
+    const decoded = decodeCursor(input.cursor);
+    if (!decoded) return err("Validation", "Invalid cursor");
+    startKey = decoded;
   }
-
-  const filtered = rows
-    .filter((r) => r.owner === ctx.ownerId)
-    .filter((r) => (input.status ? r.status === input.status : true))
-    .sort((a, b) => b.createdAt - a.createdAt);
-
-  return ok(filtered.map((r) => toVideoDto(r as VideoRecord)));
+  const page = await collectVideoPage(
+    client as VideoScanClient,
+    tableName,
+    { ...(input.channelId ? { channelId: input.channelId } : {}), ...(input.status ? { status: input.status } : {}), limit, ...(startKey ? { startKey } : {}) },
+    ctx,
+  );
+  if (!page.ok) return page;
+  const items = page.data.rows
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((r) => toVideoDto(r as VideoRecord));
+  return ok(page.data.lastKey ? { items, nextCursor: encodeCursor(page.data.lastKey) } : { items });
 }
 
 // Find a video by id owned by the caller and attach presigned package URLs
@@ -143,18 +179,32 @@ export async function getVideoById(
   return ok(toVideoDto(hit as VideoRecord, { videoUrl, thumbUrl }));
 }
 
-// Collect cost entries across videos for domain cost aggregation
+// Collect cost entries across all pages of the caller's videos, optionally within [from, to] epoch milliseconds
 export async function listCostEntries(
   client: DynamoReadClient | VideoScanClient,
   tableName: string,
-  input: { channelId?: string },
+  input: { channelId?: string; from?: number; to?: number },
   ctx: RequestContext,
-): Promise<LayerResponse<{ entries: CostEntry[] }>> {
-  const videos = await listVideos(client, tableName, { channelId: input.channelId }, ctx);
-  if (!videos.ok) return videos;
+): Promise<LayerResponse<{ entries: CostEntry[]; videos: number }>> {
   const entries: CostEntry[] = [];
-  for (const v of videos.data) {
-    entries.push(...(v.costEntries ?? []));
-  }
-  return ok({ entries });
+  let videos = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await listVideos(
+      client,
+      tableName,
+      { ...(input.channelId ? { channelId: input.channelId } : {}), limit: MAX_LIST_LIMIT, ...(cursor ? { cursor } : {}) },
+      ctx,
+    );
+    if (!page.ok) return page;
+    for (const v of page.data.items) {
+      const inRange =
+        (input.from === undefined || v.createdAt >= input.from) && (input.to === undefined || v.createdAt <= input.to);
+      if (!inRange) continue;
+      videos += 1;
+      entries.push(...(v.costEntries ?? []));
+    }
+    cursor = page.data.nextCursor;
+  } while (cursor);
+  return ok({ entries, videos });
 }

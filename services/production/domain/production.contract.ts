@@ -46,6 +46,7 @@ export const CostEntrySchema = z
     usd: z.number().finite().nonnegative(),
     units: z.number().finite().nonnegative(),
     key: z.string().optional(),
+    estimated: z.boolean().optional(),
   })
   .strict();
 
@@ -68,7 +69,7 @@ export const VideoPackageSchema = z
     tags: z.array(z.string()),
     thumbKey: z.string(),
     thumbText: z.string(),
-    videoKey: z.string(),
+    videoKey: z.string().optional(),
   })
   .strict();
 
@@ -122,13 +123,13 @@ export const ChangesRequestSchema = z
 export const ApproveRejectVideoRequestSchema = z
   .object({
     timestamp: TimestampSchema,
-    reason: z.string().trim().min(1).max(2000).optional(),
+    reason: z.string().trim().min(1).max(500).optional(),
   })
   .strict();
 
 export const MarkPublishedRequestSchema = z
   .object({
-    youtubeVideoId: z.string().trim().min(1, "youtubeVideoId is required").max(128),
+    youtubeVideoId: z.string().trim().regex(/^[A-Za-z0-9_-]{11}$/, "youtubeVideoId must be an 11 character YouTube id"),
     timestamp: TimestampSchema,
   })
   .strict();
@@ -175,7 +176,7 @@ export const VideoRecordSchema = z
     manifestKey: z.string().optional(),
     sceneCount: z.number().int().nonnegative().optional(),
     durationSec: z.number().finite().nonnegative().optional(),
-    costEntries: z.array(CostEntrySchema).default([]),
+    costs: z.record(z.string(), CostEntrySchema).default({}),
     package: VideoPackageSchema.optional(),
     drive: DriveArchiveSchema.optional(),
     reviewComments: z.array(ReviewCommentSchema).default([]),
@@ -193,6 +194,7 @@ export const VideoTableSchema = defineDynamoTable({
   hashKey: "channelId",
   rangeKey: "id",
   recordSchema: VideoRecordSchema,
+  gsis: [{ name: "byId", hashKey: "id" }],
   buildKey: (key: { channelId: string; id: string }) => ({
     channelId: key.channelId,
     id: key.id,
@@ -233,6 +235,8 @@ export const RenderJobRecordSchema = z
     startedAt: TimestampSchema.optional(),
     finishedAt: TimestampSchema.optional(),
     error: z.string().optional(),
+    // Epoch seconds TTL value (table TTL enabled in H6)
+    expiresAt: z.number().int().positive().optional(),
   })
   .strict();
 

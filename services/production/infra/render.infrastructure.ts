@@ -80,6 +80,12 @@ export function createRenderFleetInfrastructure(
               Resource: `arn:aws:s3:::${assetsBucket}/videos/*`,
             },
             {
+              // Manifest and scene assets live under work/ (D7); H6 narrows the rest
+              Effect: "Allow",
+              Action: ["s3:GetObject"],
+              Resource: `arn:aws:s3:::${assetsBucket}/work/*`,
+            },
+            {
               Effect: "Allow",
               Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"],
               Resource: queueArn,
@@ -249,7 +255,7 @@ export function createRenderFleetInfrastructure(
     stateMachineArn,
   };
 
-  return { renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate, renderResources };
+  return { dlqHandler, renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate, renderResources };
 }
 
 // Structural reference for SST Function ARN so this module avoids ambient sst globals

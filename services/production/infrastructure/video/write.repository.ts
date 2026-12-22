@@ -1,5 +1,5 @@
 // Shared response helpers and metadata types
-import { err, ok, type LastEditor, type LayerResponse, type RequestContext } from "@vf/shared";
+import { err, ok, type JsonValue, type LastEditor, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Runtime CQRS read/write clients and write model
 import {
@@ -9,7 +9,7 @@ import {
 } from "@vf/runtime";
 
 // Domain video types, DTO projection, and table schema
-import { toVideoDto, type VideoDto, type VideoRecord, type VideoStatus } from "@vf/production/domain/video.domain";
+import { toVideoDto, transitionSources, type VideoDto, type VideoRecord, type VideoStatus } from "@vf/production/domain/video.domain";
 import { VideoTableSchema, type VideoRecordContract } from "@vf/production/domain/production.contract";
 import {
   findVideoRecord,
@@ -34,7 +34,7 @@ export async function createQueuedVideo(
     status: "queued",
     attempt: 1,
     steps: {},
-    costEntries: [],
+    costs: {},
     reviewComments: [],
     createdAt: now,
     timestamp: now,
@@ -104,49 +104,89 @@ export async function setExecutionArn(
   return ok({ ok: true });
 }
 
+// Fields and options of one fenced Video transition
+interface TransitionInput {
+  to: VideoStatus;
+  from?: readonly VideoStatus[];
+  expectedTimestamp?: number;
+  expectedAttempt?: number;
+  lastEditor: LastEditor;
+  set?: readonly string[];
+  remove?: readonly string[];
+  names?: Record<string, string>;
+  values?: Record<string, JsonValue>;
+}
+
+// Single conditional write behind every status change: fenced by current status, optionally timestamp and attempt
+export async function transitionVideo(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  key: { channelId: string; id: string },
+  input: TransitionInput,
+): Promise<LayerResponse<VideoRecordContract>> {
+  const from = input.from ?? transitionSources(input.to);
+  const fromNames = from.map((_, i) => `:f${i}`);
+  const values: Record<string, JsonValue> = { ":to": input.to, ":now": Date.now(), ":ed": input.lastEditor, ...(input.values ?? {}) };
+  from.forEach((status, i) => {
+    values[`:f${i}`] = status;
+  });
+  let condition = `attribute_exists(id) AND #st IN (${fromNames.join(",")})`;
+  if (input.expectedTimestamp !== undefined) {
+    condition += " AND #ts = :ets";
+    values[":ets"] = input.expectedTimestamp;
+  }
+  if (input.expectedAttempt !== undefined) {
+    condition += " AND attempt = :att";
+    values[":att"] = input.expectedAttempt;
+  }
+  const sets = ["#st = :to", "#ts = :now", "lastEditor = :ed", ...(input.set ?? [])];
+  const removeExpr = input.remove && input.remove.length > 0 ? ` REMOVE ${input.remove.join(", ")}` : "";
+  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
+  const res = await model.update(key, {
+    ConditionExpression: condition,
+    UpdateExpression: `SET ${sets.join(", ")}${removeExpr}`,
+    ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp", ...(input.names ?? {}) },
+    ExpressionAttributeValues: values,
+    ReturnValues: "ALL_NEW",
+  });
+  if (!res.ok) {
+    return res.error.type === "Conflict" ? err("Conflict", "Video is not in the expected state") : res;
+  }
+  if (res.data === null) return err("Upstream", "Video update did not return updated item");
+  return ok(res.data);
+}
+
+// Move a video to a new status, fenced by the allowed sources and optionally by the build attempt
 export async function updateVideoStatus(
   writeClient: DynamoWriteClient,
   tableName: string,
-  input: { channelId: string; id: string; status: VideoStatus },
+  input: { channelId: string; id: string; status: VideoStatus; from?: readonly VideoStatus[]; expectedAttempt?: number },
 ): Promise<LayerResponse<{ ok: boolean }>> {
-  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
-  const res = await model.update(
-    { channelId: input.channelId, id: input.id },
-    {
-      UpdateExpression: "SET #st = :st, #ts = :now, lastEditor = :ed",
-      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-      ExpressionAttributeValues: {
-        ":st": input.status,
-        ":now": Date.now(),
-        ":ed": "workflow" satisfies LastEditor,
-      },
-    },
-  );
+  const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
+    to: input.status,
+    ...(input.from ? { from: input.from } : {}),
+    ...(input.expectedAttempt !== undefined ? { expectedAttempt: input.expectedAttempt } : {}),
+    lastEditor: "workflow",
+  });
   if (!res.ok) return res;
   return ok({ ok: true });
 }
 
+// Requeue a failed or change-requested video under a new attempt, fenced by the previous attempt
 export async function setQueuedForRetry(
   writeClient: DynamoWriteClient,
   tableName: string,
-  input: { channelId: string; id: string; executionArn: string; attempt?: number },
+  input: { channelId: string; id: string; executionArn: string; attempt?: number; expectedAttempt?: number },
 ): Promise<LayerResponse<{ ok: boolean }>> {
-  const attemptSet = input.attempt !== undefined ? ", attempt = :attempt" : "";
-  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
-  const res = await model.update(
-    { channelId: input.channelId, id: input.id },
-    {
-      UpdateExpression: `SET #st = :st, executionArn = :arn, #ts = :now, lastEditor = :ed${attemptSet} REMOVE failure`,
-      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-      ExpressionAttributeValues: {
-        ":st": "queued",
-        ":arn": input.executionArn,
-        ":now": Date.now(),
-        ":ed": "api" satisfies LastEditor,
-        ...(input.attempt !== undefined ? { ":attempt": input.attempt } : {}),
-      },
-    },
-  );
+  const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
+    to: "queued",
+    from: ["failed", "changes_requested"],
+    ...(input.expectedAttempt !== undefined ? { expectedAttempt: input.expectedAttempt } : {}),
+    lastEditor: "api",
+    set: ["executionArn = :arn", ...(input.attempt !== undefined ? ["attempt = :attempt"] : [])],
+    remove: ["failure"],
+    values: { ":arn": input.executionArn, ...(input.attempt !== undefined ? { ":attempt": input.attempt } : {}) },
+  });
   if (!res.ok) return res;
   return ok({ ok: true });
 }
@@ -157,48 +197,50 @@ export async function markQueuedFailed(
   tableName: string,
   input: { channelId: string; id: string; reason: string },
 ): Promise<LayerResponse<{ failed: boolean }>> {
-  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
-  const res = await model.update(
-    { channelId: input.channelId, id: input.id },
-    {
-      ConditionExpression: "#st = :queued",
-      UpdateExpression: "SET #st = :failed, failure = :fail, #ts = :now, lastEditor = :ed",
-      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-      ExpressionAttributeValues: {
-        ":queued": "queued",
-        ":failed": "failed",
-        ":fail": { step: "start", message: input.reason },
-        ":now": Date.now(),
-        ":ed": "workflow" satisfies LastEditor,
-      },
-    },
-  );
+  const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
+    to: "failed",
+    from: ["queued"],
+    lastEditor: "workflow",
+    set: ["failure = :fail"],
+    values: { ":fail": { step: "start", message: input.reason } },
+  });
   if (res.ok) return ok({ failed: true });
   if (res.error.type === "Conflict") return ok({ failed: false });
   return res;
 }
 
+// Mark an active video failed; fenced by the attempt that failed so an old execution cannot fail a rebuilt video
 export async function markVideoFailed(
   writeClient: DynamoWriteClient,
   tableName: string,
-  input: { channelId: string; id: string; step: string; message: string },
+  input: { channelId: string; id: string; step: string; message: string; attempt?: number },
 ): Promise<LayerResponse<{ failed: boolean }>> {
-  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
-  const res = await model.update(
-    { channelId: input.channelId, id: input.id },
-    {
-      UpdateExpression: "SET #st = :st, failure = :fail, #ts = :now, lastEditor = :ed",
-      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-      ExpressionAttributeValues: {
-        ":st": "failed",
-        ":fail": { step: input.step, message: input.message },
-        ":now": Date.now(),
-        ":ed": "workflow" satisfies LastEditor,
-      },
-    },
-  );
+  const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
+    to: "failed",
+    from: ["queued", "preparing", "rendering", "archiving", "changes_requested"],
+    ...(input.attempt !== undefined ? { expectedAttempt: input.attempt } : {}),
+    lastEditor: "workflow",
+    set: ["failure = :fail"],
+    values: { ":fail": { step: input.step, message: input.message } },
+  });
   if (!res.ok) return res;
   return ok({ failed: true });
+}
+
+// Look up the caller's video and require a positive timestamp for optimistic concurrency
+async function loadFenced(
+  readClient: VideoScanClient,
+  tableName: string,
+  input: { id: string; timestamp: number },
+  ctx: RequestContext,
+): Promise<LayerResponse<VideoRecordContract>> {
+  if (!Number.isSafeInteger(input.timestamp) || input.timestamp <= 0) {
+    return err("Validation", "timestamp is required");
+  }
+  const found = await findVideoRecord(readClient, tableName, input.id, ctx);
+  if (!found.ok) return found;
+  if (!found.data) return err("NotFound", `Video "${input.id}" not found`);
+  return ok(found.data);
 }
 
 // Approve an awaiting_approval video with OCC check
@@ -209,29 +251,15 @@ export async function approveVideo(
   input: { id: string; timestamp: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<VideoDto>> {
-  const found = await findVideoRecord(readClient, tableName, input.id, ctx);
+  const found = await loadFenced(readClient, tableName, input, ctx);
   if (!found.ok) return found;
-  const existing = found.data;
-  if (!existing) return err("NotFound", `Video "${input.id}" not found`);
-  if (existing.status !== "awaiting_approval") {
-    return err("Conflict", `Video must be awaiting_approval to approve (status is "${existing.status}")`);
-  }
-  if (input.timestamp && existing.timestamp !== input.timestamp) {
-    return err("Conflict", "Stale timestamp");
-  }
-  const now = Date.now();
-  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
-  const res = await model.update(
-    { channelId: existing.channelId, id: existing.id },
-    {
-      UpdateExpression: "SET #st = :st, #ts = :now, lastEditor = :ed",
-      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-      ExpressionAttributeValues: { ":st": "approved", ":now": now, ":ed": "api" satisfies LastEditor },
-      ReturnValues: "ALL_NEW",
-    },
-  );
+  const res = await transitionVideo(writeClient, tableName, { channelId: found.data.channelId, id: found.data.id }, {
+    to: "approved",
+    from: ["awaiting_approval"],
+    expectedTimestamp: input.timestamp,
+    lastEditor: "api",
+  });
   if (!res.ok) return res;
-  if (res.data === null) return err("Upstream", "Video update did not return updated item");
   return ok(toVideoDto(res.data as VideoRecord));
 }
 
@@ -243,33 +271,17 @@ export async function addReviewComment(
   input: { id: string; text: string; scope: string; timestamp: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<VideoDto>> {
-  const found = await findVideoRecord(readClient, tableName, input.id, ctx);
+  const found = await loadFenced(readClient, tableName, input, ctx);
   if (!found.ok) return found;
-  const existing = found.data;
-  if (!existing) return err("NotFound", `Video "${input.id}" not found`);
-  if (input.timestamp && existing.timestamp !== input.timestamp) {
-    return err("Conflict", "Stale timestamp");
-  }
-  const now = Date.now();
-  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
-  const res = await model.update(
-    { channelId: existing.channelId, id: existing.id },
-    {
-      UpdateExpression:
-        "SET #st = :st, reviewComments = list_append(if_not_exists(reviewComments, :empty), :c), #ts = :now, lastEditor = :ed",
-      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-      ExpressionAttributeValues: {
-        ":st": "changes_requested",
-        ":empty": [],
-        ":c": [{ at: now, text: input.text, scope: input.scope }],
-        ":now": now,
-        ":ed": "api" satisfies LastEditor,
-      },
-      ReturnValues: "ALL_NEW",
-    },
-  );
+  const res = await transitionVideo(writeClient, tableName, { channelId: found.data.channelId, id: found.data.id }, {
+    to: "changes_requested",
+    from: ["awaiting_approval", "changes_requested"],
+    expectedTimestamp: input.timestamp,
+    lastEditor: "api",
+    set: ["reviewComments = list_append(if_not_exists(reviewComments, :empty), :c)"],
+    values: { ":empty": [], ":c": [{ at: Date.now(), text: input.text, scope: input.scope }] },
+  });
   if (!res.ok) return res;
-  if (res.data === null) return err("Upstream", "Video update did not return updated item");
   return ok(toVideoDto(res.data as VideoRecord));
 }
 
@@ -281,26 +293,15 @@ export async function rejectVideo(
   input: { id: string; timestamp: number; reason?: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<VideoDto>> {
-  const found = await findVideoRecord(readClient, tableName, input.id, ctx);
+  const found = await loadFenced(readClient, tableName, input, ctx);
   if (!found.ok) return found;
-  const existing = found.data;
-  if (!existing) return err("NotFound", `Video "${input.id}" not found`);
-  if (input.timestamp && existing.timestamp !== input.timestamp) {
-    return err("Conflict", "Stale timestamp");
-  }
-  const now = Date.now();
-  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
-  const res = await model.update(
-    { channelId: existing.channelId, id: existing.id },
-    {
-      UpdateExpression: "SET #st = :st, #ts = :now, lastEditor = :ed",
-      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-      ExpressionAttributeValues: { ":st": "rejected", ":now": now, ":ed": "api" satisfies LastEditor },
-      ReturnValues: "ALL_NEW",
-    },
-  );
+  const res = await transitionVideo(writeClient, tableName, { channelId: found.data.channelId, id: found.data.id }, {
+    to: "rejected",
+    from: ["awaiting_approval", "changes_requested"],
+    expectedTimestamp: input.timestamp,
+    lastEditor: "api",
+  });
   if (!res.ok) return res;
-  if (res.data === null) return err("Upstream", "Video update did not return updated item");
   return ok(toVideoDto(res.data as VideoRecord));
 }
 
@@ -312,33 +313,36 @@ export async function markVideoPublished(
   input: { id: string; youtubeVideoId: string; timestamp: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<VideoDto>> {
-  const found = await findVideoRecord(readClient, tableName, input.id, ctx);
+  const found = await loadFenced(readClient, tableName, input, ctx);
   if (!found.ok) return found;
-  const existing = found.data;
-  if (!existing) return err("NotFound", `Video "${input.id}" not found`);
-  if (existing.status !== "approved") {
-    return err("Conflict", `Video must be approved to mark published (status is "${existing.status}")`);
-  }
-  if (input.timestamp && existing.timestamp !== input.timestamp) {
-    return err("Conflict", "Stale timestamp");
-  }
-  const now = Date.now();
+  const res = await transitionVideo(writeClient, tableName, { channelId: found.data.channelId, id: found.data.id }, {
+    to: "published",
+    from: ["approved"],
+    expectedTimestamp: input.timestamp,
+    lastEditor: "api",
+    set: ["youtubeVideoId = :yt"],
+    values: { ":yt": input.youtubeVideoId },
+  });
+  if (!res.ok) return res;
+  return ok(toVideoDto(res.data as VideoRecord));
+}
+
+// Record the verified rendered file on the package (only when a package exists)
+export async function setPackageVideo(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  input: { channelId: string; id: string; videoKey: string },
+): Promise<LayerResponse<{ ok: boolean }>> {
   const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
   const res = await model.update(
-    { channelId: existing.channelId, id: existing.id },
+    { channelId: input.channelId, id: input.id },
     {
-      UpdateExpression: "SET #st = :st, youtubeVideoId = :yt, #ts = :now, lastEditor = :ed",
-      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-      ExpressionAttributeValues: {
-        ":st": "published",
-        ":yt": input.youtubeVideoId,
-        ":now": now,
-        ":ed": "api" satisfies LastEditor,
-      },
-      ReturnValues: "ALL_NEW",
+      ConditionExpression: "attribute_exists(#pkg)",
+      UpdateExpression: "SET #pkg.videoKey = :vk",
+      ExpressionAttributeNames: { "#pkg": "package" },
+      ExpressionAttributeValues: { ":vk": input.videoKey },
     },
   );
-  if (!res.ok) return res;
-  if (res.data === null) return err("Upstream", "Video update did not return updated item");
-  return ok(toVideoDto(res.data as VideoRecord));
+  if (!res.ok) return res.error.type === "Conflict" ? err("Conflict", "Video has no package yet") : res;
+  return ok({ ok: true });
 }

@@ -204,7 +204,10 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
   });
 
   it("uploadFromS3Fixture in dev returns fixture payload marked source: 'fixture'", async () => {
-    const res = await uploadFromS3Fixture({ channelId: "ch-1", videoId: "v-1" }, "dev");
+    const res = await uploadFromS3Fixture(
+      { channelId: "01ARZ3NDEKTSV4RRFFQ69G5FAV", videoId: "01ARZ3NDEKTSV4RRFFQ69G5FB0" },
+      "dev",
+    );
     assert.equal(res.ok, true);
     if (res.ok) {
       assert.equal(res.data.source, "fixture");

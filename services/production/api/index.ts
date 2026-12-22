@@ -17,8 +17,11 @@ import {
   type Stage,
 } from "@vf/shared";
 
+// Production id validation
+import { isSafeId } from "@vf/production/domain/keys.domain";
+
 // Runtime HTTP router, Lambda invoker, and response helpers
-import { createHttpRouter, LambdaInvoker, toHttpResponse, UserRole } from "@vf/runtime";
+import { createHttpRouter, LambdaInvoker, parseJobEnvelope, toHttpResponse, UserRole } from "@vf/runtime";
 
 // Registered production HTTP route definitions
 import { productionRoutes } from "@vf/production/api/routes/routes";
@@ -56,17 +59,16 @@ function isStepTaskEvent(
   );
 }
 
+// Strictly validated pitch.approved event: right source, ULID ids, no extra trust in the payload
 function isPitchApprovedEvent(
   event: ProductionApiEvent,
 ): event is PitchApprovedEvent & {
   "detail-type": "pitch.approved";
-  detail: NonNullable<PitchApprovedEvent["detail"]>;
+  detail: { channelId: string; pitchId: string; ownerId?: string };
 } {
-  return (
-    "detail-type" in event &&
-    event["detail-type"] === "pitch.approved" &&
-    Boolean(event.detail?.channelId && event.detail?.pitchId)
-  );
+  if (!("detail-type" in event) || event["detail-type"] !== "pitch.approved") return false;
+  const detail = event.detail;
+  return Boolean(detail && typeof detail.channelId === "string" && typeof detail.pitchId === "string");
 }
 
 function isHttpEvent(
@@ -74,6 +76,9 @@ function isHttpEvent(
 ): event is APIGatewayProxyEventV2WithJWTAuthorizer {
   return "requestContext" in event && Boolean(event.requestContext?.http);
 }
+
+// Background jobs the API Lambda may run when EventBridge delivers production.job.requested
+const ALLOWED_JOB_OPS: ReadonlySet<string> = new Set(["production.job.reviseMetadata"]);
 
 const createProductionHttpHandler = createHttpRouter({
   routes: productionRoutes,
@@ -87,6 +92,21 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
   return async (
     event: ProductionApiEvent,
   ): Promise<APIGatewayProxyStructuredResultV2 | JsonObject> => {
+    // Handle validated EventBridge async jobs; failures throw so retry and the DLQ apply
+    const job = parseJobEnvelope(event, { service: "production", allowedOps: ALLOWED_JOB_OPS, stage });
+    if (job.kind === "rejected") {
+      logger.warn("Rejected job envelope", { reason: job.reason });
+      return toHttpResponse(StatusCodes.BAD_REQUEST, job.reason, null);
+    }
+    if (job.kind === "job") {
+      const res = await invoker.call("application", job.job.op, (job.job.payload ?? {}) as object, job.job.ctx);
+      if (!res.ok) {
+        logger.error(new Error(res.error.message), { op: job.job.op, type: res.error.type });
+        throw new Error(`${res.error.type}: ${res.error.message}`);
+      }
+      return toHttpResponse(StatusCodes.OK, "Job completed", null);
+    }
+
     // Handle Step Functions task invocations
     if (isStepTaskEvent(event)) {
       const res = await invoker.call<JsonValue>("application", event.op, event.payload ?? {}, event.ctx);
@@ -96,22 +116,25 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
       return { ok: true, data: res.data };
     }
 
-    // Handle EventBridge pitch.approved event to start a build idempotently
+    // Handle EventBridge pitch.approved: validate, then start the build; failures throw so retry and the DLQ apply
     if (isPitchApprovedEvent(event)) {
-      const ctx: RequestContext = {
-        requestId: `eb-${event.detail.pitchId}`,
-        ownerId: event.detail.ownerId ?? "system",
-        stage,
-      };
-      const res = await invoker.call("application", "production.command.startBuild", event.detail, ctx);
-      if (!res.ok) {
-        logger.error(new Error(res.error.message), { op: "production.command.startBuild", type: res.error.type });
+      const { channelId, pitchId, ownerId } = event.detail;
+      if (event.source !== "vf.pitches" || !isSafeId(channelId) || !isSafeId(pitchId) || !ownerId) {
+        logger.warn("Rejected pitch.approved event", { reason: "invalid source, ids or owner" });
+        return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid pitch.approved event", null);
       }
-      return toHttpResponse(
-        res.ok ? StatusCodes.OK : StatusCodes.BAD_GATEWAY,
-        res.ok ? "Build triggered" : res.error.message,
-        res.ok ? res.data : null,
-      );
+      const ctx: RequestContext = { requestId: `eb-${pitchId}`, ownerId, stage };
+      const res = await invoker.call("application", "production.command.startBuild", { channelId, pitchId }, ctx);
+      if (!res.ok) {
+        // A pitch that is not (or no longer) approved will never succeed; do not retry it
+        if (res.error.type === "Conflict" || res.error.type === "NotFound") {
+          logger.warn("pitch.approved ignored", { pitchId, type: res.error.type });
+          return toHttpResponse(StatusCodes.OK, "Build not started", null);
+        }
+        logger.error(new Error(res.error.message), { op: "production.command.startBuild", type: res.error.type });
+        throw new Error(`${res.error.type}: ${res.error.message}`);
+      }
+      return toHttpResponse(StatusCodes.OK, "Build triggered", res.data);
     }
 
     if (!isHttpEvent(event)) {

@@ -1,5 +1,8 @@
 // Shared env keys, stage resolver, response helper, and error types
-import { EnvKey, NotImplementedError, ok, requireStage, type LayerResponse, type Stage } from "@vf/shared";
+import { EnvKey, NotImplementedError, err, ok, requireStage, type LayerResponse, type Stage } from "@vf/shared";
+
+// Domain ID validation
+import { isSafeId } from "@vf/production/domain/keys.domain";
 
 // Default 8 MB chunk size for Google Drive resumable uploads
 export const DRIVE_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -35,6 +38,9 @@ export async function uploadFromS3Fixture(
 ): Promise<LayerResponse<{ fileId: string; folderId: string; webViewLink: string; source: "fixture" }>> {
   if (stage === "live") {
     throw new NotImplementedError("Drive archive not implemented");
+  }
+  if (!isSafeId(input.channelId) || !isSafeId(input.videoId)) {
+    return err("Validation", "Invalid channelId or videoId");
   }
   return ok({
     folderId: `mock-folder-${input.channelId}`,

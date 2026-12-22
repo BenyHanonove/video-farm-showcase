@@ -64,7 +64,37 @@ export interface FailStateDefinition {
   Cause?: string;
 }
 
-export type StateDefinition = TaskStateDefinition | ChoiceStateDefinition | FailStateDefinition;
+export interface PassStateDefinition {
+  Type: "Pass";
+  Result: string;
+  ResultPath: string;
+  Next: string;
+}
+
+export interface MapStateDefinition {
+  Type: "Map";
+  ItemsPath: string;
+  MaxConcurrency: number;
+  ItemSelector: JsonObject;
+  ItemProcessor: {
+    ProcessorConfig: { Mode: "INLINE" };
+    StartAt: string;
+    States: Record<string, TaskStateDefinition>;
+  };
+  ResultPath: string | null;
+  Catch: CatchRule[];
+  Next: string;
+}
+
+export type StateDefinition =
+  | TaskStateDefinition
+  | ChoiceStateDefinition
+  | FailStateDefinition
+  | PassStateDefinition
+  | MapStateDefinition;
+
+// Most scenes processed at once by the asset Map state
+export const ASSET_MAP_CONCURRENCY = 8;
 
 export interface StateMachineDefinition {
   TimeoutSeconds: number;
@@ -113,7 +143,15 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
   const taskTimeoutSeconds = (arns.lambdaTimeoutSeconds ?? DEFAULT_LAMBDA_TIMEOUT_SECONDS) + 30;
   const workflowTimeoutSeconds = arns.workflowTimeoutSeconds ?? WORKFLOW_TIMEOUT_SECONDS;
 
-  const makeTask = (op: string, next: string): TaskStateDefinition => ({
+  // Each task's Catch goes through a per-step Pass that records which step failed
+  const failedStates: Record<string, PassStateDefinition> = {};
+  const failedFor = (stateName: string, step: string): string => {
+    const failedName = `Failed${stateName}`;
+    failedStates[failedName] = { Type: "Pass", Result: step, ResultPath: "$.failedStep", Next: "MarkFailed" };
+    return failedName;
+  };
+
+  const makeTask = (stateName: string, step: string, op: string, next: string): TaskStateDefinition => ({
     Type: "Task",
     Resource: apiArn,
     TimeoutSeconds: taskTimeoutSeconds,
@@ -132,7 +170,7 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
       {
         ErrorEquals: ["States.ALL"],
         ResultPath: "$.error",
-        Next: "MarkFailed",
+        Next: failedFor(stateName, step),
       },
     ],
     Next: next,
@@ -146,32 +184,67 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
     Next: next,
   });
 
-  return {
-    TimeoutSeconds: workflowTimeoutSeconds,
-    StartAt: "ResumeRouter",
-    States: {
+  const states: Record<string, StateDefinition> = {
       ResumeRouter: {
         Type: "Choice",
         Choices: [
           resumeChoice("research", "Research"),
           resumeChoice("script", "Script"),
           resumeChoice("planScenes", "PlanScenes"),
-          resumeChoice("assets", "Assets"),
+          resumeChoice("assets", "ListScenes"),
           resumeChoice("finalize", "Finalize"),
           resumeChoice("manifest", "BuildManifest"),
           resumeChoice("render", "PrepareRender"),
         ],
         Default: "LoadContext",
       },
-      LoadContext: makeTask("production.step.loadContext", "Research"),
-      Research: makeTask("production.step.research", "Script"),
-      Script: makeTask("production.step.script", "PlanScenes"),
-      PlanScenes: makeTask("production.step.planScenes", "Assets"),
-      Assets: makeTask("production.step.assets", "Finalize"),
-      Finalize: makeTask("production.step.finalize", "BuildManifest"),
-      BuildManifest: makeTask("production.step.buildManifest", "PrepareRender"),
+      LoadContext: makeTask("LoadContext", "loadContext", "production.step.loadContext", "Research"),
+      Research: makeTask("Research", "research", "production.step.research", "Script"),
+      Script: makeTask("Script", "script", "production.step.script", "PlanScenes"),
+      PlanScenes: makeTask("PlanScenes", "planScenes", "production.step.planScenes", "ListScenes"),
+      ListScenes: {
+        ...makeTask("ListScenes", "assets", "production.step.listScenes", "AssetsMap"),
+        ResultSelector: { "scenes.$": "$.data.scenes" },
+        ResultPath: "$.assets",
+      },
+      AssetsMap: {
+        Type: "Map",
+        ItemsPath: "$.assets.scenes",
+        MaxConcurrency: ASSET_MAP_CONCURRENCY,
+        ItemSelector: {
+          "channelId.$": "$.channelId",
+          "videoId.$": "$.videoId",
+          "pitchId.$": "$.pitchId",
+          "ownerId.$": "$.ownerId",
+          "attempt.$": "$.attempt",
+          "no.$": "$$.Map.Item.Value.no",
+        },
+        ItemProcessor: {
+          ProcessorConfig: { Mode: "INLINE" },
+          StartAt: "SceneAssets",
+          States: {
+            SceneAssets: {
+              Type: "Task",
+              Resource: apiArn,
+              TimeoutSeconds: taskTimeoutSeconds,
+              Parameters: {
+                op: "production.step.sceneAssets",
+                "payload.$": "$",
+                ctx: { "requestId.$": "$$.Execution.Name", "ownerId.$": "$.ownerId", stage },
+              },
+              Retry: [LAMBDA_RETRY],
+              End: true,
+            },
+          },
+        },
+        ResultPath: null,
+        Catch: [{ ErrorEquals: ["States.ALL"], ResultPath: "$.error", Next: failedFor("Assets", "assets") }],
+        Next: "Finalize",
+      },
+      Finalize: makeTask("Finalize", "finalize", "production.step.finalize", "BuildManifest"),
+      BuildManifest: makeTask("BuildManifest", "manifest", "production.step.buildManifest", "PrepareRender"),
       PrepareRender: {
-        ...makeTask("production.step.enqueueRender", "Render"),
+        ...makeTask("PrepareRender", "render", "production.step.enqueueRender", "Render"),
         ResultSelector: {
           "jobId.$": "$.data.jobId",
           "manifestKey.$": "$.data.manifestKey",
@@ -198,7 +271,7 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
           {
             ErrorEquals: ["States.ALL"],
             ResultPath: "$.error",
-            Next: "MarkFailed",
+            Next: failedFor("Render", "render"),
           },
         ],
         Next: "MarkReady",
@@ -221,7 +294,7 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
           {
             ErrorEquals: ["States.ALL"],
             ResultPath: "$.error",
-            Next: "MarkFailed",
+            Next: failedFor("MarkReady", "markReady"),
           },
         ],
         End: true,
@@ -236,8 +309,9 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
             "channelId.$": "$.channelId",
             "videoId.$": "$.videoId",
             "pitchId.$": "$.pitchId",
-            step: "build",
-            "message.$": "$.error.Cause",
+            "step.$": "$.failedStep",
+            "message.$": "States.JsonToString($.error)",
+            "attempt.$": "$.attempt",
           },
           ctx: {
             "requestId.$": "$$.Execution.Name",
@@ -253,14 +327,25 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
             Next: "MarkFailedTerminated",
           },
         ],
-        End: true,
+        Next: "BuildFailed",
+      },
+      // Handled failures still end as FAILED so ExecutionsFailed alarms
+      BuildFailed: {
+        Type: "Fail",
+        Error: "BuildFailed",
+        Cause: "Build failed; see Video.failure",
       },
       MarkFailedTerminated: {
         Type: "Fail",
         Error: "MarkFailedError",
         Cause: "Failed to mark video build as failed",
       },
-    },
+  };
+
+  return {
+    TimeoutSeconds: workflowTimeoutSeconds,
+    StartAt: "ResumeRouter",
+    States: { ...states, ...failedStates },
   };
 }
 

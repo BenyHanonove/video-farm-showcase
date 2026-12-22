@@ -4,6 +4,7 @@ import type { Output } from "@pulumi/pulumi";
 
 // Shared stage type and ARN builders
 import { buildDynamoTableArn, buildSsmParameterArn, type Stage } from "@vf/shared";
+import { openRouterKeyParam } from "@vf/runtime";
 
 // Render fleet output contract
 import type { RenderResources } from "@vf/production/infra/render.infrastructure";
@@ -39,6 +40,14 @@ export function createProductionLayers(
     .all([region, accountId])
     .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/defaults/*`));
 
+  const openRouterKeyArn = $util
+    .all([region, accountId])
+    .apply(([r, a]) => buildSsmParameterArn(r, a, openRouterKeyParam(stage)));
+
+  const capParamArn = $util
+    .all([region, accountId])
+    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/limits/video-max-usd`));
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ProductionDomain", {
     handler: "domain/domain.handler.handler",
@@ -46,7 +55,7 @@ export function createProductionLayers(
     memory: "256 MB",
   });
 
-  // Infrastructure adapter: Video RW, upstream Channel/ModelSetting/Pitch RO, S3 videos/*, SSM defaults, SFN, EventBridge
+  // Infrastructure adapter: Video RW, upstream Channel/ModelSetting/Pitch RO, S3 work/* and videos/*, SSM defaults, SFN, EventBridge
   const infraFn = new sst.aws.Function("ProductionInfrastructure", {
     handler: "infrastructure/index.handler",
     timeout: "300 seconds",
@@ -66,7 +75,7 @@ export function createProductionLayers(
     permissions: [
       {
         actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:Scan"],
-        resources: [videoTable.arn, renderJobTableArn],
+        resources: [videoTable.arn, $util.interpolate`${videoTable.arn}/index/*`, renderJobTableArn],
       },
       {
         actions: ["sqs:SendMessage", "sqs:GetQueueAttributes"],
@@ -78,11 +87,20 @@ export function createProductionLayers(
       },
       {
         actions: ["s3:GetObject", "s3:PutObject"],
-        resources: [`arn:aws:s3:::${upstream.assetsBucket}/videos/*`],
+        resources: [
+          `arn:aws:s3:::${upstream.assetsBucket}/work/*`,
+          `arn:aws:s3:::${upstream.assetsBucket}/videos/*`,
+        ],
+      },
+      {
+        // Without ListBucket a missing key answers 403 instead of 404
+        actions: ["s3:ListBucket"],
+        resources: [`arn:aws:s3:::${upstream.assetsBucket}`],
+        conditions: [{ test: "StringLike", variable: "s3:prefix", values: ["work/*", "videos/*"] }],
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn],
+        resources: [defaultsParamArn, openRouterKeyArn, capParamArn],
       },
       {
         actions: ["states:StartExecution"],
@@ -91,6 +109,7 @@ export function createProductionLayers(
       {
         actions: ["events:PutEvents"],
         resources: [upstream.eventBusArn],
+        conditions: [{ test: "StringEquals", variable: "events:source", values: ["vf.production"] }],
       },
     ],
   });
@@ -170,4 +189,28 @@ export function createProductionLayers(
   }
 
   return { domainFn, infraFn, appFn, apiFn };
+}
+
+// Errors > 0 alarm for an ops Lambda (scaler, reaper, DLQ handler, reconciler)
+export function createOpsLambdaAlarm(
+  stage: Stage,
+  slug: string,
+  label: string,
+  fn: { name: Output<string> },
+  alertsTopicArn?: string,
+) {
+  return new aws.cloudwatch.MetricAlarm(`Production${label}ErrorsAlarm`, {
+    name: `vf-${stage}-production-${slug}-errors`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "Errors",
+    namespace: "AWS/Lambda",
+    period: 300,
+    statistic: "Sum",
+    threshold: 0,
+    treatMissingData: "notBreaching",
+    dimensions: { FunctionName: fn.name },
+    alarmDescription: `Production ${label} Lambda errors > 0`,
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
 }

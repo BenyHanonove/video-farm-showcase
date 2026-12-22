@@ -7,6 +7,27 @@ import type { VideoDto } from "@vf/production/domain/video.domain";
 // Internal constants
 import { RESUMABLE_STEPS } from "@vf/production/application/consts/production.consts";
 
+// Resumable steps in pipeline order
+const STEP_ORDER = ["research", "script", "planScenes", "assets", "finalize", "manifest", "render"] as const;
+
+// The wanted step when its artifacts exist, otherwise the nearest earlier step whose artifacts exist (undefined = start over)
+async function nearestResumableStep(
+  invoker: Invoker,
+  channelId: string,
+  videoId: string,
+  wanted: string,
+  ctx: RequestContext,
+): Promise<string | undefined> {
+  const start = STEP_ORDER.indexOf(wanted as (typeof STEP_ORDER)[number]);
+  for (let i = start; i >= 0; i -= 1) {
+    const step = STEP_ORDER[i];
+    if (!step) continue;
+    const check = await invoker.call<{ present: boolean }>("infrastructure", "build.checkArtifacts", { channelId, videoId, step }, ctx);
+    if (check.ok && check.data.present) return step === "research" ? undefined : step;
+  }
+  return undefined;
+}
+
 // Retry a failed video build from its requested/failed step when resumable, otherwise from LoadContext
 export async function retryVideoCommand(
   invoker: Invoker,
@@ -22,7 +43,8 @@ export async function retryVideoCommand(
   const nextAttempt = (video.data.attempt ?? 1) + 1;
   const requested = input.resumeFrom && RESUMABLE_STEPS.has(input.resumeFrom) ? input.resumeFrom : undefined;
   const failedStep = video.data.failure?.step;
-  const resumeFrom = requested ?? (failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined);
+  const wanted = requested ?? (failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined);
+  const resumeFrom = wanted ? await nearestResumableStep(invoker, video.data.channelId, video.data.id, wanted, ctx) : undefined;
   const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
     channelId: video.data.channelId,
     videoId: video.data.id,
@@ -33,12 +55,15 @@ export async function retryVideoCommand(
   }, ctx);
   if (!started.ok) return started;
 
-  await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
+  // Fenced by the old attempt: a losing concurrent retry gets Conflict (its duplicate execution name is harmless)
+  const queued = await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
     channelId: video.data.channelId,
     id: video.data.id,
     executionArn: started.data.executionArn,
     attempt: nextAttempt,
+    expectedAttempt: video.data.attempt ?? 1,
   }, ctx);
+  if (!queued.ok) return queued;
 
   return ok({ restarted: true });
 }

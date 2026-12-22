@@ -1,25 +1,10 @@
 // Shared invoker port, EventBridge publisher, and response helpers
-import { err, publishEvent, type Invoker, type JsonValue, type LayerResponse, type RequestContext } from "@vf/shared";
+import { err, ok, publishEvent, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain types
 import type { VideoDto } from "@vf/production/domain/video.domain";
 
-// Internal constants
-import { STUB_MARKER } from "@vf/production/application/consts/production.consts";
-
-function containsStubMarker(video: VideoDto & { renderArtifact?: JsonValue; manifest?: JsonValue }): boolean {
-  const candidates = [
-    video.manifestKey,
-    video.package?.videoKey,
-    video.package?.videoUrl,
-    video.renderArtifact,
-    video.manifest,
-    video.steps?.render,
-  ];
-  return candidates.some((candidate) => candidate !== undefined && JSON.stringify(candidate).includes(STUB_MARKER));
-}
-
-// Approve an awaiting_approval video and publish video.approved
+// Approve an awaiting_approval video whose rendered file is verified, then publish video.approved
 export async function approveVideoCommand(
   invoker: Invoker,
   input: { id: string; timestamp: number },
@@ -27,18 +12,39 @@ export async function approveVideoCommand(
 ): Promise<LayerResponse<VideoDto>> {
   const existing = await invoker.call<VideoDto>("infrastructure", "videoRepo.getById", { id: input.id }, ctx);
   if (!existing.ok) return existing;
-  if (containsStubMarker(existing.data)) {
-    return err("Conflict", "video contains stub render output");
+  const video = existing.data;
+
+  // An approved video whose event failed earlier is republished (idempotent retry of the publish)
+  if (video.status === "approved") {
+    const republished = await publishEvent(
+      invoker,
+      "video.approved",
+      { channelId: video.channelId, videoId: video.id, ownerId: ctx.ownerId },
+      ctx,
+    );
+    if (!republished.ok) return err("Upstream", "Failed to publish video.approved");
+    return ok(video);
   }
+  if (video.status !== "awaiting_approval") {
+    return err("Conflict", `Video must be awaiting_approval to approve (status is "${video.status}")`);
+  }
+
+  // A video that was never really rendered can never be approved
+  const verified = await invoker.call("infrastructure", "build.verifyRender", {
+    channelId: video.channelId,
+    videoId: video.id,
+  }, ctx);
+  if (!verified.ok) return verified;
 
   const approved = await invoker.call<VideoDto>("infrastructure", "videoRepo.approve", input, ctx);
   if (!approved.ok) return approved;
 
-  await publishEvent(
+  const published = await publishEvent(
     invoker,
     "video.approved",
     { channelId: approved.data.channelId, videoId: approved.data.id, ownerId: ctx.ownerId },
     ctx,
   );
+  if (!published.ok) return err("Upstream", "Failed to publish video.approved");
   return approved;
 }

@@ -1,5 +1,5 @@
-// Shared metadata types
-import type { LastEditor } from "@vf/shared";
+// Shared metadata types and response helpers
+import { err, ok, type LastEditor, type LayerResponse } from "@vf/shared";
 
 // Allowed Video lifecycle statuses
 export type VideoStatus =
@@ -21,6 +21,7 @@ export interface CostEntry {
   usd: number;
   units: number;
   key?: string;
+  estimated?: boolean;
 }
 
 export interface StepState {
@@ -37,7 +38,7 @@ export interface VideoPackage {
   tags: string[];
   thumbKey: string;
   thumbText: string;
-  videoKey: string;
+  videoKey?: string;
 }
 
 export interface DriveArchive {
@@ -61,7 +62,7 @@ export interface VideoRecord {
   manifestKey?: string;
   sceneCount?: number;
   durationSec?: number;
-  costEntries: CostEntry[];
+  costs: Record<string, CostEntry>;
   package?: VideoPackage;
   drive?: DriveArchive;
   reviewComments: Array<{ at: number; text: string; scope: string }>;
@@ -99,16 +100,21 @@ export interface VideoDto {
 // Pure Video status transition table
 const ALLOWED_TRANSITIONS: Record<VideoStatus, readonly VideoStatus[]> = {
   queued: ["preparing", "failed"],
-  preparing: ["rendering", "failed"],
+  preparing: ["rendering", "awaiting_approval", "failed"],
   rendering: ["archiving", "awaiting_approval", "failed"],
   archiving: ["awaiting_approval", "failed"],
   awaiting_approval: ["approved", "changes_requested", "rejected"],
-  changes_requested: ["preparing", "awaiting_approval", "failed"],
+  changes_requested: ["preparing", "awaiting_approval", "queued", "failed"],
   approved: ["published"],
   published: [],
   rejected: [],
   failed: ["queued"],
 };
+
+// Every status that may move to `to` (used to build write conditions)
+export function transitionSources(to: VideoStatus): VideoStatus[] {
+  return (Object.keys(ALLOWED_TRANSITIONS) as VideoStatus[]).filter((from) => ALLOWED_TRANSITIONS[from].includes(to));
+}
 
 export function canTransitionVideo(from: VideoStatus, to: VideoStatus): boolean {
   return ALLOWED_TRANSITIONS[from].includes(to);
@@ -148,27 +154,34 @@ export interface RawScene {
   estSeconds: number;
 }
 
+export const MAX_SCENES = 110;
+
 // Assemble final scene image prompts from bible basePrompt, motifs, and negativePrompt
 export function planScenes(input: {
   rawScenes: RawScene[];
   basePrompt: string;
   motifSnippets: string[];
   negativePrompt: string;
-}): RawScene[] {
+}): LayerResponse<RawScene[]> {
+  if (input.rawScenes.length > MAX_SCENES) {
+    return err("Validation", `Script produced ${input.rawScenes.length} scenes; maximum is ${MAX_SCENES}`);
+  }
   const motifs = input.motifSnippets.filter(Boolean).join(", ");
-  return input.rawScenes.slice(0, 110).map((scene, idx) => ({
-    ...scene,
-    no: idx + 1,
-    estSeconds: Math.max(6, Math.min(14, Math.round(scene.estSeconds))),
-    imagePrompt: [
-      input.basePrompt,
-      motifs,
-      scene.imagePrompt,
-      input.negativePrompt ? `negative: ${input.negativePrompt}` : "",
-    ]
-      .filter(Boolean)
-      .join(", "),
-  }));
+  return ok(
+    input.rawScenes.map((scene, idx) => ({
+      ...scene,
+      no: idx + 1,
+      estSeconds: Math.max(6, Math.min(14, Math.round(scene.estSeconds))),
+      imagePrompt: [
+        input.basePrompt,
+        motifs,
+        scene.imagePrompt,
+        input.negativePrompt ? `negative: ${input.negativePrompt}` : "",
+      ]
+        .filter(Boolean)
+        .join(", "),
+    })),
+  );
 }
 
 export interface ManifestSceneInput {
@@ -200,6 +213,27 @@ export function buildManifest(input: {
   };
 }
 
+// Per-video spend cap in USD used when the SSM limit is absent or invalid
+export const DEFAULT_VIDEO_MAX_USD = 10;
+
+// Conservative estimates charged when a provider reports no usable usage
+export const ESTIMATED_USD: Record<"chat" | "image" | "speech", number> = { chat: 0.05, image: 0.08, speech: 0.03 };
+
+// Provider-reported spend when finite and non-negative, otherwise the estimate (flagged)
+export function usageUsd(usage: { usd?: number }, kind: "chat" | "image" | "speech"): { usd: number; estimated: boolean } {
+  const reported = usage.usd;
+  if (typeof reported === "number" && Number.isFinite(reported) && reported >= 0) {
+    return { usd: reported, estimated: false };
+  }
+  return { usd: ESTIMATED_USD[kind], estimated: true };
+}
+
+// Parse an SSM cap value; anything but a positive finite number falls back to the default
+export function parseVideoMaxUsd(raw: string | undefined): number {
+  const n = raw === undefined ? NaN : Number(raw.trim());
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_VIDEO_MAX_USD;
+}
+
 // Compute total cost and breakdowns by step and by model on read
 export function computeCostSummary(entries: CostEntry[]): {
   totalUsd: number;
@@ -226,7 +260,7 @@ export function toVideoDto(
   record: VideoRecord,
   urls?: { videoUrl?: string; thumbUrl?: string },
 ): VideoDto {
-  const { totalUsd } = computeCostSummary(record.costEntries ?? []);
+  const { totalUsd } = computeCostSummary(Object.values(record.costs ?? {}));
   return {
     id: record.id,
     channelId: record.channelId,
@@ -239,7 +273,7 @@ export function toVideoDto(
     ...(record.manifestKey ? { manifestKey: record.manifestKey } : {}),
     ...(record.sceneCount !== undefined ? { sceneCount: record.sceneCount } : {}),
     ...(record.durationSec !== undefined ? { durationSec: record.durationSec } : {}),
-    costEntries: record.costEntries ?? [],
+    costEntries: Object.values(record.costs ?? {}),
     totalCostUsd: totalUsd,
     ...(record.package
       ? {

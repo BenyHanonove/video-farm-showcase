@@ -70,11 +70,42 @@ export function createServiceHttpApi(config: ServiceHttpApiConfig) {
     });
   }
 
+  const defaults = config.stageDefaults;
+  const accessLogGroup = defaults?.accessLogs
+    ? new aws.cloudwatch.LogGroup(`${resourcePrefix}ApiAccessLogs`, {
+        name: `/aws/vendedlogs/apigw/vf-${stage}-${service}`,
+        retentionInDays: stage === "live" ? 30 : 7,
+      })
+    : undefined;
+
   new aws.apigatewayv2.Stage(`${resourcePrefix}ApiStage`, {
     apiId: api.id,
     name: "$default",
     autoDeploy: true,
     ...(routeSettings.length > 0 ? { routeSettings } : {}),
+    ...(defaults
+      ? {
+          defaultRouteSettings: {
+            throttlingBurstLimit: defaults.burstLimit,
+            throttlingRateLimit: defaults.rateLimit,
+          },
+        }
+      : {}),
+    ...(accessLogGroup
+      ? {
+          accessLogSettings: {
+            destinationArn: accessLogGroup.arn,
+            format: JSON.stringify({
+              requestId: "$context.requestId",
+              ip: "$context.identity.sourceIp",
+              routeKey: "$context.routeKey",
+              status: "$context.status",
+              responseLength: "$context.responseLength",
+              latencyMs: "$context.responseLatency",
+            }),
+          },
+        }
+      : {}),
   });
 
   new aws.lambda.Permission(`AllowApiGatewayInvoke${resourcePrefix}Api`, {

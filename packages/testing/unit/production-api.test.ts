@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
 // Shared layer contracts
-import { EnvKey, ok, type Invoker } from "@vf/shared";
+import { EnvKey, err, ok, type Invoker, type JsonValue, type LayerResponse } from "@vf/shared";
 
 // DTO contracts under test
 import {
@@ -88,7 +88,7 @@ describe("production API layer", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         ops.push(op);
-        if (op === "production.query.list") return ok([validVideoDto]) as never;
+        if (op === "production.query.list") return ok({ items: [validVideoDto] }) as never;
         if (
           op === "production.query.get" ||
           op === "production.command.approve" ||
@@ -112,14 +112,14 @@ describe("production API layer", () => {
     );
     assert.equal(
       (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/changes`, { claims: adminClaims, body: { text: "brighter thumb", scope: "thumbnail", timestamp: 1000 } }))).statusCode,
-      200,
+      202,
     );
     assert.equal(
       (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/reject`, { claims: adminClaims, body: { timestamp: 1000, reason: "off topic" } }))).statusCode,
       200,
     );
     assert.equal(
-      (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/mark-published`, { claims: adminClaims, body: { youtubeVideoId: "yt123", timestamp: 1000 } }))).statusCode,
+      (await handler(makeEvent("POST", `/videos/${VALID_VIDEO_ID}/mark-published`, { claims: adminClaims, body: { youtubeVideoId: "dQw4w9WgXcQ", timestamp: 1000 } }))).statusCode,
       200,
     );
     assert.equal((await handler(makeEvent("GET", "/costs", { claims: adminClaims }))).statusCode, 200);
@@ -217,11 +217,105 @@ describe("production API layer", () => {
     assert.equal(res.statusCode, 502);
   });
 
+  it("rejects a bad costs range and a bad list limit with 400", async () => {
+    const invoker: Invoker = { async call() { return ok({ items: [] }) as never; } };
+    const handler = createProductionApiHandler(invoker, "dev");
+    const bad = (path: string, q: Record<string, string>) => {
+      const ev = makeEvent("GET", path, { claims: adminClaims });
+      ev.queryStringParameters = q;
+      return handler(ev);
+    };
+    assert.equal((await bad("/costs", { from: "abc" })).statusCode, 400);
+    assert.equal((await bad("/videos", { limit: "0" })).statusCode, 400);
+    assert.equal((await bad("/videos", { limit: "101" })).statusCode, 400);
+  });
+
   it("declares VideoTableSchema and RenderJobTableSchema with expected keys", () => {
     assert.equal(VideoTableSchema.logicalName, "Video");
     assert.equal(VideoTableSchema.hashKey, "channelId");
     assert.equal(VideoTableSchema.rangeKey, "id");
     assert.equal(RenderJobTableSchema.logicalName, "RenderJob");
     assert.equal(RenderJobTableSchema.hashKey, "id");
+  });
+});
+
+describe("pitch.approved trigger and job envelope (H5 T11/T10)", () => {
+  const goodDetail = { channelId: VALID_CHANNEL_ID, pitchId: VALID_PITCH_ID, revision: 1, ownerId: "owner-1" };
+
+  function recorder(result: LayerResponse<JsonValue>) {
+    const ops: string[] = [];
+    const invoker: Invoker = {
+      async call(_t, op) {
+        ops.push(op);
+        return result as never;
+      },
+    };
+    return { ops, handler: createProductionApiHandler(invoker, "dev") };
+  }
+
+  it("ignores events from another source or with malformed ids", async () => {
+    const { ops, handler } = recorder(ok({}));
+    const wrongSource = await handler({ source: "evil", "detail-type": "pitch.approved", detail: goodDetail });
+    const badId = await handler({ source: "vf.pitches", "detail-type": "pitch.approved", detail: { ...goodDetail, pitchId: "../x" } });
+    const noOwner = await handler({ source: "vf.pitches", "detail-type": "pitch.approved", detail: { ...goodDetail, ownerId: undefined } });
+    assert.equal((wrongSource as { statusCode: number }).statusCode, 400);
+    assert.equal((badId as { statusCode: number }).statusCode, 400);
+    assert.equal((noOwner as { statusCode: number }).statusCode, 400);
+    assert.deepEqual(ops, []);
+  });
+
+  it("throws on a transient failure so EventBridge retries and the DLQ applies", async () => {
+    const { handler } = recorder(err("Upstream", "boom"));
+    await assert.rejects(() => handler({ source: "vf.pitches", "detail-type": "pitch.approved", detail: goodDetail }));
+  });
+
+  it("does not retry a pitch that is not approved", async () => {
+    const { handler } = recorder(err("Conflict", "Pitch is not approved"));
+    const res = await handler({ source: "vf.pitches", "detail-type": "pitch.approved", detail: goodDetail });
+    assert.equal((res as { statusCode: number }).statusCode, 200);
+  });
+
+  it("runs an allowed production job and rejects other ops", async () => {
+    const { ops, handler } = recorder(ok({ revised: true }));
+    const job = (op: string): never => ({
+      source: "vf.production",
+      "detail-type": "production.job.requested",
+      detail: { op, payload: { channelId: VALID_CHANNEL_ID, videoId: VALID_PITCH_ID, scope: "metadata" }, ctx: { requestId: "r", ownerId: "owner-1", stage: "dev" } },
+    }) as never;
+    const ok1 = await handler(job("production.job.reviseMetadata"));
+    const bad = await handler(job("production.command.approve"));
+    assert.equal((ok1 as { statusCode: number }).statusCode, 200);
+    assert.equal((bad as { statusCode: number }).statusCode, 400);
+    assert.deepEqual(ops, ["production.job.reviseMetadata"]);
+  });
+});
+
+describe("production API input validation (H5 T13)", () => {
+  const invoker: Invoker = {
+    async call() {
+      return ok(validVideoDto) as never;
+    },
+  };
+  const handler = createProductionApiHandler(invoker, "dev");
+  const post = (path: string, body: object) =>
+    handler(makeEvent("POST", path, { claims: adminClaims, body })) as Promise<{ statusCode: number }>;
+
+  it("rejects a malformed path id", async () => {
+    const res = await post("/videos/not-a-ulid/approve", { timestamp: 1 });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it("validates youtubeVideoId and the reason length", async () => {
+    const base = `/videos/${VALID_VIDEO_ID}`;
+    assert.equal((await post(`${base}/mark-published`, { youtubeVideoId: "abc", timestamp: 1 })).statusCode, 400);
+    assert.equal((await post(`${base}/mark-published`, { youtubeVideoId: "abcdefghijk!", timestamp: 1 })).statusCode, 400);
+    assert.equal((await post(`${base}/mark-published`, { youtubeVideoId: "dQw4w9WgXcQ", timestamp: 1 })).statusCode, 200);
+    assert.equal((await post(`${base}/reject`, { timestamp: 1, reason: "x".repeat(501) })).statusCode, 400);
+  });
+
+  it("rejects a body id and an unknown list status", async () => {
+    assert.equal((await post(`/videos/${VALID_VIDEO_ID}/approve`, { timestamp: 1, id: "other" })).statusCode, 400);
+    const list = await handler(makeEvent("GET", "/videos", { claims: adminClaims, query: { status: "bogus" } }));
+    assert.equal((list as { statusCode: number }).statusCode, 400);
   });
 });

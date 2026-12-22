@@ -9,8 +9,8 @@ export const RESUMABLE_STEPS: ReadonlySet<string> = new Set([
   "render",
 ]);
 
-// Marker identifying stub render output that must never be approved for publication
-export const STUB_MARKER = "VF_RENDER_STUB_MP4";
+// Smallest plausible rendered mp4 and the first-bytes marker of the old stub renderer
+export const MIN_VIDEO_BYTES = 10_000;
 
 // Maximum length for sanitized failure messages saved on Video items
 export const MAX_FAILURE_MESSAGE_LENGTH = 1000;

@@ -11,10 +11,13 @@ export async function stepLoadContext(invoker: Invoker, input: BuildInput, ctx: 
   if (ch.data.status !== "active" || ch.data.bibleStatus !== "approved") {
     return err("Policy", "Channel must be active with an approved bible");
   }
-  await invoker.call("infrastructure", "videoRepo.updateStatus", {
+  // Only the execution owning the current attempt may start preparing; a stale one fails here
+  const moved = await invoker.call("infrastructure", "videoRepo.updateStatus", {
     channelId: input.channelId,
     id: input.videoId,
     status: "preparing",
+    ...(input.attempt !== undefined ? { expectedAttempt: input.attempt } : {}),
   }, ctx);
+  if (!moved.ok) return moved;
   return ok(input);
 }
