@@ -2,8 +2,9 @@
 import * as aws from "@pulumi/aws";
 import type { Output } from "@pulumi/pulumi";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type, ARN builders, and worker userData builder
+import { buildDynamoTableArn, type Stage } from "@vf/shared";
+import { buildUserData } from "@vf/production/infra/renderUserData.infrastructure";
 
 /** Resolved render fleet outputs consumed by production layers and workflow wiring. */
 export interface RenderResources {
@@ -15,6 +16,51 @@ export interface RenderResources {
   stateMachineArn: Output<string> | string;
 }
 
+// Build the least-privilege IAM policy document for EC2 render workers
+export function buildWorkerPolicy(
+  bucket: string,
+  queueArn: string,
+  jobTableArn: string,
+  videoTableArn: string,
+) {
+  return {
+    Version: "2012-10-17" as const,
+    Statement: [
+      {
+        Effect: "Allow" as const,
+        Action: ["s3:GetObject"],
+        Resource: `arn:aws:s3:::${bucket}/work/*`,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["s3:PutObject", "s3:AbortMultipartUpload"],
+        Resource: `arn:aws:s3:::${bucket}/videos/*/*/render/*`,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"],
+        Resource: queueArn,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+        Resource: jobTableArn,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["dynamodb:GetItem"],
+        Resource: videoTableArn,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["states:SendTaskSuccess", "states:SendTaskFailure", "states:SendTaskHeartbeat"],
+        // Safe whether or not Step Functions supports resource-level scoping; verified by verify:fleet-iam
+        Resource: "*",
+      },
+    ],
+  };
+}
+
 // Provision RenderJob table, SQS queue + DLQ, worker IAM profile, launch template, alarms, and SSM config
 export function createRenderFleetInfrastructure(
   stage: Stage,
@@ -23,12 +69,14 @@ export function createRenderFleetInfrastructure(
   stateMachineArn: Output<string> | string,
   alertsTopicArn?: Output<string> | string,
   maxRenderInstances = 2,
+  videoTableArn?: Output<string> | string,
 ) {
   const renderJobTable = new aws.dynamodb.Table("RenderJobTable", {
     name: isLive ? "VF-RenderJob" : "VF-Dev-RenderJob",
     billingMode: "PAY_PER_REQUEST",
     hashKey: "id",
     attributes: [{ name: "id", type: "S" }],
+    ttl: { attributeName: "expiresAt", enabled: true },
     deletionProtectionEnabled: isLive,
     pointInTimeRecovery: { enabled: isLive },
   });
@@ -44,7 +92,7 @@ export function createRenderFleetInfrastructure(
     visibilityTimeoutSeconds: 900,
     receiveWaitTimeSeconds: 20,
     redrivePolicy: dlq.arn.apply((arn) =>
-      JSON.stringify({ deadLetterTargetArn: arn, maxReceiveCount: 3 }),
+      JSON.stringify({ deadLetterTargetArn: arn, maxReceiveCount: 5 }),
     ),
   });
 
@@ -67,42 +115,20 @@ export function createRenderFleetInfrastructure(
     }),
   });
 
+  const region = aws.getRegionOutput().region;
+  const resolvedVideoTableArn =
+    videoTableArn ??
+    $util
+      .all([region, caller.accountId])
+      .apply(([r, a]) => buildDynamoTableArn(r, a, isLive ? "VF-Video" : "VF-Dev-Video"));
+
   new aws.iam.RolePolicy("RenderWorkerPolicy", {
     role: workerRole.id,
-    policy: $util.all([renderQueue.arn, renderJobTable.arn, stateMachineArn]).apply(
-      ([queueArn, jobTableArn, sfnArn]) =>
-        JSON.stringify({
-          Version: "2012-10-17",
-          Statement: [
-            {
-              Effect: "Allow",
-              Action: ["s3:GetObject", "s3:PutObject"],
-              Resource: `arn:aws:s3:::${assetsBucket}/videos/*`,
-            },
-            {
-              // Manifest and scene assets live under work/ (D7); H6 narrows the rest
-              Effect: "Allow",
-              Action: ["s3:GetObject"],
-              Resource: `arn:aws:s3:::${assetsBucket}/work/*`,
-            },
-            {
-              Effect: "Allow",
-              Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"],
-              Resource: queueArn,
-            },
-            {
-              Effect: "Allow",
-              Action: ["dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:GetItem"],
-              Resource: jobTableArn,
-            },
-            {
-              Effect: "Allow",
-              Action: ["states:SendTaskSuccess", "states:SendTaskFailure", "states:SendTaskHeartbeat"],
-              Resource: sfnArn,
-            },
-          ],
-        }),
-    ),
+    policy: $util
+      .all([renderQueue.arn, renderJobTable.arn, resolvedVideoTableArn])
+      .apply(([queueArn, jobTableArn, vTableArn]) =>
+        JSON.stringify(buildWorkerPolicy(assetsBucket, queueArn, jobTableArn, vTableArn)),
+      ),
   });
 
   const workerProfile = new aws.iam.InstanceProfile("RenderWorkerProfile", {
@@ -118,6 +144,41 @@ export function createRenderFleetInfrastructure(
     { ignoreChanges: ["value"] },
   );
 
+  // Egress-only security group in the default VPC (no ingress; public IP required since default VPC has no NAT)
+  const defaultVpc = aws.ec2.getVpcOutput({ default: true });
+  const workerSecurityGroup = new aws.ec2.SecurityGroup("RenderWorkerSecurityGroup", {
+    name: `vf-${stage}-render-worker`,
+    description: "Egress-only security group for EC2 render workers",
+    vpcId: defaultVpc.id,
+    egress: [
+      { protocol: "tcp", fromPort: 443, toPort: 443, cidrBlocks: ["0.0.0.0/0"] },
+      { protocol: "udp", fromPort: 53, toPort: 53, cidrBlocks: ["0.0.0.0/0"] },
+      { protocol: "tcp", fromPort: 53, toPort: 53, cidrBlocks: ["0.0.0.0/0"] },
+      { protocol: "udp", fromPort: 123, toPort: 123, cidrBlocks: ["0.0.0.0/0"] },
+    ],
+    tags: {
+      "vf:role": "render-worker",
+      "vf:stage": stage,
+    },
+  });
+
+  const videoTableName = isLive ? "VF-Video" : "VF-Dev-Video";
+  const workerUserData = $util
+    .all([region, renderQueue.url, renderJobTable.name])
+    .apply(([r, qUrl, jTable]) =>
+      Buffer.from(
+        buildUserData({
+          stage,
+          region: r,
+          queueUrl: qUrl,
+          bucket: assetsBucket,
+          jobTable: jTable,
+          videoTable: videoTableName,
+        }),
+        "utf8",
+      ).toString("base64"),
+    );
+
   // EC2 LaunchTemplate without imageId so initial pre-AMI deploys succeed; launchRenderWorker supplies ImageId from SSM
   const launchTemplate = new aws.ec2.LaunchTemplate("RenderWorkerLaunchTemplate", {
     name: `vf-${stage}-render-worker`,
@@ -125,9 +186,29 @@ export function createRenderFleetInfrastructure(
     instanceType: "c7g.xlarge",
     iamInstanceProfile: { arn: workerProfile.arn },
     instanceInitiatedShutdownBehavior: "terminate",
+    userData: workerUserData,
+    networkInterfaces: [
+      {
+        associatePublicIpAddress: "true",
+        deleteOnTermination: "true",
+        securityGroups: [workerSecurityGroup.id],
+      },
+    ],
+    blockDeviceMappings: [
+      {
+        deviceName: "/dev/xvda",
+        ebs: {
+          volumeSize: 30,
+          volumeType: "gp3",
+          encrypted: "true",
+          deleteOnTermination: "true",
+        },
+      },
+    ],
     metadataOptions: {
       httpEndpoint: "enabled",
       httpTokens: "required",
+      httpPutResponseHopLimit: 1,
     },
     tagSpecifications: [
       {
@@ -168,6 +249,22 @@ export function createRenderFleetInfrastructure(
     treatMissingData: "notBreaching",
     dimensions: { Stage: stage },
     alarmDescription: `Running render instances exceeded MAX_RENDER_INSTANCES (${maxRenderInstances})`,
+    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
+  });
+
+  // CloudWatch alarm if scaler launches > 3 workers within 15 minutes (launch storm / boot crash loop)
+  new aws.cloudwatch.MetricAlarm("RenderLaunchStormAlarm", {
+    name: `vf-${stage}-render-launch-storm`,
+    comparisonOperator: "GreaterThanThreshold",
+    evaluationPeriods: 1,
+    metricName: "WorkersLaunched",
+    namespace: "VideoFarm/Render",
+    period: 900,
+    statistic: "Sum",
+    threshold: 3,
+    treatMissingData: "notBreaching",
+    dimensions: { Stage: stage },
+    alarmDescription: "More than 3 render workers launched in 15 minutes",
     ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
   });
 

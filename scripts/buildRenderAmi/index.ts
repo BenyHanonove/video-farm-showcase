@@ -1,5 +1,5 @@
 // INSTRUCTION-ONLY SCRIPT: prints manual arm64 EC2 render AMI build instructions; does not launch EC2 or create an AMI.
-// Usage: AWS_PROFILE=benjamin AWS_REGION=eu-west-1 npx tsx scripts/buildRenderAmi/index.ts --stage dev
+// Usage: AWS_PROFILE=<profile> AWS_REGION=eu-west-1 npx tsx scripts/buildRenderAmi/index.ts --stage dev
 import { fileURLToPath } from "node:url";
 
 // Shared CLI helpers and internal guide builder

@@ -22,6 +22,8 @@
     "pipeline": "node packages/testing/pipeline/deploy.js",
     "clean:dev": "tsx packages/testing/pipeline/cleanDev.script.ts",
     "seed:dev": "tsx packages/testing/pipeline/seedDev.script.ts",
+    "build:render-worker": "tsx scripts/buildRenderWorker/index.ts",
+    "verify:fleet-iam": "tsx scripts/verifyFleetIam/index.ts",
     "vf": "tsx packages/testing/cli/vf.cli.ts"
   },
   "devDependencies": {

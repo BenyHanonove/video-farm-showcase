@@ -39,19 +39,22 @@ import {
 import { ConfigError } from "@vf/shared";
 
 describe("render worker FFmpeg args", () => {
-  it("builds 1920x1080 30fps H.264/AAC command args with overlay text", () => {
-    const args = buildFfmpegArgs({
+  it("builds 1920x1080 30fps H.264/AAC command args with textfile overlay", () => {
+    const plan = buildFfmpegArgs({
       imagePath: "/tmp/1.png",
       audioPath: "/tmp/1.mp3",
       outputPath: "/tmp/1.mp4",
       durationSec: 8.5,
       overlayText: "MARS 1999",
+      textFilePath: "/tmp/1.txt",
+      fontFile: "/opt/vf-worker/fonts/DejaVuSans.ttf",
     });
-    assert.ok(args.includes("1920x1080") || args.some((a) => a.includes("1920:1080")));
-    assert.ok(args.includes("libx264"));
-    assert.ok(args.includes("aac"));
-    assert.ok(args.some((a) => a.includes("drawtext") && a.includes("MARS 1999")));
-    assert.equal(args[args.length - 1], "/tmp/1.mp4");
+    assert.ok(plan.args.includes("1920x1080") || plan.args.some((a) => a.includes("1920:1080")));
+    assert.ok(plan.args.includes("libx264"));
+    assert.ok(plan.args.includes("aac"));
+    assert.ok(plan.args.some((a) => a.includes("drawtext=textfile=/tmp/1.txt:expansion=none")));
+    assert.equal(plan.textFile?.contents, "MARS 1999");
+    assert.equal(plan.args[plan.args.length - 1], "/tmp/1.mp4");
   });
 });
 
@@ -101,6 +104,21 @@ describe("render fleet scaling decisions", () => {
     });
     assert.equal(instanceId, "i-ondemand123");
     assert.deepEqual(modes, [true, false]);
+  });
+
+  it("launchWithSpotFallback falls back on AuthFailure.ServiceLinkedRole", async () => {
+    const calls: boolean[] = [];
+    const id = await launchWithSpotFallback(true, async (spot) => {
+      calls.push(spot);
+      if (spot) {
+        const err = new Error("missing SLR");
+        err.name = "AuthFailure.ServiceLinkedRole";
+        throw err;
+      }
+      return "i-od-slr";
+    });
+    assert.equal(id, "i-od-slr");
+    assert.deepEqual(calls, [true, false]);
   });
 
   it("launchWithSpotFallback falls back on InsufficientInstanceCapacity and not on UnauthorizedOperation", async () => {
@@ -348,9 +366,10 @@ describe("render worker message processing", () => {
   it("malformed JSON body is deleted and loop continues", async () => {
     const events: string[] = [];
     const deleted: string[] = [];
+    const validJobId = "01ARZ3NDEKTSV4RRFFQ69G5FB1";
     const validMsg = JSON.stringify({
-      jobId: "j-valid",
-      manifestKey: "videos/c1/v1/manifest.json",
+      jobId: validJobId,
+      manifestKey: "work/c1/v1/manifest.json",
       taskToken: "tok-valid",
     });
     const queue: Array<RawQueueMessage | null> = [
@@ -379,7 +398,7 @@ describe("render worker message processing", () => {
 
     await runWorkerLoop(deps, async () => queue[idx++] ?? null);
     assert.deepEqual(deleted, ["rh-bad", "rh-good"]);
-    assert.deepEqual(events, ["running:j-valid", "done:j-valid", "taskSuccess"]);
+    assert.deepEqual(events, [`running:${validJobId}`, `done:${validJobId}`, "taskSuccess"]);
   });
 
   it("message missing jobId is deleted and loop continues", async () => {
@@ -389,9 +408,10 @@ describe("render worker message processing", () => {
       manifestKey: "videos/c1/v1/manifest.json",
       taskToken: "tok-1",
     });
+    const validJobId = "01ARZ3NDEKTSV4RRFFQ69G5FB2";
     const validMsg = JSON.stringify({
-      jobId: "j-2",
-      manifestKey: "videos/c1/v2/manifest.json",
+      jobId: validJobId,
+      manifestKey: "work/c1/v2/manifest.json",
       taskToken: "tok-2",
     });
     const queue: Array<RawQueueMessage | null> = [
@@ -420,7 +440,7 @@ describe("render worker message processing", () => {
 
     await runWorkerLoop(deps, async () => queue[idx++] ?? null);
     assert.deepEqual(deleted, ["rh-missing", "rh-2"]);
-    assert.deepEqual(events, ["running:j-2", "done:j-2", "taskSuccess"]);
+    assert.deepEqual(events, [`running:${validJobId}`, `done:${validJobId}`, "taskSuccess"]);
   });
 
   it("markFailed throwing inside the failure handler does not reject processRenderMessage", async () => {
@@ -747,12 +767,14 @@ describe("render worker message processing", () => {
     };
 
     const res = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-race", "worker-1");
-    assert.deepEqual(res, { claimed: false });
-    assert.equal(sentInputs.length, 1);
-    const input = sentInputs[0] as { ConditionExpression?: string; ExpressionAttributeValues?: JsonObject };
+    assert.deepEqual(res, { claimed: false, status: "running" });
+    assert.equal(sentInputs.length, 2);
+    const input = sentInputs[0] as { ConditionExpression?: string; UpdateExpression?: string; ExpressionAttributeValues?: JsonObject };
     assert.ok(input.ConditionExpression?.includes(":queued"));
     assert.ok(input.ConditionExpression?.includes(":running"));
     assert.ok(input.ConditionExpression?.includes("workerId"));
+    assert.ok(input.ConditionExpression?.includes("leaseExpiresAt < :now"));
+    assert.ok(input.UpdateExpression?.includes("ADD attempts :one"));
     assert.equal(input.ExpressionAttributeValues?.[":workerId"], "worker-1");
   });
 
@@ -872,7 +894,7 @@ describe("render worker message processing", () => {
 
     // Worker B can now claim the released job
     const workerBClaim = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-spot", "worker-B");
-    assert.deepEqual(workerBClaim, { claimed: true });
+    assert.equal(workerBClaim.claimed, true);
     assert.equal(state.status, "running");
     assert.equal(state.workerId, "worker-B");
 
@@ -894,7 +916,7 @@ describe("fleet reaper", () => {
         listWorkerInstances: async () => [
           {
             instanceId: "i-old",
-            launchedAtMs: nowMs - DEFAULT_MAX_AGE_MS - 60_000,
+            launchedAtMs: nowMs - 8 * 3600_000 - 60_000,
             tags: { "vf:role": "render-worker" },
           },
         ],
@@ -1160,7 +1182,7 @@ describe("fleet scaler", () => {
     // At 7 queued jobs for 1 worker (7 / 1 > 6 is true): scale_up
     const sevenJobs = await runFleetScaler(
       {
-        getQueueCounts: async () => ({ visible: 5, inFlight: 2 }),
+        getQueueCounts: async () => ({ visible: 7, inFlight: 0 }),
         listWorkerInstances: async () => [
           { instanceId: "i-first", launchedAtMs: nowMs - 10_000, tags: { "vf:role": "render-worker" } },
         ],

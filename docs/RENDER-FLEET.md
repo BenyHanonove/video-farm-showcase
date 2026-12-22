@@ -1,0 +1,68 @@
+# Render Fleet Guide
+
+Owner-facing reference for operating, verifying, and building the EC2 render worker fleet.
+
+## Lease & Attempt Model
+
+- Step Functions enqueues a render message to `vf-<stage>-render` (`maxReceiveCount: 5`) with `taskToken`, `jobId`, `manifestKey`, and `attempt`. There is no `HeartbeatSeconds` timeout on the `Render` state so queued jobs never die waiting for a worker.
+- Workers atomically claim each `RenderJob` with `markJobRunning` using a **5-minute lease** (`LEASE_MS = 5 * 60_000`) and increment `attempts` (`ADD attempts :one`).
+- While ffmpeg runs, the worker renews the lease and SQS visibility timeout. Losing the lease aborts ffmpeg immediately.
+- Duplicate messages for `done`, `failed`, or `missing` jobs are deleted cleanly. Jobs exceeding `MAX_RENDER_ATTEMPTS = 3` are marked failed and dead-lettered.
+- Superseded jobs (whose `attempt` does not match the active Video row) exit via `SupersededRenderJobError` without overwriting newer builds.
+- `RenderJob` rows carry an `expiresAt` DynamoDB TTL attribute.
+
+## S3 Layout Used by the Worker
+
+- **Read-only inputs:** `work/<channelId>/<videoId>/...` (`s3:GetObject` only).
+- **Write-only outputs:** `videos/<channelId>/<videoId>/render/final.mp4` (`s3:PutObject` and `s3:AbortMultipartUpload` only).
+- The worker has no `dynamodb:PutItem` permission and cannot read `videos/*` or write to `work/*`.
+
+## Alarms
+
+| Alarm | Trigger | Action |
+|---|---|---|
+| `vf-<stage>-render-dlq-visible` | >= 1 message in `vf-<stage>-render-dlq` | Inspect DLQ message and `RenderDlqHandler` logs; fix root cause before retrying the video build. |
+| `vf-<stage>-render-stuck` | Oldest SQS message > 30 minutes | Check running EC2 workers tagged `vf:role=render-worker` and `vf:stage=<stage>`, and check `render/max-instances`. |
+| `vf-<stage>-render-launch-storm` | > 3 workers launched in 15 minutes | Worker is likely crash-looping on boot (exit code `78` = invalid `/etc/vf-worker.env` config). Trip kill-switch `/vf/<stage>/render/max-instances = 0` and inspect console logs. |
+| `vf-<stage>-render-instances-high` | Running instances > `MAX_RENDER_INSTANCES` | Verify `FleetReaper` logs and check for stuck or untagged instances. |
+
+## SSM Fleet Configuration Knobs
+
+All knobs live under `/vf/<stage>/render/`:
+
+- `max-workers` (default `1`) and `max-instances` (default `2`; set to `0` to halt launches immediately).
+- `instance-type` (default `c7g.xlarge`; must be in `ALLOWED_INSTANCE_TYPES`).
+- `use-spot` (`false` on `dev`, `true` on `live`).
+
+## One-Time Spot Service-Linked Role
+
+Before enabling Spot launches in a new AWS account:
+
+```bash
+aws iam create-service-linked-role --aws-service-name spot.amazonaws.com
+```
+
+If absent, the fleet falls back to on-demand and logs a warning naming `AuthFailure.ServiceLinkedRole`.
+
+## Worker Bundle & AMI Build
+
+1. Build the worker bundle locally:
+   ```bash
+   npm run build:render-worker
+   ```
+   This outputs `dist/render-worker/main.mjs` and prints its SHA-256 hash.
+2. Print the stage-specific AMI build checklist:
+   ```bash
+   AWS_PROFILE=<profile> AWS_REGION=eu-west-1 npx tsx scripts/buildRenderAmi/index.ts --stage <dev|live>
+   ```
+3. Store the resulting AMI ID **separately per stage** in `/vf/<stage>/production/render-ami-id`.
+
+## Dev IAM Verification (`F64`)
+
+After the first `dev` deploy, run:
+
+```bash
+AWS_PROFILE=<profile> npm run verify:fleet-iam -- --stage dev
+```
+
+Paste the resulting Markdown table and `AWSServiceRoleForEC2Spot` status line into `docs/superpowers/plans/2026-12-20-H0-master-status.md` (Section 6 Update log). Any `FAIL` row reopens H6 Task 5.

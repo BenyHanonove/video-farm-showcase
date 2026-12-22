@@ -8,7 +8,6 @@ import type { JsonObject, Stage } from "@vf/shared";
 export const WORKFLOW_TIMEOUT_SECONDS = 6 * 60 * 60;
 export const DEFAULT_LAMBDA_TIMEOUT_SECONDS = 360;
 export const RENDER_TIMEOUT_SECONDS = 7200;
-export const RENDER_HEARTBEAT_SECONDS = 300;
 
 export interface RetryRule {
   ErrorEquals: string[];
@@ -255,7 +254,6 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
         Type: "Task",
         Resource: "arn:aws:states:::sqs:sendMessage.waitForTaskToken",
         TimeoutSeconds: RENDER_TIMEOUT_SECONDS,
-        HeartbeatSeconds: RENDER_HEARTBEAT_SECONDS,
         Parameters: {
           QueueUrl: renderQueueUrl,
           MessageBody: {

@@ -1,12 +1,16 @@
 // External AWS DynamoDB, SQS, and EC2 clients
-import { GetCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { ScanCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { DescribeInstancesCommand, RunInstancesCommand, type EC2Client } from "@aws-sdk/client-ec2";
 import { GetQueueAttributesCommand, type SQSClient } from "@aws-sdk/client-sqs";
 
-// Shared typed errors, stage type, and response helpers
-import { ConfigError, ok, type LayerResponse, type Stage } from "@vf/shared";
+// Shared typed errors, JSON types, logger, stage type, and response helpers
+import { ConfigError, logger, ok, type JsonObject, type LayerResponse, type Stage } from "@vf/shared";
 
 export type FleetScalingAction = "schedule_start" | "scale_up" | "noop";
+
+// Instance types permitted for render workers (shared with scaler IAM conditions)
+export const ALLOWED_INSTANCE_TYPES = ["c7g.xlarge", "c7g.2xlarge"] as const;
+export type AllowedInstanceType = (typeof ALLOWED_INSTANCE_TYPES)[number];
 
 // Real EC2 error codes indicating Spot capacity/price rejection eligible for on-demand fallback
 export const SPOT_CAPACITY_ERROR_CODES = new Set([
@@ -14,6 +18,8 @@ export const SPOT_CAPACITY_ERROR_CODES = new Set([
   "MaxSpotInstanceCountExceeded",
   "SpotMaxPriceTooLow",
   "Server.SpotInstanceCapacity",
+  "AuthFailure.ServiceLinkedRole",
+  "UnfulfillableCapacity",
 ]);
 
 export interface LaunchRenderWorkerDeps {
@@ -58,6 +64,8 @@ export async function launchWithSpotFallback(
     return await launchFn(true);
   } catch (error) {
     if (!isSpotCapacityError(error as Error | object | null | undefined)) throw error;
+    const code = error instanceof Error ? error.name : "unknown";
+    logger.warn("Spot launch unavailable; falling back to on-demand", { code });
     return launchFn(false);
   }
 }
@@ -65,7 +73,7 @@ export async function launchWithSpotFallback(
 // Launch one EC2 render worker from the configured launch template with idempotent ClientToken and tags
 export async function launchRenderWorker(
   deps: LaunchRenderWorkerDeps,
-  input: { jobId: string },
+  input: { jobId: string; instanceType?: AllowedInstanceType },
 ): Promise<{ instanceId: string }> {
   const amiId = deps.renderAmiId.trim();
   if (!amiId || amiId === "unconfigured") {
@@ -87,6 +95,7 @@ export async function launchRenderWorker(
       new RunInstancesCommand({
         LaunchTemplate: { LaunchTemplateId: deps.launchTemplateId },
         ImageId: amiId,
+        ...(input.instanceType ? { InstanceType: input.instanceType } : {}),
         MinCount: 1,
         MaxCount: 1,
         ClientToken: clientToken,
@@ -183,13 +192,13 @@ export async function getRenderQueueCounts(
   };
 }
 
-// Read live queue depth and FLEET lock status for GET /render/fleet
+// Read live queue depth and paged RenderJob counts for GET /render/fleet (no legacy FLEET row)
 export async function getFleetStatus(
   doc: DynamoDBDocumentClient,
   sqs: SQSClient,
   renderJobTable: string,
   queueUrl: string,
-): Promise<LayerResponse<{ queueDepth: number; runningInstanceIds: string[]; lastStartAt: number | null; desiredMax: number }>> {
+): Promise<LayerResponse<{ queueDepth: number; running: number; jobs: { queued: number; running: number } }>> {
   const attrs = queueUrl
     ? await sqs.send(
         new GetQueueAttributesCommand({
@@ -201,17 +210,30 @@ export async function getFleetStatus(
   const visible = Number(attrs?.Attributes?.ApproximateNumberOfMessages ?? 0);
   const inFlight = Number(attrs?.Attributes?.ApproximateNumberOfMessagesNotVisible ?? 0);
 
-  const fleet = await doc.send(new GetCommand({ TableName: renderJobTable, Key: { id: "FLEET" } }));
-  const item = (fleet.Item ?? {}) as {
-    runningInstanceIds?: string[];
-    lastStartAt?: number;
-    desiredMax?: number;
+  const countStatus = async (status: "queued" | "running"): Promise<number> => {
+    let total = 0;
+    let lastKey: JsonObject | undefined;
+    do {
+      const res = await doc.send(
+        new ScanCommand({
+          TableName: renderJobTable,
+          FilterExpression: "#st = :st",
+          ExpressionAttributeNames: { "#st": "status" },
+          ExpressionAttributeValues: { ":st": status },
+          Select: "COUNT",
+          ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
+        }),
+      );
+      total += res.Count ?? 0;
+      lastKey = res.LastEvaluatedKey as JsonObject | undefined;
+    } while (lastKey);
+    return total;
   };
 
+  const [queued, running] = await Promise.all([countStatus("queued"), countStatus("running")]);
   return ok({
     queueDepth: visible + inFlight,
-    runningInstanceIds: item.runningInstanceIds ?? [],
-    lastStartAt: item.lastStartAt ?? null,
-    desiredMax: item.desiredMax ?? 1,
+    running,
+    jobs: { queued, running },
   });
 }

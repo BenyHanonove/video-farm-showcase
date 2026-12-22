@@ -1,13 +1,13 @@
 // Node built-ins for FFmpeg execution and temporary files
 import { spawn } from "node:child_process";
-import { createReadStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // External AWS SDK clients (no OpenRouter or Google credentials on worker)
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import { SFNClient, SendTaskFailureCommand, SendTaskHeartbeatCommand, SendTaskSuccessCommand } from "@aws-sdk/client-sfn";
@@ -15,8 +15,10 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 
 // Shared logger, config loader, retry helpers, and worker helpers
 import { TimeoutError } from "@vf/runtime";
-import { EnvKey, loadConfig, logger, type JsonValue } from "@vf/shared";
+import { ConfigError, EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
+import { finalVideoKey } from "@vf/production/domain/keys.domain";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
+import { MAX_MEDIA_BYTES, sniffAudio, sniffImage, validateManifest } from "@vf/production/worker/manifest.validation";
 import {
   runWorkerLoop,
   type RawQueueMessage,
@@ -30,6 +32,15 @@ const SPOT_POLL_INTERVAL_MS = 5_000;
 const KILL_GRACE_MS = 5_000;
 const FFMPEG_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_RENDER_MAX_SECONDS = 5400;
+export const LEASE_MS = 5 * 60_000;
+
+// Thrown when a queued render job belongs to an older or non-active build attempt
+export class SupersededRenderJobError extends Error {
+  constructor(message = "superseded") {
+    super(message);
+    this.name = "SupersededRenderJobError";
+  }
+}
 
 // Parse RENDER_MAX_SECONDS as a positive integer; fall back to default (5400s) when unset or invalid
 export function parseRenderMaxSeconds(raw: string | undefined): number {
@@ -62,9 +73,12 @@ export interface RunFfmpegOptions {
   signal: AbortSignal;
   cmd?: string;
   killGraceMs?: number;
+  workDir?: string;
 }
 
-// Run FFmpeg (or another command in tests) with abort & timeout enforcement (SIGTERM, then SIGKILL after grace)
+const MAX_STDERR_BYTES = 4096;
+
+// Run FFmpeg (or another command in tests) with isolated env, bounded stderr, and timeout enforcement
 export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void> {
   const cmd = opts.cmd ?? "ffmpeg";
   const killGraceMs = opts.killGraceMs ?? KILL_GRACE_MS;
@@ -75,7 +89,21 @@ export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void>
   }
 
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: "inherit" });
+    const child = spawn(cmd, args, {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: {
+        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+        HOME: opts.workDir ?? tmpdir(),
+        LANG: "C.UTF-8",
+      },
+    });
+    let stderrBuf = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrBuf += chunk.toString("utf8");
+      if (stderrBuf.length > MAX_STDERR_BYTES) {
+        stderrBuf = stderrBuf.slice(-MAX_STDERR_BYTES);
+      }
+    });
     let settled = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -122,7 +150,10 @@ export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void>
       if (settled) return;
       settled = true;
       if (code === 0) resolve();
-      else reject(new Error(`${cmd} exited with code ${code}`));
+      else {
+        const tail = stderrBuf.trim();
+        reject(new Error(tail ? `${cmd} exited with code ${code}: ${tail}` : `${cmd} exited with code ${code}`));
+      }
     });
 
     child.on("error", (err) => {
@@ -179,30 +210,35 @@ export function watchSpotInterruption(
   return stop;
 }
 
-// Conditionally claim a queued render job (or resume one owned by the same worker)
+// Conditionally claim a queued render job (or resume same worker / expired lease) and increment attempts
 export async function markJobRunning(
   doc: Pick<DynamoDBDocumentClient, "send">,
   tableName: string,
   jobId: string,
   workerId: string,
-): Promise<{ claimed: boolean }> {
+  now: number = Date.now(),
+): Promise<{ claimed: true; attempts: number } | { claimed: false; status: string }> {
   try {
-    await doc.send(
+    const res = await doc.send(
       new UpdateCommand({
         TableName: tableName,
         Key: { id: jobId },
-        ConditionExpression: "#st = :queued OR (#st = :running AND workerId = :workerId)",
-        UpdateExpression: "SET #st = :running, workerId = :workerId, startedAt = :now",
+        ConditionExpression: "#st = :queued OR (#st = :running AND (workerId = :workerId OR leaseExpiresAt < :now))",
+        UpdateExpression: "SET #st = :running, workerId = :workerId, startedAt = :now, leaseExpiresAt = :lease ADD attempts :one",
         ExpressionAttributeNames: { "#st": "status" },
         ExpressionAttributeValues: {
           ":queued": "queued",
           ":running": "running",
           ":workerId": workerId,
-          ":now": Date.now(),
+          ":now": now,
+          ":lease": now + LEASE_MS,
+          ":one": 1,
         },
+        ReturnValues: "ALL_NEW",
       }),
     );
-    return { claimed: true };
+    const attempts = typeof res.Attributes?.attempts === "number" ? res.Attributes.attempts : 1;
+    return { claimed: true, attempts };
   } catch (err) {
     if (
       typeof err === "object" &&
@@ -210,7 +246,50 @@ export async function markJobRunning(
       "name" in err &&
       err.name === "ConditionalCheckFailedException"
     ) {
-      return { claimed: false };
+      try {
+        const existing = await doc.send(new GetCommand({ TableName: tableName, Key: { id: jobId } }));
+        const status = typeof existing.Item?.status === "string" ? existing.Item.status : "missing";
+        return { claimed: false, status };
+      } catch {
+        return { claimed: false, status: "running" };
+      }
+    }
+    throw err;
+  }
+}
+
+// Renew a running job's lease only while this worker still owns it
+export async function renewJobLease(
+  doc: Pick<DynamoDBDocumentClient, "send">,
+  tableName: string,
+  jobId: string,
+  workerId: string,
+  now: number = Date.now(),
+): Promise<boolean> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { id: jobId },
+        ConditionExpression: "#st = :running AND workerId = :workerId",
+        UpdateExpression: "SET leaseExpiresAt = :lease",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: {
+          ":running": "running",
+          ":workerId": workerId,
+          ":lease": now + LEASE_MS,
+        },
+      }),
+    );
+    return true;
+  } catch (err) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      err.name === "ConditionalCheckFailedException"
+    ) {
+      return false;
     }
     throw err;
   }
@@ -257,17 +336,31 @@ function escapeConcatPath(p: string): string {
 }
 
 function startWorker(): void {
-  const workerConfig = loadConfig(process.env, {
-    AWS_REGION: { required: false, default: "eu-west-1" },
-    RENDER_QUEUE_URL: { required: true },
-    ASSETS_BUCKET: { required: true },
-    RENDER_JOB_TABLE_NAME: { required: true },
-    RENDER_MAX_SECONDS: { required: false, default: String(DEFAULT_RENDER_MAX_SECONDS) },
-  });
+  let workerConfig: {
+    AWS_REGION: string;
+    RENDER_QUEUE_URL: string;
+    ASSETS_BUCKET: string;
+    RENDER_JOB_TABLE_NAME: string;
+    RENDER_MAX_SECONDS: string;
+  };
+  try {
+    workerConfig = loadConfig(process.env, {
+      AWS_REGION: { required: false, default: "eu-west-1" },
+      RENDER_QUEUE_URL: { required: true },
+      ASSETS_BUCKET: { required: true },
+      RENDER_JOB_TABLE_NAME: { required: true },
+      RENDER_MAX_SECONDS: { required: false, default: String(DEFAULT_RENDER_MAX_SECONDS) },
+    });
+  } catch (err) {
+    const keys = err instanceof ConfigError ? err.keys : [];
+    logger.error("Render worker configuration invalid; exiting EX_CONFIG (78)", { keys });
+    process.exit(78);
+  }
   const REGION = workerConfig.AWS_REGION;
   const QUEUE_URL = workerConfig.RENDER_QUEUE_URL;
   const BUCKET = workerConfig.ASSETS_BUCKET;
   const RENDER_JOB_TABLE = workerConfig.RENDER_JOB_TABLE_NAME;
+  const VIDEO_TABLE = process.env.VIDEO_TABLE_NAME?.trim() || undefined;
   const RENDER_MAX_MS = parseRenderMaxSeconds(workerConfig.RENDER_MAX_SECONDS) * 1000;
 
   const sqs = new SQSClient({ region: REGION });
@@ -307,6 +400,37 @@ function startWorker(): void {
   });
 
   async function renderManifest(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string> {
+    const jobRes = await doc.send(
+      new GetCommand({ TableName: RENDER_JOB_TABLE, Key: { id: msg.jobId } }),
+    );
+    const job = jobRes.Item;
+    if (!job || job.manifestKey !== msg.manifestKey) {
+      throw new Error("Validation: render job row missing or manifestKey mismatch");
+    }
+    if (job.status !== "queued" && job.status !== "running") {
+      throw new Error(`Validation: render job status "${String(job.status)}" is not renderable`);
+    }
+
+    // Dead-task skip: do not render a job whose parent build moved to a newer attempt
+    if (
+      VIDEO_TABLE &&
+      typeof job.channelId === "string" &&
+      typeof job.videoId === "string" &&
+      typeof job.attempt === "number"
+    ) {
+      const videoRes = await doc.send(
+        new GetCommand({
+          TableName: VIDEO_TABLE,
+          Key: { channelId: job.channelId, id: job.videoId },
+        }),
+      );
+      const video = videoRes.Item;
+      const validStatus = video?.status === "preparing" || video?.status === "rendering";
+      if (!video || !validStatus || video.attempt !== job.attempt) {
+        throw new SupersededRenderJobError("superseded");
+      }
+    }
+
     const workDir = mkdtempSync(join(tmpdir(), "vf-render-"));
     activeWorkDirs.add(workDir);
     const { signal: effectiveSignal, dispose: disposeDeadline } = createRenderDeadlineSignal(
@@ -315,33 +439,69 @@ function startWorker(): void {
     );
     try {
       const raw = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: msg.manifestKey }));
-      const manifest = JSON.parse(await raw.Body!.transformToString()) as {
-        channelId: string;
-        videoId: string;
-        scenes: Array<{ no: number; imageKey: string; audioKey: string; durationSec: number; overlayText?: string }>;
-      };
+      const manifestText = await raw.Body!.transformToString();
+      const validated = validateManifest(parseJsonValue(manifestText), { manifestKey: msg.manifestKey });
+      if (!validated.ok) {
+        throw new Error(`Validation: invalid manifest (${validated.reason})`);
+      }
+      const manifest = validated.value;
+      if (job.videoId !== manifest.videoId || job.channelId !== manifest.channelId) {
+        throw new Error("Validation: manifest videoId/channelId does not match render job row");
+      }
+
+      const fontFile = process.env.VF_FONT_FILE ?? "/opt/vf-worker/fonts/DejaVuSans.ttf";
+      const usableFont = existsSync(fontFile) ? fontFile : undefined;
+      if (!usableFont) {
+        logger.warn("Overlay font file missing; rendering without overlay text", { fontFile });
+      }
 
       const clipPaths: string[] = [];
       for (const scene of manifest.scenes) {
         const imgPath = join(workDir, `${scene.no}.png`);
         const audPath = join(workDir, `${scene.no}.mp3`);
         const clipPath = join(workDir, `${scene.no}.mp4`);
+        const textPath = join(workDir, `${scene.no}.txt`);
 
         const img = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.imageKey }));
-        const aud = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.audioKey }));
-        writeFileSync(imgPath, Buffer.from(await img.Body!.transformToByteArray()));
-        writeFileSync(audPath, Buffer.from(await aud.Body!.transformToByteArray()));
+        if (typeof img.ContentLength === "number" && img.ContentLength > MAX_MEDIA_BYTES) {
+          throw new Error(`Validation: scene ${scene.no} image exceeds ${MAX_MEDIA_BYTES} bytes`);
+        }
+        const imgBytes = await img.Body!.transformToByteArray();
+        if (imgBytes.byteLength > MAX_MEDIA_BYTES) {
+          throw new Error(`Validation: scene ${scene.no} image exceeds ${MAX_MEDIA_BYTES} bytes`);
+        }
+        if (!sniffImage(imgBytes)) {
+          throw new Error(`Validation: scene ${scene.no} image is not a PNG or JPEG`);
+        }
 
-        await runFfmpeg(
-          buildFfmpegArgs({
-            imagePath: imgPath,
-            audioPath: audPath,
-            outputPath: clipPath,
-            durationSec: scene.durationSec,
-            overlayText: scene.overlayText,
-          }),
-          { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal },
-        );
+        const aud = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.audioKey }));
+        if (typeof aud.ContentLength === "number" && aud.ContentLength > MAX_MEDIA_BYTES) {
+          throw new Error(`Validation: scene ${scene.no} audio exceeds ${MAX_MEDIA_BYTES} bytes`);
+        }
+        const audBytes = await aud.Body!.transformToByteArray();
+        if (audBytes.byteLength > MAX_MEDIA_BYTES) {
+          throw new Error(`Validation: scene ${scene.no} audio exceeds ${MAX_MEDIA_BYTES} bytes`);
+        }
+        if (!sniffAudio(audBytes)) {
+          throw new Error(`Validation: scene ${scene.no} audio is not a valid MP3`);
+        }
+
+        writeFileSync(imgPath, Buffer.from(imgBytes));
+        writeFileSync(audPath, Buffer.from(audBytes));
+
+        const plan = buildFfmpegArgs({
+          imagePath: imgPath,
+          audioPath: audPath,
+          outputPath: clipPath,
+          durationSec: scene.durationSec,
+          overlayText: scene.overlayText,
+          textFilePath: usableFont ? textPath : undefined,
+          fontFile: usableFont,
+        });
+        if (plan.textFile) {
+          writeFileSync(plan.textFile.path, plan.textFile.contents, "utf8");
+        }
+        await runFfmpeg(plan.args, { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal, workDir });
         clipPaths.push(clipPath);
       }
 
@@ -354,10 +514,10 @@ function startWorker(): void {
       const finalPath = join(workDir, "final.mp4");
       await runFfmpeg(
         ["-y", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", finalPath],
-        { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal },
+        { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal, workDir },
       );
 
-      const outputKey = `videos/${manifest.channelId}/${manifest.videoId}/render/final.mp4`;
+      const outputKey = finalVideoKey(manifest.channelId, manifest.videoId);
       const upload = new Upload({
         client: s3,
         params: {
@@ -380,6 +540,11 @@ function startWorker(): void {
   const deps: WorkerDeps = {
     markRunning: (jobId) => markJobRunning(doc, RENDER_JOB_TABLE, jobId, workerId),
     releaseJob: (jobId) => releaseJobClaim(doc, RENDER_JOB_TABLE, jobId, workerId),
+    renewLease: (jobId) => renewJobLease(doc, RENDER_JOB_TABLE, jobId, workerId),
+    getJobStatus: async (jobId) => {
+      const res = await doc.send(new GetCommand({ TableName: RENDER_JOB_TABLE, Key: { id: jobId } }));
+      return typeof res.Item?.status === "string" ? res.Item.status : "missing";
+    },
     renderJob: renderManifest,
     markDone: async (jobId, outputKey) => {
       await doc.send(

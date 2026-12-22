@@ -235,7 +235,9 @@ export const RenderJobRecordSchema = z
     startedAt: TimestampSchema.optional(),
     finishedAt: TimestampSchema.optional(),
     error: z.string().optional(),
-    // Epoch seconds TTL value (table TTL enabled in H6)
+    // Build attempt that enqueued this render job (prevents rendering superseded builds)
+    attempt: z.number().int().positive().optional(),
+    // Epoch seconds TTL value
     expiresAt: z.number().int().positive().optional(),
   })
   .strict();
@@ -244,6 +246,7 @@ export const RenderJobRecordSchema = z
 export const RenderJobTableSchema = defineDynamoTable({
   logicalName: "RenderJob",
   hashKey: "id",
+  ttlAttribute: "expiresAt",
   recordSchema: RenderJobRecordSchema,
   buildKey: (key: { id: string }) => ({ id: key.id }),
 });

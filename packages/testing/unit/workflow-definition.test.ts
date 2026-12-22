@@ -146,7 +146,7 @@ describe("buildStateMachineDefinition", () => {
     assert.ok(render && render.Type === "Task", "Render must be a Task state");
     assert.equal(render.Resource, "arn:aws:states:::sqs:sendMessage.waitForTaskToken");
     assert.equal(render.TimeoutSeconds, 7200);
-    assert.equal(render.HeartbeatSeconds, 300);
+    assert.equal(render.HeartbeatSeconds, undefined);
     assert.equal(render.Next, "MarkReady");
     assert.equal(
       render.Parameters.QueueUrl,

@@ -23,8 +23,10 @@ export type ParseRenderMessageResult =
   | { invalid: true; reason: string };
 
 export interface WorkerDeps {
-  markRunning(jobId: string): Promise<{ claimed: boolean }>;
+  markRunning(jobId: string): Promise<{ claimed: true; attempts?: number } | { claimed: false; status?: string }>;
   releaseJob?(jobId: string): Promise<void>;
+  renewLease?(jobId: string): Promise<boolean>;
+  getJobStatus?(jobId: string): Promise<string>;
   renderJob(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string>;
   markDone(jobId: string, outputKey: string): Promise<void>;
   markFailed(jobId: string, message: string): Promise<void>;
@@ -53,11 +55,12 @@ const TERMINAL_TASK_TOKEN_ERRORS = new Set([
 ]);
 
 const VISIBILITY_TIMEOUT_SECONDS = 900;
+const MAX_RENDER_ATTEMPTS = 3;
 
 export const RenderQueueMessageSchema = z.object({
-  jobId: z.string().trim().min(1, "missing or invalid jobId"),
-  manifestKey: z.string().trim().min(1, "missing or invalid manifestKey"),
-  taskToken: z.string().trim().min(1, "missing or invalid taskToken"),
+  jobId: z.string().trim().regex(/^[0-9A-Z]{26}$/, "missing or invalid jobId"),
+  manifestKey: z.string().trim().min(1, "missing or invalid manifestKey").max(200, "manifestKey too long"),
+  taskToken: z.string().trim().min(1, "missing or invalid taskToken").max(4096, "taskToken too long"),
   receiptHandle: z.string().optional(),
 });
 
@@ -90,13 +93,71 @@ export function parseRenderMessage(body: string): ParseRenderMessageResult {
   };
 }
 
-// Process a single SQS render job with 60s heartbeat and spot-interruption requeue
+// Process a single SQS render job with job lease renewal, bounded attempts, and retried completion
 export async function processRenderMessage(
   deps: WorkerDeps,
   msg: RenderQueueMessage,
-  opts?: { signal?: AbortSignal },
+  opts?: { signal?: AbortSignal; leaseIntervalMs?: number; baseDelayMs?: number; maxDelayMs?: number },
 ): Promise<void> {
+  // Claim outside the render try so transient claim errors leave the message untouched
+  const claim = await deps.markRunning(msg.jobId);
+  if (!claim.claimed) {
+    if (claim.status === "done" || claim.status === "failed" || claim.status === "missing") {
+      try {
+        await deps.deleteMessage(msg.receiptHandle);
+      } catch (err) {
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteDuplicate" });
+      }
+      return;
+    }
+    logger.warn("Render job already claimed by another worker; skipping without deleting", {
+      jobId: msg.jobId,
+      status: claim.status,
+    });
+    return;
+  }
+
+  if ((claim.attempts ?? 1) > MAX_RENDER_ATTEMPTS) {
+    const reason = "exceeded max attempts";
+    try {
+      await deps.markFailed(msg.jobId, reason);
+    } catch (err) {
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "markFailed" });
+    }
+    try {
+      await deps.sendTaskFailure(msg.taskToken, reason);
+    } catch (err) {
+      if (!isTerminalTaskTokenError(err as Error | JsonValue | object | undefined)) {
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "sendTaskFailure" });
+      }
+    }
+    try {
+      await deps.deleteMessage(msg.receiptHandle);
+    } catch (err) {
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteMessage" });
+    }
+    return;
+  }
+
+  const leaseAbort = new AbortController();
+  const effectiveSignal = opts?.signal
+    ? AbortSignal.any([opts.signal, leaseAbort.signal])
+    : leaseAbort.signal;
+
   const timer = setInterval(() => {
+    if (deps.renewLease) {
+      deps
+        .renewLease(msg.jobId)
+        .then((ok) => {
+          if (!ok && !leaseAbort.signal.aborted) {
+            logger.warn("Lost render job lease; aborting render", { jobId: msg.jobId });
+            leaseAbort.abort(new Error("Lease lost"));
+          }
+        })
+        .catch((err: Error | JsonValue | undefined) =>
+          logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "renewLease" }),
+        );
+    }
     deps
       .sendHeartbeat(msg.taskToken)
       .catch((err: Error | JsonValue | undefined) =>
@@ -110,20 +171,29 @@ export async function processRenderMessage(
           stage: "changeMessageVisibility",
         }),
       );
-  }, 60_000);
+  }, opts?.leaseIntervalMs ?? 60_000);
+
+  const retryBase = opts?.baseDelayMs ?? 1_000;
+  const retryMax = opts?.maxDelayMs ?? 30_000;
 
   try {
-    const claim = await deps.markRunning(msg.jobId);
-    if (!claim.claimed) {
-      logger.warn("Render job already claimed by another worker; skipping without deleting", {
-        jobId: msg.jobId,
-      });
-      return;
-    }
-    const outputKey = await deps.renderJob(msg, opts?.signal);
-    await deps.markDone(msg.jobId, outputKey);
+    const outputKey = await deps.renderJob(msg, effectiveSignal);
+    await withRetry(() => deps.markDone(msg.jobId, outputKey), {
+      maxAttempts: 3,
+      baseDelayMs: Math.min(500, retryBase),
+      maxDelayMs: Math.min(2_000, retryMax),
+      attemptTimeoutMs: 15_000,
+      isRetryable: () => true,
+    });
     try {
-      await deps.sendTaskSuccess(msg.taskToken, outputKey);
+      await withRetry(() => deps.sendTaskSuccess(msg.taskToken, outputKey), {
+        maxAttempts: 6,
+        baseDelayMs: retryBase,
+        maxDelayMs: retryMax,
+        attemptTimeoutMs: 15_000,
+        isRetryable: (err) =>
+          isTransientAwsError(err) && !isTerminalTaskTokenError(err as Error | JsonValue | object | undefined),
+      });
     } catch (err) {
       if (isTerminalTaskTokenError(err as Error | JsonValue | object | undefined)) {
         logger.warn("sendTaskSuccess returned terminal task token error; treating as ok", {
@@ -141,6 +211,22 @@ export async function processRenderMessage(
       logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteMessage" });
     }
   } catch (error) {
+    if (leaseAbort.signal.aborted) {
+      return;
+    }
+    if (error instanceof Error && error.name === "SupersededRenderJobError") {
+      try {
+        await deps.markFailed(msg.jobId, "superseded");
+      } catch (err) {
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "markSuperseded" });
+      }
+      try {
+        await deps.deleteMessage(msg.receiptHandle);
+      } catch (err) {
+        logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteSuperseded" });
+      }
+      return;
+    }
     // Release claim and requeue immediately on 2-minute spot interruption notice or shutdown abort
     if (deps.isSpotInterrupted() || opts?.signal?.aborted) {
       if (deps.releaseJob) {
@@ -165,7 +251,14 @@ export async function processRenderMessage(
       logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "markFailed" });
     }
     try {
-      await deps.sendTaskFailure(msg.taskToken, message);
+      await withRetry(() => deps.sendTaskFailure(msg.taskToken, message), {
+        maxAttempts: 6,
+        baseDelayMs: retryBase,
+        maxDelayMs: retryMax,
+        attemptTimeoutMs: 15_000,
+        isRetryable: (err) =>
+          isTransientAwsError(err) && !isTerminalTaskTokenError(err as Error | JsonValue | object | undefined),
+      });
     } catch (err) {
       if (isTerminalTaskTokenError(err as Error | JsonValue | object | undefined)) {
         logger.warn("sendTaskFailure returned terminal task token error; treating as ok", {
