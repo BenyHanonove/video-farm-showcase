@@ -1,0 +1,51 @@
+// Node built-in test runner and assertions
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+
+// Pure IAM simulation case builder under test
+import { buildSimulationRequests } from "@vf/scripts/verifyFleetIam/index";
+
+describe("verifyFleetIam simulation requests (H6 T7)", () => {
+  const roleArns = {
+    worker: "arn:aws:iam::123456789012:role/vf-dev-render-worker-role",
+    scaler: "arn:aws:iam::123456789012:role/vf-dev-fleet-scaler-role",
+    reaper: "arn:aws:iam::123456789012:role/vf-dev-fleet-reaper-role",
+  };
+
+  it("builds all expected allowed and implicitDeny checks scoped to vf-dev-* roles", () => {
+    const cases = buildSimulationRequests("dev", "123456789012", "eu-west-1", roleArns);
+    assert.ok(cases.length >= 9);
+    for (const c of cases) {
+      assert.match(c.role, /:role\/vf-dev-/);
+    }
+
+    const expectFor = (labelPart: string) => {
+      const found = cases.find((c) => c.label.includes(labelPart));
+      assert.ok(found, `missing case matching ${labelPart}`);
+      return found.expect;
+    };
+
+    assert.equal(expectFor("state machine ARN"), "allowed");
+    assert.equal(expectFor("on *"), "allowed");
+    assert.equal(expectFor("render/final.mp4"), "allowed");
+    assert.equal(expectFor("thumb.png"), "implicitDeny");
+    assert.equal(expectFor("work/x"), "implicitDeny");
+    assert.equal(expectFor("dynamodb:PutItem"), "implicitDeny");
+    assert.equal(expectFor("c7g.xlarge"), "allowed");
+    assert.equal(expectFor("m5.24xlarge"), "implicitDeny");
+    assert.equal(expectFor("wrong stage"), "implicitDeny");
+  });
+
+  it("rejects invalid stage strings", () => {
+    assert.throws(
+      () =>
+        buildSimulationRequests(
+          "staging" as "dev",
+          "123456789012",
+          "eu-west-1",
+          roleArns,
+        ),
+      /Invalid stage/i,
+    );
+  });
+});

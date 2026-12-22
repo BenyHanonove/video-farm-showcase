@@ -19,6 +19,14 @@
 
 ## Stuck Render Workers or Queue Backlog
 
+See [docs/RENDER-FLEET.md](RENDER-FLEET.md) for the full lease/attempt model, S3 layout, alarms, AMI build steps, and IAM verification (`npm run verify:fleet-iam -- --stage dev`).
+
+One-time Spot service-linked role command (per AWS account):
+
+```bash
+aws iam create-service-linked-role --aws-service-name spot.amazonaws.com
+```
+
 ### How the Render Fleet Works
 
 - **Workflow integration**: `PrepareRender` writes a `queued` `RenderJob` record (`buildEnqueueRender`), then the `Render` state sends `{ taskToken, jobId, videoId, manifestKey }` directly to SQS via `arn:aws:states:::sqs:sendMessage.waitForTaskToken` (`TimeoutSeconds: 7200`, `HeartbeatSeconds: 300`, `Catch` -> `MarkFailed`). The worker enforces a hard per-render deadline via `RENDER_MAX_SECONDS` (default `5400`s) and sends heartbeats + extends SQS visibility to 900s every 60s.
