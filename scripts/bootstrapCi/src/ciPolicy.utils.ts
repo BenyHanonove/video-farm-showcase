@@ -298,6 +298,10 @@ export function buildDeployStatements(
         `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-dev-*:*`,
         `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-dev-*`,
         `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-dev-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/apigateway/vf-dev-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/apigateway/vf-dev-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/apigw/vf-dev-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/apigw/vf-dev-*:*`,
       ]
     : [
         `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-core-*`,
@@ -312,6 +316,10 @@ export function buildDeployStatements(
         `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-insights-*:*`,
         `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-*`,
         `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/apigateway/vf-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/apigateway/vf-*:*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/apigw/vf-*`,
+        `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/apigw/vf-*:*`,
       ];
 
   const tablePrefix = isDev ? "VF-Dev-*" : "VF-*";
@@ -610,8 +618,8 @@ export function buildDeployStatements(
         `arn:aws:sns:${region}:${acct}:vf-${stage}-*`,
         `arn:aws:events:${region}:${acct}:event-bus/vf-${stage}-*`,
         `arn:aws:events:${region}:${acct}:archive/vf-${stage}-*`,
-        `arn:aws:events:${region}:${acct}:rule/vf-${stage}-*`,
-        `arn:aws:events:${region}:${acct}:rule/vf-${stage}-*/*`,
+        `arn:aws:events:${region}:${acct}:rule/${isDev ? "vf-dev-*" : "vf-*"}`,
+        `arn:aws:events:${region}:${acct}:rule/${isDev ? "vf-dev-*" : "vf-*"}/*`,
         `arn:aws:states:${region}:${acct}:stateMachine:${isDev ? "vf-dev-*" : "vf-*"}`,
       ],
     },
