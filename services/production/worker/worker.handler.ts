@@ -1,6 +1,6 @@
 // Node built-ins for FFmpeg execution and temporary files
 import { spawn } from "node:child_process";
-import { createReadStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,9 +62,12 @@ export interface RunFfmpegOptions {
   signal: AbortSignal;
   cmd?: string;
   killGraceMs?: number;
+  workDir?: string;
 }
 
-// Run FFmpeg (or another command in tests) with abort & timeout enforcement (SIGTERM, then SIGKILL after grace)
+const MAX_STDERR_BYTES = 4096;
+
+// Run FFmpeg (or another command in tests) with isolated env, bounded stderr, and timeout enforcement
 export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void> {
   const cmd = opts.cmd ?? "ffmpeg";
   const killGraceMs = opts.killGraceMs ?? KILL_GRACE_MS;
@@ -75,7 +78,21 @@ export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void>
   }
 
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: "inherit" });
+    const child = spawn(cmd, args, {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: {
+        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+        HOME: opts.workDir ?? tmpdir(),
+        LANG: "C.UTF-8",
+      },
+    });
+    let stderrBuf = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrBuf += chunk.toString("utf8");
+      if (stderrBuf.length > MAX_STDERR_BYTES) {
+        stderrBuf = stderrBuf.slice(-MAX_STDERR_BYTES);
+      }
+    });
     let settled = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -122,7 +139,10 @@ export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void>
       if (settled) return;
       settled = true;
       if (code === 0) resolve();
-      else reject(new Error(`${cmd} exited with code ${code}`));
+      else {
+        const tail = stderrBuf.trim();
+        reject(new Error(tail ? `${cmd} exited with code ${code}: ${tail}` : `${cmd} exited with code ${code}`));
+      }
     });
 
     child.on("error", (err) => {
@@ -321,27 +341,37 @@ function startWorker(): void {
         scenes: Array<{ no: number; imageKey: string; audioKey: string; durationSec: number; overlayText?: string }>;
       };
 
+      const fontFile = process.env.VF_FONT_FILE ?? "/opt/vf-worker/fonts/DejaVuSans.ttf";
+      const usableFont = existsSync(fontFile) ? fontFile : undefined;
+      if (!usableFont) {
+        logger.warn("Overlay font file missing; rendering without overlay text", { fontFile });
+      }
+
       const clipPaths: string[] = [];
       for (const scene of manifest.scenes) {
         const imgPath = join(workDir, `${scene.no}.png`);
         const audPath = join(workDir, `${scene.no}.mp3`);
         const clipPath = join(workDir, `${scene.no}.mp4`);
+        const textPath = join(workDir, `${scene.no}.txt`);
 
         const img = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.imageKey }));
         const aud = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.audioKey }));
         writeFileSync(imgPath, Buffer.from(await img.Body!.transformToByteArray()));
         writeFileSync(audPath, Buffer.from(await aud.Body!.transformToByteArray()));
 
-        await runFfmpeg(
-          buildFfmpegArgs({
-            imagePath: imgPath,
-            audioPath: audPath,
-            outputPath: clipPath,
-            durationSec: scene.durationSec,
-            overlayText: scene.overlayText,
-          }),
-          { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal },
-        );
+        const plan = buildFfmpegArgs({
+          imagePath: imgPath,
+          audioPath: audPath,
+          outputPath: clipPath,
+          durationSec: scene.durationSec,
+          overlayText: scene.overlayText,
+          textFilePath: usableFont ? textPath : undefined,
+          fontFile: usableFont,
+        });
+        if (plan.textFile) {
+          writeFileSync(plan.textFile.path, plan.textFile.contents, "utf8");
+        }
+        await runFfmpeg(plan.args, { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal, workDir });
         clipPaths.push(clipPath);
       }
 
