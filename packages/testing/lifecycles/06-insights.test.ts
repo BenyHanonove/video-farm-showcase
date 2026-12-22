@@ -27,7 +27,8 @@ const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }));
 
 const adminEmail = `e2e-ins-${randomBytes(4).toString("hex")}@example.com`;
 const ephemeralPassword = `Vf!${randomBytes(12).toString("hex")}9A`;
-const testChannelId = `ch-ins-${randomBytes(4).toString("hex")}`;
+// Created in before(): insights rejects channels the caller does not own
+let testChannelId = "";
 
 let insightsUrl = "";
 let userPoolId = "";
@@ -94,6 +95,15 @@ describe("lifecycle 06: insights OAuth link, fixture sync, and summary (dev)", (
     );
     adminToken = auth.AuthenticationResult?.AccessToken ?? "";
     if (!adminToken) throw new Error("Failed to obtain admin access token");
+
+    const channelsUrl = (await getParam("/vf/dev/channels/api-url")).replace(/\/$/, "");
+    const chRes = await fetch(`${channelsUrl}/channels`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: `Insights Lab ${randomBytes(4).toString("hex")}`, nicheSeed: "deep sea" }),
+    });
+    assert.equal(chRes.status, 201);
+    testChannelId = ((await chRes.json()) as { data: { id: string } }).data.id;
   });
 
   after(async () => {
