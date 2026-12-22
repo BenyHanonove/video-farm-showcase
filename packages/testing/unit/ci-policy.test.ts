@@ -17,6 +17,8 @@ import {
   buildTrustPolicy,
   type IamPolicyStatement,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
+import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
+import type { JsonObject, JsonValue } from "@vf/shared/json/index";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..", "..", "..");
@@ -327,6 +329,31 @@ describe("CI deploy policy and permissions boundary", () => {
           `docs/CI-IAM.md must document residual risk for Sid "${stmt.Sid}"`,
         );
       }
+    }
+  });
+
+  it("splits bootstrap deploy policies into managed policies under AWS 6144-byte limit", () => {
+    const tpl = buildBootstrapTemplate({
+      repo: "BenyHanonove/video-farm",
+      accountId: ACCOUNT_ID,
+      createOidcProvider: true,
+    });
+    const managedPolicies = Object.entries(tpl.Resources).filter(
+      ([, res]) => res.Type === "AWS::IAM::ManagedPolicy",
+    );
+    assert.ok(managedPolicies.length >= 3);
+    for (const [id, res] of managedPolicies) {
+      const props = res.Properties as { PolicyDocument: JsonObject };
+      const size = JSON.stringify(props.PolicyDocument).length;
+      assert.ok(size <= 6144, `${id} exceeds 6144 bytes (${size})`);
+    }
+    for (const roleId of ["DevDeployRole", "LiveDeployRole"]) {
+      const roleProps = tpl.Resources[roleId]!.Properties as {
+        Policies?: JsonValue;
+        ManagedPolicyArns?: JsonValue[];
+      };
+      assert.equal(roleProps.Policies, undefined, `${roleId} must not use inline policies`);
+      assert.ok((roleProps.ManagedPolicyArns?.length ?? 0) >= 2, `${roleId} must attach managed policies`);
     }
   });
 });
