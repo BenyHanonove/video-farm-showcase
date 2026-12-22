@@ -405,6 +405,18 @@ describe("CI deploy policy and permissions boundary", () => {
           `UnscopedEc2LaunchTemplatesAndDescribe missing ${action}`,
         );
       }
+      for (const action of [
+        "logs:CreateLogDelivery",
+        "logs:GetLogDelivery",
+        "logs:UpdateLogDelivery",
+        "logs:DeleteLogDelivery",
+        "logs:ListLogDeliveries",
+      ]) {
+        assert.ok(
+          findActions("UnscopedCloudWatchObservability").includes(action),
+          `UnscopedCloudWatchObservability missing ${action}`,
+        );
+      }
       for (const action of ["iam:ListInstanceProfileTags", "iam:UntagInstanceProfile"]) {
         assert.ok(
           findActions("ScopedIamInstanceProfiles").includes(action),
