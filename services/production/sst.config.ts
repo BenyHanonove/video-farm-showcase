@@ -249,7 +249,11 @@ export default $config({
           ],
         },
         {
-          actions: ["cloudwatch:PutMetricData", "cloudwatch:GetMetricStatistics"],
+          actions: ["cloudwatch:GetMetricStatistics"],
+          resources: ["*"],
+        },
+        {
+          actions: ["cloudwatch:PutMetricData"],
           resources: ["*"],
           conditions: [
             {

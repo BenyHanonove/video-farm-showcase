@@ -19,6 +19,7 @@ import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/c
 import { GetParameterCommand, PutParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
 import { EnvKey } from "@vf/shared";
+import { readRenderSkipReason } from "@vf/testing/lifecycles/renderAmi.helper";
 
 const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
 const STAGE = process.env[EnvKey.Stage] || "dev";
@@ -61,7 +62,10 @@ async function pollUntil<T>(fn: () => Promise<T>, check: (v: T) => boolean, time
   throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
 }
 
-describe("lifecycle 05: video review loop (dev)", () => {
+// Skipped until a render worker AMI exists
+const skip = await readRenderSkipReason(REGION);
+
+describe("lifecycle 05: video review loop (dev)", { skip }, () => {
   before(async () => {
     if (STAGE !== "dev") throw new Error("Lifecycle tests may only run against dev.");
     userPoolId = await getParam("/vf/dev/cognito/user-pool-id");

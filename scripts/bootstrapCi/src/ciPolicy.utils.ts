@@ -321,6 +321,7 @@ export function buildPermissionsBoundary(accountId: string, region: string): Iam
           "logs:DescribeResourcePolicies",
           "logs:DescribeLogGroups",
           "cloudwatch:PutMetricData",
+          "cloudwatch:GetMetricStatistics",
           "states:SendTaskSuccess",
           "states:SendTaskFailure",
           "states:SendTaskHeartbeat",
