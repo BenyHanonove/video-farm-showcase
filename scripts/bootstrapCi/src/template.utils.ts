@@ -17,12 +17,34 @@ import {
   buildTrustPolicy,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 import type {
+  IamPolicyStatement,
+} from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
+import type {
   BootstrapTemplateInput,
   CloudFormationTemplate,
 } from "@vf/scripts/bootstrapCi/src/types/bootstrapCi.types";
 
 const MAX_SESSION_DURATION_SECONDS = 3600;
 const DEPLOY_WORKFLOW_FILE = "deploy.yml";
+const MAX_MANAGED_POLICY_BYTES = 5500;
+
+// Partition IAM statements into customer-managed policy chunks well below AWS's 6144-byte limit
+function partitionStatements(statements: IamPolicyStatement[], maxBytes = MAX_MANAGED_POLICY_BYTES): IamPolicyStatement[][] {
+  const chunks: IamPolicyStatement[][] = [];
+  let current: IamPolicyStatement[] = [];
+  for (const stmt of statements) {
+    const candidate = [...current, stmt];
+    const size = JSON.stringify({ Version: "2012-10-17", Statement: candidate }).length;
+    if (current.length > 0 && size > maxBytes) {
+      chunks.push(current);
+      current = [stmt];
+    } else {
+      current = candidate;
+    }
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
 
 // Build idempotent CloudFormation template for GitHub OIDC provider, permissions boundary, and deploy roles
 export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudFormationTemplate {
@@ -31,6 +53,12 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
   const providerArn = input.createOidcProvider
     ? { Ref: "GitHubOidcProvider" }
     : `arn:aws:iam::${accountId}:oidc-provider/token.actions.githubusercontent.com`;
+
+  const devChunks = partitionStatements(buildDeployStatements(accountId, REGION, "dev"));
+  const liveChunks = partitionStatements(buildDeployStatements(accountId, REGION, "live"));
+
+  const devManagedRefs = devChunks.map((_, i) => ({ Ref: `DevDeployPolicy${i + 1}` }));
+  const liveManagedRefs = liveChunks.map((_, i) => ({ Ref: `LiveDeployPolicy${i + 1}` }));
 
   const resources: Record<string, JsonObject> = {
     CiPermissionsBoundary: {
@@ -52,15 +80,7 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
           environment: "dev",
           workflowFile: DEPLOY_WORKFLOW_FILE,
         }),
-        Policies: [
-          {
-            PolicyName: `${CI_ROLE_NAMES.dev}-deploy`,
-            PolicyDocument: {
-              Version: "2012-10-17",
-              Statement: buildDeployStatements(accountId, REGION, "dev"),
-            },
-          },
-        ],
+        ManagedPolicyArns: devManagedRefs,
       },
     },
     LiveDeployRole: {
@@ -74,18 +94,36 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
           environment: "production",
           workflowFile: DEPLOY_WORKFLOW_FILE,
         }),
-        Policies: [
-          {
-            PolicyName: `${CI_ROLE_NAMES.live}-deploy`,
-            PolicyDocument: {
-              Version: "2012-10-17",
-              Statement: buildDeployStatements(accountId, REGION, "live"),
-            },
-          },
-        ],
+        ManagedPolicyArns: liveManagedRefs,
       },
     },
   };
+
+  for (let i = 0; i < devChunks.length; i += 1) {
+    resources[`DevDeployPolicy${i + 1}`] = {
+      Type: "AWS::IAM::ManagedPolicy",
+      Properties: {
+        ManagedPolicyName: `${CI_ROLE_NAMES.dev}-deploy-${i + 1}`,
+        PolicyDocument: {
+          Version: "2012-10-17",
+          Statement: devChunks[i]!,
+        },
+      },
+    };
+  }
+
+  for (let i = 0; i < liveChunks.length; i += 1) {
+    resources[`LiveDeployPolicy${i + 1}`] = {
+      Type: "AWS::IAM::ManagedPolicy",
+      Properties: {
+        ManagedPolicyName: `${CI_ROLE_NAMES.live}-deploy-${i + 1}`,
+        PolicyDocument: {
+          Version: "2012-10-17",
+          Statement: liveChunks[i]!,
+        },
+      },
+    };
+  }
 
   if (input.createOidcProvider) {
     resources.GitHubOidcProvider = {
