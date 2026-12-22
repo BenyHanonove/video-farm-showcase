@@ -28,6 +28,15 @@ export function createInsightsLayers(
     .all([region, accountId])
     .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/google/oauth-client-id`));
 
+  // Dev runs YouTube in fixture mode but linking still reads a client id; live is set by the owner
+  if (stage === "dev") {
+    new aws.ssm.Parameter(
+      "SsmDevGoogleOauthClientId",
+      { name: "/vf/dev/google/oauth-client-id", type: "String", value: "dev-fixture-client-id" },
+      { ignoreChanges: ["value"] },
+    );
+  }
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("InsightsDomain", {
     handler: "domain/domain.handler.handler",

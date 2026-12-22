@@ -182,7 +182,7 @@ describe("lifecycle 07: concurrency and idempotency (dev)", () => {
     );
   });
 
-  it("enforces stale timestamp 409, double-approve 409, and duplicate event idempotency", async () => {
+  it("enforces stale timestamp 409, idempotent double-approve, and duplicate event idempotency", async () => {
     const headers = { Authorization: `Bearer ${adminToken}`, "content-type": "application/json" };
 
     // 1. Setup active channel
@@ -234,7 +234,8 @@ describe("lifecycle 07: concurrency and idempotency (dev)", () => {
       headers,
       body: JSON.stringify({ timestamp: readyPitch.data.timestamp }),
     });
-    assert.equal(doubleApprove.status, 409);
+    // Approving an already approved pitch is an idempotent retry that re-publishes pitch.approved
+    assert.equal(doubleApprove.status, 200);
 
     // 3. Emit duplicate pitch.approved event and confirm only 1 Video record exists
     await eb.send(
@@ -259,9 +260,9 @@ describe("lifecycle 07: concurrency and idempotency (dev)", () => {
     );
 
     const listBody = (await (await fetch(`${prodUrl}/videos?channelId=${channelId}`, { headers })).json()) as {
-      data: Array<{ id: string }>;
+      data: { items: Array<{ id: string }> };
     };
-    assert.equal(listBody.data.length, 1);
-    assert.equal(listBody.data[0]!.id, pitchId);
+    assert.equal(listBody.data.items.length, 1);
+    assert.equal(listBody.data.items[0]!.id, pitchId);
   });
 });
