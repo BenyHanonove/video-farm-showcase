@@ -564,6 +564,18 @@ export function buildDeployStatements(
             Action: ["dynamodb:ListTables"],
             Resource: "*",
           },
+          // Lifecycle 07 replays pitch.approved to prove the build is idempotent
+          {
+            Sid: "ScopedDevE2ePutEvents",
+            Effect: "Allow" as const,
+            Action: ["events:PutEvents"],
+            Resource: `arn:aws:events:${region}:${acct}:event-bus/vf-dev-events`,
+            Condition: {
+              StringEquals: {
+                "events:source": "vf.pitches",
+              },
+            },
+          },
           {
             Sid: "ScopedDevCognitoE2eUsers",
             Effect: "Allow" as const,
