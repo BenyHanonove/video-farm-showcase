@@ -2,6 +2,7 @@
 import type { RouteDefinition } from "@vf/runtime";
 
 // Individual insights HTTP routes
+import { healthGetRoute } from "@vf/insights/api/routes/src/health.get";
 import { channelMetricsGetRoute } from "@vf/insights/api/routes/src/channelMetrics.get";
 import { insightsSummaryGetRoute } from "@vf/insights/api/routes/src/insightsSummary.get";
 import { videoMetricsGetRoute } from "@vf/insights/api/routes/src/videoMetrics.get";
@@ -12,6 +13,7 @@ import { youtubeSyncPostRoute } from "@vf/insights/api/routes/src/youtubeSync.po
 
 // Ordered list of all HTTP routes for the insights service
 export const insightsRoutes: readonly RouteDefinition[] = [
+  healthGetRoute,
   youtubeOauthCallbackGetRoute,
   youtubeLinkPostRoute,
   youtubeLinkDeleteRoute,

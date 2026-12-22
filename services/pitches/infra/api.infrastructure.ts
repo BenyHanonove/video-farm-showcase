@@ -48,6 +48,13 @@ export function createPitchesApi(
     payloadFormatVersion: "2.0",
   });
 
+  // Public health route (no JWT authorizer)
+  new aws.apigatewayv2.Route("RouteHealth", {
+    apiId: api.id,
+    routeKey: "GET /health",
+    target: interpolate`integrations/${integration.id}`,
+  });
+
   // JWT-protected routes
   for (const routeKey of PROTECTED_ROUTES) {
     const id = routeKey.replace(/[^a-zA-Z0-9]/g, "");

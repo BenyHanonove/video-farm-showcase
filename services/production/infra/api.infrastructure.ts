@@ -34,6 +34,7 @@ export function createProductionApi(
     userPoolId,
     clientId,
     protectedRoutes: PROTECTED_ROUTES,
+    publicRoutes: [{ resourceName: "RouteHealth", routeKey: "GET /health" }],
     stageDefaults: { burstLimit: 20, rateLimit: 10, accessLogs: true },
   });
 

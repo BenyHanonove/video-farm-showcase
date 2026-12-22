@@ -2,6 +2,7 @@
 import type { RouteDefinition } from "@vf/runtime";
 
 // Individual pitches HTTP routes
+import { healthGetRoute } from "@vf/pitches/api/routes/src/health.get";
 import { pitchGetRoute } from "@vf/pitches/api/routes/src/pitch.get";
 import { pitchApprovePostRoute } from "@vf/pitches/api/routes/src/pitchApprove.post";
 import { pitchCommentPostRoute } from "@vf/pitches/api/routes/src/pitchComment.post";
@@ -12,6 +13,7 @@ import { pitchRejectPostRoute } from "@vf/pitches/api/routes/src/pitchReject.pos
 
 // Ordered list of all HTTP routes for the pitches service
 export const pitchesRoutes: readonly RouteDefinition[] = [
+  healthGetRoute,
   pitchesGeneratePostRoute,
   pitchesGetRoute,
   pitchesBatchPostRoute,

@@ -2,6 +2,7 @@
 import type { RouteDefinition } from "@vf/runtime";
 
 // Individual production HTTP routes
+import { healthGetRoute } from "@vf/production/api/routes/src/health.get";
 import { costsGetRoute } from "@vf/production/api/routes/src/costs.get";
 import { renderFleetGetRoute } from "@vf/production/api/routes/src/renderFleet.get";
 import { videoGetRoute } from "@vf/production/api/routes/src/video.get";
@@ -14,6 +15,7 @@ import { videosGetRoute } from "@vf/production/api/routes/src/videos.get";
 
 // Ordered list of all HTTP routes for the production service
 export const productionRoutes: readonly RouteDefinition[] = [
+  healthGetRoute,
   videosGetRoute,
   costsGetRoute,
   renderFleetGetRoute,
