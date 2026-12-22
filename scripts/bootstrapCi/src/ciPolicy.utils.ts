@@ -495,6 +495,8 @@ export function buildDeployStatements(
         "apigateway:PUT",
         "apigateway:PATCH",
         "apigateway:DELETE",
+        "apigateway:TagResource",
+        "apigateway:UntagResource",
       ],
       Resource: `arn:aws:apigateway:${region}::/*`,
     },
