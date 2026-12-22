@@ -76,7 +76,16 @@ export async function handleDlqMessage(
   try {
     await deps.markFailed(msg.jobId, DLQ_FAILURE_MESSAGE);
   } catch (err) {
-    logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "dlq.markFailed" });
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      err.name === "ConditionalCheckFailedException"
+    ) {
+      logger.warn("DLQ markFailed skipped (missing or already finalized job)", { jobId: msg.jobId });
+    } else {
+      logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "dlq.markFailed" });
+    }
   }
 
   try {
@@ -89,6 +98,7 @@ export async function handleDlqMessage(
       });
     } else {
       logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "dlq.sendTaskFailure" });
+      throw err;
     }
   }
 }
@@ -110,9 +120,16 @@ function getDefaultDeps(): DlqHandlerDeps {
         new UpdateCommand({
           TableName: config.RENDER_JOB_TABLE_NAME,
           Key: { id: jobId },
+          ConditionExpression: "attribute_exists(id) AND #st IN (:queued, :running)",
           UpdateExpression: "SET #st = :st, #err = :err, finishedAt = :now",
           ExpressionAttributeNames: { "#st": "status", "#err": "error" },
-          ExpressionAttributeValues: { ":st": "failed", ":err": message, ":now": Date.now() },
+          ExpressionAttributeValues: {
+            ":st": "failed",
+            ":err": message,
+            ":now": Date.now(),
+            ":queued": "queued",
+            ":running": "running",
+          },
         }),
       );
     },

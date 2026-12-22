@@ -752,12 +752,14 @@ describe("render worker message processing", () => {
     };
 
     const res = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-race", "worker-1");
-    assert.deepEqual(res, { claimed: false });
-    assert.equal(sentInputs.length, 1);
-    const input = sentInputs[0] as { ConditionExpression?: string; ExpressionAttributeValues?: JsonObject };
+    assert.deepEqual(res, { claimed: false, status: "running" });
+    assert.equal(sentInputs.length, 2);
+    const input = sentInputs[0] as { ConditionExpression?: string; UpdateExpression?: string; ExpressionAttributeValues?: JsonObject };
     assert.ok(input.ConditionExpression?.includes(":queued"));
     assert.ok(input.ConditionExpression?.includes(":running"));
     assert.ok(input.ConditionExpression?.includes("workerId"));
+    assert.ok(input.ConditionExpression?.includes("leaseExpiresAt < :now"));
+    assert.ok(input.UpdateExpression?.includes("ADD attempts :one"));
     assert.equal(input.ExpressionAttributeValues?.[":workerId"], "worker-1");
   });
 
@@ -877,7 +879,7 @@ describe("render worker message processing", () => {
 
     // Worker B can now claim the released job
     const workerBClaim = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-spot", "worker-B");
-    assert.deepEqual(workerBClaim, { claimed: true });
+    assert.equal(workerBClaim.claimed, true);
     assert.equal(state.status, "running");
     assert.equal(state.workerId, "worker-B");
 

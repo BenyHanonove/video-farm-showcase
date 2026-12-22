@@ -32,6 +32,7 @@ const SPOT_POLL_INTERVAL_MS = 5_000;
 const KILL_GRACE_MS = 5_000;
 const FFMPEG_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_RENDER_MAX_SECONDS = 5400;
+export const LEASE_MS = 5 * 60_000;
 
 // Parse RENDER_MAX_SECONDS as a positive integer; fall back to default (5400s) when unset or invalid
 export function parseRenderMaxSeconds(raw: string | undefined): number {
@@ -201,30 +202,35 @@ export function watchSpotInterruption(
   return stop;
 }
 
-// Conditionally claim a queued render job (or resume one owned by the same worker)
+// Conditionally claim a queued render job (or resume same worker / expired lease) and increment attempts
 export async function markJobRunning(
   doc: Pick<DynamoDBDocumentClient, "send">,
   tableName: string,
   jobId: string,
   workerId: string,
-): Promise<{ claimed: boolean }> {
+  now: number = Date.now(),
+): Promise<{ claimed: true; attempts: number } | { claimed: false; status: string }> {
   try {
-    await doc.send(
+    const res = await doc.send(
       new UpdateCommand({
         TableName: tableName,
         Key: { id: jobId },
-        ConditionExpression: "#st = :queued OR (#st = :running AND workerId = :workerId)",
-        UpdateExpression: "SET #st = :running, workerId = :workerId, startedAt = :now",
+        ConditionExpression: "#st = :queued OR (#st = :running AND (workerId = :workerId OR leaseExpiresAt < :now))",
+        UpdateExpression: "SET #st = :running, workerId = :workerId, startedAt = :now, leaseExpiresAt = :lease ADD attempts :one",
         ExpressionAttributeNames: { "#st": "status" },
         ExpressionAttributeValues: {
           ":queued": "queued",
           ":running": "running",
           ":workerId": workerId,
-          ":now": Date.now(),
+          ":now": now,
+          ":lease": now + LEASE_MS,
+          ":one": 1,
         },
+        ReturnValues: "ALL_NEW",
       }),
     );
-    return { claimed: true };
+    const attempts = typeof res.Attributes?.attempts === "number" ? res.Attributes.attempts : 1;
+    return { claimed: true, attempts };
   } catch (err) {
     if (
       typeof err === "object" &&
@@ -232,7 +238,50 @@ export async function markJobRunning(
       "name" in err &&
       err.name === "ConditionalCheckFailedException"
     ) {
-      return { claimed: false };
+      try {
+        const existing = await doc.send(new GetCommand({ TableName: tableName, Key: { id: jobId } }));
+        const status = typeof existing.Item?.status === "string" ? existing.Item.status : "missing";
+        return { claimed: false, status };
+      } catch {
+        return { claimed: false, status: "running" };
+      }
+    }
+    throw err;
+  }
+}
+
+// Renew a running job's lease only while this worker still owns it
+export async function renewJobLease(
+  doc: Pick<DynamoDBDocumentClient, "send">,
+  tableName: string,
+  jobId: string,
+  workerId: string,
+  now: number = Date.now(),
+): Promise<boolean> {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { id: jobId },
+        ConditionExpression: "#st = :running AND workerId = :workerId",
+        UpdateExpression: "SET leaseExpiresAt = :lease",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: {
+          ":running": "running",
+          ":workerId": workerId,
+          ":lease": now + LEASE_MS,
+        },
+      }),
+    );
+    return true;
+  } catch (err) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "name" in err &&
+      err.name === "ConditionalCheckFailedException"
+    ) {
+      return false;
     }
     throw err;
   }
@@ -449,6 +498,11 @@ function startWorker(): void {
   const deps: WorkerDeps = {
     markRunning: (jobId) => markJobRunning(doc, RENDER_JOB_TABLE, jobId, workerId),
     releaseJob: (jobId) => releaseJobClaim(doc, RENDER_JOB_TABLE, jobId, workerId),
+    renewLease: (jobId) => renewJobLease(doc, RENDER_JOB_TABLE, jobId, workerId),
+    getJobStatus: async (jobId) => {
+      const res = await doc.send(new GetCommand({ TableName: RENDER_JOB_TABLE, Key: { id: jobId } }));
+      return typeof res.Item?.status === "string" ? res.Item.status : "missing";
+    },
     renderJob: renderManifest,
     markDone: async (jobId, outputKey) => {
       await doc.send(
