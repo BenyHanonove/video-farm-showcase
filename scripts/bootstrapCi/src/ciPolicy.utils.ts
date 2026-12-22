@@ -696,6 +696,7 @@ export function buildDeployStatements(
         "ec2:DescribeSecurityGroupRules",
         "ec2:DescribeTags",
         "ec2:DescribeVpcs",
+        "ec2:DescribeVpcAttribute",
         "ec2:DescribeSubnets",
         "ec2:DescribeImages",
         "ec2:DescribeInstances",
@@ -727,8 +728,6 @@ export function buildDeployStatements(
         "iam:AttachRolePolicy",
         "iam:PutRolePermissionsBoundary",
         "iam:UpdateAssumeRolePolicy",
-        "iam:TagRole",
-        "iam:UntagRole",
         "iam:DeleteRole",
         "iam:DeleteRolePolicy",
         "iam:DetachRolePolicy",
@@ -743,6 +742,16 @@ export function buildDeployStatements(
         },
       },
     },
+    // Role tagging must omit iam:PermissionsBoundary because AWS IAM does not evaluate that key on TagRole/UntagRole
+    {
+      Sid: "ScopedIamRoleTagging",
+      Effect: "Allow",
+      Action: ["iam:TagRole", "iam:UntagRole"],
+      Resource: [
+        ...stageRoleArns,
+        `arn:aws:iam::${acct}:role/sst-*`,
+      ],
+    },
     // Read-only IAM role and policy inspection for Pulumi refresh/diff
     {
       Sid: "ScopedIamReadOnly",
@@ -753,6 +762,7 @@ export function buildDeployStatements(
         "iam:ListRolePolicies",
         "iam:ListAttachedRolePolicies",
         "iam:ListInstanceProfilesForRole",
+        "iam:ListRoleTags",
         "iam:GetPolicy",
         "iam:GetPolicyVersion",
         "iam:ListPolicyVersions",
