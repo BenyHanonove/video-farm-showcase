@@ -414,6 +414,43 @@ describe("CI deploy policy and permissions boundary", () => {
     });
   }
 
+  it("covers all API Gateway and Step Functions log group prefixes in both stages", () => {
+    const devLogs = toList(
+      buildDeployStatements(ACCOUNT_ID, REGION, "dev").find((s) => s.Sid === "ScopedCloudWatchLogs")?.Resource,
+    );
+    for (const prefix of [
+      "/aws/lambda/vf-dev-*",
+      "/aws/vendedlogs/states/vf-dev-*",
+      "/aws/apigateway/vf-dev-*",
+      "/aws/vendedlogs/apigw/vf-dev-*",
+    ]) {
+      assert.ok(
+        devLogs.includes(`arn:aws:logs:${REGION}:${ACCOUNT_ID}:log-group:${prefix}`),
+        `dev ScopedCloudWatchLogs missing ${prefix}`,
+      );
+    }
+
+    const liveLogs = toList(
+      buildDeployStatements(ACCOUNT_ID, REGION, "live").find((s) => s.Sid === "ScopedCloudWatchLogs")?.Resource,
+    );
+    for (const prefix of [
+      "/aws/vendedlogs/states/vf-*",
+      "/aws/apigateway/vf-*",
+      "/aws/vendedlogs/apigw/vf-*",
+    ]) {
+      assert.ok(
+        liveLogs.includes(`arn:aws:logs:${REGION}:${ACCOUNT_ID}:log-group:${prefix}`),
+        `live ScopedCloudWatchLogs missing ${prefix}`,
+      );
+    }
+
+    const liveMessaging = toList(
+      buildDeployStatements(ACCOUNT_ID, REGION, "live").find((s) => s.Sid === "ScopedMessagingAndWorkflows")?.Resource,
+    );
+    assert.ok(liveMessaging.includes(`arn:aws:events:${REGION}:${ACCOUNT_ID}:rule/vf-*`));
+    assert.ok(liveMessaging.includes(`arn:aws:events:${REGION}:${ACCOUNT_ID}:rule/vf-*/*`));
+  });
+
   it("boundary denies iam except worker PassRole", () => {
     const boundary = buildPermissionsBoundary(ACCOUNT_ID, REGION);
     assert.equal(boundary.Version, "2012-10-17");
