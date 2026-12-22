@@ -367,7 +367,7 @@ export async function revertRevising(
   input: { id: string; channelId?: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
-  let existing: PitchRecordContract | null = null;
+  let existing: PitchRecordContract | null;
   if (input.channelId) {
     const rec = await getPitchRecordByKey(readClient, tableName, input.channelId, input.id);
     if (!rec.ok) return rec;

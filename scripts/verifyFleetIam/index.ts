@@ -166,7 +166,7 @@ async function main(): Promise<void> {
     process.stdout.write(`| ${c.label} | ${c.expect} | ${decisions.join(", ")} | ${ok ? "PASS" : "FAIL"} |\n`);
   }
 
-  let spotSlrPresent = false;
+  let spotSlrPresent: boolean;
   try {
     await iam.send(new GetRoleCommand({ RoleName: "AWSServiceRoleForEC2Spot" }));
     spotSlrPresent = true;
