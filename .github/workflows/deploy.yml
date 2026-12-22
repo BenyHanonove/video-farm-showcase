@@ -24,8 +24,39 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: npm run type-check && npm run lint && npm run layer-check && npm test && npm run secret-scan
 
-  deploy-dev:
+  bootstrap-ci:
     needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CI: "true"
+      AWS_REGION: eu-west-1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::791954932774:role/gha-vf-bootstrap
+          aws-region: eu-west-1
+      - run: npx tsx scripts/bootstrapCi/index.ts
+        env:
+          GITHUB_REPO: BenyHanonove/video-farm
+          GITHUB_OWNER_ID: "103994462"
+          GITHUB_REPO_ID: "1507222668"
+          AWS_ACCOUNT_ID: "791954932774"
+
+  deploy-dev:
+    needs: [verify, bootstrap-ci]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60

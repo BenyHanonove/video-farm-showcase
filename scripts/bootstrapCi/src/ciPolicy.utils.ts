@@ -6,6 +6,7 @@ const AWS_ACCOUNT_ID_PATTERN = /^\d{12}$/;
 // CI permissions boundary and role name constants (decision D3)
 export const BOUNDARY_POLICY_NAME = "vf-ci-permissions-boundary";
 export const CI_ROLE_NAMES = { dev: "gha-vf-dev", live: "gha-vf-live" } as const;
+export const BOOTSTRAP_ROLE_NAME = "gha-vf-bootstrap";
 
 // Allowed GitHub Actions deployment environments and stages
 export type CiEnvironment = "dev" | "production";
@@ -157,6 +158,95 @@ export function buildTrustPolicy(input: TrustPolicyInput): IamPolicyDocument {
       },
     ],
   };
+}
+
+// Build a pinned GitHub OIDC trust policy for automated vf-ci-bootstrap updates from refs/heads/main
+export function buildBootstrapTrustPolicy(
+  input: Omit<TrustPolicyInput, "environment">,
+): IamPolicyDocument {
+  const repo = assertValidRepo(input.repo);
+  const subjectPrefix = formatRepoSubjectPrefix(repo, input.ownerId, input.repoId);
+  return {
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Effect: "Allow",
+        Principal: { Federated: input.providerArn },
+        Action: "sts:AssumeRoleWithWebIdentity",
+        Condition: {
+          StringEquals: {
+            "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+            "token.actions.githubusercontent.com:sub": `${subjectPrefix}:ref:refs/heads/main`,
+            "token.actions.githubusercontent.com:job_workflow_ref": `${repo}/.github/workflows/${input.workflowFile}@refs/heads/main`,
+          },
+        },
+      },
+    ],
+  };
+}
+
+// Build scoped IAM statements allowing gha-vf-bootstrap to update only the vf-ci-bootstrap stack and its resources
+export function buildBootstrapRoleStatements(
+  accountId: string,
+  region: string,
+): IamPolicyStatement[] {
+  const acct = assertValidAccountId(accountId);
+  return [
+    {
+      Sid: "ManageBootstrapStack",
+      Effect: "Allow",
+      Action: [
+        "cloudformation:DescribeStacks",
+        "cloudformation:GetTemplate",
+        "cloudformation:UpdateStack",
+        "cloudformation:CreateStack",
+      ],
+      Resource: [`arn:aws:cloudformation:${region}:${acct}:stack/vf-ci-bootstrap/*`],
+    },
+    {
+      Sid: "ListOidcProviders",
+      Effect: "Allow",
+      Action: ["iam:ListOpenIDConnectProviders"],
+      Resource: "*",
+    },
+    {
+      Sid: "ManageBootstrapIamResources",
+      Effect: "Allow",
+      Action: [
+        "iam:GetOpenIDConnectProvider",
+        "iam:GetRole",
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:ListRoleTags",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:GetPolicy",
+        "iam:GetPolicyVersion",
+        "iam:CreatePolicy",
+        "iam:CreatePolicyVersion",
+        "iam:DeletePolicy",
+        "iam:DeletePolicyVersion",
+        "iam:ListPolicyVersions",
+        "iam:SetDefaultPolicyVersion",
+        "iam:TagPolicy",
+        "iam:UntagPolicy",
+        "iam:ListPolicyTags",
+      ],
+      Resource: [
+        `arn:aws:iam::${acct}:role/gha-vf-*`,
+        `arn:aws:iam::${acct}:policy/gha-vf-*`,
+        boundaryArn(acct),
+        `arn:aws:iam::${acct}:oidc-provider/token.actions.githubusercontent.com`,
+      ],
+    },
+  ];
 }
 
 // Build the permissions boundary attached to every workload role created by CI

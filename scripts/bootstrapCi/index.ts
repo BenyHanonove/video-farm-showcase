@@ -126,6 +126,7 @@ async function main(): Promise<void> {
   const outputLabels: Record<string, string> = {
     DevRoleArn: "AWS_ROLE_DEV",
     LiveRoleArn: "AWS_ROLE_LIVE",
+    BootstrapRoleArn: "AWS_ROLE_BOOTSTRAP",
     BoundaryPolicyArn: "VF_CI_BOUNDARY_POLICY_ARN",
   };
   for (const out of outputs) {

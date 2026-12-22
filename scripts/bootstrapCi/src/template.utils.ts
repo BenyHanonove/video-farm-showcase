@@ -8,10 +8,13 @@ import {
   REGION,
 } from "@vf/scripts/bootstrapCi/src/consts/bootstrapCi.consts";
 import {
+  BOOTSTRAP_ROLE_NAME,
   BOUNDARY_POLICY_NAME,
   CI_ROLE_NAMES,
   assertValidAccountId,
   assertValidRepo,
+  buildBootstrapRoleStatements,
+  buildBootstrapTrustPolicy,
   buildDeployStatements,
   buildPermissionsBoundary,
   buildTrustPolicy,
@@ -56,9 +59,11 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
 
   const devChunks = partitionStatements(buildDeployStatements(accountId, REGION, "dev"));
   const liveChunks = partitionStatements(buildDeployStatements(accountId, REGION, "live"));
+  const bootstrapChunks = partitionStatements(buildBootstrapRoleStatements(accountId, REGION));
 
   const devManagedRefs = devChunks.map((_, i) => ({ Ref: `DevDeployPolicy${i + 1}` }));
   const liveManagedRefs = liveChunks.map((_, i) => ({ Ref: `LiveDeployPolicy${i + 1}` }));
+  const bootstrapManagedRefs = bootstrapChunks.map((_, i) => ({ Ref: `BootstrapPolicy${i + 1}` }));
 
   const resources: Record<string, JsonObject> = {
     CiPermissionsBoundary: {
@@ -101,6 +106,21 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
         ManagedPolicyArns: liveManagedRefs,
       },
     },
+    BootstrapRole: {
+      Type: "AWS::IAM::Role",
+      Properties: {
+        RoleName: BOOTSTRAP_ROLE_NAME,
+        MaxSessionDuration: MAX_SESSION_DURATION_SECONDS,
+        AssumeRolePolicyDocument: buildBootstrapTrustPolicy({
+          providerArn,
+          repo,
+          workflowFile: DEPLOY_WORKFLOW_FILE,
+          ownerId: input.ownerId,
+          repoId: input.repoId,
+        }),
+        ManagedPolicyArns: bootstrapManagedRefs,
+      },
+    },
   };
 
   for (let i = 0; i < devChunks.length; i += 1) {
@@ -129,6 +149,19 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
     };
   }
 
+  for (let i = 0; i < bootstrapChunks.length; i += 1) {
+    resources[`BootstrapPolicy${i + 1}`] = {
+      Type: "AWS::IAM::ManagedPolicy",
+      Properties: {
+        ManagedPolicyName: `${BOOTSTRAP_ROLE_NAME}-policy-${i + 1}`,
+        PolicyDocument: {
+          Version: "2012-10-17",
+          Statement: bootstrapChunks[i]!,
+        },
+      },
+    };
+  }
+
   if (input.createOidcProvider) {
     resources.GitHubOidcProvider = {
       Type: "AWS::IAM::OIDCProvider",
@@ -148,6 +181,7 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
     Outputs: {
       DevRoleArn: { Value: { "Fn::GetAtt": ["DevDeployRole", "Arn"] } },
       LiveRoleArn: { Value: { "Fn::GetAtt": ["LiveDeployRole", "Arn"] } },
+      BootstrapRoleArn: { Value: { "Fn::GetAtt": ["BootstrapRole", "Arn"] } },
       BoundaryPolicyArn: { Value: { Ref: "CiPermissionsBoundary" } },
     },
   };

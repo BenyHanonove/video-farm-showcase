@@ -7,12 +7,15 @@ import { fileURLToPath } from "node:url";
 
 // CI IAM policy and input validation helpers under test
 import {
+  BOOTSTRAP_ROLE_NAME,
   BOUNDARY_POLICY_NAME,
   CI_ROLE_NAMES,
   assertValidAccountId,
   assertValidGitHubNumericId,
   assertValidRepo,
   boundaryArn,
+  buildBootstrapRoleStatements,
+  buildBootstrapTrustPolicy,
   buildDeployStatements,
   buildPermissionsBoundary,
   buildTrustPolicy,
@@ -615,13 +618,40 @@ describe("CI deploy policy and permissions boundary", () => {
       const size = JSON.stringify(props.PolicyDocument).length;
       assert.ok(size <= 6144, `${id} exceeds 6144 bytes (${size})`);
     }
-    for (const roleId of ["DevDeployRole", "LiveDeployRole"]) {
+    for (const roleId of ["DevDeployRole", "LiveDeployRole", "BootstrapRole"]) {
       const roleProps = tpl.Resources[roleId]!.Properties as {
         Policies?: JsonValue;
         ManagedPolicyArns?: JsonValue[];
       };
       assert.equal(roleProps.Policies, undefined, `${roleId} must not use inline policies`);
-      assert.ok((roleProps.ManagedPolicyArns?.length ?? 0) >= 2, `${roleId} must attach managed policies`);
+      assert.ok((roleProps.ManagedPolicyArns?.length ?? 0) >= 1, `${roleId} must attach managed policies`);
     }
+  });
+
+  it("pins BootstrapRole trust policy to refs/heads/main and scopes permissions to vf-ci-bootstrap", () => {
+    assert.equal(BOOTSTRAP_ROLE_NAME, "gha-vf-bootstrap");
+
+    const trust = buildBootstrapTrustPolicy({
+      providerArn: { Ref: "GitHubOidcProvider" },
+      repo: "BenyHanonove/video-farm",
+      workflowFile: "deploy.yml",
+      ownerId: "103994462",
+      repoId: "1507222668",
+    });
+    assert.equal(JSON.stringify(trust).includes("StringLike"), false);
+    assert.deepEqual(trust.Statement[0]?.Condition?.StringEquals, {
+      "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+      "token.actions.githubusercontent.com:sub":
+        "repo:BenyHanonove@103994462/video-farm@1507222668:ref:refs/heads/main",
+      "token.actions.githubusercontent.com:job_workflow_ref":
+        "BenyHanonove/video-farm/.github/workflows/deploy.yml@refs/heads/main",
+    });
+
+    const stmts = buildBootstrapRoleStatements(ACCOUNT_ID, REGION);
+    assert.deepEqual(findWildcardRisks(stmts), []);
+    const cfn = stmts.find((s) => s.Sid === "ManageBootstrapStack");
+    assert.deepEqual(toList(cfn?.Resource), [
+      `arn:aws:cloudformation:${REGION}:${ACCOUNT_ID}:stack/vf-ci-bootstrap/*`,
+    ]);
   });
 });
