@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 // Shared pipeline logger
 import { runLogged } from "./run-logger.js";
 
+// Unlock-and-retry for a leftover SST state lock
+import { deployWithUnlock } from "./sstLock.helper.js";
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "..", "..", "..");
 
@@ -33,13 +36,12 @@ export async function deployStage(stage) {
     }
 
     console.log(`\n▶ [Deploy:${stage}] services/${service}...`);
-    const ok = await runLogged(
-      `deploy-${stage}`,
-      service,
-      "npx",
-      ["sst", "deploy", "--stage", stage],
-      { cwd: serviceDir },
-    );
+    const ok = await deployWithUnlock({
+      stage,
+      isCi: Boolean(process.env.CI),
+      run: (args, onOutput) =>
+        runLogged(`deploy-${stage}`, service, "npx", ["sst", ...args], { cwd: serviceDir, onOutput }),
+    });
     if (!ok) {
       console.error(`[Fail] Deploy failed for services/${service} (${stage}).`);
       return false;

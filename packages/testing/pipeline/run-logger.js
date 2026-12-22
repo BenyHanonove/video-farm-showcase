@@ -38,10 +38,12 @@ export function runLogged(section, name, command, args, options = {}) {
     child.stdout.on("data", (chunk) => {
       process.stdout.write(chunk);
       stream.write(chunk);
+      options.onOutput?.(chunk.toString());
     });
     child.stderr.on("data", (chunk) => {
       process.stderr.write(chunk);
       stream.write(chunk);
+      options.onOutput?.(chunk.toString());
     });
     child.on("close", (code) => {
       stream.end();
