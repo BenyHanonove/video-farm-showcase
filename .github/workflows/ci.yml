@@ -24,6 +24,7 @@ jobs:
       - run: npm run type-check
       - run: npm run lint
       - run: npm run layer-check
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: npm test
       - run: npm run secret-scan
       - run: npm audit --omit=dev --audit-level=high
