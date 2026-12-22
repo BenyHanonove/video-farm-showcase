@@ -418,6 +418,10 @@ describe("CI deploy policy and permissions boundary", () => {
           `UnscopedLambdaEventSourceMappings missing ${action}`,
         );
       }
+      assert.ok(
+        findActions("ScopedSfnValidateDefinition").includes("states:ValidateStateMachineDefinition"),
+        "ScopedSfnValidateDefinition missing states:ValidateStateMachineDefinition",
+      );
       for (const action of ["secretsmanager:GetResourcePolicy", "secretsmanager:ListSecretVersionIds"]) {
         assert.ok(findActions("ScopedSecretsManager").includes(action), `ScopedSecretsManager missing ${action}`);
       }

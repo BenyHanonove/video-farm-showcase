@@ -635,6 +635,13 @@ export function buildDeployStatements(
         `arn:aws:states:${region}:${acct}:stateMachine:${isDev ? "vf-dev-*" : "vf-*"}`,
       ],
     },
+    // Step Functions ValidateStateMachineDefinition checks stateMachine:* (stateless validation)
+    {
+      Sid: "ScopedSfnValidateDefinition",
+      Effect: "Allow",
+      Action: ["states:ValidateStateMachineDefinition"],
+      Resource: [`arn:aws:states:${region}:${acct}:stateMachine:*`],
+    },
     // Stage-scoped CloudWatch Logs groups
     {
       Sid: "ScopedCloudWatchLogs",
