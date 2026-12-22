@@ -380,6 +380,40 @@ describe("CI deploy policy and permissions boundary", () => {
     }
   });
 
+  for (const stage of ["dev", "live"] as const) {
+    it(`includes required Pulumi tagging and metadata actions in ${stage}`, () => {
+      const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+      const findActions = (sid: string): string[] => {
+        const stmt = statements.find((s) => s.Sid === sid);
+        assert.ok(stmt, `expected ${sid} statement in ${stage}`);
+        return toList(stmt.Action);
+      };
+
+      for (const action of ["s3:PutObjectTagging", "s3:GetObjectTagging", "s3:DeleteObjectTagging"]) {
+        assert.ok(findActions("ScopedS3Buckets").includes(action), `ScopedS3Buckets missing ${action}`);
+      }
+      assert.ok(
+        findActions("UnscopedSsmDescribeParameters").includes("ssm:DescribeParameters"),
+        "UnscopedSsmDescribeParameters missing ssm:DescribeParameters",
+      );
+      for (const action of ["secretsmanager:GetResourcePolicy", "secretsmanager:ListSecretVersionIds"]) {
+        assert.ok(findActions("ScopedSecretsManager").includes(action), `ScopedSecretsManager missing ${action}`);
+      }
+      for (const action of ["ec2:DescribeSecurityGroupRules", "ec2:DescribeTags"]) {
+        assert.ok(
+          findActions("UnscopedEc2LaunchTemplatesAndDescribe").includes(action),
+          `UnscopedEc2LaunchTemplatesAndDescribe missing ${action}`,
+        );
+      }
+      for (const action of ["iam:ListInstanceProfileTags", "iam:UntagInstanceProfile"]) {
+        assert.ok(
+          findActions("ScopedIamInstanceProfiles").includes(action),
+          `ScopedIamInstanceProfiles missing ${action}`,
+        );
+      }
+    });
+  }
+
   it("boundary denies iam except worker PassRole", () => {
     const boundary = buildPermissionsBoundary(ACCOUNT_ID, REGION);
     assert.equal(boundary.Version, "2012-10-17");
