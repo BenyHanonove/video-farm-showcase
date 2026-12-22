@@ -2,8 +2,8 @@
 import * as aws from "@pulumi/aws";
 import type { Output } from "@pulumi/pulumi";
 
-// Shared stage type
-import type { Stage } from "@vf/shared";
+// Shared stage type and ARN builders
+import { buildDynamoTableArn, type Stage } from "@vf/shared";
 
 /** Resolved render fleet outputs consumed by production layers and workflow wiring. */
 export interface RenderResources {
@@ -15,6 +15,51 @@ export interface RenderResources {
   stateMachineArn: Output<string> | string;
 }
 
+// Build the least-privilege IAM policy document for EC2 render workers
+export function buildWorkerPolicy(
+  bucket: string,
+  queueArn: string,
+  jobTableArn: string,
+  videoTableArn: string,
+) {
+  return {
+    Version: "2012-10-17" as const,
+    Statement: [
+      {
+        Effect: "Allow" as const,
+        Action: ["s3:GetObject"],
+        Resource: `arn:aws:s3:::${bucket}/work/*`,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["s3:PutObject", "s3:AbortMultipartUpload"],
+        Resource: `arn:aws:s3:::${bucket}/videos/*/*/render/*`,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"],
+        Resource: queueArn,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+        Resource: jobTableArn,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["dynamodb:GetItem"],
+        Resource: videoTableArn,
+      },
+      {
+        Effect: "Allow" as const,
+        Action: ["states:SendTaskSuccess", "states:SendTaskFailure", "states:SendTaskHeartbeat"],
+        // Safe whether or not Step Functions supports resource-level scoping; verified by verify:fleet-iam
+        Resource: "*",
+      },
+    ],
+  };
+}
+
 // Provision RenderJob table, SQS queue + DLQ, worker IAM profile, launch template, alarms, and SSM config
 export function createRenderFleetInfrastructure(
   stage: Stage,
@@ -23,6 +68,7 @@ export function createRenderFleetInfrastructure(
   stateMachineArn: Output<string> | string,
   alertsTopicArn?: Output<string> | string,
   maxRenderInstances = 2,
+  videoTableArn?: Output<string> | string,
 ) {
   const renderJobTable = new aws.dynamodb.Table("RenderJobTable", {
     name: isLive ? "VF-RenderJob" : "VF-Dev-RenderJob",
@@ -68,42 +114,20 @@ export function createRenderFleetInfrastructure(
     }),
   });
 
+  const region = aws.getRegionOutput().region;
+  const resolvedVideoTableArn =
+    videoTableArn ??
+    $util
+      .all([region, caller.accountId])
+      .apply(([r, a]) => buildDynamoTableArn(r, a, isLive ? "VF-Video" : "VF-Dev-Video"));
+
   new aws.iam.RolePolicy("RenderWorkerPolicy", {
     role: workerRole.id,
-    policy: $util.all([renderQueue.arn, renderJobTable.arn, stateMachineArn]).apply(
-      ([queueArn, jobTableArn, sfnArn]) =>
-        JSON.stringify({
-          Version: "2012-10-17",
-          Statement: [
-            {
-              Effect: "Allow",
-              Action: ["s3:GetObject", "s3:PutObject"],
-              Resource: `arn:aws:s3:::${assetsBucket}/videos/*`,
-            },
-            {
-              // Manifest and scene assets live under work/ (D7); H6 narrows the rest
-              Effect: "Allow",
-              Action: ["s3:GetObject"],
-              Resource: `arn:aws:s3:::${assetsBucket}/work/*`,
-            },
-            {
-              Effect: "Allow",
-              Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"],
-              Resource: queueArn,
-            },
-            {
-              Effect: "Allow",
-              Action: ["dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:GetItem"],
-              Resource: jobTableArn,
-            },
-            {
-              Effect: "Allow",
-              Action: ["states:SendTaskSuccess", "states:SendTaskFailure", "states:SendTaskHeartbeat"],
-              Resource: sfnArn,
-            },
-          ],
-        }),
-    ),
+    policy: $util
+      .all([renderQueue.arn, renderJobTable.arn, resolvedVideoTableArn])
+      .apply(([queueArn, jobTableArn, vTableArn]) =>
+        JSON.stringify(buildWorkerPolicy(assetsBucket, queueArn, jobTableArn, vTableArn)),
+      ),
   });
 
   const workerProfile = new aws.iam.InstanceProfile("RenderWorkerProfile", {

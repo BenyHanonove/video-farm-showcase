@@ -106,6 +106,21 @@ describe("render fleet scaling decisions", () => {
     assert.deepEqual(modes, [true, false]);
   });
 
+  it("launchWithSpotFallback falls back on AuthFailure.ServiceLinkedRole", async () => {
+    const calls: boolean[] = [];
+    const id = await launchWithSpotFallback(true, async (spot) => {
+      calls.push(spot);
+      if (spot) {
+        const err = new Error("missing SLR");
+        err.name = "AuthFailure.ServiceLinkedRole";
+        throw err;
+      }
+      return "i-od-slr";
+    });
+    assert.equal(id, "i-od-slr");
+    assert.deepEqual(calls, [true, false]);
+  });
+
   it("launchWithSpotFallback falls back on InsufficientInstanceCapacity and not on UnauthorizedOperation", async () => {
     for (const code of [
       "InsufficientInstanceCapacity",

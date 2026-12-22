@@ -78,7 +78,7 @@ export function createProductionLayers(
         resources: [videoTable.arn, $util.interpolate`${videoTable.arn}/index/*`, renderJobTableArn],
       },
       {
-        actions: ["sqs:SendMessage", "sqs:GetQueueAttributes"],
+        actions: ["sqs:GetQueueAttributes"],
         resources: [renderResources.queueArn],
       },
       {

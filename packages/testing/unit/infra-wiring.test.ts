@@ -362,3 +362,24 @@ describe("production API stage settings (H5 T13)", () => {
     assert.match(shared, /accessLogSettings/);
   });
 });
+
+describe("fleet IAM least-privilege guards (H6 T5)", () => {
+  it("worker policy, reaper, scaler, and infra Lambda enforce strict scoping", () => {
+    const render = readFileSync(join(REPO_ROOT, "services/production/infra/render.infrastructure.ts"), "utf8");
+    assert.match(render, /export function buildWorkerPolicy/);
+    assert.equal(render.includes('"dynamodb:PutItem"'), false);
+    assert.match(render, /videos\/\*\/\*\/render\/\*/);
+    assert.match(render, /s3:AbortMultipartUpload/);
+    assert.match(render, /Resource:\s*"\*"/);
+    assert.match(render, /"maxReceiveCount":\s*5|maxReceiveCount:\s*5/);
+
+    const sst = readFileSync(join(REPO_ROOT, "services/production/sst.config.ts"), "utf8");
+    assert.match(sst, /ec2:ResourceTag\/vf:stage/);
+    assert.match(sst, /aws:RequestTag\/vf:stage/);
+    assert.match(sst, /ec2:InstanceType/);
+    assert.match(sst, /spot-instances-request\/\*/);
+
+    const layers = readFileSync(join(REPO_ROOT, "services/production/infra/layers.infrastructure.ts"), "utf8");
+    assert.equal(layers.includes('"sqs:SendMessage"'), false);
+  });
+});

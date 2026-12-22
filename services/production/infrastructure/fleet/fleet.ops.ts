@@ -3,8 +3,8 @@ import { ScanCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb"
 import { DescribeInstancesCommand, RunInstancesCommand, type EC2Client } from "@aws-sdk/client-ec2";
 import { GetQueueAttributesCommand, type SQSClient } from "@aws-sdk/client-sqs";
 
-// Shared typed errors, JSON types, stage type, and response helpers
-import { ConfigError, ok, type JsonObject, type LayerResponse, type Stage } from "@vf/shared";
+// Shared typed errors, JSON types, logger, stage type, and response helpers
+import { ConfigError, logger, ok, type JsonObject, type LayerResponse, type Stage } from "@vf/shared";
 
 export type FleetScalingAction = "schedule_start" | "scale_up" | "noop";
 
@@ -18,6 +18,8 @@ export const SPOT_CAPACITY_ERROR_CODES = new Set([
   "MaxSpotInstanceCountExceeded",
   "SpotMaxPriceTooLow",
   "Server.SpotInstanceCapacity",
+  "AuthFailure.ServiceLinkedRole",
+  "UnfulfillableCapacity",
 ]);
 
 export interface LaunchRenderWorkerDeps {
@@ -62,6 +64,8 @@ export async function launchWithSpotFallback(
     return await launchFn(true);
   } catch (error) {
     if (!isSpotCapacityError(error as Error | object | null | undefined)) throw error;
+    const code = error instanceof Error ? error.name : "unknown";
+    logger.warn("Spot launch unavailable; falling back to on-demand", { code });
     return launchFn(false);
   }
 }

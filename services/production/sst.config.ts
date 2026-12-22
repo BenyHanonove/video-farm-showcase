@@ -145,6 +145,11 @@ export default $config({
               variable: "ec2:ResourceTag/vf:role",
               values: ["render-worker"],
             },
+            {
+              test: "StringEquals",
+              variable: "ec2:ResourceTag/vf:stage",
+              values: [stage],
+            },
           ],
         },
         {
@@ -180,13 +185,34 @@ export default $config({
         },
         {
           actions: ["ec2:RunInstances"],
+          resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "ec2:InstanceType",
+              values: ["c7g.xlarge", "c7g.2xlarge"],
+            },
+            {
+              test: "StringEquals",
+              variable: "aws:RequestTag/vf:stage",
+              values: [stage],
+            },
+            {
+              test: "StringEquals",
+              variable: "aws:RequestTag/vf:role",
+              values: ["render-worker"],
+            },
+          ],
+        },
+        {
+          actions: ["ec2:RunInstances"],
           resources: [
-            `arn:aws:ec2:${region}:${accountId}:instance/*`,
             launchTemplate.arn,
             `arn:aws:ec2:${region}:${accountId}:subnet/*`,
             `arn:aws:ec2:${region}:${accountId}:network-interface/*`,
             `arn:aws:ec2:${region}:${accountId}:security-group/*`,
             `arn:aws:ec2:${region}:${accountId}:volume/*`,
+            `arn:aws:ec2:${region}:${accountId}:spot-instances-request/*`,
             `arn:aws:ec2:${region}::image/*`,
           ],
         },
