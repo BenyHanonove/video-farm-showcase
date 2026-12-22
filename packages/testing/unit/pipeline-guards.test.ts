@@ -282,6 +282,20 @@ describe("bootstrap-ci template", () => {
       { createOidcProvider: false },
     );
   });
+
+  it("embeds immutable GitHub OIDC owner and repo IDs into role trust policies", () => {
+    const template = buildBootstrapTemplate({
+      repo: "BenyHanonove/video-farm",
+      accountId: "123456789012",
+      createOidcProvider: true,
+      ownerId: "103994462",
+      repoId: "1507222668",
+    });
+    const text = JSON.stringify(template);
+    assert.match(text, /repo:BenyHanonove@103994462\/video-farm@1507222668:environment:dev/);
+    assert.match(text, /repo:BenyHanonove@103994462\/video-farm@1507222668:environment:production/);
+    assert.match(text, /BenyHanonove\/video-farm\/\.github\/workflows\/deploy\.yml@refs\/heads\/main/);
+  });
 });
 
 describe("vf CLI helpers", () => {

@@ -27,6 +27,7 @@ import {
   assertValidAccountId,
   assertValidRepo,
   decideOidcOwnership,
+  formatRepoSubjectPrefix,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
 import type {
@@ -49,6 +50,9 @@ async function oidcProviderExists(iam: IAMClient): Promise<boolean> {
 async function main(): Promise<void> {
   const repo = assertValidRepo(process.env[EnvKey.GithubRepo]);
   const accountId = assertValidAccountId(process.env[EnvKey.AwsAccountId]);
+  const ownerId = process.env[EnvKey.GithubOwnerId];
+  const repoId = process.env[EnvKey.GithubRepoId];
+  formatRepoSubjectPrefix(repo, ownerId, repoId);
 
   const iam = new IAMClient({ region: REGION });
   const cfn = new CloudFormationClient({ region: REGION });
@@ -66,7 +70,7 @@ async function main(): Promise<void> {
   const providerExists = await oidcProviderExists(iam);
   const { createOidcProvider } = decideOidcOwnership({ stackTemplate, providerExists });
   const templateBody = JSON.stringify(
-    buildBootstrapTemplate({ repo, accountId, createOidcProvider }),
+    buildBootstrapTemplate({ repo, accountId, createOidcProvider, ownerId, repoId }),
   );
 
   if (exists) {
