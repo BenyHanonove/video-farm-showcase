@@ -140,10 +140,10 @@ export async function listOwnerChannelIds(
     const res = await deps.doc.send(
       new QueryCommand({
         TableName: deps.channelTable,
-        KeyConditionExpression: "#owner = :owner",
-        FilterExpression: "NOT begins_with(id, :namePrefix)",
+        // name# guard rows sort after every ULID, and DynamoDB rejects filters on key attributes
+        KeyConditionExpression: "#owner = :owner AND #id < :namePrefix",
         ProjectionExpression: "id",
-        ExpressionAttributeNames: { "#owner": "owner" },
+        ExpressionAttributeNames: { "#owner": "owner", "#id": "id" },
         ExpressionAttributeValues: { ":owner": ownerId, ":namePrefix": "name#" },
         ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
       }),

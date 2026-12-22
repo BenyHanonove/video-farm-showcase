@@ -245,6 +245,8 @@ describe("insights OAuth state (F43, F44)", () => {
       doc: {
         send: async (cmd: object) => {
           assert.ok(cmd instanceof QueryCommand);
+          assert.equal(cmd.input.KeyConditionExpression, "#owner = :owner AND #id < :namePrefix");
+          assert.equal(cmd.input.FilterExpression, undefined);
           return pages[idx++] ?? { Items: [] };
         },
       } as object as DynamoReadClient,
