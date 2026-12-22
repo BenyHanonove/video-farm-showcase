@@ -55,9 +55,9 @@ const TERMINAL_TASK_TOKEN_ERRORS = new Set([
 const VISIBILITY_TIMEOUT_SECONDS = 900;
 
 export const RenderQueueMessageSchema = z.object({
-  jobId: z.string().trim().min(1, "missing or invalid jobId"),
-  manifestKey: z.string().trim().min(1, "missing or invalid manifestKey"),
-  taskToken: z.string().trim().min(1, "missing or invalid taskToken"),
+  jobId: z.string().trim().regex(/^[0-9A-Z]{26}$/, "missing or invalid jobId"),
+  manifestKey: z.string().trim().min(1, "missing or invalid manifestKey").max(200, "manifestKey too long"),
+  taskToken: z.string().trim().min(1, "missing or invalid taskToken").max(4096, "taskToken too long"),
   receiptHandle: z.string().optional(),
 });
 

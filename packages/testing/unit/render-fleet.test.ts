@@ -351,9 +351,10 @@ describe("render worker message processing", () => {
   it("malformed JSON body is deleted and loop continues", async () => {
     const events: string[] = [];
     const deleted: string[] = [];
+    const validJobId = "01ARZ3NDEKTSV4RRFFQ69G5FB1";
     const validMsg = JSON.stringify({
-      jobId: "j-valid",
-      manifestKey: "videos/c1/v1/manifest.json",
+      jobId: validJobId,
+      manifestKey: "work/c1/v1/manifest.json",
       taskToken: "tok-valid",
     });
     const queue: Array<RawQueueMessage | null> = [
@@ -382,7 +383,7 @@ describe("render worker message processing", () => {
 
     await runWorkerLoop(deps, async () => queue[idx++] ?? null);
     assert.deepEqual(deleted, ["rh-bad", "rh-good"]);
-    assert.deepEqual(events, ["running:j-valid", "done:j-valid", "taskSuccess"]);
+    assert.deepEqual(events, [`running:${validJobId}`, `done:${validJobId}`, "taskSuccess"]);
   });
 
   it("message missing jobId is deleted and loop continues", async () => {
@@ -392,9 +393,10 @@ describe("render worker message processing", () => {
       manifestKey: "videos/c1/v1/manifest.json",
       taskToken: "tok-1",
     });
+    const validJobId = "01ARZ3NDEKTSV4RRFFQ69G5FB2";
     const validMsg = JSON.stringify({
-      jobId: "j-2",
-      manifestKey: "videos/c1/v2/manifest.json",
+      jobId: validJobId,
+      manifestKey: "work/c1/v2/manifest.json",
       taskToken: "tok-2",
     });
     const queue: Array<RawQueueMessage | null> = [
@@ -423,7 +425,7 @@ describe("render worker message processing", () => {
 
     await runWorkerLoop(deps, async () => queue[idx++] ?? null);
     assert.deepEqual(deleted, ["rh-missing", "rh-2"]);
-    assert.deepEqual(events, ["running:j-2", "done:j-2", "taskSuccess"]);
+    assert.deepEqual(events, [`running:${validJobId}`, `done:${validJobId}`, "taskSuccess"]);
   });
 
   it("markFailed throwing inside the failure handler does not reject processRenderMessage", async () => {

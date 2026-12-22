@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 // External AWS SDK clients (no OpenRouter or Google credentials on worker)
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import { SFNClient, SendTaskFailureCommand, SendTaskHeartbeatCommand, SendTaskSuccessCommand } from "@aws-sdk/client-sfn";
@@ -15,8 +15,10 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 
 // Shared logger, config loader, retry helpers, and worker helpers
 import { TimeoutError } from "@vf/runtime";
-import { EnvKey, loadConfig, logger, type JsonValue } from "@vf/shared";
+import { EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
+import { finalVideoKey } from "@vf/production/domain/keys.domain";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
+import { MAX_MEDIA_BYTES, sniffAudio, sniffImage, validateManifest } from "@vf/production/worker/manifest.validation";
 import {
   runWorkerLoop,
   type RawQueueMessage,
@@ -327,6 +329,17 @@ function startWorker(): void {
   });
 
   async function renderManifest(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string> {
+    const jobRes = await doc.send(
+      new GetCommand({ TableName: RENDER_JOB_TABLE, Key: { id: msg.jobId } }),
+    );
+    const job = jobRes.Item;
+    if (!job || job.manifestKey !== msg.manifestKey) {
+      throw new Error("Validation: render job row missing or manifestKey mismatch");
+    }
+    if (job.status !== "queued" && job.status !== "running") {
+      throw new Error(`Validation: render job status "${String(job.status)}" is not renderable`);
+    }
+
     const workDir = mkdtempSync(join(tmpdir(), "vf-render-"));
     activeWorkDirs.add(workDir);
     const { signal: effectiveSignal, dispose: disposeDeadline } = createRenderDeadlineSignal(
@@ -335,11 +348,15 @@ function startWorker(): void {
     );
     try {
       const raw = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: msg.manifestKey }));
-      const manifest = JSON.parse(await raw.Body!.transformToString()) as {
-        channelId: string;
-        videoId: string;
-        scenes: Array<{ no: number; imageKey: string; audioKey: string; durationSec: number; overlayText?: string }>;
-      };
+      const manifestText = await raw.Body!.transformToString();
+      const validated = validateManifest(parseJsonValue(manifestText), { manifestKey: msg.manifestKey });
+      if (!validated.ok) {
+        throw new Error(`Validation: invalid manifest (${validated.reason})`);
+      }
+      const manifest = validated.value;
+      if (job.videoId !== manifest.videoId || job.channelId !== manifest.channelId) {
+        throw new Error("Validation: manifest videoId/channelId does not match render job row");
+      }
 
       const fontFile = process.env.VF_FONT_FILE ?? "/opt/vf-worker/fonts/DejaVuSans.ttf";
       const usableFont = existsSync(fontFile) ? fontFile : undefined;
@@ -355,9 +372,31 @@ function startWorker(): void {
         const textPath = join(workDir, `${scene.no}.txt`);
 
         const img = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.imageKey }));
+        if (typeof img.ContentLength === "number" && img.ContentLength > MAX_MEDIA_BYTES) {
+          throw new Error(`Validation: scene ${scene.no} image exceeds ${MAX_MEDIA_BYTES} bytes`);
+        }
+        const imgBytes = await img.Body!.transformToByteArray();
+        if (imgBytes.byteLength > MAX_MEDIA_BYTES) {
+          throw new Error(`Validation: scene ${scene.no} image exceeds ${MAX_MEDIA_BYTES} bytes`);
+        }
+        if (!sniffImage(imgBytes)) {
+          throw new Error(`Validation: scene ${scene.no} image is not a PNG or JPEG`);
+        }
+
         const aud = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.audioKey }));
-        writeFileSync(imgPath, Buffer.from(await img.Body!.transformToByteArray()));
-        writeFileSync(audPath, Buffer.from(await aud.Body!.transformToByteArray()));
+        if (typeof aud.ContentLength === "number" && aud.ContentLength > MAX_MEDIA_BYTES) {
+          throw new Error(`Validation: scene ${scene.no} audio exceeds ${MAX_MEDIA_BYTES} bytes`);
+        }
+        const audBytes = await aud.Body!.transformToByteArray();
+        if (audBytes.byteLength > MAX_MEDIA_BYTES) {
+          throw new Error(`Validation: scene ${scene.no} audio exceeds ${MAX_MEDIA_BYTES} bytes`);
+        }
+        if (!sniffAudio(audBytes)) {
+          throw new Error(`Validation: scene ${scene.no} audio is not a valid MP3`);
+        }
+
+        writeFileSync(imgPath, Buffer.from(imgBytes));
+        writeFileSync(audPath, Buffer.from(audBytes));
 
         const plan = buildFfmpegArgs({
           imagePath: imgPath,
@@ -384,10 +423,10 @@ function startWorker(): void {
       const finalPath = join(workDir, "final.mp4");
       await runFfmpeg(
         ["-y", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", finalPath],
-        { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal },
+        { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal, workDir },
       );
 
-      const outputKey = `videos/${manifest.channelId}/${manifest.videoId}/render/final.mp4`;
+      const outputKey = finalVideoKey(manifest.channelId, manifest.videoId);
       const upload = new Upload({
         client: s3,
         params: {
