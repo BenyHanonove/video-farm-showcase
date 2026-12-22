@@ -1,5 +1,5 @@
-// Shared metadata types
-import type { LastEditor } from "@vf/shared";
+// Shared metadata types and response helpers
+import { err, ok, type LastEditor, type LayerResponse } from "@vf/shared";
 
 // Allowed Video lifecycle statuses
 export type VideoStatus =
@@ -154,27 +154,34 @@ export interface RawScene {
   estSeconds: number;
 }
 
+export const MAX_SCENES = 110;
+
 // Assemble final scene image prompts from bible basePrompt, motifs, and negativePrompt
 export function planScenes(input: {
   rawScenes: RawScene[];
   basePrompt: string;
   motifSnippets: string[];
   negativePrompt: string;
-}): RawScene[] {
+}): LayerResponse<RawScene[]> {
+  if (input.rawScenes.length > MAX_SCENES) {
+    return err("Validation", `Script produced ${input.rawScenes.length} scenes; maximum is ${MAX_SCENES}`);
+  }
   const motifs = input.motifSnippets.filter(Boolean).join(", ");
-  return input.rawScenes.slice(0, 110).map((scene, idx) => ({
-    ...scene,
-    no: idx + 1,
-    estSeconds: Math.max(6, Math.min(14, Math.round(scene.estSeconds))),
-    imagePrompt: [
-      input.basePrompt,
-      motifs,
-      scene.imagePrompt,
-      input.negativePrompt ? `negative: ${input.negativePrompt}` : "",
-    ]
-      .filter(Boolean)
-      .join(", "),
-  }));
+  return ok(
+    input.rawScenes.map((scene, idx) => ({
+      ...scene,
+      no: idx + 1,
+      estSeconds: Math.max(6, Math.min(14, Math.round(scene.estSeconds))),
+      imagePrompt: [
+        input.basePrompt,
+        motifs,
+        scene.imagePrompt,
+        input.negativePrompt ? `negative: ${input.negativePrompt}` : "",
+      ]
+        .filter(Boolean)
+        .join(", "),
+    })),
+  );
 }
 
 export interface ManifestSceneInput {

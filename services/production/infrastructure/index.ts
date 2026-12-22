@@ -132,7 +132,8 @@ export const handler = createLayerHandler({
   "build.loadManifestInputs": (payload) => buildLoadManifestInputs(deps, payload as { channelId: string; videoId: string }),
   "build.saveManifest": (payload) =>
     buildSaveManifest(deps, payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),
-  "build.enqueueRender": (payload) => buildEnqueueRender(deps, payload as { channelId: string; videoId: string }),
+  "build.enqueueRender": (payload) =>
+    buildEnqueueRender(deps, payload as { channelId: string; videoId: string; attempt?: number }),
   "pitchRead.verifyApproved": (payload) =>
     verifyPitchApproved(deps, payload as { channelId: string; pitchId: string }),
   "build.checkArtifacts": (payload) =>

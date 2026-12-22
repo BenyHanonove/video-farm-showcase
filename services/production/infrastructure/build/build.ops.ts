@@ -1,3 +1,6 @@
+// Node built-in crypto for deterministic render job IDs
+import { createHash } from "node:crypto";
+
 // External AWS SDK clients and Zod
 import { GetCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
@@ -12,7 +15,6 @@ import {
   EnvKey,
   defineDynamoTable,
   err,
-  newId,
   ok,
   parseJsonValue,
   parseModelJson,
@@ -923,21 +925,41 @@ export async function buildCheckArtifacts(
   }
 }
 
-// Step 7: load manifest inputs from scenes.json
+// Assumed OpenRouter speech MP3 bitrate used to estimate clip duration from object size (verified in H6)
+export const MP3_BITRATE_BPS = 128_000;
+const RENDER_JOB_TTL_SECONDS = 24 * 60 * 60;
+
+// Step 7: load manifest inputs from scenes.json with duration derived from narration MP3 size
 export async function buildLoadManifestInputs(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
 ) {
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
-  return ok({
-    scenes: scenes.map((s) => ({
-      no: s.no,
-      imageKey: sceneAssetKey(input.channelId, input.videoId, s, "image"),
-      audioKey: sceneAssetKey(input.channelId, input.videoId, s, "tts"),
-      durationSec: s.estSeconds,
-      overlayText: s.overlayText,
-    })),
-  });
+  const resolved = await Promise.all(
+    scenes.map(async (s) => {
+      const imageKey = sceneAssetKey(input.channelId, input.videoId, s, "image");
+      const audioKey = sceneAssetKey(input.channelId, input.videoId, s, "tts");
+      let durationSec = s.estSeconds;
+      try {
+        const head = await deps.s3.send(new HeadObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
+        const bytes = head.ContentLength;
+        if (typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0) {
+          durationSec = Math.max(1, Number(((bytes * 8) / MP3_BITRATE_BPS).toFixed(3)));
+        }
+      } catch (error) {
+        const e = error as Error | object | null | undefined;
+        if (!isS3NotFound(e) && !isS3Forbidden(e)) throw error;
+      }
+      return {
+        no: s.no,
+        imageKey,
+        audioKey,
+        durationSec,
+        overlayText: s.overlayText,
+      };
+    }),
+  );
+  return ok({ scenes: resolved });
 }
 
 // Persist manifest.json and durationSec
@@ -960,29 +982,35 @@ export async function buildSaveManifest(
   return ok({ manifestKey: key });
 }
 
-// Step 8a: create queued RenderJob item before Step Functions dispatches SQS waitForTaskToken message
+// Step 8a: idempotently create queued RenderJob item before Step Functions dispatches SQS waitForTaskToken message
 export async function buildEnqueueRender(
   deps: Pick<BuildDeps, "doc" | "renderJobTable">,
-  input: { channelId: string; videoId: string },
+  input: { channelId: string; videoId: string; attempt?: number },
 ): Promise<LayerResponse<{ jobId: string; manifestKey: string }>> {
   if (!deps.renderJobTable) {
     return err("Upstream", "RENDER_JOB_TABLE_NAME is not configured");
   }
-  const jobId = newId();
+  const attempt = input.attempt ?? 1;
+  const jobId = createHash("sha256").update(`${input.videoId}:${attempt}`).digest("hex").slice(0, 26).toUpperCase();
   const manifestKey = workKey(input.channelId, input.videoId, "manifest.json");
   const outputKey = finalVideoKey(input.channelId, input.videoId);
+  const nowMs = Date.now();
   const renderJobWrite = new DynamoWriteModel(deps.doc, deps.renderJobTable, RenderJobTableSchema);
-  const putRes = await renderJobWrite.put({
-    id: jobId,
-    videoId: input.videoId,
-    channelId: input.channelId,
-    status: "queued",
-    attempts: 0,
-    manifestKey,
-    outputKey,
-    enqueuedAt: Date.now(),
-  });
-  if (!putRes.ok) return putRes;
+  const putRes = await renderJobWrite.put(
+    {
+      id: jobId,
+      videoId: input.videoId,
+      channelId: input.channelId,
+      status: "queued",
+      attempts: 0,
+      manifestKey,
+      outputKey,
+      enqueuedAt: nowMs,
+      expiresAt: Math.floor(nowMs / 1000) + RENDER_JOB_TTL_SECONDS,
+    },
+    { conditionExpression: "attribute_not_exists(id)" },
+  );
+  if (!putRes.ok && putRes.error.type !== "Conflict") return putRes;
   return ok({ jobId, manifestKey });
 }
 

@@ -43,7 +43,7 @@ describe("production domain", () => {
   });
 
   it("assembles final image prompts with bible basePrompt, motifs, and negativePrompt", () => {
-    const scenes = planScenes({
+    const res = planScenes({
       rawScenes: [
         { no: 1, narration: "Mars was quiet.", overlayText: "1999", imagePrompt: "red desert", estSeconds: 8 },
         { no: 2, narration: "Then the signal stopped.", overlayText: "LOST", imagePrompt: "silent dish", estSeconds: 10 },
@@ -52,10 +52,35 @@ describe("production domain", () => {
       motifSnippets: ["glowing radio arc"],
       negativePrompt: "watermark, text",
     });
-    assert.equal(scenes.length, 2);
-    assert.match(scenes[0]!.imagePrompt, /cinematic retro oil painting/);
-    assert.match(scenes[0]!.imagePrompt, /glowing radio arc/);
-    assert.match(scenes[0]!.imagePrompt, /negative: watermark, text/);
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    assert.equal(res.data.length, 2);
+    assert.match(res.data[0]!.imagePrompt, /cinematic retro oil painting/);
+    assert.match(res.data[0]!.imagePrompt, /glowing radio arc/);
+    assert.match(res.data[0]!.imagePrompt, /negative: watermark, text/);
+  });
+
+  it("rejects more than 110 scenes instead of silently truncating (H5 T14)", () => {
+    const make = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        no: i + 1,
+        narration: "n",
+        overlayText: "o",
+        imagePrompt: "p",
+        estSeconds: 8,
+      }));
+    const tooMany = planScenes({ rawScenes: make(111), basePrompt: "", motifSnippets: [], negativePrompt: "" });
+    assert.equal(tooMany.ok, false);
+    if (!tooMany.ok) {
+      assert.equal(tooMany.error.type, "Validation");
+      assert.match(tooMany.error.message, /111/);
+    }
+    const exact = planScenes({ rawScenes: make(110), basePrompt: "", motifSnippets: [], negativePrompt: "" });
+    assert.equal(exact.ok, true);
+    if (exact.ok) {
+      assert.equal(exact.data.length, 110);
+      assert.equal(exact.data[109]?.no, 110);
+    }
   });
 
   it("builds render manifest with summed audio durations and 1920x1080 spec", () => {

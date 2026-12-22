@@ -235,6 +235,8 @@ export const RenderJobRecordSchema = z
     startedAt: TimestampSchema.optional(),
     finishedAt: TimestampSchema.optional(),
     error: z.string().optional(),
+    // Epoch seconds TTL value (table TTL enabled in H6)
+    expiresAt: z.number().int().positive().optional(),
   })
   .strict();
 
