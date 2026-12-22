@@ -15,7 +15,7 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 
 // Shared logger, config loader, retry helpers, and worker helpers
 import { TimeoutError } from "@vf/runtime";
-import { EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
+import { ConfigError, EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
 import { finalVideoKey } from "@vf/production/domain/keys.domain";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import { MAX_MEDIA_BYTES, sniffAudio, sniffImage, validateManifest } from "@vf/production/worker/manifest.validation";
@@ -336,13 +336,26 @@ function escapeConcatPath(p: string): string {
 }
 
 function startWorker(): void {
-  const workerConfig = loadConfig(process.env, {
-    AWS_REGION: { required: false, default: "eu-west-1" },
-    RENDER_QUEUE_URL: { required: true },
-    ASSETS_BUCKET: { required: true },
-    RENDER_JOB_TABLE_NAME: { required: true },
-    RENDER_MAX_SECONDS: { required: false, default: String(DEFAULT_RENDER_MAX_SECONDS) },
-  });
+  let workerConfig: {
+    AWS_REGION: string;
+    RENDER_QUEUE_URL: string;
+    ASSETS_BUCKET: string;
+    RENDER_JOB_TABLE_NAME: string;
+    RENDER_MAX_SECONDS: string;
+  };
+  try {
+    workerConfig = loadConfig(process.env, {
+      AWS_REGION: { required: false, default: "eu-west-1" },
+      RENDER_QUEUE_URL: { required: true },
+      ASSETS_BUCKET: { required: true },
+      RENDER_JOB_TABLE_NAME: { required: true },
+      RENDER_MAX_SECONDS: { required: false, default: String(DEFAULT_RENDER_MAX_SECONDS) },
+    });
+  } catch (err) {
+    const keys = err instanceof ConfigError ? err.keys : [];
+    logger.error("Render worker configuration invalid; exiting EX_CONFIG (78)", { keys });
+    process.exit(78);
+  }
   const REGION = workerConfig.AWS_REGION;
   const QUEUE_URL = workerConfig.RENDER_QUEUE_URL;
   const BUCKET = workerConfig.ASSETS_BUCKET;

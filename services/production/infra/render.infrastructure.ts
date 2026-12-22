@@ -2,8 +2,9 @@
 import * as aws from "@pulumi/aws";
 import type { Output } from "@pulumi/pulumi";
 
-// Shared stage type and ARN builders
+// Shared stage type, ARN builders, and worker userData builder
 import { buildDynamoTableArn, type Stage } from "@vf/shared";
+import { buildUserData } from "@vf/production/infra/renderUserData.infrastructure";
 
 /** Resolved render fleet outputs consumed by production layers and workflow wiring. */
 export interface RenderResources {
@@ -143,6 +144,41 @@ export function createRenderFleetInfrastructure(
     { ignoreChanges: ["value"] },
   );
 
+  // Egress-only security group in the default VPC (no ingress; public IP required since default VPC has no NAT)
+  const defaultVpc = aws.ec2.getVpcOutput({ default: true });
+  const workerSecurityGroup = new aws.ec2.SecurityGroup("RenderWorkerSecurityGroup", {
+    name: `vf-${stage}-render-worker`,
+    description: "Egress-only security group for EC2 render workers",
+    vpcId: defaultVpc.id,
+    egress: [
+      { protocol: "tcp", fromPort: 443, toPort: 443, cidrBlocks: ["0.0.0.0/0"] },
+      { protocol: "udp", fromPort: 53, toPort: 53, cidrBlocks: ["0.0.0.0/0"] },
+      { protocol: "tcp", fromPort: 53, toPort: 53, cidrBlocks: ["0.0.0.0/0"] },
+      { protocol: "udp", fromPort: 123, toPort: 123, cidrBlocks: ["0.0.0.0/0"] },
+    ],
+    tags: {
+      "vf:role": "render-worker",
+      "vf:stage": stage,
+    },
+  });
+
+  const videoTableName = isLive ? "VF-Video" : "VF-Dev-Video";
+  const workerUserData = $util
+    .all([region, renderQueue.url, renderJobTable.name])
+    .apply(([r, qUrl, jTable]) =>
+      Buffer.from(
+        buildUserData({
+          stage,
+          region: r,
+          queueUrl: qUrl,
+          bucket: assetsBucket,
+          jobTable: jTable,
+          videoTable: videoTableName,
+        }),
+        "utf8",
+      ).toString("base64"),
+    );
+
   // EC2 LaunchTemplate without imageId so initial pre-AMI deploys succeed; launchRenderWorker supplies ImageId from SSM
   const launchTemplate = new aws.ec2.LaunchTemplate("RenderWorkerLaunchTemplate", {
     name: `vf-${stage}-render-worker`,
@@ -150,9 +186,29 @@ export function createRenderFleetInfrastructure(
     instanceType: "c7g.xlarge",
     iamInstanceProfile: { arn: workerProfile.arn },
     instanceInitiatedShutdownBehavior: "terminate",
+    userData: workerUserData,
+    networkInterfaces: [
+      {
+        associatePublicIpAddress: "true",
+        deleteOnTermination: "true",
+        securityGroups: [workerSecurityGroup.id],
+      },
+    ],
+    blockDeviceMappings: [
+      {
+        deviceName: "/dev/xvda",
+        ebs: {
+          volumeSize: 30,
+          volumeType: "gp3",
+          encrypted: "true",
+          deleteOnTermination: "true",
+        },
+      },
+    ],
     metadataOptions: {
       httpEndpoint: "enabled",
       httpTokens: "required",
+      httpPutResponseHopLimit: 1,
     },
     tagSpecifications: [
       {

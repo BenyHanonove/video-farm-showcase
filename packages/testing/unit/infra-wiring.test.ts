@@ -383,3 +383,31 @@ describe("fleet IAM least-privilege guards (H6 T5)", () => {
     assert.equal(layers.includes('"sqs:SendMessage"'), false);
   });
 });
+
+describe("render worker network, bootstrap and AMI recipe (H6 T6)", () => {
+  it("configures egress-only SG, userData, encrypted gp3 volume, and IMDS hop limit 1", () => {
+    const render = readFileSync(join(REPO_ROOT, "services/production/infra/render.infrastructure.ts"), "utf8");
+    assert.match(render, /securityGroups/);
+    assert.match(render, /userData/);
+    assert.match(render, /httpPutResponseHopLimit:\s*1/);
+    assert.equal(/\bingress\s*:/.test(render), false, "render worker SG must have no ingress rules");
+  });
+
+  it("documents non-root vfworker, checksum verification, systemd env file, and no hardcoded profile", () => {
+    const entry = readFileSync(join(REPO_ROOT, "scripts/buildRenderAmi/index.ts"), "utf8");
+    const consts = readFileSync(
+      join(REPO_ROOT, "scripts/buildRenderAmi/src/consts/buildRenderAmi.consts.ts"),
+      "utf8",
+    );
+    assert.equal(entry.includes("benjamin"), false);
+    assert.equal(consts.includes("benjamin"), false);
+    assert.match(consts, /vfworker/);
+    assert.match(consts, /sha256sum -c/);
+    assert.match(consts, /EnvironmentFile=\/etc\/vf-worker\.env/);
+
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
+      scripts?: Record<string, string>;
+    };
+    assert.equal(typeof pkg.scripts?.["build:render-worker"], "string");
+  });
+});
