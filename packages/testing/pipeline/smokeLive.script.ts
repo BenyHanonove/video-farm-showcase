@@ -94,7 +94,7 @@ export async function assertLiveModelDefaults(ssm: Pick<SSMClient, "send">): Pro
       defaultsObj[step] = parseJsonValue(raw);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`Invalid JSON in SSM parameter ${paramName}: ${msg}`);
+      throw new Error(`Invalid JSON in SSM parameter ${paramName}: ${msg}`, { cause: err });
     }
   }
   validateDefaults(defaultsObj, "live");
