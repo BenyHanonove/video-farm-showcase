@@ -425,6 +425,10 @@ describe("CI deploy policy and permissions boundary", () => {
         findActions("ScopedSfnValidateDefinition").includes("states:ValidateStateMachineDefinition"),
         "ScopedSfnValidateDefinition missing states:ValidateStateMachineDefinition",
       );
+      assert.ok(
+        findActions("ScopedMessagingAndWorkflows").includes("states:ListStateMachineVersions"),
+        "ScopedMessagingAndWorkflows missing states:ListStateMachineVersions",
+      );
       for (const action of ["secretsmanager:GetResourcePolicy", "secretsmanager:ListSecretVersionIds"]) {
         assert.ok(findActions("ScopedSecretsManager").includes(action), `ScopedSecretsManager missing ${action}`);
       }

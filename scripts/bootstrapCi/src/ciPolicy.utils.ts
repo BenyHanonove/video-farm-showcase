@@ -711,6 +711,7 @@ export function buildDeployStatements(
         "states:UpdateStateMachine",
         "states:DeleteStateMachine",
         "states:DescribeStateMachine",
+        "states:ListStateMachineVersions",
         "states:TagResource",
         "states:UntagResource",
         "states:ListTagsForResource",
