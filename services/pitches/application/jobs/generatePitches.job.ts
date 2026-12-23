@@ -13,7 +13,14 @@ export async function runGeneratePitchesJob(
   input: { channelId: string; pitchIds: string[]; count: number; hint?: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ saved: number }>> {
-  const remaining = new Set(input.pitchIds);
+  // Replay guard: a retried job must not pay again for pitches that already left "generating"
+  const pitchIds: string[] = [];
+  for (const id of input.pitchIds) {
+    const found = await invoker.call<{ status: string }>("infrastructure", "pitchRepo.getById", { id }, ctx);
+    if (!found.ok || found.data.status === "generating") pitchIds.push(id);
+  }
+  if (pitchIds.length === 0) return ok({ saved: 0 });
+  const remaining = new Set(pitchIds);
 
   const failRemaining = async <T>(step: string, res: LayerResponse<T>): Promise<LayerResponse<{ saved: number }>> => {
     if (!res.ok) {
@@ -60,8 +67,8 @@ export async function runGeneratePitchesJob(
   if (!deduped.ok) return failRemaining("pitch.dedupe", deduped);
 
   let saved = 0;
-  for (let i = 0; i < input.pitchIds.length; i += 1) {
-    const pitchId = input.pitchIds[i]!;
+  for (let i = 0; i < pitchIds.length; i += 1) {
+    const pitchId = pitchIds[i]!;
     const candidate = deduped.data[i];
     if (!candidate) {
       remaining.delete(pitchId);

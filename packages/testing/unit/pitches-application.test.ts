@@ -90,6 +90,19 @@ describe("pitches application commands and queries", () => {
     assert.ok(calls.includes("pitchRepo.saveGenerated"));
   });
 
+  it("a retried generate job does not pay again for finished or failed pitches", async () => {
+    const calls: string[] = [];
+    const invoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        return ok({ id: "p1", status: "failed" }) as never;
+      },
+    };
+    const res = await runGeneratePitchesJob(invoker, { channelId: "c1", pitchIds: ["p1"], count: 1 }, ctx);
+    assert.deepEqual(res, ok({ saved: 0 }));
+    assert.deepEqual(calls, ["pitchRepo.getById"]);
+  });
+
   it("routes list and get through read queries", async () => {
     const calls: string[] = [];
     const invoker: Invoker = {

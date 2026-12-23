@@ -29,8 +29,8 @@ import type {
   TargetArnMap,
 } from "@vf/runtime/lambda/src/types/lambda.types";
 
-// Shared client reused across warm Lambda invocations
-const defaultLambdaClient = new LambdaClient({});
+// Shared client reused across warm Lambda invocations; SDK retries are off because they could re-run a paid op
+const defaultLambdaClient = new LambdaClient({ maxAttempts: 1 });
 
 // Read target layer ARNs from environment variables set by IaC
 function defaultArnsFromEnv(): TargetArnMap {
