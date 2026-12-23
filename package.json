@@ -25,6 +25,7 @@
     "build:render-worker": "tsx scripts/buildRenderWorker/index.ts",
     "verify:fleet-iam": "tsx scripts/verifyFleetIam/index.ts",
     "bootstrap:ci": "AWS_PROFILE=${AWS_PROFILE:-benjamin} AWS_REGION=${AWS_REGION:-eu-west-1} GITHUB_REPO=${GITHUB_REPO:-BenyHanonove/video-farm} GITHUB_OWNER_ID=${GITHUB_OWNER_ID:-103994462} GITHUB_REPO_ID=${GITHUB_REPO_ID:-1507222668} AWS_ACCOUNT_ID=${AWS_ACCOUNT_ID:-791954932774} tsx scripts/bootstrapCi/index.ts",
+    "key": "tsx scripts/openRouterKey/index.ts",
     "vf": "tsx packages/testing/cli/vf.cli.ts"
   },
   "devDependencies": {
