@@ -58,6 +58,10 @@ export default $config({
     const channelTableArn = await param(`/vf/${stage}/channels/tables/channel/arn`);
     const modelTableName = await param(`/vf/${stage}/channels/tables/model-setting/name`);
     const modelTableArn = await param(`/vf/${stage}/channels/tables/model-setting/arn`);
+    const modelCatalogTableName = await param(`/vf/${stage}/channels/tables/model-catalog/name`);
+    const modelCatalogTableArn = await param(`/vf/${stage}/channels/tables/model-catalog/arn`);
+    const userSettingsTableName = await param(`/vf/${stage}/channels/tables/user-settings/name`);
+    const userSettingsTableArn = await param(`/vf/${stage}/channels/tables/user-settings/arn`);
     const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
     const { pitchTable } = createPitchesTables(stage, isLive);
@@ -70,6 +74,10 @@ export default $config({
         channelTableArn,
         modelTableName,
         modelTableArn,
+        modelCatalogTableName,
+        modelCatalogTableArn,
+        userSettingsTableName,
+        userSettingsTableArn,
         assetsBucket,
         eventBusName,
         eventBusArn,

@@ -74,6 +74,29 @@ aws ssm put-parameter --profile benjamin --region eu-west-1 --type String --over
 - **YouTube metrics sync**: Outside `YOUTUBE_FIXTURE=1` fixture mode, `syncChannelMetrics` returns `NotImplementedError` (`501`) rather than silently reporting `{ synced: false }`.
 - **Stub render output guard**: `approveVideoUseCase` rejects with `Conflict("video contains stub render output")` if the manifest or render artifact contains `VF_RENDER_STUB_MP4`.
 
+## User Model Catalog and OpenRouter Keys
+
+See [04 Data](superpowers/specs/video-farm/04-data-and-events.md) and [05 API](superpowers/specs/video-farm/05-api-and-pipelines.md) for the tables, routes and resolution order.
+
+**Deploy order.** The permissions boundary must be applied first (the `bootstrap-ci` job does this; before a manual deploy run `scripts/bootstrapCi/index.ts`, see [CI-IAM](CI-IAM.md)). `channels` must be deployed before `pitches` and `production`, which read its new SSM parameters.
+
+**Verify on `dev` after the boundary is applied.** KMS access for `SecureString` under the boundary is not verified yet, so save a key and read it back (`read -rs` keeps the key out of shell history):
+
+```bash
+read -rs OPENROUTER_KEY
+npm run vf -- call PUT /me/openrouter-key "{\"apiKey\":\"$OPENROUTER_KEY\"}" --stage dev --service channels
+npm run vf -- call GET /me/openrouter-key --stage dev --service channels
+unset OPENROUTER_KEY
+```
+
+Both calls must return `200`, and the second must show `configured: true`. An access error on either points at KMS or the boundary.
+
+**Common cases.**
+- A step or `GET /channels/{id}/models` fails with `Selected model "..." is missing from your catalog or disabled`: re-enable it with `PUT /models/catalog`, or select another with `PUT /me/models`.
+- A `voice` step fails after changing the speech model: the model probably does not support the channel's `voiceId` (default `onyx`). Change the voice in the bible or select another model.
+- A replaced or compromised user key: revoke it at OpenRouter, then `PUT` the new one. Warm Lambdas may use the old one for up to 5 minutes.
+- `GET /models` and the channel override do not list image-only or speech models (this predates the catalog); add those through `PUT /models/catalog`.
+
 ## Auth Lockout (`PreAuthentication failed`)
 
 1. Confirm your email is present in SSM `/vf/<stage>/auth/allowed-emails`:

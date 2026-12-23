@@ -305,6 +305,13 @@ export function buildPermissionsBoundary(accountId: string, region: string): Iam
           `arn:aws:secretsmanager:${region}:${acct}:secret:vf/*`,
         ],
       },
+      // User-owned provider keys: workload roles only, never the deploy roles
+      {
+        Sid: "AllowRuntimeUserSecrets",
+        Effect: "Allow",
+        Action: ["ssm:GetParameter", "ssm:PutParameter"],
+        Resource: [`arn:aws:ssm:${region}:${acct}:parameter/vf-secrets/*`],
+      },
       {
         Sid: "AllowRuntimeLogsMetricsAndFleet",
         Effect: "Allow",

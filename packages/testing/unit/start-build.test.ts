@@ -28,6 +28,8 @@ function makeFakeBuildDeps(sendFn: (cmd: object) => Promise<object>): BuildDeps 
     sfn: { send: sendFn } as object as BuildDeps["sfn"],
     events: {} as BuildDeps["events"],
     stage: "dev",
+    ownerId: "owner-1",
+    userTables: { settings: "settings", catalog: "catalog" },
     resolveKey: async () => undefined,
     videoTable: "VF-Dev-Video",
     channelTable: "VF-Dev-Channel",

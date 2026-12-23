@@ -1,0 +1,42 @@
+// Shared model capability mapping, table schemas, and response contract
+import {
+  capabilityForStep,
+  err,
+  MODEL_CAPABILITIES,
+  ModelCatalogTableSchema,
+  ok,
+  UserSettingsTableSchema,
+  type LayerResponse,
+  type ModelStep,
+  type ModelStepConfig,
+} from "@vf/shared";
+
+// CQRS read model
+import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime/db/index";
+
+// Names of the two tables holding a user's selection and model catalog
+export interface UserModelTables {
+  settings: string;
+  catalog: string;
+}
+
+// Resolve the user's selected model for a step, or null when nothing is selected for its capability
+export async function resolveUserModel(
+  client: DynamoReadClient,
+  tables: UserModelTables,
+  userId: string,
+  step: ModelStep,
+): Promise<LayerResponse<ModelStepConfig | null>> {
+  const settings = await new DynamoReadModel(client, tables.settings, UserSettingsTableSchema).get({ userId });
+  if (!settings.ok) return settings;
+  const modelId = settings.data?.[MODEL_CAPABILITIES[capabilityForStep(step)].field];
+  if (!modelId) return ok(null);
+
+  const entry = await new DynamoReadModel(client, tables.catalog, ModelCatalogTableSchema).get({ owner: userId, modelId });
+  if (!entry.ok) return entry;
+  // Never fall back silently from a model the user picked
+  if (!entry.data?.enabled) {
+    return err("Validation", `Selected model "${modelId}" is missing from your catalog or disabled`);
+  }
+  return ok({ provider: "openrouter", model: modelId, params: {} });
+}

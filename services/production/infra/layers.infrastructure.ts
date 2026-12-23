@@ -14,6 +14,10 @@ export interface ProductionUpstreamConfig {
   channelTableArn: string;
   modelTableName: string;
   modelTableArn: string;
+  modelCatalogTableName: string;
+  modelCatalogTableArn: string;
+  userSettingsTableName: string;
+  userSettingsTableArn: string;
   pitchTableName: string;
   pitchTableArn: string;
   assetsBucket: string;
@@ -48,6 +52,11 @@ export function createProductionLayers(
     .all([region, accountId])
     .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/limits/video-max-usd`));
 
+  // Keys that users store themselves (read-only here; channels writes them)
+  const userKeysArn = $util
+    .all([region, accountId])
+    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf-secrets/${stage}/users/*`));
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ProductionDomain", {
     handler: "domain/domain.handler.handler",
@@ -64,6 +73,8 @@ export function createProductionLayers(
       VIDEO_TABLE_NAME: videoTable.name,
       CHANNEL_TABLE_NAME: upstream.channelTableName,
       MODEL_TABLE_NAME: upstream.modelTableName,
+      MODEL_CATALOG_TABLE_NAME: upstream.modelCatalogTableName,
+      USER_SETTINGS_TABLE_NAME: upstream.userSettingsTableName,
       PITCH_TABLE_NAME: upstream.pitchTableName,
       ASSETS_BUCKET: upstream.assetsBucket,
       EVENT_BUS_NAME: upstream.eventBusName,
@@ -86,6 +97,10 @@ export function createProductionLayers(
         resources: [upstream.channelTableArn, upstream.modelTableArn, upstream.pitchTableArn],
       },
       {
+        actions: ["dynamodb:GetItem"],
+        resources: [upstream.modelCatalogTableArn, upstream.userSettingsTableArn],
+      },
+      {
         actions: ["s3:GetObject", "s3:PutObject"],
         resources: [
           `arn:aws:s3:::${upstream.assetsBucket}/work/*`,
@@ -100,7 +115,7 @@ export function createProductionLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn, openRouterKeyArn, capParamArn],
+        resources: [defaultsParamArn, openRouterKeyArn, capParamArn, userKeysArn],
       },
       {
         actions: ["states:StartExecution"],

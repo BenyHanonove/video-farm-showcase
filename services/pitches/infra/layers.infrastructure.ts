@@ -12,6 +12,10 @@ export interface PitchesUpstreamConfig {
   channelTableArn: string;
   modelTableName: string;
   modelTableArn: string;
+  modelCatalogTableName: string;
+  modelCatalogTableArn: string;
+  userSettingsTableName: string;
+  userSettingsTableArn: string;
   assetsBucket: string;
   eventBusName: string;
   eventBusArn: string;
@@ -32,6 +36,11 @@ export function createPitchesLayers(
     buildSsmParameterArn(r, upstream.accountId, openRouterKeyParam(stage)),
   );
 
+  // Keys that users store themselves (read-only here; channels writes them)
+  const userKeysArn = region.apply((r) =>
+    buildSsmParameterArn(r, upstream.accountId, `/vf-secrets/${stage}/users/*`),
+  );
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("PitchesDomain", {
     handler: "domain/domain.handler.handler",
@@ -48,6 +57,8 @@ export function createPitchesLayers(
       PITCH_TABLE_NAME: pitchTable.name,
       CHANNEL_TABLE_NAME: upstream.channelTableName,
       MODEL_TABLE_NAME: upstream.modelTableName,
+      MODEL_CATALOG_TABLE_NAME: upstream.modelCatalogTableName,
+      USER_SETTINGS_TABLE_NAME: upstream.userSettingsTableName,
       ASSETS_BUCKET: upstream.assetsBucket,
       EVENT_BUS_NAME: upstream.eventBusName,
       STAGE: stage,
@@ -67,12 +78,16 @@ export function createPitchesLayers(
         resources: [upstream.channelTableArn, upstream.modelTableArn],
       },
       {
+        actions: ["dynamodb:GetItem"],
+        resources: [upstream.modelCatalogTableArn, upstream.userSettingsTableArn],
+      },
+      {
         actions: ["s3:PutObject", "s3:GetObject"],
         resources: [`arn:aws:s3:::${upstream.assetsBucket}/pitches/*`],
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn, openRouterKeyArn],
+        resources: [defaultsParamArn, openRouterKeyArn, userKeysArn],
       },
     ],
   });

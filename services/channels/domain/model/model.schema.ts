@@ -30,7 +30,7 @@ export const ModelSettingDtoSchema = z
     model: z.string().min(1),
     params: z.record(z.string(), z.unknown()),
     fallbackModel: z.string().min(1).optional(),
-    source: z.enum(["channel", "default"]).optional(),
+    source: z.enum(["channel", "user", "default"]).optional(),
     timestamp: TimestampSchema.optional(),
   })
   .strict();

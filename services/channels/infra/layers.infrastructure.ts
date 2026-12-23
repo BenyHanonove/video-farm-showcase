@@ -12,6 +12,8 @@ export function createChannelsLayers(
   accountId: string,
   channelTable: aws.dynamodb.Table,
   modelSettingTable: aws.dynamodb.Table,
+  modelCatalogTable: aws.dynamodb.Table,
+  userSettingsTable: aws.dynamodb.Table,
   eventBusName: string,
   eventBusArn: string,
   alertsTopicArn?: Output<string> | string,
@@ -23,6 +25,10 @@ export function createChannelsLayers(
   const openRouterKeyArn = region.apply((r) =>
     buildSsmParameterArn(r, accountId, openRouterKeyParam(stage)),
   );
+  // User-owned keys live outside /vf, so the CI deploy roles cannot read them
+  const userKeysArn = region.apply((r) =>
+    buildSsmParameterArn(r, accountId, `/vf-secrets/${stage}/users/*`),
+  );
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ChannelsDomain", {
@@ -31,7 +37,7 @@ export function createChannelsLayers(
     memory: "256 MB",
   });
 
-  // Infrastructure adapter: owned tables, SSM defaults read, and EventBridge publish
+  // Infrastructure adapter: owned tables, SSM defaults read, user key storage, and EventBridge publish
   const infraFn = new sst.aws.Function("ChannelsInfrastructure", {
     handler: "infrastructure/index.handler",
     timeout: "120 seconds",
@@ -39,6 +45,8 @@ export function createChannelsLayers(
     environment: {
       CHANNEL_TABLE_NAME: channelTable.name,
       MODEL_TABLE_NAME: modelSettingTable.name,
+      MODEL_CATALOG_TABLE_NAME: modelCatalogTable.name,
+      USER_SETTINGS_TABLE_NAME: userSettingsTable.name,
       EVENT_BUS_NAME: eventBusName,
       STAGE: stage,
     },
@@ -50,11 +58,15 @@ export function createChannelsLayers(
           "dynamodb:UpdateItem",
           "dynamodb:Query",
         ],
-        resources: [channelTable.arn, modelSettingTable.arn],
+        resources: [channelTable.arn, modelSettingTable.arn, modelCatalogTable.arn, userSettingsTable.arn],
       },
       {
         actions: ["ssm:GetParameter"],
         resources: [defaultsParamArn, openRouterKeyArn],
+      },
+      {
+        actions: ["ssm:GetParameter", "ssm:PutParameter"],
+        resources: [userKeysArn],
       },
     ],
   });

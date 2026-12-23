@@ -6,7 +6,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type ModelStep, type ModelStepConfig, type ProviderName, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type JsonValue, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
@@ -57,18 +57,24 @@ const events = new EventBridgeClient({});
 const pitchTable = process.env[EnvKey.PitchTableName] ?? "";
 const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
 const modelTable = process.env[EnvKey.ModelTableName] ?? "";
+const userTables = {
+  settings: process.env[EnvKey.UserSettingsTableName] ?? "",
+  catalog: process.env[EnvKey.ModelCatalogTableName] ?? "",
+};
 const assetsBucket = process.env[EnvKey.AssetsBucket] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
 const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
-const resolveKey = (provider: ProviderName) => resolveProviderKey(provider, stage, cachedSecretReader);
+// Key resolver for the calling user (own key, else the stage key)
+const keyResolverFor = (ctx: RequestContext) => (provider: ProviderName) =>
+  resolveProviderKey(provider, stage, cachedSecretReader, ctx.ownerId);
 
 // Composition root for vf-[dev-]pitches-infrastructure
 export const handler = createLayerHandler({
   "channelRead.get": (payload, ctx) => readChannelUpstream(doc, channelTable, (payload as { id: string }).id, ctx),
   "modelRead.resolveStep": (payload, ctx) => {
     const p = payload as { channelId: string; step: ModelStep };
-    return resolveModelUpstream(doc, ssm, modelTable, stage, p.channelId, p.step, ctx.ownerId);
+    return resolveModelUpstream(doc, ssm, modelTable, stage, p.channelId, p.step, ctx.ownerId, userTables);
   },
   "pitchRepo.createPlaceholders": (payload, ctx) => {
     const p = payload as { channelId: string; count: number };
@@ -111,19 +117,19 @@ export const handler = createLayerHandler({
     approvePitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp?: number }, ctx),
   "pitchRepo.reject": (payload, ctx) =>
     rejectPitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp?: number; reason?: string }, ctx),
-  "ai.generatePitches": (payload) =>
+  "ai.generatePitches": (payload, ctx) =>
     aiGeneratePitches(
       payload as { bible: JsonValue | object; existingTopics: string[]; count: number; hint?: string; setting: ModelStepConfig },
-      resolveKey,
+      keyResolverFor(ctx),
     ),
-  "ai.revisePitch": (payload) =>
-    aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; setting: ModelStepConfig }, resolveKey),
-  "ai.generateConceptThumb": (payload) =>
+  "ai.revisePitch": (payload, ctx) =>
+    aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; setting: ModelStepConfig }, keyResolverFor(ctx)),
+  "ai.generateConceptThumb": (payload, ctx) =>
     aiGenerateConceptThumb(
       s3,
       assetsBucket,
       payload as { channelId: string; pitchId: string; revision: number; prompt: string; setting: ModelStepConfig },
-      resolveKey,
+      keyResolverFor(ctx),
     ),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue | object };

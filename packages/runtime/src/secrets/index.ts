@@ -5,6 +5,7 @@ import {
   DEFAULT_SECRET_TTL_MS,
   openRouterKeyParam,
   resolveProviderKey,
+  userOpenRouterKeyParam,
   type SecureReader,
   type SsmSendClient,
 } from "@vf/runtime/secrets/src/secrets.helper";
@@ -15,5 +16,6 @@ export {
   DEFAULT_SECRET_TTL_MS,
   openRouterKeyParam,
   resolveProviderKey,
+  userOpenRouterKeyParam,
 };
 export type { SecureReader, SsmSendClient };

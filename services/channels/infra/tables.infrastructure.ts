@@ -4,10 +4,12 @@ import * as aws from "@pulumi/aws";
 // Shared stage type
 import type { Stage } from "@vf/shared";
 
-// Provision Channel and ModelSetting DynamoDB tables and publish identifiers to SSM
+// Provision Channel, ModelSetting, ModelCatalog, and UserSettings DynamoDB tables and publish identifiers to SSM
 export function createChannelsTables(stage: Stage, isLive: boolean) {
   const channelTableName = isLive ? "VF-Channel" : "VF-Dev-Channel";
   const modelTableName = isLive ? "VF-ModelSetting" : "VF-Dev-ModelSetting";
+  const catalogTableName = isLive ? "VF-ModelCatalog" : "VF-Dev-ModelCatalog";
+  const userSettingsTableName = isLive ? "VF-UserSettings" : "VF-Dev-UserSettings";
 
   // Main channel table with composite key (owner, id) and name# guard items
   const channelTable = new aws.dynamodb.Table("ChannelTable", {
@@ -33,6 +35,30 @@ export function createChannelsTables(stage: Stage, isLive: boolean) {
       { name: "channelId", type: "S" },
       { name: "step", type: "S" },
     ],
+    deletionProtectionEnabled: isLive,
+    pointInTimeRecovery: { enabled: isLive },
+  });
+
+  // Per-user OpenRouter model catalog (PK owner, SK modelId)
+  const modelCatalogTable = new aws.dynamodb.Table("ModelCatalogTable", {
+    name: catalogTableName,
+    billingMode: "PAY_PER_REQUEST",
+    hashKey: "owner",
+    rangeKey: "modelId",
+    attributes: [
+      { name: "owner", type: "S" },
+      { name: "modelId", type: "S" },
+    ],
+    deletionProtectionEnabled: isLive,
+    pointInTimeRecovery: { enabled: isLive },
+  });
+
+  // Per-user active model selection and key flag (PK userId)
+  const userSettingsTable = new aws.dynamodb.Table("UserSettingsTable", {
+    name: userSettingsTableName,
+    billingMode: "PAY_PER_REQUEST",
+    hashKey: "userId",
+    attributes: [{ name: "userId", type: "S" }],
     deletionProtectionEnabled: isLive,
     pointInTimeRecovery: { enabled: isLive },
   });
@@ -63,5 +89,30 @@ export function createChannelsTables(stage: Stage, isLive: boolean) {
     overwrite: true,
   });
 
-  return { channelTable, modelSettingTable };
+  new aws.ssm.Parameter("SsmModelCatalogTableName", {
+    name: `/vf/${stage}/channels/tables/model-catalog/name`,
+    type: "String",
+    value: modelCatalogTable.name,
+    overwrite: true,
+  });
+  new aws.ssm.Parameter("SsmModelCatalogTableArn", {
+    name: `/vf/${stage}/channels/tables/model-catalog/arn`,
+    type: "String",
+    value: modelCatalogTable.arn,
+    overwrite: true,
+  });
+  new aws.ssm.Parameter("SsmUserSettingsTableName", {
+    name: `/vf/${stage}/channels/tables/user-settings/name`,
+    type: "String",
+    value: userSettingsTable.name,
+    overwrite: true,
+  });
+  new aws.ssm.Parameter("SsmUserSettingsTableArn", {
+    name: `/vf/${stage}/channels/tables/user-settings/arn`,
+    type: "String",
+    value: userSettingsTable.arn,
+    overwrite: true,
+  });
+
+  return { channelTable, modelSettingTable, modelCatalogTable, userSettingsTable };
 }

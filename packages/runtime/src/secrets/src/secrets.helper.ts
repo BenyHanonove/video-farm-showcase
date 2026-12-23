@@ -72,21 +72,35 @@ export function openRouterKeyParam(stage: Stage): string {
   return `/vf/${stage}/openrouter/api-key`;
 }
 
-// Resolve the provider API key (undefined for mock; cached SSM SecureString for openrouter)
+// Return the SSM SecureString parameter name of one user's own key (outside /vf, so deploy roles cannot read it)
+export function userOpenRouterKeyParam(stage: Stage, userId: string): string {
+  if (!/^[A-Za-z0-9-]+$/.test(userId)) {
+    throw new Error("Invalid user id for the OpenRouter key parameter");
+  }
+  return `/vf-secrets/${stage}/users/${userId}/openrouter-key`;
+}
+
+// Resolve the provider API key (undefined for mock; the user's own key, else the stage key, for openrouter)
 export async function resolveProviderKey(
   provider: ProviderName,
   stage: Stage,
   read?: SecureReader,
+  userId?: string,
 ): Promise<string | undefined> {
   if (provider === "mock") {
     return undefined;
   }
 
-  const name = openRouterKeyParam(stage);
   if (!read && !defaultCachedReader) {
     defaultCachedReader = createCachedReader(createSsmSecureReader());
   }
   const reader = read ?? defaultCachedReader!;
+  if (userId !== undefined) {
+    const userKey = (await reader(userOpenRouterKeyParam(stage, userId)))?.trim();
+    if (userKey) return userKey;
+  }
+
+  const name = openRouterKeyParam(stage);
   const raw = await reader(name);
   const value = raw?.trim();
   if (!value) {

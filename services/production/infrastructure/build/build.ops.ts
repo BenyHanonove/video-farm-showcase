@@ -28,7 +28,7 @@ import {
   type RequestContext,
   type Stage,
 } from "@vf/shared";
-import { DynamoReadModel, DynamoWriteModel } from "@vf/runtime";
+import { DynamoReadModel, DynamoWriteModel, resolveUserModel, type UserModelTables } from "@vf/runtime";
 import {
   buildMetadataPrompt,
   buildResearchPrompt,
@@ -111,6 +111,9 @@ export interface BuildDeps {
   sfn: SFNClient;
   events: EventBridgeClient;
   stage: Stage;
+  // User the run belongs to: selects the model and the provider key
+  ownerId: string;
+  userTables: UserModelTables;
   videoTable: string;
   channelTable: string;
   modelTable: string;
@@ -197,26 +200,30 @@ export function parseStepConfig(
   return result;
 }
 
-// Resolve a model step from upstream ModelSetting or SSM default (cross-service read-only)
-async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep): Promise<ModelStepConfig> {
+// Resolve a model step from upstream ModelSetting, then the user's selection, then the SSM default (cross-service read-only)
+async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep): Promise<LayerResponse<ModelStepConfig>> {
   const modelRead = new DynamoReadModel(deps.doc, deps.modelTable, ModelReadTableSchema);
   const res = await modelRead.get({ channelId, step });
-  if (res.ok && res.data) {
+  if (!res.ok) return res;
+  if (res.data) {
     const r = res.data;
     if (r.provider === "mock" && deps.stage === "live") {
       throw new ConfigError(`Mock provider is not allowed in live stage for step "${step}"`, [step]);
     }
-    return {
+    return ok({
       provider: r.provider,
       model: r.model,
       params: (r.params as JsonObject | undefined) ?? {},
       ...(typeof r.fallbackModel === "string" && r.fallbackModel.trim() !== ""
         ? { fallbackModel: r.fallbackModel }
         : {}),
-    };
+    });
   }
+  const selected = await resolveUserModel(deps.doc, deps.userTables, deps.ownerId, step);
+  if (!selected.ok) return selected;
+  if (selected.data) return ok(selected.data);
   const param = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/defaults/${step}` }));
-  return parseStepConfig(param.Parameter?.Value, step, deps.stage);
+  return ok(parseStepConfig(param.Parameter?.Value, step, deps.stage));
 }
 
 // Resolve a step's model config and provider bundle; configuration problems become Upstream errors without leaking parameter names
@@ -227,7 +234,9 @@ async function prepareStep(
 ): Promise<LayerResponse<{ setting: ModelStepConfig; providers: ProviderBundle }>> {
   let setting: ModelStepConfig;
   try {
-    setting = await resolveStep(deps, channelId, step);
+    const resolved = await resolveStep(deps, channelId, step);
+    if (!resolved.ok) return resolved;
+    setting = resolved.data;
   } catch (error) {
     if (error instanceof ConfigError) return err("Upstream", error.message);
     throw error;

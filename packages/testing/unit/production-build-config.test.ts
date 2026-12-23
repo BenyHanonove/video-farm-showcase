@@ -28,6 +28,8 @@ function makeDeps(resolveKey: BuildDeps["resolveKey"], seenKeys: Array<string | 
     sfn: {} as BuildDeps["sfn"],
     events: {} as BuildDeps["events"],
     stage: "dev",
+    ownerId: "owner-1",
+    userTables: { settings: "settings", catalog: "catalog" },
     resolveKey,
     videoTable: "v",
     channelTable: "c",
