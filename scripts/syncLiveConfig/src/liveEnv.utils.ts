@@ -67,12 +67,17 @@ function requirePassword(env: ReadonlyMap<string, string>, name: string): string
   }
 }
 
+// The only value the pipeline exports: the deploy needs it before the full config is applied
+export function readAlertEmail(env: ReadonlyMap<string, string>): string {
+  return requireEmail(env, "ALERT_EMAIL");
+}
+
 // Validate every variable and build the live configuration before anything is written
 export function buildLiveConfig(env: ReadonlyMap<string, string>): LiveConfig {
   const email = requireEmail(env, "VF_EMAIL");
   const password = requirePassword(env, "VF_PASSWORD");
   const openRouterKey = requireVar(env, "OPENROUTER_API_KEY");
-  const alertEmail = requireEmail(env, "ALERT_EMAIL");
+  const alertEmail = readAlertEmail(env);
 
   const chat = { provider: "openrouter", model: requireVar(env, "CHAT_MODEL"), params: {} };
   const image = { provider: "openrouter", model: requireVar(env, "IMAGE_MODEL"), params: {} };

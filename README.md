@@ -52,7 +52,7 @@ npm run pipeline
    AWS_PROFILE=<your-admin-profile> AWS_REGION=eu-west-1 GITHUB_REPO=<owner/repo> AWS_ACCOUNT_ID=<account-id> \
      npx tsx scripts/bootstrapCi/index.ts
    ```
-   - Save printed `AWS_ROLE_DEV` (`gha-vf-dev`) and `AWS_ROLE_LIVE` (`gha-vf-live`) as GitHub repository variables, and set repository variable `ALERT_EMAIL` (used by `deploy-live` for AWS Budget and CloudWatch alarm notifications).
+   - Save printed `AWS_ROLE_DEV` (`gha-vf-dev`) and `AWS_ROLE_LIVE` (`gha-vf-live`) as GitHub repository variables. Live configuration, including `ALERT_EMAIL` (AWS Budget and CloudWatch alarm notifications), comes from the `LIVE_ENV` secret of the `production` environment (see [docs/RUNBOOK.md](docs/RUNBOOK.md)); on `live`, the pipeline also does the manual steps 3 and 5 below, except MFA enrollment and OAuth secrets.
    - No `E2E_EMAIL` or `E2E_PASSWORD` secrets are needed: dev lifecycle tests create ephemeral `e2e-*@example.com` Cognito users, temporarily append them to `/vf/dev/auth/allowed-emails`, and delete them plus restore the allowlist in teardown (`npm run clean:dev` also sweeps any stale ephemeral users older than 1 hour).
    - After the first bootstrap, verify that manually dispatching `deploy.yml` from a non-`main` branch cannot assume `gha-vf-dev` or `gha-vf-live` (see [docs/CI-IAM.md](docs/CI-IAM.md)).
 3. **OWNER ACTION — Create single admin user & enroll TOTP MFA (per stage, after `vf-core` deploys)**:
@@ -67,7 +67,7 @@ npm run pipeline
    AWS_REGION=eu-west-1 npx tsx scripts/enrollMfa/index.ts --stage live
    ```
 4. **OWNER ACTION — Alerts, monthly budget, and SNS confirmation**:
-   - Set `ALERT_EMAIL` in the deploy environment (`ALERT_EMAIL` is required on `live`, optional on `dev`) and optionally override the monthly AWS Budget limit via `BUDGET_MONTHLY_USD` (positive decimal up to `10000`; defaults to `150` USD on `live`, `20` USD on `dev`; redeploy `vf-core` to change). Alerts fire at 50%/80%/100% ACTUAL and 100% FORECASTED spend.
+   - Set `ALERT_EMAIL` (in the `LIVE_ENV` secret for `live`, in the deploying shell otherwise; it is required on `live`, optional on `dev`) and optionally override the monthly AWS Budget limit via `BUDGET_MONTHLY_USD` (positive decimal up to `10000`; defaults to `150` USD on `live`, `20` USD on `dev`; redeploy `vf-core` to change). Alerts fire at 50%/80%/100% ACTUAL and 100% FORECASTED spend.
    - **Confirm SNS subscriptions**: after `vf-core` deploys, AWS SNS sends confirmation emails for `vf-<stage>-alerts` and `vf-<stage>-budget-alerts` to `ALERT_EMAIL`. Subscriptions stay pending and deliver no alerts until you click both confirmation links.
 5. **OWNER ACTION — OpenRouter API key, spend cap, live model defaults, and OAuth secrets (per stage)**:
    - In the OpenRouter dashboard, set a strict **OpenRouter credit limit** on the API key (OpenRouter spend is outside AWS Budgets).

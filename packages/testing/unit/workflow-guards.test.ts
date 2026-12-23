@@ -40,6 +40,13 @@ function splitWorkflowJobs(content: string): { header: string; jobs: Record<stri
   return { header, jobs };
 }
 
+// Steps of the deploy-live job, one string per list item
+function liveSteps(): string[] {
+  const job = splitWorkflowJobs(readWorkflow("deploy.yml")).jobs["deploy-live"];
+  assert.ok(job, "expected deploy-live job");
+  return job.split(/^ {6}- /m).slice(1);
+}
+
 describe("GitHub Actions workflow security guards", () => {
   it("every uses: is pinned to a 40-char sha", () => {
     for (const file of ["ci.yml", "deploy.yml"]) {
@@ -115,14 +122,39 @@ describe("GitHub Actions workflow security guards", () => {
     }
   });
 
-  it("deploy-live passes ALERT_EMAIL", () => {
-    const { jobs } = splitWorkflowJobs(readWorkflow("deploy.yml"));
-    assert.ok(jobs["deploy-live"], "expected deploy-live job");
+  it("deploy-live reads the alert email from LIVE_ENV before the deploy", () => {
+    const steps = liveSteps();
+    const read = steps.findIndex((step) => step.includes("name: Read alert email"));
+    const deploy = steps.findIndex((step) => step.includes("npm run deploy:stage -- --stage live"));
+    assert.ok(read >= 0 && read < deploy, "Read alert email must run before the live deploy");
     assert.match(
-      jobs["deploy-live"],
-      /ALERT_EMAIL:\s*\$\{\{\s*vars\.ALERT_EMAIL\s*\}\}/,
-      "deploy-live must pass vars.ALERT_EMAIL",
+      steps[read]!,
+      /run: npx tsx scripts\/syncLiveConfig\/index\.ts --print-alert-email >> "\$GITHUB_ENV"/,
     );
+    assert.equal(readWorkflow("deploy.yml").includes("vars.ALERT_EMAIL"), false);
+  });
+
+  it("deploy-live syncs the live config between the deploy and the smoke test", () => {
+    const steps = liveSteps();
+    const credentials = steps.findIndex((step) => step.includes("configure-aws-credentials@"));
+    const deploy = steps.findIndex((step) => step.includes("npm run deploy:stage -- --stage live"));
+    const sync = steps.findIndex((step) => step.includes("name: Sync live config"));
+    const smoke = steps.findIndex((step) => step.includes("name: Post-deploy smoke test"));
+    assert.ok(credentials >= 0 && credentials < deploy && deploy < sync && sync < smoke);
+    assert.match(steps[sync]!, /run: npx tsx scripts\/syncLiveConfig\/index\.ts\s*$/m);
+  });
+
+  it("LIVE_ENV reaches only the two steps that need it", () => {
+    const withSecret = liveSteps().filter((step) => step.includes("secrets.LIVE_ENV"));
+    assert.deepEqual(
+      withSecret.map((step) => /name: (.+)/.exec(step)?.[1]),
+      ["Read alert email", "Sync live config"],
+    );
+    for (const step of withSecret) {
+      assert.match(step, /env:\s*\n\s+LIVE_ENV: \$\{\{ secrets\.LIVE_ENV \}\}/);
+    }
+    const all = readWorkflow("deploy.yml") + readWorkflow("ci.yml");
+    assert.equal(all.match(/secrets\.LIVE_ENV/g)?.length, 2);
   });
 
   it("ci.yml declares read-only permissions", () => {

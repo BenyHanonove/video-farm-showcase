@@ -64,9 +64,9 @@ Execute these steps in order using your own local admin AWS profile (never from 
 2. **Set GitHub repository variables** (Settings -> Secrets and variables -> Actions -> Variables):
    - `AWS_ROLE_DEV` = printed `gha-vf-dev` role ARN
    - `AWS_ROLE_LIVE` = printed `gha-vf-live` role ARN
-   - `ALERT_EMAIL` = owner alert email address (required by `vf-core` live alarms and budget)
    - Remove legacy `E2E_EMAIL` / `E2E_PASSWORD` repository secrets if previously created; scope any future dev-only secrets strictly to the `dev` GitHub environment.
 3. **Configure GitHub environments and branch protection:**
+   - Environment `production`: add the secret `LIVE_ENV` (live configuration, including `ALERT_EMAIL`; see [RUNBOOK](RUNBOOK.md)).
    - Environment `dev`: Deployment branches = **Selected branches -> `main` only**; no required reviewers.
    - Environment `production`: Deployment branches = **Selected branches -> `main` only**; required reviewers = owner ("prevent self-review" off).
    - Branch protection on `main`: require status check `CI / verify` and CODEOWNERS review (`.github/CODEOWNERS`).

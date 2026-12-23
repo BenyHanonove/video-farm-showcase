@@ -96,7 +96,6 @@ jobs:
     env:
       CI: "true"
       AWS_REGION: eu-west-1
-      ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,7 +109,15 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_LIVE }}
           aws-region: eu-west-1
+      - name: Read alert email
+        run: npx tsx scripts/syncLiveConfig/index.ts --print-alert-email >> "$GITHUB_ENV"
+        env:
+          LIVE_ENV: ${{ secrets.LIVE_ENV }}
       - run: npm run deploy:stage -- --stage live
+      - name: Sync live config
+        run: npx tsx scripts/syncLiveConfig/index.ts
+        env:
+          LIVE_ENV: ${{ secrets.LIVE_ENV }}
       - name: Post-deploy smoke test
         id: smoke
         run: npm run test:smoke -- --stage live
