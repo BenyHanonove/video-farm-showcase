@@ -17,8 +17,15 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 import { TimeoutError } from "@vf/runtime";
 import { ConfigError, EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
 import { finalVideoKey } from "@vf/production/domain/keys.domain";
-import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
-import { MAX_MEDIA_BYTES, imageFileName, sniffAudio, validateManifest } from "@vf/production/worker/manifest.validation";
+import { buildJoinArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
+import {
+  MAX_CLIP_BYTES,
+  MAX_MEDIA_BYTES,
+  imageFileName,
+  sniffAudio,
+  sniffVideo,
+  validateManifest,
+} from "@vf/production/worker/manifest.validation";
 import {
   runWorkerLoop,
   type RawQueueMessage,
@@ -419,6 +426,16 @@ function startWorker(): void {
     triggerShutdown("unhandledRejection");
   });
 
+  // Download one manifest asset, refusing oversized objects before and after reading the body
+  async function fetchMedia(key: string, maxBytes: number, label: string): Promise<Uint8Array> {
+    const res = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
+    const tooBig = `Validation: ${label} exceeds ${maxBytes} bytes`;
+    if (typeof res.ContentLength === "number" && res.ContentLength > maxBytes) throw new Error(tooBig);
+    const bytes = await res.Body!.transformToByteArray();
+    if (bytes.byteLength > maxBytes) throw new Error(tooBig);
+    return bytes;
+  }
+
   async function renderManifest(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string> {
     const jobRes = await doc.send(
       new GetCommand({ TableName: RENDER_JOB_TABLE, Key: { id: msg.jobId } }),
@@ -475,69 +492,64 @@ function startWorker(): void {
         logger.warn("Overlay font file missing; rendering without overlay text", { fontFile });
       }
 
-      const clipPaths: string[] = [];
+      // Render each scene without text; its inputs are deleted at once so clips do not pile up on disk
+      const segments: Array<{ path: string; frames: number; overlayText: string; textFilePath: string }> = [];
       for (const scene of manifest.scenes) {
         const audPath = join(workDir, `${scene.no}.mp3`);
-        const clipPath = join(workDir, `${scene.no}.mp4`);
-        const textPath = join(workDir, `${scene.no}.txt`);
+        const segmentPath = join(workDir, `${scene.no}.mov`);
 
-        const img = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.imageKey }));
-        if (typeof img.ContentLength === "number" && img.ContentLength > MAX_MEDIA_BYTES) {
-          throw new Error(`Validation: scene ${scene.no} image exceeds ${MAX_MEDIA_BYTES} bytes`);
-        }
-        const imgBytes = await img.Body!.transformToByteArray();
-        if (imgBytes.byteLength > MAX_MEDIA_BYTES) {
-          throw new Error(`Validation: scene ${scene.no} image exceeds ${MAX_MEDIA_BYTES} bytes`);
-        }
-        const imgName = imageFileName(scene.no, imgBytes);
-        if (!imgName) {
-          throw new Error(`Validation: scene ${scene.no} image is not a PNG or JPEG`);
+        let mediaPath: string;
+        if (scene.visual === "video") {
+          const bytes = await fetchMedia(scene.clipKey, MAX_CLIP_BYTES, `scene ${scene.no} clip`);
+          if (!sniffVideo(bytes)) {
+            throw new Error(`Validation: scene ${scene.no} clip is not an MP4`);
+          }
+          mediaPath = join(workDir, `${scene.no}.clip.mp4`);
+          writeFileSync(mediaPath, bytes);
+        } else {
+          const bytes = await fetchMedia(scene.imageKey, MAX_MEDIA_BYTES, `scene ${scene.no} image`);
+          const imgName = imageFileName(scene.no, bytes);
+          if (!imgName) {
+            throw new Error(`Validation: scene ${scene.no} image is not a PNG or JPEG`);
+          }
+          mediaPath = join(workDir, imgName);
+          writeFileSync(mediaPath, bytes);
         }
 
-        const aud = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: scene.audioKey }));
-        if (typeof aud.ContentLength === "number" && aud.ContentLength > MAX_MEDIA_BYTES) {
-          throw new Error(`Validation: scene ${scene.no} audio exceeds ${MAX_MEDIA_BYTES} bytes`);
-        }
-        const audBytes = await aud.Body!.transformToByteArray();
-        if (audBytes.byteLength > MAX_MEDIA_BYTES) {
-          throw new Error(`Validation: scene ${scene.no} audio exceeds ${MAX_MEDIA_BYTES} bytes`);
-        }
+        const audBytes = await fetchMedia(scene.audioKey, MAX_MEDIA_BYTES, `scene ${scene.no} audio`);
         if (!sniffAudio(audBytes)) {
           throw new Error(`Validation: scene ${scene.no} audio is not a valid MP3`);
         }
-
-        const imgPath = join(workDir, imgName);
-        writeFileSync(imgPath, Buffer.from(imgBytes));
-        writeFileSync(audPath, Buffer.from(audBytes));
+        writeFileSync(audPath, audBytes);
 
         const durationSec = await probeDurationSec(audPath, { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal });
-        const plan = buildFfmpegArgs({
-          imagePath: imgPath,
+        const plan = buildSegmentArgs({
+          visual: scene.visual,
+          mediaPath,
           audioPath: audPath,
-          outputPath: clipPath,
+          outputPath: segmentPath,
           durationSec,
-          overlayText: scene.overlayText,
-          textFilePath: usableFont ? textPath : undefined,
-          fontFile: usableFont,
         });
-        if (plan.textFile) {
-          writeFileSync(plan.textFile.path, plan.textFile.contents, "utf8");
-        }
         await runFfmpeg(plan.args, { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal, workDir });
-        clipPaths.push(clipPath);
+        rmSync(mediaPath);
+        rmSync(audPath);
+        segments.push({
+          path: segmentPath,
+          frames: plan.frames,
+          overlayText: scene.overlayText,
+          textFilePath: join(workDir, `${scene.no}.txt`),
+        });
       }
 
-      const concatFile = join(workDir, "concat.txt");
-      writeFileSync(
-        concatFile,
-        clipPaths.map((p) => `file '${escapeConcatPath(p)}'`).join("\n"),
-        "utf8",
-      );
+      const concatPath = join(workDir, "concat.txt");
+      writeFileSync(concatPath, segments.map((s) => `file '${escapeConcatPath(s.path)}'`).join("\n"), "utf8");
       const finalPath = join(workDir, "final.mp4");
-      await runFfmpeg(
-        ["-y", "-f", "concat", "-safe", "0", "-i", concatFile, "-c", "copy", finalPath],
-        { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal, workDir },
-      );
+      const joinPlan = buildJoinArgs({ concatPath, outputPath: finalPath, fontFile: usableFont, scenes: segments });
+      for (const file of joinPlan.textFiles) {
+        writeFileSync(file.path, file.contents, "utf8");
+      }
+      // Re-encodes the whole video, so only the render deadline bounds it
+      await runFfmpeg(joinPlan.args, { timeoutMs: RENDER_MAX_MS, signal: effectiveSignal, workDir });
 
       const outputKey = finalVideoKey(manifest.channelId, manifest.videoId);
       const upload = new Upload({

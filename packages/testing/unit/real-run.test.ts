@@ -14,7 +14,7 @@ import { OpenRouterChatProvider, type FetchLike } from "@vf/providers";
 // Code under test
 import { buildFinalize, buildPlanScenesDraft, buildScript } from "@vf/production/infrastructure/build/build.ops";
 import { DEFAULT_LAMBDA_TIMEOUT_SECONDS } from "@vf/production/infra/workflow.infrastructure";
-import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
+import { buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import { imageFileName } from "@vf/production/worker/manifest.validation";
 
 // Build-step fakes
@@ -170,8 +170,8 @@ describe("JPEG scene images", () => {
       const bytes = readFileSync(source);
       const image = join(dir, imageFileName(1, bytes)!);
       writeFileSync(image, bytes);
-      const output = join(dir, "out.mp4");
-      execFileSync("ffmpeg", buildFfmpegArgs({ imagePath: image, audioPath: audio, outputPath: output, durationSec: 1 }).args, {
+      const output = join(dir, "out.mov");
+      execFileSync("ffmpeg", buildSegmentArgs({ visual: "image", mediaPath: image, audioPath: audio, outputPath: output, durationSec: 1 }).args, {
         stdio: "ignore",
         timeout: 60_000,
       });

@@ -41,6 +41,8 @@ export function buildUserData(input: RenderUserDataInput): string {
     `RENDER_JOB_TABLE_NAME=${jobTable}`,
     `VIDEO_TABLE_NAME=${videoTable}`,
     "RENDER_MAX_SECONDS=5400",
+    // /tmp is held in RAM on this AMI; segments and clips need the disk
+    "TMPDIR=/var/tmp",
     "VF_FONT_FILE=/opt/vf-worker/fonts/DejaVuSans.ttf",
     "EOF",
     "chown vfworker:vfworker /etc/vf-worker.env",

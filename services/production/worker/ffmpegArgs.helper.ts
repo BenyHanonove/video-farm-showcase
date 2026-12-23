@@ -18,11 +18,6 @@ function stripUnsafeOverlayChars(text: string): string {
   return out;
 }
 
-export interface FfmpegScenePlan {
-  args: string[];
-  textFile?: { path: string; contents: string };
-}
-
 // Validate a worker-generated path before embedding it in an ffmpeg filter expression
 export function assertSafePath(path: string): string {
   if (!SAFE_PATH_RE.test(path) || path.includes("..")) {
@@ -41,79 +36,123 @@ export function sanitizeOverlayText(raw: string | undefined): string {
   return [...cleaned].slice(0, MAX_OVERLAY_CHARS).join("");
 }
 
-// Build FFmpeg arguments for a single 1920x1080 30fps H.264/AAC scene clip using textfile overlays
-export function buildFfmpegArgs(input: {
-  imagePath: string;
+const FPS = 30;
+const BASE_ARGS = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y"];
+const LOCAL_ONLY = ["-protocol_whitelist", "file"];
+const FILL_FRAME = "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1";
+
+// One 1920x1080 30fps segment without text: zoomed image or clip (held on its last frame) under the narration.
+// PCM audio and a whole number of frames keep segments the exact same length, so the join cannot drift.
+export function buildSegmentArgs(input: {
+  visual: "image" | "video";
+  mediaPath: string;
   audioPath: string;
   outputPath: string;
   durationSec: number;
-  overlayText?: string;
-  textFilePath?: string;
-  fontFile?: string;
-}): FfmpegScenePlan {
+}): { args: string[]; frames: number } {
   // No upper bound: narration must never be cut (the render deadline bounds runaway jobs)
   if (!Number.isFinite(input.durationSec)) {
     throw new Error(`Validation: scene duration is not finite: ${input.durationSec}`);
   }
-  const safeDuration = Math.max(1, input.durationSec);
-  const frames = Math.max(1, Math.round(safeDuration * 30));
-  const filters = [
-    "scale=1920:1080:force_original_aspect_ratio=increase",
-    "crop=1920:1080",
-    `zoompan=z='min(zoom+0.0005,1.08)':d=${frames}:s=1920x1080:fps=30`,
-  ];
-
-  const sanitized = sanitizeOverlayText(input.overlayText);
-  let textFile: { path: string; contents: string } | undefined;
-  if (sanitized && input.textFilePath && input.fontFile) {
-    const safeTextFile = assertSafePath(input.textFilePath);
-    const safeFontFile = assertSafePath(input.fontFile);
-    textFile = { path: safeTextFile, contents: sanitized };
-    filters.push(
-      `drawtext=textfile=${safeTextFile}:expansion=none:fontfile=${safeFontFile}:fontcolor=white:fontsize=56:box=1:boxcolor=black@0.45:x=(w-text_w)/2:y=h-140`,
-    );
-  }
+  const frames = Math.ceil(Math.max(1, input.durationSec) * FPS);
+  const isImage = input.visual === "image";
+  const filter = isImage
+    ? `${FILL_FRAME},zoompan=z='min(zoom+0.0005,1.08)':d=${frames}:s=1920x1080:fps=${FPS}`
+    : `setpts=PTS-STARTPTS,${FILL_FRAME},fps=${FPS},tpad=stop=-1:stop_mode=clone`;
+  const media = isImage ? ["-f", "image2", "-loop", "1"] : ["-f", "mov"];
 
   return {
+    frames,
     args: [
-      "-nostdin",
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-y",
-      "-protocol_whitelist",
-      "file",
-      "-f",
-      "image2",
-      "-loop",
-      "1",
+      ...BASE_ARGS,
+      ...LOCAL_ONLY,
+      ...media,
       "-i",
-      input.imagePath,
-      "-protocol_whitelist",
-      "file",
+      input.mediaPath,
+      ...LOCAL_ONLY,
       "-i",
       input.audioPath,
       "-vf",
-      filters.join(","),
+      filter,
+      "-af",
+      "apad",
+      // Only the picture's video stream: some clips carry their own audio
       "-map",
       "0:v:0",
       "-map",
       "1:a:0",
+      "-frames:v",
+      String(frames),
       "-t",
-      String(safeDuration),
+      String(frames / FPS),
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "16",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "pcm_s16le",
+      "-ar",
+      "48000",
+      "-ac",
+      "2",
+      input.outputPath,
+    ],
+  };
+}
+
+// Join the segments and, in the same pass, draw each scene's text only during that scene
+export function buildJoinArgs(input: {
+  concatPath: string;
+  outputPath: string;
+  fontFile?: string;
+  scenes: Array<{ frames: number; overlayText: string; textFilePath: string }>;
+}): { args: string[]; textFiles: Array<{ path: string; contents: string }> } {
+  const textFiles: Array<{ path: string; contents: string }> = [];
+  const filters: string[] = [];
+  let startFrame = 0;
+  for (const scene of input.scenes) {
+    const endFrame = startFrame + scene.frames;
+    const contents = sanitizeOverlayText(scene.overlayText);
+    if (contents && input.fontFile) {
+      const path = assertSafePath(scene.textFilePath);
+      textFiles.push({ path, contents });
+      // Half a frame early on both ends, so rounded timestamps fall in the right scene
+      const from = ((startFrame - 0.5) / FPS).toFixed(4);
+      const to = ((endFrame - 0.5) / FPS).toFixed(4);
+      filters.push(
+        `drawtext=textfile=${path}:expansion=none:fontfile=${assertSafePath(input.fontFile)}:fontcolor=white:fontsize=56:box=1:boxcolor=black@0.45:x=(w-text_w)/2:y=h-140:enable=between(t\\,${from}\\,${to})`,
+      );
+    }
+    startFrame = endFrame;
+  }
+
+  return {
+    textFiles,
+    args: [
+      ...BASE_ARGS,
+      ...LOCAL_ONLY,
+      "-f",
+      "concat",
+      "-safe",
+      "0",
+      "-i",
+      input.concatPath,
+      ...(filters.length > 0 ? ["-vf", filters.join(",")] : []),
       "-c:v",
       "libx264",
       "-pix_fmt",
       "yuv420p",
       "-r",
-      "30",
+      String(FPS),
       "-c:a",
       "aac",
       "-b:a",
       "192k",
-      "-shortest",
       input.outputPath,
     ],
-    ...(textFile ? { textFile } : {}),
   };
 }

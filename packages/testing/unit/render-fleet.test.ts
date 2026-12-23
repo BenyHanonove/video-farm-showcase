@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 // Worker and fleet helpers under test
 import { TimeoutError } from "@vf/runtime";
 import type { JsonObject, JsonValue } from "@vf/shared/json/index";
-import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
+import { buildJoinArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import {
   parseRenderMessage,
   processRenderMessage,
@@ -40,22 +40,19 @@ import {
 import { ConfigError } from "@vf/shared";
 
 describe("render worker FFmpeg args", () => {
-  it("builds 1920x1080 30fps H.264/AAC command args with textfile overlay", () => {
-    const plan = buildFfmpegArgs({
-      imagePath: "/tmp/1.png",
+  it("builds 1920x1080 30fps H.264/AAC command args", () => {
+    const segment = buildSegmentArgs({
+      visual: "image",
+      mediaPath: "/tmp/1.png",
       audioPath: "/tmp/1.mp3",
-      outputPath: "/tmp/1.mp4",
+      outputPath: "/tmp/1.mov",
       durationSec: 8.5,
-      overlayText: "MARS 1999",
-      textFilePath: "/tmp/1.txt",
-      fontFile: "/opt/vf-worker/fonts/DejaVuSans.ttf",
     });
-    assert.ok(plan.args.includes("1920x1080") || plan.args.some((a) => a.includes("1920:1080")));
-    assert.ok(plan.args.includes("libx264"));
-    assert.ok(plan.args.includes("aac"));
-    assert.ok(plan.args.some((a) => a.includes("drawtext=textfile=/tmp/1.txt:expansion=none")));
-    assert.equal(plan.textFile?.contents, "MARS 1999");
-    assert.equal(plan.args[plan.args.length - 1], "/tmp/1.mp4");
+    assert.ok(segment.args.some((a) => a.includes("1920:1080")));
+    const { args } = buildJoinArgs({ concatPath: "/tmp/concat.txt", outputPath: "/tmp/final.mp4", scenes: [] });
+    assert.ok(args.includes("libx264"));
+    assert.ok(args.includes("aac"));
+    assert.equal(args[args.length - 1], "/tmp/final.mp4");
   });
 });
 

@@ -168,3 +168,32 @@ describe("manifest validation and media sniffing (H6 T2)", () => {
     assert.equal("invalid" in bigKey, true);
   });
 });
+
+describe("manifest validation of clip scenes", () => {
+  const manifestKey = `work/${VALID_CH}/${VALID_VID}/manifest.json`;
+  const scene = (over: Record<string, string>): JsonValue => ({
+    channelId: VALID_CH,
+    videoId: VALID_VID,
+    scenes: [{ no: 1, audioKey: VALID_AUD, durationSec: 5, overlayText: "", ...over }],
+  });
+
+  it("accepts a video scene with a clipKey", () => {
+    const clipKey = VALID_IMG.replace(".png", ".mp4");
+    const result = validateManifest(scene({ visual: "video", clipKey }), { manifestKey });
+    assert.ok(result.ok);
+    assert.deepEqual(result.value.scenes[0], { no: 1, visual: "video", clipKey, audioKey: VALID_AUD, durationSec: 5, overlayText: "" });
+  });
+
+  it("rejects a bad or missing clipKey and an unknown visual", () => {
+    for (const [over, match] of [
+      [{ visual: "video" }, /clipKey/],
+      [{ visual: "video", clipKey: VALID_IMG }, /clipKey/],
+      [{ visual: "video", clipKey: "work/other/x.mp4" }, /clipKey/],
+      [{ visual: "gif", imageKey: VALID_IMG }, /visual/],
+    ] as Array<[Record<string, string>, RegExp]>) {
+      const result = validateManifest(scene(over), { manifestKey });
+      assert.ok(!result.ok);
+      assert.match(result.reason, match);
+    }
+  });
+});

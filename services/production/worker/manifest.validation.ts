@@ -7,14 +7,15 @@ import { sanitizeOverlayText } from "@vf/production/worker/ffmpegArgs.helper";
 
 export const MAX_SCENES = 120;
 export const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+// Same ceiling as the provider's clip download
+export const MAX_CLIP_BYTES = 100 * 1024 * 1024;
 
-export interface ValidManifestScene {
+export type ValidManifestScene = {
   no: number;
-  imageKey: string;
   audioKey: string;
   durationSec: number;
   overlayText: string;
-}
+} & ({ visual: "image"; imageKey: string } | { visual: "video"; clipKey: string });
 
 export interface ValidManifest {
   channelId: string;
@@ -52,6 +53,7 @@ export function validateManifest(
   }
 
   const imageKeyRe = new RegExp(`^work/${channelId}/${videoId}/assets/\\d{3}-[0-9a-f]{8}\\.png$`);
+  const clipKeyRe = new RegExp(`^work/${channelId}/${videoId}/assets/\\d{3}-[0-9a-f]{8}\\.mp4$`);
   const audioKeyRe = new RegExp(`^work/${channelId}/${videoId}/assets/\\d{3}-[0-9a-f]{8}\\.mp3$`);
 
   const scenes: ValidManifestScene[] = [];
@@ -69,9 +71,15 @@ export function validateManifest(
     }
     prevNo = no;
 
-    const imageKey = item.imageKey;
-    if (typeof imageKey !== "string" || imageKey.includes("..") || !imageKeyRe.test(imageKey)) {
-      return { ok: false, reason: `scenes[${i}].imageKey is invalid` };
+    const visual = item.visual ?? "image";
+    if (visual !== "image" && visual !== "video") {
+      return { ok: false, reason: `scenes[${i}].visual is invalid` };
+    }
+    const mediaField = visual === "image" ? "imageKey" : "clipKey";
+    const mediaKey = item[mediaField];
+    const mediaKeyRe = visual === "image" ? imageKeyRe : clipKeyRe;
+    if (typeof mediaKey !== "string" || mediaKey.includes("..") || !mediaKeyRe.test(mediaKey)) {
+      return { ok: false, reason: `scenes[${i}].${mediaField} is invalid` };
     }
 
     const audioKey = item.audioKey;
@@ -91,7 +99,7 @@ export function validateManifest(
 
     scenes.push({
       no,
-      imageKey,
+      ...(visual === "image" ? { visual, imageKey: mediaKey } : { visual, clipKey: mediaKey }),
       audioKey,
       durationSec,
       overlayText: sanitizeOverlayText(overlayRaw),
@@ -127,6 +135,11 @@ export function imageFileName(no: number, bytes: Uint8Array): string | null {
   const kind = sniffImage(bytes);
   if (!kind) return null;
   return `${no}.${kind === "png" ? "png" : "jpg"}`;
+}
+
+// Identify an MP4 clip by its leading ftyp box
+export function sniffVideo(bytes: Uint8Array): "mp4" | null {
+  return bytes.length >= 8 && String.fromCharCode(...bytes.subarray(4, 8)) === "ftyp" ? "mp4" : null;
 }
 
 // Identify MP3 audio via ID3 header or MPEG frame sync

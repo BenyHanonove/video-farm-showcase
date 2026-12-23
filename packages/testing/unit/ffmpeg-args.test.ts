@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import {
   MAX_OVERLAY_CHARS,
   assertSafePath,
-  buildFfmpegArgs,
+  buildJoinArgs,
+  buildSegmentArgs,
   sanitizeOverlayText,
 } from "@vf/production/worker/ffmpegArgs.helper";
 
@@ -30,27 +31,26 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
     }
   });
 
-  it("keeps overlay text out of -vf and reads it from textfile with expansion=none", () => {
-    const plan = buildFfmpegArgs({
-      imagePath: "/tmp/vf-render/1.png",
-      audioPath: "/tmp/vf-render/1.mp3",
-      outputPath: "/tmp/vf-render/1.mp4",
-      durationSec: 5,
-      overlayText: "Don't panic, run: [now]; 100%",
-      textFilePath: "/tmp/vf-render/1.txt",
-      fontFile: "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+  const FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+  const join = (overlayText: string, fontFile: string | undefined = FONT) =>
+    buildJoinArgs({
+      concatPath: "/tmp/vf/concat.txt",
+      outputPath: "/tmp/vf/final.mp4",
+      fontFile,
+      scenes: [{ frames: 90, overlayText, textFilePath: "/tmp/vf/1.txt" }],
     });
-    const joined = plan.args.join(" ");
-    assert.equal(joined.includes("Don't"), false);
-    assert.equal(joined.includes("panic"), false);
-    assert.equal(plan.textFile?.path, "/tmp/vf-render/1.txt");
-    assert.equal(plan.textFile?.contents, "Don't panic, run: [now]; 100%");
-    const vfIdx = plan.args.indexOf("-vf");
-    assert.ok(vfIdx >= 0);
-    const vf = plan.args[vfIdx + 1] ?? "";
-    assert.match(vf, /textfile=\/tmp\/vf-render\/1\.txt/);
+  const filterOf = (args: string[]) => (args.includes("-vf") ? (args[args.indexOf("-vf") + 1] ?? "") : "");
+  const segment = (visual: "image" | "video", durationSec: number) =>
+    buildSegmentArgs({ visual, mediaPath: "/tmp/vf/1.in", audioPath: "/tmp/vf/1.mp3", outputPath: "/tmp/vf/1.mov", durationSec });
+
+  it("keeps overlay text out of -vf and reads it from textfile with expansion=none", () => {
+    const plan = join("Don't panic, run: [now]; 100%");
+    assert.equal(plan.args.join(" ").includes("panic"), false);
+    assert.deepEqual(plan.textFiles, [{ path: "/tmp/vf/1.txt", contents: "Don't panic, run: [now]; 100%" }]);
+    const vf = filterOf(plan.args);
+    assert.match(vf, /textfile=\/tmp\/vf\/1\.txt/);
     assert.match(vf, /expansion=none/);
-    assert.match(vf, /fontfile=\/usr\/share\/fonts\/truetype\/dejavu\/DejaVuSans\.ttf/);
+    assert.ok(vf.includes(`fontfile=${FONT}`));
   });
 
   it("never places hostile overlay strings inside -vf", () => {
@@ -61,49 +61,53 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
       "\u0000\u202e",
     ];
     for (const overlayText of hostile) {
-      const plan = buildFfmpegArgs({
-        imagePath: "/tmp/vf/1.png",
-        audioPath: "/tmp/vf/1.mp3",
-        outputPath: "/tmp/vf/1.mp4",
-        durationSec: 3,
-        overlayText,
-        textFilePath: "/tmp/vf/1.txt",
-        fontFile: "/tmp/vf/font.ttf",
-      });
-      const vfIdx = plan.args.indexOf("-vf");
-      const vf = plan.args[vfIdx + 1] ?? "";
-      const drawtext = vf.split(",").find((part) => part.startsWith("drawtext=")) ?? "";
-      assert.equal(drawtext.includes("'"), false);
-      assert.equal(drawtext.includes(";"), false);
-      assert.equal(drawtext.includes("%{"), false);
-      assert.equal(drawtext.includes("/etc/hostname"), false);
+      const vf = filterOf(join(overlayText).args);
+      assert.equal(vf.includes("'"), false);
+      assert.equal(vf.includes(";"), false);
+      assert.equal(vf.includes("%{"), false);
+      assert.equal(vf.includes("/etc/hostname"), false);
     }
   });
 
-  it("sets hardened input flags and never cuts long narration", () => {
-    const plan = buildFfmpegArgs({
-      imagePath: "/tmp/vf/1.png",
-      audioPath: "/tmp/vf/1.mp3",
-      outputPath: "/tmp/vf/1.mp4",
-      durationSec: 500,
+  it("times each text from the frame counts of the scenes before it", () => {
+    const plan = buildJoinArgs({
+      concatPath: "/tmp/vf/concat.txt",
+      outputPath: "/tmp/vf/final.mp4",
+      fontFile: FONT,
+      scenes: [
+        { frames: 100, overlayText: "", textFilePath: "/tmp/vf/1.txt" },
+        { frames: 45, overlayText: "TWO", textFilePath: "/tmp/vf/2.txt" },
+        { frames: 30, overlayText: "THREE", textFilePath: "/tmp/vf/3.txt" },
+      ],
     });
-    assert.ok(plan.args.includes("-nostdin"));
-    assert.ok(plan.args.includes("-hide_banner"));
-    const protoIdx = plan.args.indexOf("-protocol_whitelist");
-    assert.ok(protoIdx >= 0);
-    assert.equal(plan.args[protoIdx + 1], "file");
-    const img2Idx = plan.args.indexOf("-f");
-    const firstI = plan.args.indexOf("-i");
-    assert.ok(img2Idx >= 0 && firstI > img2Idx && plan.args[img2Idx + 1] === "image2");
-    const tIdx = plan.args.indexOf("-t");
-    assert.equal(plan.args[tIdx + 1], "500");
-    const d0 = buildFfmpegArgs({ imagePath: "/tmp/1.png", audioPath: "/tmp/1.mp3", outputPath: "/tmp/1.mp4", durationSec: 0 }).args;
-    assert.equal(d0[d0.indexOf("-t") + 1], "1");
+    const vf = filterOf(plan.args);
+    assert.equal(plan.textFiles.length, 2);
+    assert.ok(vf.includes("enable=between(t\\,3.3167\\,4.8167)"), vf);
+    assert.ok(vf.includes("enable=between(t\\,4.8167\\,5.8167)"), vf);
+  });
+
+  it("joins without a text filter when there is no text or no font", () => {
+    assert.equal(join("").args.includes("-vf"), false);
+    assert.equal(join("hello", "").args.includes("-vf"), false);
+  });
+
+  it("sets hardened input flags and never cuts long narration", () => {
+    for (const visual of ["image", "video"] as const) {
+      const { args, frames } = segment(visual, 500.01);
+      assert.ok(args.includes("-nostdin"));
+      assert.ok(args.includes("-hide_banner"));
+      assert.equal(args.filter((a) => a === "-protocol_whitelist").length, 2);
+      const demuxer = args[args.indexOf("-f") + 1];
+      assert.equal(demuxer, visual === "image" ? "image2" : "mov");
+      assert.ok(args.indexOf("-i") > args.indexOf("-f"));
+      assert.equal(frames, 15001);
+      assert.equal(args[args.indexOf("-t") + 1], String(15001 / 30));
+      // Only the video stream of the picture input; narration is the audio
+      assert.deepEqual(args.filter((_, i) => args[i - 1] === "-map"), ["0:v:0", "1:a:0"]);
+    }
+    assert.equal(segment("image", 0).frames, 30);
     for (const durationSec of [Number.NaN, Number.POSITIVE_INFINITY]) {
-      assert.throws(
-        () => buildFfmpegArgs({ imagePath: "/tmp/1.png", audioPath: "/tmp/1.mp3", outputPath: "/tmp/1.mp4", durationSec }),
-        /duration/,
-      );
+      assert.throws(() => segment("image", durationSec), /duration/);
     }
   });
 });
