@@ -12,6 +12,7 @@ import { reviseBibleCommand } from "@vf/channels/application/commands/bible/bibl
 import { saveCatalogModelCommand } from "@vf/channels/application/commands/catalog/catalog.save";
 import { createChannelCommand } from "@vf/channels/application/commands/channel/channel.create";
 import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
+import { selectModelsCommand } from "@vf/channels/application/commands/user/user.selectModels";
 
 // Register all channels command handlers
 export function channelsCommands(invoker: Invoker): LayerRegistry {
@@ -30,5 +31,7 @@ export function channelsCommands(invoker: Invoker): LayerRegistry {
       setModelCommand(invoker, payload as { channelId: string; step: string }, ctx),
     "channels.command.saveCatalogModel": (payload, ctx) =>
       saveCatalogModelCommand(invoker, payload as JsonObject, ctx),
+    "channels.command.selectModels": (payload, ctx) =>
+      selectModelsCommand(invoker, payload as JsonObject, ctx),
   };
 }

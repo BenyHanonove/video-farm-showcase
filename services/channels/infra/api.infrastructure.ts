@@ -19,6 +19,8 @@ const PROTECTED_ROUTES = [
   "GET /models",
   "GET /models/catalog",
   "PUT /models/catalog",
+  "GET /me/models",
+  "PUT /me/models",
 ] as const;
 
 // Provision HTTP API v2 with default throttling & access logs, EventBridge job DLQ/retry, Lambda failure destination, and SSM api-url

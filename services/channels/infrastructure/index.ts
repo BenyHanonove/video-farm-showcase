@@ -18,6 +18,7 @@ import {
 } from "@vf/runtime";
 
 // Domain types
+import type { SelectModelsInput } from "@vf/channels/domain/user/user.schema";
 import type { ValidatedCatalogModel } from "@vf/channels/domain/catalog/catalog.schema";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
@@ -52,6 +53,8 @@ import {
   aiReviseBible,
   publishChannelEvent,
 } from "@vf/channels/infrastructure/ai/ai.ops";
+import { getUserSettings } from "@vf/channels/infrastructure/user/read.repository";
+import { selectUserModels } from "@vf/channels/infrastructure/user/write.repository";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -63,6 +66,7 @@ const events = new EventBridgeClient({});
 const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
 const modelTable = process.env[EnvKey.ModelTableName] ?? "";
 const catalogTable = process.env[EnvKey.ModelCatalogTableName] ?? "";
+const userSettingsTable = process.env[EnvKey.UserSettingsTableName] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
 const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
@@ -109,6 +113,9 @@ export const handler = createLayerHandler({
   "catalogRead.get": (payload, ctx) =>
     getCatalogModel(readClient, catalogTable, (payload as { modelId: string }).modelId, ctx),
   "catalogRead.list": (_payload, ctx) => listCatalogModels(readClient, catalogTable, ctx),
+  "userRepo.selectModels": (payload, ctx) =>
+    selectUserModels(writeClient, userSettingsTable, payload as SelectModelsInput, ctx),
+  "userRead.get": (_payload, ctx) => getUserSettings(readClient, userSettingsTable, ctx),
   "ai.hasCapability": (payload) => aiHasCapability(payload as { modelId: string; capability: ModelCapability }),
   "ai.generateBible": (payload) =>
     aiGenerateBible(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }, resolveKey),

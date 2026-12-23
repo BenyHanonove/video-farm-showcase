@@ -16,6 +16,8 @@ import { setChannelModelPutRoute } from "@vf/channels/api/routes/src/channelMode
 
 import { listCatalogGetRoute } from "@vf/channels/api/routes/src/catalog.get";
 import { saveCatalogPutRoute } from "@vf/channels/api/routes/src/catalog.put";
+import { getUserModelsGetRoute } from "@vf/channels/api/routes/src/userModels.get";
+import { selectUserModelsPutRoute } from "@vf/channels/api/routes/src/userModels.put";
 
 // Ordered list of all HTTP routes for the channels service
 export const channelsRoutes: readonly RouteDefinition[] = [
@@ -32,4 +34,6 @@ export const channelsRoutes: readonly RouteDefinition[] = [
   listChannelModelsGetRoute,
   listCatalogGetRoute,
   saveCatalogPutRoute,
+  getUserModelsGetRoute,
+  selectUserModelsPutRoute,
 ];
