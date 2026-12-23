@@ -8,7 +8,7 @@ import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and JSON types
-import { EnvKey, err, NotImplementedError, requireStage, type JsonObject, type JsonValue, type RequestContext } from "@vf/shared";
+import { EnvKey, err, NotImplementedError, requireStage, type JsonObject, type JsonValue, type RequestContext, type Visuals } from "@vf/shared";
 
 // Runtime layer handler wrapper
 import { createCachedReader, createLayerHandler, createSsmSecureReader, resolveProviderKey } from "@vf/runtime";
@@ -97,7 +97,7 @@ const depsFor = ({ ownerId }: RequestContext): BuildDeps => ({
 // Composition root for vf-[dev-]production-infrastructure
 export const handler = createLayerHandler({
   "videoRepo.createQueued": (payload, ctx) =>
-    createQueuedVideo(deps.doc, deps.doc, deps.videoTable, payload as { channelId: string; pitchId: string }, ctx),
+    createQueuedVideo(deps.doc, deps.doc, deps.videoTable, payload as { channelId: string; pitchId: string; visuals?: Visuals }, ctx),
   "videoRepo.setExecutionArn": (payload) =>
     setExecutionArn(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string }),
   "videoRepo.updateStatus": (payload) =>
@@ -124,7 +124,7 @@ export const handler = createLayerHandler({
   "videoRepo.listCostEntries": (payload, ctx) =>
     listCostEntries(deps.doc, deps.videoTable, (payload ?? {}) as { channelId?: string; from?: number; to?: number }, ctx),
   "workflow.start": (payload, ctx) => {
-    const p = payload as { videoId?: string; attempt?: number } & JsonObject;
+    const p = payload as { channelId: string; videoId: string; attempt?: number; visuals?: Visuals } & JsonObject;
     return startWorkflow(depsFor(ctx), p, p.attempt ?? 1);
   },
   "build.loadContext": (payload, ctx) => buildLoadContext(depsFor(ctx), payload as { channelId: string }, ctx),
@@ -132,7 +132,7 @@ export const handler = createLayerHandler({
     buildResearch(depsFor(ctx), payload as { channelId: string; videoId: string; pitchId: string }, ctx),
   "build.script": (payload, ctx) => buildScript(depsFor(ctx), payload as { channelId: string; videoId: string }, ctx),
   "build.planScenesDraft": (payload, ctx) =>
-    buildPlanScenesDraft(depsFor(ctx), payload as { channelId: string; videoId: string }, ctx),
+    buildPlanScenesDraft(depsFor(ctx), payload as { channelId: string; videoId: string; visuals?: Visuals }, ctx),
   "build.saveScenes": (payload, ctx) =>
     buildSaveScenes(depsFor(ctx), payload as { channelId: string; videoId: string; scenes: RawScene[] }),
   "build.listScenes": (payload) => buildListScenes(deps, payload as { channelId: string; videoId: string }),

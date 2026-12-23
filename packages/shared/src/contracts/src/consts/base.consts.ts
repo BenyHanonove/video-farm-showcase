@@ -15,6 +15,10 @@ export const TimestampSchema: z.ZodNumber = z.number().int().positive().finite()
 // Deployment stage schema
 export const StageSchema = z.enum(["dev", "live"]);
 
+// What is shown under the narration of a video: images, generated clips, or a mix chosen by the script model
+export const VisualsSchema = z.enum(["images", "clips", "mixed"]);
+export type Visuals = z.infer<typeof VisualsSchema>;
+
 // Allowed record editor source schema
 export const LastEditorSchema = z.enum([
   "api",

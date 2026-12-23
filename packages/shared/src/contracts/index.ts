@@ -5,6 +5,8 @@ import {
   StageSchema,
   TimestampSchema,
   UlidSchema,
+  VisualsSchema,
+  type Visuals,
 } from "@vf/shared/contracts/src/consts/base.consts";
 import { defineDynamoTable } from "@vf/shared/contracts/src/dynamo.schema";
 import { err, ok } from "@vf/shared/contracts/src/layer.contract";
@@ -38,6 +40,7 @@ export {
   TimestampSchema,
   UlidSchema,
   validateOutputDto,
+  VisualsSchema,
   zodIssuesToJson,
 };
 export type {
@@ -55,4 +58,5 @@ export type {
   OpHandler,
   RequestContext,
   Stage,
+  Visuals,
 };

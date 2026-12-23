@@ -10,6 +10,7 @@ import {
   EnvKey,
   logger,
   requireStage,
+  VisualsSchema,
   type Invoker,
   type JsonObject,
   type JsonValue,
@@ -34,6 +35,7 @@ interface PitchApprovedEvent {
     pitchId: string;
     revision?: number;
     ownerId?: string;
+    visuals?: string;
   };
 }
 
@@ -64,7 +66,7 @@ function isPitchApprovedEvent(
   event: ProductionApiEvent,
 ): event is PitchApprovedEvent & {
   "detail-type": "pitch.approved";
-  detail: { channelId: string; pitchId: string; ownerId?: string };
+  detail: { channelId: string; pitchId: string; ownerId?: string; visuals?: string };
 } {
   if (!("detail-type" in event) || event["detail-type"] !== "pitch.approved") return false;
   const detail = event.detail;
@@ -119,15 +121,16 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
     // Handle EventBridge pitch.approved: validate, then start the build; failures throw so retry and the DLQ apply
     if (isPitchApprovedEvent(event)) {
       const { channelId, pitchId, ownerId } = event.detail;
-      if (event.source !== "vf.pitches" || !isSafeId(channelId) || !isSafeId(pitchId) || !ownerId) {
-        logger.warn("Rejected pitch.approved event", { reason: "invalid source, ids or owner" });
+      const visuals = VisualsSchema.optional().safeParse(event.detail.visuals);
+      if (event.source !== "vf.pitches" || !isSafeId(channelId) || !isSafeId(pitchId) || !ownerId || !visuals.success) {
+        logger.warn("Rejected pitch.approved event", { reason: "invalid source, ids, owner or visuals" });
         return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid pitch.approved event", null);
       }
       const ctx: RequestContext = { requestId: `eb-${pitchId}`, ownerId, stage };
-      const res = await invoker.call("application", "production.command.startBuild", { channelId, pitchId }, ctx, BACKGROUND_ATTEMPT_TIMEOUT_MS);
+      const res = await invoker.call("application", "production.command.startBuild", { channelId, pitchId, ...(visuals.data ? { visuals: visuals.data } : {}) }, ctx, BACKGROUND_ATTEMPT_TIMEOUT_MS);
       if (!res.ok) {
-        // A pitch that is not (or no longer) approved will never succeed; do not retry it
-        if (res.error.type === "Conflict" || res.error.type === "NotFound") {
+        // A pitch that is not (or no longer) approved, or clips without a video model, will not succeed; do not retry it
+        if (res.error.type === "Conflict" || res.error.type === "NotFound" || res.error.type === "Validation") {
           logger.warn("pitch.approved ignored", { pitchId, type: res.error.type });
           return toHttpResponse(StatusCodes.OK, "Build not started", null);
         }

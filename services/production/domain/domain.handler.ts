@@ -1,5 +1,5 @@
 // Shared response helper
-import { ok } from "@vf/shared";
+import { ok, type Visuals } from "@vf/shared";
 
 // Runtime layer handler wrapper
 import { createLayerHandler } from "@vf/runtime";
@@ -26,7 +26,7 @@ export const handler = createLayerHandler({
   "video.validateScript": async (payload) =>
     ok(validateScript(payload as { hook: string; body: string; bannedTopics: string[]; minWords: number; maxWords: number })),
   "video.planScenes": async (payload) =>
-    planScenes(payload as { rawScenes: RawScene[]; basePrompt: string; motifSnippets: string[]; negativePrompt: string }),
+    planScenes(payload as { rawScenes: RawScene[]; visuals?: Visuals; basePrompt: string; motifSnippets: string[]; negativePrompt: string }),
   "video.buildManifest": async (payload) =>
     ok(buildManifest(payload as { videoId: string; channelId: string; scenes: ManifestSceneInput[] })),
   "cost.compute": async (payload) => ok(computeCostSummary((payload as { entries: CostEntry[] }).entries ?? [])),

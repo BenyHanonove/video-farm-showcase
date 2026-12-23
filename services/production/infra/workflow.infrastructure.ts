@@ -46,6 +46,7 @@ export interface ChoiceCondition {
 export interface ChoiceRule {
   Variable?: string;
   StringEquals?: string;
+  BooleanEquals?: boolean;
   IsPresent?: boolean;
   And?: ChoiceCondition[];
   Next: string;
@@ -70,15 +71,25 @@ export interface PassStateDefinition {
   Next: string;
 }
 
+export interface WaitStateDefinition {
+  Type: "Wait";
+  Seconds: number;
+  Next: string;
+}
+
+export interface SucceedStateDefinition {
+  Type: "Succeed";
+}
+
 export interface MapStateDefinition {
   Type: "Map";
   ItemsPath: string;
-  MaxConcurrency: number;
+  MaxConcurrencyPath: string;
   ItemSelector: JsonObject;
   ItemProcessor: {
     ProcessorConfig: { Mode: "INLINE" };
     StartAt: string;
-    States: Record<string, TaskStateDefinition>;
+    States: Record<string, TaskStateDefinition | ChoiceStateDefinition | WaitStateDefinition | SucceedStateDefinition>;
   };
   ResultPath: string | null;
   Catch: CatchRule[];
@@ -92,8 +103,8 @@ export type StateDefinition =
   | PassStateDefinition
   | MapStateDefinition;
 
-// Most scenes processed at once by the asset Map state
-export const ASSET_MAP_CONCURRENCY = 8;
+// Pause between two checks of a running clip job (the scene step itself gives up after 30 minutes)
+export const CLIP_POLL_SECONDS = 30;
 
 export interface StateMachineDefinition {
   TimeoutSeconds: number;
@@ -203,13 +214,13 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
       PlanScenes: makeTask("PlanScenes", "planScenes", "production.step.planScenes", "ListScenes"),
       ListScenes: {
         ...makeTask("ListScenes", "assets", "production.step.listScenes", "AssetsMap"),
-        ResultSelector: { "scenes.$": "$.data.scenes" },
+        ResultSelector: { "scenes.$": "$.data.scenes", "concurrency.$": "$.data.concurrency" },
         ResultPath: "$.assets",
       },
       AssetsMap: {
         Type: "Map",
         ItemsPath: "$.assets.scenes",
-        MaxConcurrency: ASSET_MAP_CONCURRENCY,
+        MaxConcurrencyPath: "$.assets.concurrency",
         ItemSelector: {
           "channelId.$": "$.channelId",
           "videoId.$": "$.videoId",
@@ -231,9 +242,19 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
                 "payload.$": "$",
                 ctx: { "requestId.$": "$$.Execution.Name", "ownerId.$": "$.ownerId", stage },
               },
+              ResultSelector: { "pending.$": "$.data.pending" },
+              ResultPath: "$.clip",
               Retry: [LAMBDA_RETRY],
-              End: true,
+              Next: "ClipPending",
             },
+            // A clip is generated for minutes: wait outside Lambda, then run the same idempotent step again
+            ClipPending: {
+              Type: "Choice",
+              Choices: [{ Variable: "$.clip.pending", BooleanEquals: true, Next: "WaitForClip" }],
+              Default: "SceneDone",
+            },
+            WaitForClip: { Type: "Wait", Seconds: CLIP_POLL_SECONDS, Next: "SceneAssets" },
+            SceneDone: { Type: "Succeed" },
           },
         },
         ResultPath: null,

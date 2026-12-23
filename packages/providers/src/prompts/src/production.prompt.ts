@@ -1,3 +1,6 @@
+// Shared visuals choice
+import type { Visuals } from "@vf/shared";
+
 // Chat message type and untrusted delimiter helpers
 import type { ChatMessage } from "@vf/providers/clients/src/types/providers.types";
 import {
@@ -44,15 +47,24 @@ export function buildScriptPrompt(input: {
   ];
 }
 
+// How the scenes prompt asks for each choice of visuals
+const VISUALS_INSTRUCTION: Record<Visuals, string> = {
+  images: 'Every scene is an "image".',
+  clips: 'Every scene is a "video": describe the movement in its visualPrompt.',
+  mixed:
+    'Choose "video" only where motion really matters, such as the opening or an action moment, for at most one scene in five; describe the movement in its visualPrompt. All other scenes are "image".',
+};
+
 // Build scene breakdown and image prompt generation request
 export function buildScenesPrompt(input: {
   scriptJson: string;
   basePrompt: string;
+  visuals?: Visuals;
 }): ChatMessage[] {
   return [
     {
       role: "system",
-      content: `Split the script into ordered 6-14s scenes. Return JSON { "scenes": [{ "speech": string (the words spoken in this scene), "visual": "image" | "video", "visualPrompt": string (what is on screen), "overlayText": string, "estSeconds": number (6-14) }] }. Choose "video" only where motion really matters, such as the opening or an action moment, for at most one scene in five; describe the movement in its visualPrompt. All other scenes are "image". ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Split the script into ordered 6-14s scenes. Return JSON { "scenes": [{ "speech": string (the words spoken in this scene), "visual": "image" | "video", "visualPrompt": string (what is on screen), "overlayText": string, "estSeconds": number (6-14) }] }. ${VISUALS_INSTRUCTION[input.visuals ?? "images"]} ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",

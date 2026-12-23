@@ -20,16 +20,17 @@ export interface UserModelTables {
   catalog: string;
 }
 
-// Resolve the user's selected model for a step, or null when nothing is selected for its capability
+// Resolve the user's selected model for a step (or for video clips), or null when nothing is selected for its capability
 export async function resolveUserModel(
   client: DynamoReadClient,
   tables: UserModelTables,
   userId: string,
-  step: ModelStep,
+  step: ModelStep | "video",
 ): Promise<LayerResponse<ModelStepConfig | null>> {
+  const capability = step === "video" ? step : capabilityForStep(step);
   const settings = await new DynamoReadModel(client, tables.settings, UserSettingsTableSchema).get({ userId });
   if (!settings.ok) return settings;
-  const modelId = settings.data?.[MODEL_CAPABILITIES[capabilityForStep(step)].field];
+  const modelId = settings.data?.[MODEL_CAPABILITIES[capability].field];
   if (!modelId) return ok(null);
 
   const entry = await new DynamoReadModel(client, tables.catalog, ModelCatalogTableSchema).get({ owner: userId, modelId });
@@ -38,7 +39,7 @@ export async function resolveUserModel(
   if (!entry.data?.enabled) {
     return err("Validation", `Selected model "${modelId}" is missing from your catalog or disabled`);
   }
-  if (entry.data.capability !== capabilityForStep(step)) {
+  if (entry.data.capability !== capability) {
     return err("Validation", `Selected model "${modelId}" is a ${entry.data.capability} model and cannot serve step ${step}`);
   }
   // The narration voice belongs to the speech selection

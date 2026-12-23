@@ -160,7 +160,7 @@ function makeFakeDeps(
             return { data: Buffer.from(`mp3:${req.text}`), usage: { usd: 0.02 } };
           },
         },
-      }) as ReturnType<NonNullable<BuildDeps["providersFactory"]>>,
+      }) as object as ReturnType<NonNullable<BuildDeps["providersFactory"]>>,
   };
 }
 

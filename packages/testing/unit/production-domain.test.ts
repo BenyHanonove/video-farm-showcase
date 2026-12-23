@@ -69,10 +69,23 @@ describe("production domain", () => {
       visualPrompt: "p",
       estSeconds: 10,
     }));
-    const res = planScenes({ rawScenes, basePrompt: "", motifSnippets: [], negativePrompt: "" });
+    const res = planScenes({ rawScenes, visuals: "mixed", basePrompt: "", motifSnippets: [], negativePrompt: "" });
     if (!res.ok) assert.fail(res.error.message);
     assert.deepEqual([res.data[0]!.startSec, res.data[0]!.endSec, res.data[2]!.startSec, res.data[9]!.endSec], [0, 10, 20, 100]);
     assert.deepEqual(res.data.map((s) => s.visual), ["video", "video", ...Array<string>(8).fill("image")]);
+  });
+
+  it("shows images only by default and clips only when asked", () => {
+    const rawScenes = (["image", "video"] as const).map((visual, i) => ({
+      no: i + 1, speech: "s", overlayText: "o", visual, visualPrompt: "p", estSeconds: 10,
+    }));
+    const shown = (visuals?: "images" | "clips") => {
+      const res = planScenes({ rawScenes, ...(visuals ? { visuals } : {}), basePrompt: "", motifSnippets: [], negativePrompt: "" });
+      return res.ok ? res.data.map((s) => s.visual) : [];
+    };
+    assert.deepEqual(shown(), ["image", "image"]);
+    assert.deepEqual(shown("images"), ["image", "image"]);
+    assert.deepEqual(shown("clips"), ["video", "video"]);
   });
 
   it("rejects more than 110 scenes instead of silently truncating (H5 T14)", () => {
@@ -104,8 +117,8 @@ describe("production domain", () => {
       videoId: "v1",
       channelId: "c1",
       scenes: [
-        { no: 1, imageKey: "img/1.png", audioKey: "aud/1.mp3", durationSec: 8.5, overlayText: "Intro" },
-        { no: 2, imageKey: "img/2.png", audioKey: "aud/2.mp3", durationSec: 11.25, overlayText: "Fault" },
+        { no: 1, visual: "image", imageKey: "img/1.png", audioKey: "aud/1.mp3", durationSec: 8.5, overlayText: "Intro" },
+        { no: 2, visual: "video", clipKey: "img/2.mp4", audioKey: "aud/2.mp3", durationSec: 11.25, overlayText: "Fault" },
       ],
     });
     assert.equal(manifest.totalDurationSec, 19.75);

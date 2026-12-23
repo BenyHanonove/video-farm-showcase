@@ -13,7 +13,7 @@ export const MODEL_CAPABILITIES = {
   },
   image: { field: "imageModelId", steps: ["image", "thumbnail"] },
   speech: { field: "speechModelId", steps: ["voice"] },
-  // Chosen now, used once clips are generated
+  // Not a pipeline step: clips have no default model, only the one the user selected
   video: { field: "videoModelId", steps: [] },
 } as const satisfies Record<ModelCapability, { field: string; steps: readonly ModelStep[] }>;
 

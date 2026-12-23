@@ -17,7 +17,7 @@ import {
 } from "@vf/runtime";
 
 // Pitches DTO contracts
-import { ApproveRejectPitchRequestSchema, PitchDtoSchema } from "@vf/pitches/domain/pitches.contract";
+import { ApprovePitchRequestSchema, PitchDtoSchema } from "@vf/pitches/domain/pitches.contract";
 
 // POST /pitches/:id/approve — approve a pitch
 export const pitchApprovePostRoute: RouteDefinition = {
@@ -33,7 +33,7 @@ export const pitchApprovePostRoute: RouteDefinition = {
     const ts = requireTimestamp(parsed.data.timestamp);
     if (!ts.ok) return toHttpResponse(StatusCodes.BAD_REQUEST, ts.message, null);
 
-    const dto = parseInputDto(ApproveRejectPitchRequestSchema, parsed.data, "ApproveRejectPitchRequest");
+    const dto = parseInputDto(ApprovePitchRequestSchema, parsed.data, "ApprovePitchRequest");
     if (!dto.ok) return layerErrorToHttp(dto);
 
     const res = await invoker.call(

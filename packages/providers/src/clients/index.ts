@@ -13,6 +13,7 @@ import {
   MockChatProvider,
   MockImageProvider,
   MockSpeechProvider,
+  MockVideoProvider,
 } from "@vf/providers/clients/src/mock.provider";
 import {
   ALLOWED_PARAM_KEYS,
@@ -28,6 +29,7 @@ import {
   OpenRouterChatProvider,
   OpenRouterImageProvider,
   OpenRouterSpeechProvider,
+  OpenRouterVideoProvider,
   isPng,
   imageContentType,
 } from "@vf/providers/clients/src/openrouter.provider";
@@ -52,6 +54,9 @@ import type {
   ProviderUsage,
   SpeechProvider,
   SpeechRequest,
+  VideoJobState,
+  VideoProvider,
+  VideoRequest,
 } from "@vf/providers/clients/src/types/providers.types";
 
 export {
@@ -71,12 +76,14 @@ export {
   MockChatProvider,
   MockImageProvider,
   MockSpeechProvider,
+  MockVideoProvider,
   ModelsCache,
   NETWORK_ERROR_CODES,
   OPENROUTER_BASE,
   OpenRouterChatProvider,
   OpenRouterImageProvider,
   OpenRouterSpeechProvider,
+  OpenRouterVideoProvider,
   isPng,
   imageContentType,
   validateParams,
@@ -98,5 +105,8 @@ export type {
   ProviderUsage,
   SpeechProvider,
   SpeechRequest,
+  VideoJobState,
+  VideoProvider,
+  VideoRequest,
   ValidatedParamsResult,
 };

@@ -1,5 +1,5 @@
 // Shared invoker port, EventBridge publisher, and response types
-import { ok, publishEvent, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
+import { ok, publishEvent, type Invoker, type LayerResponse, type RequestContext, type Visuals } from "@vf/shared";
 
 // Domain pitch DTO type
 import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
@@ -7,7 +7,7 @@ import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
 // Approve a pending_review pitch atomically and publish pitch.approved (recoverable on publish failure)
 export async function approvePitchCommand(
   invoker: Invoker,
-  input: { id: string; timestamp?: number },
+  input: { id: string; timestamp?: number; visuals?: Visuals },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
   const approved = await invoker.call<PitchDto>("infrastructure", "pitchRepo.approve", input, ctx);
@@ -33,6 +33,7 @@ export async function approvePitchCommand(
       pitchId: pitch.id,
       revision: pitch.revision,
       ownerId: ctx.ownerId,
+      ...(input.visuals ? { visuals: input.visuals } : {}),
     },
     ctx,
   );

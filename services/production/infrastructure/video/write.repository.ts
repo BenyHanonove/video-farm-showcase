@@ -1,5 +1,5 @@
 // Shared response helpers and metadata types
-import { err, ok, type JsonValue, type LastEditor, type LayerResponse, type RequestContext } from "@vf/shared";
+import { err, ok, type JsonValue, type LastEditor, type LayerResponse, type RequestContext, type Visuals } from "@vf/shared";
 
 // Runtime CQRS read/write clients and write model
 import {
@@ -22,9 +22,9 @@ export async function createQueuedVideo(
   writeClient: DynamoWriteClient,
   readClient: DynamoReadClient,
   tableName: string,
-  input: { channelId: string; pitchId: string },
+  input: { channelId: string; pitchId: string; visuals?: Visuals },
   ctx: RequestContext,
-): Promise<LayerResponse<{ created: boolean; attempt?: number }>> {
+): Promise<LayerResponse<{ created: boolean; attempt?: number; visuals?: Visuals }>> {
   const now = Date.now();
   const record: VideoRecordContract = {
     owner: ctx.ownerId,
@@ -33,6 +33,7 @@ export async function createQueuedVideo(
     pitchId: input.pitchId,
     status: "queued",
     attempt: 1,
+    visuals: input.visuals ?? "images",
     steps: {},
     costs: {},
     reviewComments: [],
@@ -45,7 +46,7 @@ export async function createQueuedVideo(
     conditionExpression: "attribute_not_exists(id)",
   });
   if (putRes.ok) {
-    return ok({ created: true, attempt: 1 });
+    return ok({ created: true, attempt: 1, visuals: record.visuals });
   }
   if (putRes.error.type !== "Conflict") {
     return putRes;
@@ -60,25 +61,27 @@ export async function createQueuedVideo(
   }
 
   const nextAttempt = (existing.attempt ?? 1) + 1;
+  const visuals = input.visuals ?? existing.visuals ?? "images";
   const updRes = await model.update(
     { channelId: input.channelId, id: input.pitchId },
     {
       ConditionExpression: "#st = :failed AND #ts = :prevTs",
       UpdateExpression:
-        "SET #st = :queued, attempt = :attempt, createdAt = :now, #ts = :now, lastEditor = :ed REMOVE executionArn, failure",
+        "SET #st = :queued, attempt = :attempt, visuals = :visuals, createdAt = :now, #ts = :now, lastEditor = :ed REMOVE executionArn, failure",
       ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
       ExpressionAttributeValues: {
         ":failed": "failed",
         ":prevTs": existing.timestamp,
         ":queued": "queued",
         ":attempt": nextAttempt,
+        ":visuals": visuals,
         ":now": now,
         ":ed": "workflow" satisfies LastEditor,
       },
     },
   );
   if (updRes.ok) {
-    return ok({ created: true, attempt: nextAttempt });
+    return ok({ created: true, attempt: nextAttempt, visuals });
   }
   if (updRes.error.type === "Conflict") {
     return ok({ created: false });

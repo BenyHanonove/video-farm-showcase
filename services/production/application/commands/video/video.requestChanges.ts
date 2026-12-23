@@ -28,6 +28,7 @@ export async function requestChangesCommand(
       ownerId: ctx.ownerId,
       attempt: nextAttempt,
       resumeFrom: "script",
+      ...(updated.data.visuals ? { visuals: updated.data.visuals } : {}),
     }, ctx);
     if (!started.ok) return started;
 

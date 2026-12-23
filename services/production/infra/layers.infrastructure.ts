@@ -50,7 +50,7 @@ export function createProductionLayers(
 
   const capParamArn = $util
     .all([region, accountId])
-    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/limits/video-max-usd`));
+    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/limits/video-max-usd*`));
 
   // Keys that users store themselves (read-only here; channels writes them)
   const userKeysArn = $util

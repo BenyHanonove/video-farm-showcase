@@ -1,5 +1,5 @@
 // Shared types
-import type { Invoker, LayerRegistry } from "@vf/shared";
+import type { Invoker, LayerRegistry, Visuals } from "@vf/shared";
 
 // Command handlers
 import { approvePitchCommand } from "@vf/pitches/application/commands/pitch/pitch.approve";
@@ -16,7 +16,7 @@ export function pitchesCommands(invoker: Invoker): LayerRegistry {
     "pitches.command.comment": (payload, ctx) =>
       commentPitchCommand(invoker, payload as { id: string; text: string; timestamp: number }, ctx),
     "pitches.command.approve": (payload, ctx) =>
-      approvePitchCommand(invoker, payload as { id: string; timestamp?: number }, ctx),
+      approvePitchCommand(invoker, payload as { id: string; timestamp?: number; visuals?: Visuals }, ctx),
     "pitches.command.reject": (payload, ctx) =>
       rejectPitchCommand(invoker, payload as { id: string; timestamp?: number; reason?: string }, ctx),
     "pitches.command.batch": (payload, ctx) =>

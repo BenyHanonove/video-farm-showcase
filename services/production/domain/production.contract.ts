@@ -7,6 +7,7 @@ import {
   LastEditorSchema,
   TimestampSchema,
   UlidSchema,
+  VisualsSchema,
 } from "@vf/shared";
 
 // Allowed Video lifecycle statuses
@@ -142,6 +143,7 @@ export const VideoDtoSchema = z
     pitchId: UlidSchema,
     status: VideoStatusSchema,
     attempt: z.number().int().positive().optional(),
+    visuals: VisualsSchema.optional(),
     steps: z.record(z.string(), StepStateSchema),
     scriptKey: z.string().optional(),
     scenesKey: z.string().optional(),
@@ -170,6 +172,7 @@ export const VideoRecordSchema = z
     status: VideoStatusSchema,
     executionArn: z.string().optional(),
     attempt: z.number().int().positive().optional(),
+    visuals: VisualsSchema.optional(),
     steps: z.record(z.string(), StepStateSchema).default({}),
     scriptKey: z.string().optional(),
     scenesKey: z.string().optional(),

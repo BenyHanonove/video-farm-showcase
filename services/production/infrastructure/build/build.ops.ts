@@ -27,6 +27,7 @@ import {
   type ProviderName,
   type RequestContext,
   type Stage,
+  type Visuals,
 } from "@vf/shared";
 import { DynamoReadModel, DynamoWriteModel, resolveUserModel, type UserModelTables } from "@vf/runtime";
 import {
@@ -39,13 +40,24 @@ import {
   TRUNCATED_REPLY_MESSAGE,
   type ProviderBundle,
   type ProviderResult,
+  type VideoProvider,
 } from "@vf/providers";
 
 // Domain video types and table schemas
-import { parseVideoMaxUsd, usageUsd, type CostEntry, type RawScene, type VideoPackage } from "@vf/production/domain/video.domain";
+import {
+  DEFAULT_VIDEO_MAX_USD_CLIPS,
+  parseVideoMaxUsd,
+  sceneConcurrency,
+  usageUsd,
+  type CostEntry,
+  type ManifestSceneInput,
+  type RawScene,
+  type VideoPackage,
+} from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
 import { finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
+import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
 
 // Lean cross-service read schemas (DynamoReadModel only — never written by production)
 const ChannelReadTableSchema = defineDynamoTable({
@@ -203,8 +215,8 @@ export function parseStepConfig(
   return result;
 }
 
-// Resolve a model step from upstream ModelSetting, then the user's selection, then the SSM default (cross-service read-only)
-async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep): Promise<LayerResponse<ModelStepConfig>> {
+// Resolve a model step (or the clip model) from upstream ModelSetting, then the user's selection, then the SSM default (cross-service read-only)
+async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep | "video"): Promise<LayerResponse<ModelStepConfig>> {
   const modelRead = new DynamoReadModel(deps.doc, deps.modelTable, ModelReadTableSchema);
   const res = await modelRead.get({ channelId, step });
   if (!res.ok) return res;
@@ -225,6 +237,10 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep):
   const selected = await resolveUserModel(deps.doc, deps.userTables, deps.ownerId, step);
   if (!selected.ok) return selected;
   if (selected.data) return ok(selected.data);
+  // Clips are expensive, so there is no default video model
+  if (step === "video") {
+    return err("Validation", "No video model is selected. Select one with PUT /me/models, or approve the pitch with images");
+  }
   const param = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/defaults/${step}` }));
   return ok(parseStepConfig(param.Parameter?.Value, step, deps.stage));
 }
@@ -233,7 +249,7 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep):
 async function prepareStep(
   deps: BuildDeps,
   channelId: string,
-  step: ModelStep,
+  step: ModelStep | "video",
 ): Promise<LayerResponse<{ setting: ModelStepConfig; providers: ProviderBundle }>> {
   let setting: ModelStepConfig;
   try {
@@ -333,19 +349,21 @@ export function resetCostCapCache(): void {
   capCache.clear();
 }
 
-// Per-video spend cap from SSM (/vf/<stage>/limits/video-max-usd); absent or invalid values use the default
-async function readVideoCap(deps: BuildDeps): Promise<number> {
-  const cached = capCache.get(deps.stage);
+// Per-video spend cap from SSM (/vf/<stage>/limits/video-max-usd, or -clips); absent or invalid values use the default
+async function readVideoCap(deps: BuildDeps, visuals: Visuals = "images"): Promise<number> {
+  const clips = visuals !== "images";
+  const name = `/vf/${deps.stage}/limits/video-max-usd${clips ? "-clips" : ""}`;
+  const cached = capCache.get(name);
   if (cached && Date.now() - cached.at < CAP_TTL_MS) return cached.value;
   let raw: string | undefined;
   try {
-    const res = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/limits/video-max-usd` }));
+    const res = await deps.ssm.send(new GetParameterCommand({ Name: name }));
     raw = res.Parameter?.Value;
   } catch (error) {
     if (!(error instanceof Error && error.name === "ParameterNotFound")) throw error;
   }
-  const value = parseVideoMaxUsd(raw);
-  capCache.set(deps.stage, { value, at: Date.now() });
+  const value = parseVideoMaxUsd(raw, clips ? DEFAULT_VIDEO_MAX_USD_CLIPS : undefined);
+  capCache.set(name, { value, at: Date.now() });
   return value;
 }
 
@@ -359,13 +377,13 @@ export async function assertWithinCap(
     new GetCommand({
       TableName: deps.videoTable,
       Key: { channelId, id: videoId },
-      ProjectionExpression: "#c",
+      ProjectionExpression: "#c, visuals",
       ExpressionAttributeNames: { "#c": "costs" },
     }),
   );
   const costs = (res.Item?.costs ?? {}) as Record<string, { usd?: number }>;
   const totalUsd = Object.values(costs).reduce((sum, e) => sum + (typeof e.usd === "number" ? e.usd : 0), 0);
-  const cap = await readVideoCap(deps);
+  const cap = await readVideoCap(deps, res.Item?.visuals as Visuals | undefined);
   if (totalUsd >= cap) {
     return err("Policy", `Video cost cap exceeded (${totalUsd} of ${cap} USD)`);
   }
@@ -392,13 +410,18 @@ async function getJson<T>(s3: S3Client, bucket: string, key: string): Promise<T>
 }
 
 // Start the build Step Functions execution with a deterministic name (${videoId}-${attempt})
+// Every start and retry passes here, so a missing video model stops the video before any paid call
 export async function startWorkflow(
   deps: BuildDeps,
-  input: { videoId?: string; attempt?: number } & JsonObject,
+  input: { channelId?: string; videoId?: string; attempt?: number; visuals?: Visuals } & JsonObject,
   attempt: number = input.attempt ?? 1,
 ): Promise<LayerResponse<{ executionArn: string }>> {
   const videoId = input.videoId ?? "";
   const name = `${videoId}-${attempt}`;
+  if (input.visuals === "clips" || input.visuals === "mixed") {
+    const model = await prepareStep(deps, input.channelId ?? "", "video");
+    if (!model.ok) return model;
+  }
   try {
     const res = await deps.sfn.send(
       new StartExecutionCommand({
@@ -682,7 +705,7 @@ export async function buildScript(
 // Step 4: draft scenes for domain prompt assembly
 export async function buildPlanScenesDraft(
   deps: BuildDeps,
-  input: { channelId: string; videoId: string },
+  input: { channelId: string; videoId: string; visuals?: Visuals },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ rawScenes: RawScene[]; basePrompt: string; motifSnippets: string[]; negativePrompt: string }>> {
   const prep = await prepareStep(deps, input.channelId, "scenes");
@@ -704,7 +727,11 @@ export async function buildPlanScenesDraft(
     model: setting.model,
     fallbackModel: setting.fallbackModel,
     task: "scenes",
-    messages: buildScenesPrompt({ scriptJson: JSON.stringify(script), basePrompt: ch.bible?.artStyle?.basePrompt ?? "" }),
+    messages: buildScenesPrompt({
+      scriptJson: JSON.stringify(script),
+      basePrompt: ch.bible?.artStyle?.basePrompt ?? "",
+      visuals: input.visuals,
+    }),
     json: true,
     params: setting.params,
   });
@@ -750,30 +777,102 @@ export async function buildSaveScenes(
   return ok({ scenesKey: key });
 }
 
-// Step 5a: scene numbers of the planned scenes, fanned out by the workflow Map state
+// Step 5a: scene numbers of the planned scenes and their concurrency, fanned out by the workflow Map state
 export async function buildListScenes(
   deps: Pick<BuildDeps, "s3" | "assetsBucket">,
   input: { channelId: string; videoId: string },
-): Promise<LayerResponse<{ scenes: Array<{ no: number }> }>> {
+): Promise<LayerResponse<{ scenes: Array<{ no: number }>; concurrency: number }>> {
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
-  return ok({ scenes: scenes.map((sc) => ({ no: sc.no })) });
+  return ok({ scenes: scenes.map((sc) => ({ no: sc.no })), concurrency: sceneConcurrency(scenes) });
 }
 
-// Step 5b: idempotently generate one scene's PNG and MP3 into S3 (content-hashed keys, cost recorded per key)
+// Longest wait for one clip job before the scene fails
+const CLIP_MAX_WAIT_MS = 30 * 60 * 1000;
+
+// Clip job of one scene, stored next to the clip; a failed job frees the slot for a new paid one
+interface ClipJob {
+  jobId?: string;
+  submittedAt: number;
+  failures: number;
+}
+
+// Submit a scene's clip once, then check it on every later call until it is stored
+async function ensureClip(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+  scene: RawScene,
+  setting: ModelStepConfig,
+  provider: VideoProvider,
+): Promise<LayerResponse<{ pending: boolean }>> {
+  const clipKey = sceneAssetKey(input.channelId, input.videoId, scene, "video");
+  if (await s3ObjectExists(deps.s3, deps.assetsBucket, clipKey)) return ok({ pending: false });
+
+  const jobKey = `${clipKey}.json`;
+  const job: ClipJob = (await s3ObjectExists(deps.s3, deps.assetsBucket, jobKey))
+    ? await getJson<ClipJob>(deps.s3, deps.assetsBucket, jobKey)
+    : { submittedAt: 0, failures: 0 };
+
+  if (!job.jobId) {
+    const cap = await assertWithinCap(deps, input.channelId, input.videoId);
+    if (!cap.ok) return cap;
+    const audioKey = sceneAssetKey(input.channelId, input.videoId, scene, "tts");
+    const audio = await deps.s3.send(new GetObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
+    const { jobId } = await provider.submit({
+      model: setting.model,
+      prompt: scene.visualPrompt,
+      minSeconds: mp3DurationSec(await audio.Body!.transformToByteArray()) ?? scene.estSeconds,
+      requestKey: `${clipKey}#${job.failures}`,
+    });
+    await putJson(deps.s3, deps.assetsBucket, jobKey, { ...job, jobId, submittedAt: Date.now() });
+    return ok({ pending: true });
+  }
+
+  const state = await provider.check(job.jobId);
+  if (state.status === "running") {
+    if (Date.now() - job.submittedAt < CLIP_MAX_WAIT_MS) return ok({ pending: true });
+    return err("Upstream", `Clip of scene ${scene.no} did not finish within ${CLIP_MAX_WAIT_MS / 60_000} minutes`);
+  }
+
+  const failed = state.status === "failed";
+  // The cost comes first: if storing the clip fails, the next check downloads the same paid job again
+  if (!failed || state.usage.usd) {
+    await recordStepCost(deps, {
+      channelId: input.channelId,
+      videoId: input.videoId,
+      step: "clip",
+      key: failed ? `${clipKey}-failed-${job.failures}` : clipKey,
+      failed,
+      provider: setting.provider,
+      model: setting.model,
+      ...usageUsd(state.usage, "video"),
+      units: 1,
+    });
+  }
+  if (state.status === "failed") {
+    await putJson(deps.s3, deps.assetsBucket, jobKey, { submittedAt: 0, failures: job.failures + 1 });
+    return err("Upstream", `Clip of scene ${scene.no} ${state.message}`);
+  }
+  await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: clipKey, Body: state.clip, ContentType: "video/mp4" }));
+  return ok({ pending: false });
+}
+
+// Step 5b: idempotently generate one scene's narration and image or clip into S3 (content-hashed keys, cost recorded per key)
+// A clip takes minutes, so the workflow calls this again while the result is pending
 export async function buildSceneAssets(
   deps: BuildDeps,
   input: { channelId: string; videoId: string; no: number },
   ctx?: RequestContext,
-): Promise<LayerResponse<{ no: number }>> {
+): Promise<LayerResponse<{ no: number; pending: boolean }>> {
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
   const scene = scenes.find((sc) => sc.no === input.no);
   if (!scene) return err("NotFound", `Scene ${input.no} not found`);
 
-  const imagePrep = await prepareStep(deps, input.channelId, "image");
-  if (!imagePrep.ok) return imagePrep;
+  const isClip = scene.visual === "video";
+  const visualPrep = await prepareStep(deps, input.channelId, isClip ? "video" : "image");
+  if (!visualPrep.ok) return visualPrep;
   const voicePrep = await prepareStep(deps, input.channelId, "voice");
   if (!voicePrep.ok) return voicePrep;
-  const { setting: imageSetting, providers: imgProviders } = imagePrep.data;
+  const { setting: visualSetting, providers: visualProviders } = visualPrep.data;
   const { setting: voiceSetting, providers: voiceProviders } = voicePrep.data;
   let voiceId = "onyx";
   if (ctx) {
@@ -787,12 +886,12 @@ export async function buildSceneAssets(
   const imgKey = sceneAssetKey(input.channelId, input.videoId, scene, "image");
   const audioKey = sceneAssetKey(input.channelId, input.videoId, scene, "tts");
 
-  if (!(await s3ObjectExists(deps.s3, deps.assetsBucket, imgKey))) {
+  if (!isClip && !(await s3ObjectExists(deps.s3, deps.assetsBucket, imgKey))) {
     const cap = await assertWithinCap(deps, input.channelId, input.videoId);
     if (!cap.ok) return cap;
-    const img = await imgProviders.image.generate({
-      model: imageSetting.model,
-      fallbackModel: imageSetting.fallbackModel,
+    const img = await visualProviders.image.generate({
+      model: visualSetting.model,
+      fallbackModel: visualSetting.fallbackModel,
       prompt: scene.visualPrompt,
       size: "1280x720",
     });
@@ -802,8 +901,8 @@ export async function buildSceneAssets(
       videoId: input.videoId,
       step: "image",
       key: imgKey,
-      provider: imageSetting.provider,
-      model: imageSetting.model,
+      provider: visualSetting.provider,
+      model: visualSetting.model,
       ...usageUsd(img.usage, "image"),
       units: 1,
     });
@@ -832,7 +931,11 @@ export async function buildSceneAssets(
     });
   }
 
-  return ok({ no: input.no });
+  // The clip comes after the narration, whose length it has to cover
+  if (!isClip) return ok({ no: input.no, pending: false });
+  const clip = await ensureClip(deps, input, scene, visualSetting, visualProviders.video);
+  if (!clip.ok) return clip;
+  return ok({ no: input.no, pending: clip.data.pending });
 }
 
 // Step 6: generate YouTube metadata and thumbnail image
@@ -938,7 +1041,7 @@ export async function buildCheckArtifacts(
     const scenesKey = workKey(channelId, videoId, "scenes.json");
     if (!(await exists(scenesKey))) return null;
     const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, scenesKey);
-    return [scenesKey, ...scenes.flatMap((sc) => [sceneAssetKey(channelId, videoId, sc, "image"), sceneAssetKey(channelId, videoId, sc, "tts")])];
+    return [scenesKey, ...scenes.flatMap((sc) => [sceneAssetKey(channelId, videoId, sc, sc.visual === "video" ? "video" : "image"), sceneAssetKey(channelId, videoId, sc, "tts")])];
   };
   switch (input.step) {
     case "research":
@@ -972,11 +1075,10 @@ const RENDER_JOB_TTL_SECONDS = 24 * 60 * 60;
 export async function buildLoadManifestInputs(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
-) {
+): Promise<LayerResponse<{ scenes: ManifestSceneInput[] }>> {
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
   const resolved = await Promise.all(
-    scenes.map(async (s) => {
-      const imageKey = sceneAssetKey(input.channelId, input.videoId, s, "image");
+    scenes.map(async (s): Promise<ManifestSceneInput> => {
       const audioKey = sceneAssetKey(input.channelId, input.videoId, s, "tts");
       let durationSec = s.estSeconds;
       try {
@@ -991,7 +1093,9 @@ export async function buildLoadManifestInputs(
       }
       return {
         no: s.no,
-        imageKey,
+        ...(s.visual === "video"
+          ? { visual: "video", clipKey: sceneAssetKey(input.channelId, input.videoId, s, "video") }
+          : { visual: "image", imageKey: sceneAssetKey(input.channelId, input.videoId, s, "image") }),
         audioKey,
         durationSec,
         overlayText: s.overlayText,

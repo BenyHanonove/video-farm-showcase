@@ -1,5 +1,5 @@
 // Shared types
-import type { Invoker, LayerRegistry } from "@vf/shared";
+import type { Invoker, LayerRegistry, Visuals } from "@vf/shared";
 
 // Command handlers
 import { startBuildCommand } from "@vf/production/application/commands/build/build.start";
@@ -13,7 +13,7 @@ import { retryVideoCommand } from "@vf/production/application/commands/video/vid
 export function productionCommands(invoker: Invoker): LayerRegistry {
   return {
     "production.command.startBuild": (payload, ctx) =>
-      startBuildCommand(invoker, payload as { channelId: string; pitchId: string }, ctx),
+      startBuildCommand(invoker, payload as { channelId: string; pitchId: string; visuals?: Visuals }, ctx),
     "production.command.retry": (payload, ctx) =>
       retryVideoCommand(invoker, payload as { id: string; resumeFrom?: string }, ctx),
     "production.command.approve": (payload, ctx) =>

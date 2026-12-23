@@ -1,5 +1,5 @@
 // Shared metadata types and response helpers
-import { err, ok, type LastEditor, type LayerResponse } from "@vf/shared";
+import { err, ok, type LastEditor, type LayerResponse, type Visuals } from "@vf/shared";
 
 // Allowed Video lifecycle statuses
 export type VideoStatus =
@@ -56,6 +56,7 @@ export interface VideoRecord {
   status: VideoStatus;
   executionArn?: string;
   attempt?: number;
+  visuals?: Visuals;
   steps: Record<string, StepState>;
   scriptKey?: string;
   scenesKey?: string;
@@ -80,6 +81,7 @@ export interface VideoDto {
   pitchId: string;
   status: VideoStatus;
   attempt?: number;
+  visuals?: Visuals;
   steps: Record<string, StepState>;
   scriptKey?: string;
   scenesKey?: string;
@@ -167,9 +169,18 @@ export const MAX_SCENES = 110;
 // Video clips cost far more than images, so only this share of the scenes may use one
 export const MAX_VIDEO_SHARE = 0.2;
 
-// Assemble final scene image prompts from bible basePrompt, motifs, and negativePrompt
+// Scenes generated at once; fewer with clips, because each one in flight can pass the cost cap
+const IMAGE_CONCURRENCY = 8;
+const CLIP_CONCURRENCY = 2;
+
+export function sceneConcurrency(scenes: Array<{ visual?: SceneVisual }>): number {
+  return scenes.some((s) => s.visual === "video") ? CLIP_CONCURRENCY : IMAGE_CONCURRENCY;
+}
+
+// Assemble final scene prompts and decide image or video per scene from bible basePrompt, motifs, and negativePrompt
 export function planScenes(input: {
   rawScenes: RawScene[];
+  visuals?: Visuals;
   basePrompt: string;
   motifSnippets: string[];
   negativePrompt: string;
@@ -178,12 +189,13 @@ export function planScenes(input: {
     return err("Validation", `Script produced ${input.rawScenes.length} scenes; maximum is ${MAX_SCENES}`);
   }
   const motifs = input.motifSnippets.filter(Boolean).join(", ");
-  let videoLeft = Math.ceil(input.rawScenes.length * MAX_VIDEO_SHARE);
+  const visuals = input.visuals ?? "images";
+  let videoLeft = visuals === "mixed" ? Math.ceil(input.rawScenes.length * MAX_VIDEO_SHARE) : 0;
   let startSec = 0;
   return ok(
     input.rawScenes.map((scene, idx) => {
       const estSeconds = Math.max(6, Math.min(14, Math.round(scene.estSeconds)));
-      const visual: SceneVisual = scene.visual === "video" && videoLeft > 0 ? "video" : "image";
+      const visual: SceneVisual = visuals === "clips" || (scene.visual === "video" && videoLeft > 0) ? "video" : "image";
       if (visual === "video") videoLeft -= 1;
       const planned: Scene = {
         ...scene,
@@ -207,13 +219,13 @@ export function planScenes(input: {
   );
 }
 
-export interface ManifestSceneInput {
+// One scene of the render manifest: an image or a clip, under its narration
+export type ManifestSceneInput = {
   no: number;
-  imageKey: string;
   audioKey: string;
   durationSec: number;
   overlayText: string;
-}
+} & ({ visual: "image"; imageKey: string } | { visual: "video"; clipKey: string });
 
 // Build deterministic 1920x1080 30fps render manifest with summed audio durations
 export function buildManifest(input: {
@@ -238,12 +250,14 @@ export function buildManifest(input: {
 
 // Per-video spend cap in USD used when the SSM limit is absent or invalid
 export const DEFAULT_VIDEO_MAX_USD = 10;
+export const DEFAULT_VIDEO_MAX_USD_CLIPS = 20;
 
 // Conservative estimates charged when a provider reports no usable usage
-export const ESTIMATED_USD: Record<"chat" | "image" | "speech", number> = { chat: 0.05, image: 0.08, speech: 0.03 };
+type UsageKind = "chat" | "image" | "speech" | "video";
+export const ESTIMATED_USD: Record<UsageKind, number> = { chat: 0.05, image: 0.08, speech: 0.03, video: 1 };
 
 // Provider-reported spend when finite and non-negative, otherwise the estimate (flagged)
-export function usageUsd(usage: { usd?: number }, kind: "chat" | "image" | "speech"): { usd: number; estimated: boolean } {
+export function usageUsd(usage: { usd?: number }, kind: UsageKind): { usd: number; estimated: boolean } {
   const reported = usage.usd;
   if (typeof reported === "number" && Number.isFinite(reported) && reported >= 0) {
     return { usd: reported, estimated: false };
@@ -252,9 +266,9 @@ export function usageUsd(usage: { usd?: number }, kind: "chat" | "image" | "spee
 }
 
 // Parse an SSM cap value; anything but a positive finite number falls back to the default
-export function parseVideoMaxUsd(raw: string | undefined): number {
+export function parseVideoMaxUsd(raw: string | undefined, fallback = DEFAULT_VIDEO_MAX_USD): number {
   const n = raw === undefined ? NaN : Number(raw.trim());
-  return Number.isFinite(n) && n > 0 ? n : DEFAULT_VIDEO_MAX_USD;
+  return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
 // Compute total cost and breakdowns by step and by model on read
@@ -290,6 +304,7 @@ export function toVideoDto(
     pitchId: record.pitchId,
     status: record.status,
     ...(record.attempt !== undefined ? { attempt: record.attempt } : {}),
+    ...(record.visuals ? { visuals: record.visuals } : {}),
     steps: record.steps ?? {},
     ...(record.scriptKey ? { scriptKey: record.scriptKey } : {}),
     ...(record.scenesKey ? { scenesKey: record.scenesKey } : {}),

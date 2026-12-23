@@ -91,8 +91,29 @@ export interface SpeechProvider {
   synthesize(req: SpeechRequest): Promise<ProviderResult<Uint8Array>>;
 }
 
+export interface VideoRequest {
+  model: string;
+  prompt: string;
+  // Narration length the clip should cover
+  minSeconds: number;
+  // Same key and same request: the provider returns the first job instead of a second paid one
+  requestKey: string;
+}
+
+export type VideoJobState =
+  | { status: "running" }
+  | { status: "failed"; message: string; usage: ProviderUsage }
+  | { status: "completed"; clip: Uint8Array; usage: ProviderUsage };
+
+// Clips are asynchronous jobs: submit once, then check until the job ends
+export interface VideoProvider {
+  submit(req: VideoRequest): Promise<{ jobId: string }>;
+  check(jobId: string): Promise<VideoJobState>;
+}
+
 export interface ProviderBundle {
   chat: ChatProvider;
   image: ImageProvider;
   speech: SpeechProvider;
+  video: VideoProvider;
 }

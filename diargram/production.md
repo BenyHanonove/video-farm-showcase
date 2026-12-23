@@ -44,7 +44,7 @@ flowchart LR
     S1 --> S2["2. Research"]
     S2 --> S3["3. Script"]
     S3 --> S4["4. PlanScenes"]
-    S4 --> S5["5. Assets\n(idempotent S3)"]
+    S4 --> S5["5. Assets Map\n(idempotent S3; waits and\nrechecks while a clip runs)"]
     S5 --> S6["6. Finalize"]
     S6 --> S7["7. BuildManifest"]
     S7 --> S8["8. PrepareRender"]

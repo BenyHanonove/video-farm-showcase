@@ -2,11 +2,12 @@
 import type { ProviderName } from "@vf/shared";
 
 // Concrete provider adapters and bundle interface
-import { MockChatProvider, MockImageProvider, MockSpeechProvider } from "@vf/providers/clients/src/mock.provider";
+import { MockChatProvider, MockImageProvider, MockSpeechProvider, MockVideoProvider } from "@vf/providers/clients/src/mock.provider";
 import {
   OpenRouterChatProvider,
   OpenRouterImageProvider,
   OpenRouterSpeechProvider,
+  OpenRouterVideoProvider,
 } from "@vf/providers/clients/src/openrouter.provider";
 import type { FetchLike, ProviderBundle } from "@vf/providers/clients/src/types/providers.types";
 
@@ -21,6 +22,7 @@ export function createProviders(
       chat: new MockChatProvider(),
       image: new MockImageProvider(),
       speech: new MockSpeechProvider(),
+      video: new MockVideoProvider(),
     };
   }
 
@@ -32,5 +34,6 @@ export function createProviders(
     chat: new OpenRouterChatProvider(openRouterApiKey, fetchFn),
     image: new OpenRouterImageProvider(openRouterApiKey, fetchFn),
     speech: new OpenRouterSpeechProvider(openRouterApiKey, fetchFn),
+    video: new OpenRouterVideoProvider(openRouterApiKey, fetchFn),
   };
 }

@@ -4,6 +4,7 @@ export interface OpenRouterResilienceOptions {
   baseDelayMs?: number;
   maxDelayMs?: number;
   attemptTimeoutMs?: number;
+  maxResponseBytes?: number;
   fallbackModel?: string;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;

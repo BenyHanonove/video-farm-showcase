@@ -12,6 +12,9 @@ export const TRUNCATED_REPLY_MESSAGE = "The model reply was cut off at the max_t
 export const MAX_PROVIDER_ERROR_CHARS = 500;
 // Total budget of one paid image generation across all attempts (speech uses the attempt timeout)
 export const IMAGE_TIMEOUT_MS = 90_000;
+// Total budget of one clip download, and its largest size
+export const VIDEO_DOWNLOAD_TIMEOUT_MS = 180_000;
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 // The generation record appears shortly after the response, so a 404 is retried
 export const COST_LOOKUP_TIMEOUT_MS = 5_000;
 export const COST_LOOKUP_DELAYS_MS = [1_000, 2_000, 4_000] as const;

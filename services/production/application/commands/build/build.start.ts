@@ -1,17 +1,17 @@
 // Shared invoker port and response helpers
-import { ok, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
+import { ok, type Invoker, type LayerResponse, type RequestContext, type Visuals } from "@vf/shared";
 
 // Idempotently create a queued Video item and start the build state machine once
 export async function startBuildCommand(
   invoker: Invoker,
-  input: { channelId: string; pitchId: string },
+  input: { channelId: string; pitchId: string; visuals?: Visuals },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ started: boolean; videoId: string }>> {
   // Only an approved pitch may start a build
   const approved = await invoker.call("infrastructure", "pitchRead.verifyApproved", input, ctx);
   if (!approved.ok) return approved;
 
-  const created = await invoker.call<{ created: boolean; attempt?: number }>("infrastructure", "videoRepo.createQueued", input, ctx);
+  const created = await invoker.call<{ created: boolean; attempt?: number; visuals?: Visuals }>("infrastructure", "videoRepo.createQueued", input, ctx);
   if (!created.ok) return created;
   if (!created.data.created) return ok({ started: false, videoId: input.pitchId });
 
@@ -22,6 +22,7 @@ export async function startBuildCommand(
     pitchId: input.pitchId,
     ownerId: ctx.ownerId,
     attempt,
+    ...(created.data.visuals ? { visuals: created.data.visuals } : {}),
   }, ctx);
   if (!started.ok) {
     await invoker.call("infrastructure", "videoRepo.markQueuedFailed", {

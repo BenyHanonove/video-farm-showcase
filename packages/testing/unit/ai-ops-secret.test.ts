@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared errors and types
 import { ConfigError, EnvKey, type ProviderName } from "@vf/shared";
-import { MockChatProvider, MockImageProvider, MockSpeechProvider, type ProviderBundle } from "@vf/providers";
+import { MockChatProvider, MockImageProvider, MockSpeechProvider, MockVideoProvider, type ProviderBundle } from "@vf/providers";
 
 // Channels and pitches AI ops under test
 import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
@@ -66,7 +66,7 @@ describe("AI ops OpenRouter key resolution", () => {
       return {
         chat: new MockChatProvider(),
         image: new MockImageProvider(),
-        speech: new MockSpeechProvider(),
+        speech: new MockSpeechProvider(), video: new MockVideoProvider(),
       };
     };
 
@@ -172,7 +172,7 @@ describe("AI ops OpenRouter key resolution", () => {
         },
       },
       image: new MockImageProvider(),
-      speech: new MockSpeechProvider(),
+      speech: new MockSpeechProvider(), video: new MockVideoProvider(),
     });
 
     const okRes = await aiGenerateBible(
@@ -198,7 +198,7 @@ describe("AI ops OpenRouter key resolution", () => {
         },
       },
       image: new MockImageProvider(),
-      speech: new MockSpeechProvider(),
+      speech: new MockSpeechProvider(), video: new MockVideoProvider(),
     });
     const failRes = await aiGenerateBible(
       { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },

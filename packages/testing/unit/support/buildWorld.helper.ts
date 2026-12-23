@@ -5,7 +5,7 @@ import { GetParameterCommand } from "@aws-sdk/client-ssm";
 
 // Production build dependencies and shared types
 import type { BuildDeps } from "@vf/production/infrastructure/build/build.ops";
-import type { ChatMessage } from "@vf/providers";
+import type { ChatMessage, VideoProvider } from "@vf/providers";
 import type { JsonObject } from "@vf/shared";
 
 export const CHANNEL = "01HZX3K5N8Q2R4T6V8W0Y1Z3A5";
@@ -18,6 +18,10 @@ export interface BuildWorldOptions {
   reviewComments?: Array<{ at: number; text: string; scope: string }>;
   chat?: (task: string, messages: ChatMessage[]) => string;
   s3?: Record<string, string>;
+  // Overrides for clip videos: record fields, clip provider, and steps without a channel model
+  video?: JsonObject;
+  videoProvider?: VideoProvider;
+  stepsWithoutModel?: string[];
 }
 
 // In-memory S3, DynamoDB, SSM and providers for build-step tests
@@ -43,6 +47,7 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
     async send(cmd: object) {
       if (cmd instanceof GetCommand) {
         const table = cmd.input.TableName;
+        if (table === "models" && options.stepsWithoutModel?.includes(String(cmd.input.Key?.step))) return {};
         if (table === "models") return { Item: { channelId: CHANNEL, step: String(cmd.input.Key?.step), provider: "mock", model: "m", params: {} } };
         if (table === "channels") return { Item: { status: "active", bibleStatus: "approved", bible } };
         if (table === "pitches") return { Item: { title: options.title ?? "Why Apollo's \"Silent\" Probe Failed", brief: options.brief ?? { angle: "a" } } };
@@ -51,6 +56,7 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
             Item: {
               owner: "owner-1", channelId: CHANNEL, id: VIDEO, pitchId: VIDEO, status: "preparing", steps: {}, costs: {},
               reviewComments: options.reviewComments ?? [], createdAt: 1, timestamp: 1, lastEditor: "workflow",
+              ...options.video,
             },
           };
         }
@@ -74,7 +80,12 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
         const key = cmd.input.Key ?? "";
         const val = s3Objects.get(key);
         if (val === undefined) throw missing(key);
-        return { Body: { transformToString: async () => (typeof val === "string" ? val : val.toString("utf8")) } };
+        return {
+          Body: {
+            transformToString: async () => (typeof val === "string" ? val : val.toString("utf8")),
+            transformToByteArray: async () => new Uint8Array(Buffer.from(val)),
+          },
+        };
       }
       if (cmd instanceof HeadObjectCommand) {
         const key = cmd.input.Key ?? "";
@@ -135,6 +146,7 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
           return { data: Buffer.from("mp3"), usage: { usd: 0.01 } };
         },
       },
+      video: options.videoProvider,
     })) as object as BuildDeps["providersFactory"],
   };
 

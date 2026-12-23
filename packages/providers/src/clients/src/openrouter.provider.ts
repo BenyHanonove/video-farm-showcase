@@ -1,3 +1,6 @@
+// Node built-in crypto for idempotency keys
+import { createHash } from "node:crypto";
+
 // Shared typed errors, strict JSON types, and retry/timeout primitives (no AWS imports)
 import { DomainException, logger, type JsonObject } from "@vf/shared";
 import { TimeoutError, withRetry } from "@vf/runtime/retry/index";
@@ -14,8 +17,10 @@ import {
   IMAGE_TIMEOUT_MS,
   MAX_PROVIDER_ERROR_CHARS,
   MAX_RESPONSE_BYTES,
+  MAX_VIDEO_BYTES,
   NETWORK_ERROR_CODES,
   OPENROUTER_BASE,
+  VIDEO_DOWNLOAD_TIMEOUT_MS,
 } from "@vf/providers/clients/src/consts/openrouter.consts";
 import { applyParams } from "@vf/providers/clients/src/modelParams.helper";
 import type { OpenRouterResilienceOptions } from "@vf/providers/clients/src/types/openrouter.types";
@@ -28,6 +33,9 @@ import type {
   ProviderResult,
   SpeechProvider,
   SpeechRequest,
+  VideoJobState,
+  VideoProvider,
+  VideoRequest,
 } from "@vf/providers/clients/src/types/providers.types";
 
 class OpenRouterHttpError extends Error {
@@ -129,14 +137,14 @@ export function imageContentType(bytes: Uint8Array): "image/png" | "image/jpeg" 
 }
 
 // Reject oversized responses declared via Content-Length with a typed Upstream error
-function assertMaxContentLength(res: Response, op: string): void {
+function assertMaxContentLength(res: Response, op: string, maxBytes = MAX_RESPONSE_BYTES): void {
   const raw = res.headers.get("content-length");
   if (!raw) return;
   const bytes = Number(raw);
-  if (Number.isFinite(bytes) && bytes > MAX_RESPONSE_BYTES) {
+  if (Number.isFinite(bytes) && bytes > maxBytes) {
     throw new DomainException(
       "Upstream",
-      `OpenRouter ${op} response too large (${bytes} bytes exceeds ${MAX_RESPONSE_BYTES} byte limit)`,
+      `OpenRouter ${op} response too large (${bytes} bytes exceeds ${maxBytes} byte limit)`,
     );
   }
 }
@@ -201,15 +209,16 @@ async function assertOk(res: Response, op: string): Promise<void> {
   );
 }
 
-// Execute a single OpenRouter HTTP call with per-attempt timeout, retries, Retry-After, and size limit
+// Execute a single OpenRouter HTTP call (POST with a body, otherwise GET) with per-attempt timeout, retries, Retry-After, and size limit
 async function fetchWithRetry(
   fetchFn: FetchLike,
   url: string,
   apiKey: string,
-  body: JsonObject,
+  body: JsonObject | null,
   op: string,
   options: OpenRouterResilienceOptions,
   deadline?: AbortSignal,
+  extraHeaders: Record<string, string> = {},
 ): Promise<Response> {
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
@@ -230,9 +239,9 @@ async function fetchWithRetry(
   return withRetry(
     async (_attempt, signal) => {
       const res = await fetchFn(url, {
-        method: "POST",
-        headers: authHeaders(apiKey),
-        body: JSON.stringify(body),
+        method: body ? "POST" : "GET",
+        headers: { ...authHeaders(apiKey, body !== null), ...extraHeaders },
+        ...(body ? { body: JSON.stringify(body) } : {}),
         signal: deadline ? AbortSignal.any([signal, deadline]) : signal,
       });
       if (!res.ok) {
@@ -240,7 +249,7 @@ async function fetchWithRetry(
         pendingRetryAfterMs = retryAfterMs;
         await assertOk(res, op);
       }
-      assertMaxContentLength(res, op);
+      assertMaxContentLength(res, op, options.maxResponseBytes);
       return res;
     },
     {
@@ -507,5 +516,113 @@ export class OpenRouterSpeechProvider implements SpeechProvider {
     }
     logger.warn("OpenRouter speech cost unknown, an estimate is recorded", { generationId: id, reason });
     return undefined;
+  }
+}
+
+// Fields of GET /videos/models that decide what a request may contain (null or absent = not advertised)
+interface VideoModelInfo {
+  id: string;
+  supported_durations?: number[] | null;
+  supported_resolutions?: string[] | null;
+  supported_aspect_ratios?: string[] | null;
+  output_modalities?: Array<{ supported_parameters?: { generate_audio?: JsonObject } }>;
+}
+
+// OpenRouter video generation adapter (asynchronous text to video jobs)
+export class OpenRouterVideoProvider implements VideoProvider {
+  private readonly apiKey: string;
+  private readonly fetchFn: FetchLike;
+  private readonly options: OpenRouterResilienceOptions;
+
+  constructor(
+    apiKey: string,
+    fetchFn: FetchLike = globalThis.fetch,
+    options: OpenRouterResilienceOptions = {},
+  ) {
+    this.apiKey = apiKey;
+    this.fetchFn = fetchFn;
+    this.options = options;
+  }
+
+  async submit(req: VideoRequest): Promise<{ jobId: string }> {
+    return this.requestSubmit(req).catch((error: Error) => {
+      throw providerFailure(error, "video");
+    });
+  }
+
+  async check(jobId: string): Promise<VideoJobState> {
+    return this.requestCheck(jobId).catch((error: Error): VideoJobState => {
+      // 409: completed but not downloadable yet. 404 and 410: the job or its clip is gone for good
+      if (error instanceof OpenRouterHttpError && error.status === 409) return { status: "running" };
+      if (error instanceof OpenRouterHttpError && [404, 410].includes(error.status)) {
+        return { status: "failed", message: error.message, usage: {} };
+      }
+      throw providerFailure(error, "video");
+    });
+  }
+
+  private async requestSubmit(req: VideoRequest): Promise<{ jobId: string }> {
+    const body = await this.buildBody(req);
+    // The idempotency key makes a repeated submit return the first job, so retries never pay twice
+    const key = createHash("sha256").update(req.requestKey).update(JSON.stringify(body)).digest("hex");
+    const res = await fetchWithRetry(
+      this.fetchFn,
+      `${OPENROUTER_BASE}/videos`,
+      this.apiKey,
+      body,
+      "video",
+      this.options,
+      AbortSignal.timeout(this.options.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS),
+      { "Idempotency-Key": key },
+    );
+    const job = (await res.json()) as { id?: string };
+    if (!job.id) throw new DomainException("Upstream", "OpenRouter video response is missing the job id");
+    return { jobId: job.id };
+  }
+
+  // Only parameters the model lists are sent; the shortest duration that covers the narration, else the longest
+  private async buildBody(req: VideoRequest): Promise<JsonObject> {
+    const res = await fetchWithRetry(this.fetchFn, `${OPENROUTER_BASE}/videos/models`, this.apiKey, null, "video models", this.options);
+    const { data } = (await res.json()) as { data?: VideoModelInfo[] };
+    const model = data?.find((m) => m.id === req.model);
+    if (!model) throw new DomainException("Upstream", `OpenRouter has no video model "${req.model}"`);
+    const durations = (model.supported_durations ?? []).filter((d) => d > 0).sort((a, b) => a - b);
+    const duration = durations.find((d) => d >= req.minSeconds) ?? durations.at(-1);
+    return {
+      model: req.model,
+      prompt: req.prompt,
+      ...(duration ? { duration } : {}),
+      ...(model.supported_resolutions?.includes("720p") ? { resolution: "720p" } : {}),
+      ...(model.supported_aspect_ratios?.includes("16:9") ? { aspect_ratio: "16:9" } : {}),
+      ...(model.output_modalities?.some((o) => o.supported_parameters?.generate_audio) ? { generate_audio: false } : {}),
+    };
+  }
+
+  private async requestCheck(jobId: string): Promise<VideoJobState> {
+    const url = `${OPENROUTER_BASE}/videos/${encodeURIComponent(jobId)}`;
+    const res = await fetchWithRetry(this.fetchFn, url, this.apiKey, null, "video", this.options);
+    const job = (await res.json()) as { status?: string; error?: string; unsigned_urls?: string[]; usage?: { cost?: number } };
+    const usage = { usd: job.usage?.cost };
+    if (job.status === "failed" || job.status === "cancelled" || job.status === "expired") {
+      return { status: "failed", message: `${job.status}: ${job.error ?? "no reason given"}`, usage };
+    }
+    if (job.status !== "completed") return { status: "running" };
+
+    const clipUrl = job.unsigned_urls?.[0];
+    if (!clipUrl) return { status: "failed", message: "completed without a video", usage };
+    // The key goes to OpenRouter only
+    if (!clipUrl.startsWith(`${OPENROUTER_BASE}/videos/`)) {
+      throw new DomainException("Upstream", "OpenRouter returned an unexpected video address");
+    }
+    const clip = await fetchWithRetry(
+      this.fetchFn,
+      clipUrl,
+      this.apiKey,
+      null,
+      "video download",
+      { ...this.options, attemptTimeoutMs: VIDEO_DOWNLOAD_TIMEOUT_MS, maxResponseBytes: MAX_VIDEO_BYTES },
+      AbortSignal.timeout(VIDEO_DOWNLOAD_TIMEOUT_MS),
+    );
+    return { status: "completed", clip: await readCappedBytes(clip, "video download", MAX_VIDEO_BYTES), usage };
   }
 }

@@ -16,7 +16,7 @@ export async function stepPlanScenes(invoker: Invoker, input: BuildInput, ctx: R
     ctx,
   );
   if (!raw.ok) return raw;
-  const planned = await invoker.call<RawScene[]>("domain", "video.planScenes", raw.data, ctx);
+  const planned = await invoker.call<RawScene[]>("domain", "video.planScenes", { ...raw.data, visuals: input.visuals ?? "images" }, ctx);
   if (!planned.ok) return planned;
   const saved = await invoker.call("infrastructure", "build.saveScenes", { ...input, scenes: planned.data }, ctx);
   if (!saved.ok) return saved;

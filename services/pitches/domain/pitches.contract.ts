@@ -7,6 +7,7 @@ import {
   LastEditorSchema,
   TimestampSchema,
   UlidSchema,
+  VisualsSchema,
 } from "@vf/shared";
 
 // Allowed pitch lifecycle statuses
@@ -64,6 +65,8 @@ export const ApproveRejectPitchRequestSchema = z
     reason: z.string().trim().min(1).max(2000, "reason must be at most 2000 characters").optional(),
   })
   .strict();
+
+export const ApprovePitchRequestSchema = ApproveRejectPitchRequestSchema.extend({ visuals: VisualsSchema.optional() }).strict();
 
 export const BatchPitchesRequestSchema = z
   .object({

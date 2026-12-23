@@ -51,6 +51,7 @@ export async function retryVideoCommand(
     pitchId: video.data.pitchId,
     ownerId: ctx.ownerId,
     attempt: nextAttempt,
+    ...(video.data.visuals ? { visuals: video.data.visuals } : {}),
     ...(resumeFrom ? { resumeFrom } : {}),
   }, ctx);
   if (!started.ok) return started;

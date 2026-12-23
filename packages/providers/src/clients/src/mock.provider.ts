@@ -10,6 +10,8 @@ import type {
   ProviderResult,
   SpeechProvider,
   SpeechRequest,
+  VideoJobState,
+  VideoProvider,
 } from "@vf/providers/clients/src/types/providers.types";
 
 // Minimal valid 1x1 transparent PNG fixture
@@ -22,6 +24,14 @@ const TINY_PNG = new Uint8Array(
 
 // Minimal silent MPEG frame fixture for deterministic TTS tests
 const TINY_MP3 = new Uint8Array([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+
+// Valid 1 second 16x16 black MP4 fixture
+const TINY_MP4 = new Uint8Array(
+  Buffer.from(
+    "AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAwttb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAD6AABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACWnRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAD6AAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAEAAAABAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAA+gAAAAAAAEAAAAAAdJtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAEAAAABAAFXEAAAAAAAtaGRscgAAAAAAAAAAdmlkZQAAAAAAAAAAAAAAAFZpZGVvSGFuZGxlcgAAAAF9bWluZgAAABR2bWhkAAAAAQAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAABPXN0YmwAAADZc3RzZAAAAAAAAAABAAAAyW1wNHYAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAEAAQAEgAAABIAAAAAAAAAAEKTGF2YyBtcGVnNAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY//8AAABPZXNkcwAAAAADgICAPgABAASAgIAwIBEAAAAAAw1AAAAAiAWAgIAeAAABsAEAAAG1iRMAAAEAAAABIADEjYgADQCEAhRjBoCAgAECAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAADDUAAAACIAAAAGHN0dHMAAAAAAAAAAQAAAAEAAEAAAAAAHHN0c2MAAAAAAAAAAQAAAAEAAAABAAAAAQAAABRzdHN6AAAAAAAAABEAAAABAAAAFHN0Y28AAAAAAAAAAQAAAzcAAAA9dWR0YQAAADVtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAAhpbHN0AAAACGZyZWUAAAAZbWRhdAAAAbMAEAcAAAG2FgUYI9t+",
+    "base64",
+  ),
+);
 
 // Deterministic mock bible fixture
 const MOCK_BIBLE: JsonValue = {
@@ -236,5 +246,16 @@ export class MockSpeechProvider implements SpeechProvider {
       data: new Uint8Array(TINY_MP3),
       usage: { usd: 0, chars: req.text.length },
     };
+  }
+}
+
+// Deterministic mock video provider whose job is complete at the first check
+export class MockVideoProvider implements VideoProvider {
+  async submit(): Promise<{ jobId: string }> {
+    return { jobId: "mock" };
+  }
+
+  async check(_jobId: string): Promise<VideoJobState> {
+    return { status: "completed", clip: new Uint8Array(TINY_MP4), usage: { usd: 0 } };
   }
 }

@@ -225,7 +225,7 @@ describe("asset Map state (H5 T9)", () => {
 
   it("fans out per scene with bounded concurrency and no result payload", () => {
     assert.equal(map.Type, "Map");
-    assert.equal(map.MaxConcurrency, 8);
+    assert.equal(map.MaxConcurrencyPath, "$.assets.concurrency");
     assert.equal(map.ItemsPath, "$.assets.scenes");
     assert.equal(map.ItemProcessor.StartAt, "SceneAssets");
     assert.equal(map.ItemSelector["no.$"], "$$.Map.Item.Value.no");
@@ -239,7 +239,20 @@ describe("asset Map state (H5 T9)", () => {
     assert.ok(JSON.stringify(def).length < 20_000);
     const list = def.States.ListScenes as TaskStateDefinition;
     assert.equal(list.ResultPath, "$.assets");
-    assert.deepEqual(list.ResultSelector, { "scenes.$": "$.data.scenes" });
+    assert.deepEqual(list.ResultSelector, { "scenes.$": "$.data.scenes", "concurrency.$": "$.data.concurrency" });
+  });
+
+  it("waits outside Lambda and runs the scene again while its clip is pending", () => {
+    const { SceneAssets, ClipPending, WaitForClip, SceneDone } = map.ItemProcessor.States;
+    assert.equal(SceneAssets?.Type === "Task" && SceneAssets.Next, "ClipPending");
+    assert.equal(SceneAssets?.Type === "Task" && SceneAssets.ResultPath, "$.clip");
+    assert.deepEqual(ClipPending, {
+      Type: "Choice",
+      Choices: [{ Variable: "$.clip.pending", BooleanEquals: true, Next: "WaitForClip" }],
+      Default: "SceneDone",
+    });
+    assert.deepEqual(WaitForClip, { Type: "Wait", Seconds: 30, Next: "SceneAssets" });
+    assert.equal(SceneDone?.Type, "Succeed");
   });
 });
 
