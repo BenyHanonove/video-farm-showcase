@@ -2,6 +2,7 @@
 import type { Invoker, LayerRegistry } from "@vf/shared";
 
 // Query handlers
+import { listCatalogQuery } from "@vf/channels/application/queries/catalog/catalog.list";
 import { getChannelQuery } from "@vf/channels/application/queries/channel/channel.get";
 import { listChannelsQuery } from "@vf/channels/application/queries/channel/channel.list";
 import { getChannelModelsQuery } from "@vf/channels/application/queries/model/model.get";
@@ -16,5 +17,6 @@ export function channelsQueries(invoker: Invoker): LayerRegistry {
       getChannelModelsQuery(invoker, payload as { channelId: string }, ctx),
     "channels.query.listModels": (payload, ctx) =>
       listModelsQuery(invoker, payload as { output?: string }, ctx),
+    "channels.query.catalog": (_payload, ctx) => listCatalogQuery(invoker, ctx),
   };
 }

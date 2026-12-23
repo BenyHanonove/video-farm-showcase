@@ -14,6 +14,9 @@ import { healthGetRoute } from "@vf/channels/api/routes/src/health.get";
 import { listModelsGetRoute } from "@vf/channels/api/routes/src/models.get";
 import { setChannelModelPutRoute } from "@vf/channels/api/routes/src/channelModel.put";
 
+import { listCatalogGetRoute } from "@vf/channels/api/routes/src/catalog.get";
+import { saveCatalogPutRoute } from "@vf/channels/api/routes/src/catalog.put";
+
 // Ordered list of all HTTP routes for the channels service
 export const channelsRoutes: readonly RouteDefinition[] = [
   healthGetRoute,
@@ -27,4 +30,6 @@ export const channelsRoutes: readonly RouteDefinition[] = [
   approveBiblePostRoute,
   setChannelModelPutRoute,
   listChannelModelsGetRoute,
+  listCatalogGetRoute,
+  saveCatalogPutRoute,
 ];

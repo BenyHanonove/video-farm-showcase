@@ -1,5 +1,5 @@
 // Shared types
-import type { Invoker, JsonValue, LayerRegistry } from "@vf/shared";
+import type { Invoker, JsonObject, JsonValue, LayerRegistry } from "@vf/shared";
 
 // Domain input types
 import type { CreateChannelInput } from "@vf/channels/domain/channel/channel.types";
@@ -9,6 +9,7 @@ import { approveBibleCommand } from "@vf/channels/application/commands/bible/bib
 import { editBibleCommand } from "@vf/channels/application/commands/bible/bible.edit";
 import { generateBibleCommand } from "@vf/channels/application/commands/bible/bible.generate";
 import { reviseBibleCommand } from "@vf/channels/application/commands/bible/bible.revise";
+import { saveCatalogModelCommand } from "@vf/channels/application/commands/catalog/catalog.save";
 import { createChannelCommand } from "@vf/channels/application/commands/channel/channel.create";
 import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
 
@@ -27,5 +28,7 @@ export function channelsCommands(invoker: Invoker): LayerRegistry {
       approveBibleCommand(invoker, payload as { id: string; timestamp: number }, ctx),
     "channels.command.setModel": (payload, ctx) =>
       setModelCommand(invoker, payload as { channelId: string; step: string }, ctx),
+    "channels.command.saveCatalogModel": (payload, ctx) =>
+      saveCatalogModelCommand(invoker, payload as JsonObject, ctx),
   };
 }

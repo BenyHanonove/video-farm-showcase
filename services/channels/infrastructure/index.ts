@@ -5,7 +5,7 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelStep, type ModelStepConfig, type ProviderName, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelCapability, type ModelStep, type ModelStepConfig, type ProviderName, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
@@ -18,10 +18,16 @@ import {
 } from "@vf/runtime";
 
 // Domain types
+import type { ValidatedCatalogModel } from "@vf/channels/domain/catalog/catalog.schema";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
 
 // Infrastructure CQRS read/write repositories and AI operations
+import {
+  getCatalogModel,
+  listCatalogModels,
+} from "@vf/channels/infrastructure/catalog/read.repository";
+import { putCatalogModel } from "@vf/channels/infrastructure/catalog/write.repository";
 import {
   getChannel,
   listChannels,
@@ -40,6 +46,7 @@ import {
 import { putModelSetting } from "@vf/channels/infrastructure/model/write.repository";
 import {
   aiGenerateBible,
+  aiHasCapability,
   aiIsModelValid,
   aiListModels,
   aiReviseBible,
@@ -55,6 +62,7 @@ const events = new EventBridgeClient({});
 
 const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
 const modelTable = process.env[EnvKey.ModelTableName] ?? "";
+const catalogTable = process.env[EnvKey.ModelCatalogTableName] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
 const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
@@ -96,6 +104,12 @@ export const handler = createLayerHandler({
     listEffectiveModels(readClient, ssm, modelTable, stage, (payload as { channelId: string }).channelId, ctx),
   "modelRepo.isModelValid": (payload) =>
     aiIsModelValid(payload as { provider: "mock" | "openrouter"; model: string }),
+  "catalogRepo.put": (payload, ctx) =>
+    putCatalogModel(writeClient, catalogTable, payload as ValidatedCatalogModel, ctx),
+  "catalogRead.get": (payload, ctx) =>
+    getCatalogModel(readClient, catalogTable, (payload as { modelId: string }).modelId, ctx),
+  "catalogRead.list": (_payload, ctx) => listCatalogModels(readClient, catalogTable, ctx),
+  "ai.hasCapability": (payload) => aiHasCapability(payload as { modelId: string; capability: ModelCapability }),
   "ai.generateBible": (payload) =>
     aiGenerateBible(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }, resolveKey),
   "ai.reviseBible": (payload) =>

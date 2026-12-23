@@ -7,7 +7,7 @@ import { defineDynamoTable, TimestampSchema } from "@vf/shared/contracts/index";
 // Capability values a catalog model can be tagged with
 import { ModelCapability } from "@vf/shared/models/src/consts/modelCapability.consts";
 
-export const ModelCapabilitySchema = z.nativeEnum(ModelCapability);
+export const ModelCapabilitySchema = z.enum(ModelCapability);
 
 // Catalog entry record schema, one per owner and model
 export const ModelCatalogRecordSchema = z

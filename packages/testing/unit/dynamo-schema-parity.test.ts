@@ -8,9 +8,9 @@ import path from "node:path";
 import ts from "typescript";
 
 // Shared DynamoDB schema types
-import type { GsiDefinition } from "@vf/shared";
+import { ModelCatalogTableSchema, UserSettingsTableSchema, type GsiDefinition } from "@vf/shared";
 
-// All 9 declarative DynamoDB table schemas across the 4 services
+// All 11 declarative DynamoDB table schemas across the 4 services
 import { ChannelTableSchema } from "@vf/channels/domain/channel/channel.schema";
 import { ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
 import { PitchTableSchema } from "@vf/pitches/domain/pitches.contract";
@@ -66,6 +66,8 @@ const ALL_TABLE_SCHEMAS: readonly SchemaLike[] = [
   OAuthStateTableSchema,
   ChannelMetricDailyTableSchema,
   VideoMetricDailyTableSchema,
+  ModelCatalogTableSchema,
+  UserSettingsTableSchema,
 ];
 
 function getPropertyAssignment(
@@ -302,18 +304,20 @@ function assertSchemaIacParity(
 }
 
 describe("DynamoDB ORM schema vs IaC parity", () => {
-  it("extracts all 9 DynamoDB tables from the 5 infra files", () => {
+  it("extracts all 11 DynamoDB tables from the 5 infra files", () => {
     const iacTables = loadAllIacTables();
-    assert.equal(iacTables.length, 9);
+    assert.equal(iacTables.length, 11);
     assert.deepStrictEqual(
       iacTables.map((t) => t.logicalName).sort(),
       [
         "Channel",
         "ChannelMetricDaily",
+        "ModelCatalog",
         "ModelSetting",
         "OAuthState",
         "Pitch",
         "RenderJob",
+        "UserSettings",
         "Video",
         "VideoMetricDaily",
         "YoutubeLink",
@@ -321,7 +325,7 @@ describe("DynamoDB ORM schema vs IaC parity", () => {
     );
   });
 
-  it("matches all 9 DynamoTableSchema definitions 1-to-1 with IaC", () => {
+  it("matches all 11 DynamoTableSchema definitions 1-to-1 with IaC", () => {
     const iacTables = loadAllIacTables();
     assertSchemaIacParity(iacTables, ALL_TABLE_SCHEMAS);
   });
