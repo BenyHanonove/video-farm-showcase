@@ -65,7 +65,7 @@ export function createChannelsLayers(
         resources: [defaultsParamArn, openRouterKeyArn],
       },
       {
-        actions: ["ssm:GetParameter", "ssm:PutParameter"],
+        actions: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"],
         resources: [userKeysArn],
       },
     ],

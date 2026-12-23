@@ -53,7 +53,7 @@ import {
   aiReviseBible,
   publishChannelEvent,
 } from "@vf/channels/infrastructure/ai/ai.ops";
-import { getUserKeyStatus, saveUserKey } from "@vf/channels/infrastructure/key/key.ops";
+import { getUserKeyStatus, deleteUserKey, saveUserKey } from "@vf/channels/infrastructure/key/key.ops";
 import { getUserSettings } from "@vf/channels/infrastructure/user/read.repository";
 import { selectUserModels, setHasOpenRouterKey } from "@vf/channels/infrastructure/user/write.repository";
 
@@ -121,8 +121,10 @@ export const handler = createLayerHandler({
   "userRepo.selectModels": (payload, ctx) =>
     selectUserModels(writeClient, userSettingsTable, payload as SelectModelsInput, ctx),
   "userRepo.setHasOpenRouterKey": (_payload, ctx) => setHasOpenRouterKey(writeClient, userSettingsTable, ctx),
+  "userRepo.clearHasOpenRouterKey": (_payload, ctx) => setHasOpenRouterKey(writeClient, userSettingsTable, ctx, false),
   "userKey.save": (payload, ctx) => saveUserKey(ssm, stage, (payload as { apiKey: string }).apiKey, ctx),
   // Uncached, so a key that was just replaced is the one reported
+  "userKey.delete": (_payload, ctx) => deleteUserKey(ssm, stage, ctx),
   "userKey.status": (_payload, ctx) => getUserKeyStatus(secretReader, stage, ctx),
   "userRead.get": (_payload, ctx) => getUserSettings(readClient, userSettingsTable, ctx),
   "ai.hasCapability": (payload) => aiHasCapability(payload as { modelId: string; capability: ModelCapability }),

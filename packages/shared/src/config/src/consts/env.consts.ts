@@ -10,7 +10,6 @@ export enum EnvKey {
   VfPassword = "VF_PASSWORD",
   UserPoolId = "USER_POOL_ID",
   AlertEmail = "ALERT_EMAIL",
-  LiveEnv = "LIVE_ENV",
   BudgetMonthlyUsd = "BUDGET_MONTHLY_USD",
   CognitoClientId = "COGNITO_CLIENT_ID",
   AllowedEmailsParam = "ALLOWED_EMAILS_PARAM",

@@ -6,17 +6,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // External AWS SSM command for fake client dispatch
-import { GetParameterCommand } from "@aws-sdk/client-ssm";
 
 // Shared JSON types
 import type { JsonObject } from "@vf/shared";
 
-// Model defaults validator and live smoke check under test
+// Model defaults validator under test
 import {
   MODEL_STEPS,
   validateDefaults,
 } from "@vf/core/infra/defaultModels.infrastructure";
-import { assertLiveModelDefaults } from "@vf/testing/pipeline/smokeLive.script";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..", "..", "..");
@@ -116,49 +114,5 @@ describe("core model defaults validation", () => {
     );
     assert.match(src, /@vf\/core\/infra\/defaultModels\.infrastructure/);
     assert.match(src, /\bMODEL_STEPS\b/);
-  });
-});
-
-describe("live smoke model defaults check", () => {
-  it("fails when any /vf/live/defaults/<step> has provider mock", async () => {
-    const fakeSsm = {
-      send: async (cmd: GetParameterCommand) => {
-        const name = cmd.input.Name ?? "";
-        if (name.endsWith("/voice")) {
-          return {
-            Parameter: {
-              Value: JSON.stringify({ provider: "mock", model: "mock", params: {} }),
-            },
-          };
-        }
-        return {
-          Parameter: {
-            Value: JSON.stringify({
-              provider: "openrouter",
-              model: "openai/gpt-4o-mini",
-              params: {},
-            }),
-          },
-        };
-      },
-    };
-
-    await assert.rejects(() => assertLiveModelDefaults(fakeSsm as never), /voice/);
-  });
-
-  it("passes when all 11 /vf/live/defaults/<step> entries use openrouter", async () => {
-    const fakeSsm = {
-      send: async () => ({
-        Parameter: {
-          Value: JSON.stringify({
-            provider: "openrouter",
-            model: "openai/gpt-4o-mini",
-            params: { temperature: 0.5 },
-          }),
-        },
-      }),
-    };
-
-    await assertLiveModelDefaults(fakeSsm as never);
   });
 });

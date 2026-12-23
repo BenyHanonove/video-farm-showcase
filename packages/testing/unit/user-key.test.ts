@@ -13,9 +13,10 @@ import { getOpenRouterKeyInfo, type FetchLike } from "@vf/providers";
 import { resolveProviderKey, userOpenRouterKeyParam, type DynamoWriteClient } from "@vf/runtime";
 
 // User key modules under test
+import { deleteKeyCommand } from "@vf/channels/application/commands/user/user.deleteKey";
 import { saveKeyCommand } from "@vf/channels/application/commands/user/user.saveKey";
 import { keyStatusQuery } from "@vf/channels/application/queries/user/user.keyStatus";
-import { getUserKeyStatus, saveUserKey } from "@vf/channels/infrastructure/key/key.ops";
+import { getUserKeyStatus, deleteUserKey, saveUserKey } from "@vf/channels/infrastructure/key/key.ops";
 import { setHasOpenRouterKey } from "@vf/channels/infrastructure/user/write.repository";
 
 const ctx: RequestContext = { requestId: "req-1", ownerId: "owner-a", stage: "dev" };
@@ -198,6 +199,29 @@ describe("user key storage", () => {
       assert.deepEqual(calls.ops, []);
     }
     assert.equal(output.includes(KEY), false);
+  });
+
+  it("delete removes only the caller's parameter and clears the flag", async () => {
+    const names: string[] = [];
+    const ops: string[] = [];
+    const client = {
+      send: async (command: { input: { Name?: string } }) => {
+        names.push(command.input.Name ?? "");
+        throw Object.assign(new Error("gone"), { name: "ParameterNotFound" });
+      },
+    };
+    const res = await deleteKeyCommand(
+      {
+        call: async (_target, op) => {
+          ops.push(op);
+          return (op === "userKey.delete" ? await deleteUserKey(client, "dev", ctx) : ok({ hasOpenRouterKey: false })) as never;
+        },
+      },
+      ctx,
+    );
+    assert.deepEqual(res, ok({ hasOpenRouterKey: false }));
+    assert.deepEqual(names, [USER_PARAM]);
+    assert.deepEqual(ops, ["userKey.delete", "userRepo.clearHasOpenRouterKey"]);
   });
 
   it("key status reads only the caller's own key", async () => {

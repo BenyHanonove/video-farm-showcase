@@ -605,39 +605,6 @@ export function buildDeployStatements(
           },
         ]
       : []),
-    // The live smoke test verifies the owner has TOTP MFA enabled (read-only)
-    ...(isDev
-      ? []
-      : [
-          {
-            Sid: "ScopedLiveCognitoMfaCheck",
-            Effect: "Allow" as const,
-            Action: ["cognito-idp:ListUsers", "cognito-idp:AdminGetUser"],
-            Resource: `arn:aws:cognito-idp:${region}:${acct}:userpool/*`,
-            Condition: {
-              StringEquals: {
-                "aws:ResourceTag/vf:stage": "live",
-              },
-            },
-          },
-          // syncLiveConfig creates the single admin in an empty live pool (delete is its rollback)
-          {
-            Sid: "ScopedLiveCognitoAdminUser",
-            Effect: "Allow" as const,
-            Action: [
-              "cognito-idp:AdminCreateUser",
-              "cognito-idp:AdminSetUserPassword",
-              "cognito-idp:AdminAddUserToGroup",
-              "cognito-idp:AdminDeleteUser",
-            ],
-            Resource: `arn:aws:cognito-idp:${region}:${acct}:userpool/*`,
-            Condition: {
-              StringEquals: {
-                "aws:ResourceTag/vf:stage": "live",
-              },
-            },
-          },
-        ]),
     // Stage-scoped SSM parameters and SST bootstrap parameters
     {
       Sid: "ScopedSsmParameters",

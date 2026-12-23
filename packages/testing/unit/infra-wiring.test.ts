@@ -266,7 +266,7 @@ describe("infra hardcoded region and coupling guards", () => {
     const ssmStatements = channels.match(/actions: \["ssm:[^}]*\}/g)?.map((s) => s.replace(/\s+/g, " "));
     assert.deepEqual(ssmStatements, [
       'actions: ["ssm:GetParameter"], resources: [defaultsParamArn, openRouterKeyArn], }',
-      'actions: ["ssm:GetParameter", "ssm:PutParameter"], resources: [userKeysArn], }',
+      'actions: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], resources: [userKeysArn], }',
     ]);
     assert.match(channels, /userKeysArn = region\.apply\(\(r\) =>\s*buildSsmParameterArn\(r, accountId, `\/vf-secrets\/\$\{stage\}\/users\/\*`\)/);
     assert.equal(channels.match(/vf-secrets/g)?.length, 1);

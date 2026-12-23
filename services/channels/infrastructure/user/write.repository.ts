@@ -47,21 +47,22 @@ export async function selectUserModels(
   return ok(dto);
 }
 
-// Flag that the caller has stored a key, creating the row when there is none
+// Record whether the caller has a stored key, creating the row when there is none
 export async function setHasOpenRouterKey(
   writeClient: DynamoWriteClient,
   tableName: string,
   ctx: RequestContext,
-): Promise<LayerResponse<{ hasOpenRouterKey: true }>> {
+  hasKey = true,
+): Promise<LayerResponse<{ hasOpenRouterKey: boolean }>> {
   const model = new DynamoWriteModel(writeClient, tableName, UserSettingsTableSchema);
   const res = await model.update(
     { userId: ctx.ownerId },
     {
       UpdateExpression: "SET hasOpenRouterKey = :hasKey, updatedAt = :now",
-      ExpressionAttributeValues: { ":hasKey": true, ":now": Date.now() },
+      ExpressionAttributeValues: { ":hasKey": hasKey, ":now": Date.now() },
       ReturnValues: "ALL_NEW",
     },
   );
   if (!res.ok) return res;
-  return ok({ hasOpenRouterKey: true });
+  return ok({ hasOpenRouterKey: hasKey });
 }

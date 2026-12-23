@@ -11,11 +11,6 @@ import {
   assertDevStage,
   emptyDevTable,
 } from "@vf/testing/pipeline/cleanDev.script";
-import {
-  assertSmokeResults,
-  runLiveSmoke,
-  validateAllowedEmailsCount,
-} from "@vf/testing/pipeline/smokeLive.script";
 import { isTokenExpired, parseCliArgs } from "@vf/testing/cli/vf.cli";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/index";
 import { decideOidcOwnership } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
@@ -148,78 +143,6 @@ describe("admin and drive script hygiene", () => {
 
     await storeDriveRefreshToken(fakeSm, "dev", "refresh-token-value-123");
     assert.deepEqual(called, ["PutSecretValueCommand", "CreateSecretCommand"]);
-  });
-});
-
-describe("smoke-live helpers", () => {
-  it("requires exactly one non-placeholder allowed email on live", () => {
-    assert.equal(validateAllowedEmailsCount("owner@example.com"), true);
-    assert.equal(validateAllowedEmailsCount(""), false);
-    assert.equal(validateAllowedEmailsCount("a@example.com,b@example.com"), false);
-    assert.equal(validateAllowedEmailsCount("unconfigured@example.com"), false);
-    assert.equal(validateAllowedEmailsCount("UNCONFIGURED@EXAMPLE.COM"), false);
-  });
-
-  it("assertSmokeResults lists every failed check and passes when all succeed", () => {
-    assert.doesNotThrow(() =>
-      assertSmokeResults([
-        { name: "a", ok: true },
-        { name: "b", ok: true },
-      ]),
-    );
-    assert.throws(
-      () =>
-        assertSmokeResults([
-          { name: "a", ok: true },
-          { name: "b", ok: false, detail: "x" },
-          { name: "c", ok: false, detail: "y" },
-        ]),
-      /b[\s\S]*c/,
-    );
-  });
-
-  it("runLiveSmoke fails closed on missing SSM parameter or placeholder email", async () => {
-    await assert.rejects(
-      () =>
-        runLiveSmoke("live", {
-          getParam: async (name) =>
-            name === "/vf/live/auth/allowed-emails" ? "unconfigured@example.com" : null,
-          countRunningWorkers: async () => 0,
-          fetchFn: async () => ({ status: 200 }),
-        }),
-      /allowed-emails[\s\S]*channels\/api-url[\s\S]*pitches\/api-url[\s\S]*production\/api-url[\s\S]*insights\/api-url/,
-    );
-  });
-
-  it("runLiveSmoke passes when all 4 APIs return 200/401 and 0 render workers are running, and fails when workers are active", async () => {
-    const params: Record<string, string> = {
-      "/vf/live/auth/allowed-emails": "owner@example.com",
-      "/vf/live/channels/api-url": "https://channels.example.test",
-      "/vf/live/pitches/api-url": "https://pitches.example.test",
-      "/vf/live/production/api-url": "https://production.example.test",
-      "/vf/live/insights/api-url": "https://insights.example.test",
-    };
-    const fetchFn = async (url: string) => ({
-      status: url.endsWith("/health") ? 200 : 401,
-    });
-
-    await assert.doesNotReject(() =>
-      runLiveSmoke("live", {
-        getParam: async (name) => params[name] ?? null,
-        countRunningWorkers: async () => 0,
-        fetchFn,
-      }),
-    );
-
-    await assert.rejects(
-      () =>
-        runLiveSmoke("live", {
-          getParam: async (name) => params[name] ?? null,
-          countRunningWorkers: async () => 1,
-          fetchFn,
-        }),
-      /ec2:render-workers/,
-    );
   });
 });
 

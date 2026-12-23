@@ -35,6 +35,7 @@ export const SaveKeyRequestSchema = z
   .strict();
 
 // Outbound key DTO schemas (never carry the key)
+export const KeyDeletedDtoSchema = z.object({ hasOpenRouterKey: z.literal(false) }).strict();
 export const KeySavedDtoSchema = z.object({ hasOpenRouterKey: z.literal(true) }).strict();
 export const KeyStatusDtoSchema = z.discriminatedUnion("configured", [
   z.object({ configured: z.literal(false) }).strict(),
@@ -52,6 +53,7 @@ export const KeyStatusDtoSchema = z.discriminatedUnion("configured", [
 export const UserSettingsDtoSchema = UserSettingsRecordSchema.omit({ userId: true }).partial({ updatedAt: true });
 
 export type SelectModelsInput = z.output<typeof SelectModelsRequestSchema>;
+export type KeyDeletedDto = z.infer<typeof KeyDeletedDtoSchema>;
 export type KeySavedDto = z.infer<typeof KeySavedDtoSchema>;
 export type KeyStatusDto = z.infer<typeof KeyStatusDtoSchema>;
 export type UserSettingsDto = z.infer<typeof UserSettingsDtoSchema>;

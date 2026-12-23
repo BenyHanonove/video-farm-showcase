@@ -5,9 +5,8 @@ import { describe, it } from "node:test";
 import { insightsRoutes } from "@vf/insights/api/routes/routes";
 import { pitchesRoutes } from "@vf/pitches/api/routes/routes";
 import { productionRoutes } from "@vf/production/api/routes/routes";
-import { buildDeployStatements } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 
-// The live smoke test requires a public GET /health on every service API
+// Every service API exposes a public GET /health
 describe("service health endpoints", () => {
   const services = { pitches: pitchesRoutes, production: productionRoutes, insights: insightsRoutes };
   for (const [service, routes] of Object.entries(services)) {
@@ -18,12 +17,4 @@ describe("service health endpoints", () => {
       assert.match(infra, /routeKey: "GET \/health"/);
     });
   }
-});
-
-describe("live MFA smoke check permission", () => {
-  it("lets the live role read users of live pools only", () => {
-    const stmt = buildDeployStatements("111122223333", "eu-west-1", "live").find((s) => s.Sid === "ScopedLiveCognitoMfaCheck");
-    assert.deepEqual(stmt?.Action, ["cognito-idp:ListUsers", "cognito-idp:AdminGetUser"]);
-    assert.deepEqual(stmt?.Condition, { StringEquals: { "aws:ResourceTag/vf:stage": "live" } });
-  });
 });

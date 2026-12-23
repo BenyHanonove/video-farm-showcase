@@ -1,34 +1,5 @@
 # Video Farm Operational Runbook
 
-## Live Configuration (`LIVE_ENV`)
-
-`deploy-live` takes all live configuration from one GitHub Actions secret, `LIVE_ENV` (see First-time setup for where to put it). It reads `ALERT_EMAIL` from it before the deploy, then runs `scripts/syncLiveConfig` after the deploy and before the smoke test. The sync overwrites the live OpenRouter key and model defaults on every run, creates the admin user only when the pool is empty, and never resets an existing password.
-
-The secret holds these eight `KEY=value` lines: `VF_EMAIL`, `VF_PASSWORD`, `OPENROUTER_API_KEY`, `ALERT_EMAIL`, `CHAT_MODEL`, `IMAGE_MODEL`, `SPEECH_MODEL`, `TTS_VOICE`. Edit it in the GitHub web UI, never paste its values into chat or commit them.
-
-### First-time setup (owner)
-
-1. In OpenRouter, create an API key for live and set a credit limit (suggested: $20).
-2. Pick `CHAT_MODEL`, `IMAGE_MODEL`, `SPEECH_MODEL` and `TTS_VOICE` from https://openrouter.ai/models. The image model must output 16:9 and the voice must belong to the speech model.
-3. Add the secret `LIVE_ENV` with the eight lines: if the GitHub plan supports environment secrets, add `LIVE_ENV` to the `production` environment; otherwise add it as a repository secret named `LIVE_ENV` (`secrets.LIVE_ENV` resolves with no workflow change), at the cost that a workflow on any pushed branch can read it. Environment secrets: Settings -> Environments -> `production`. Repository secrets: Settings -> Secrets and variables -> Actions.
-4. Know what is not protected: `production` has no required reviewer and `main` has no branch protection, and a private repository on GitHub Free offers neither. Without GitHub Pro (or a public repository), any push to `main` can reset, delete or add the live admin user with no approval; the owner must accept that or upgrade. On a private repository, Pro adds branch protection, but a required reviewer also needs a public repository (Pro and Team do not include it).
-
-`TTS_VOICE` is stored but only takes effect after plan step 2.
-
-### MFA enrollment (once, after the first run)
-
-The first `deploy-live` run creates the admin user and is expected to fail only the smoke test's MFA check. Then:
-
-1. On your computer, in a local checkout with `npm ci` done, with your AWS profile:
-   ```bash
-   AWS_PROFILE=benjamin AWS_REGION=eu-west-1 npx tsx scripts/enrollMfa/index.ts --stage live
-   ```
-   It prompts `Owner email:` and `Password:` (your `VF_EMAIL` and `VF_PASSWORD` values; GitHub secrets cannot be read back, so keep the password), then prints a key and prompts `6-digit authenticator code:`.
-2. Add the key to your authenticator app, enter the code, then re-run the failed `deploy-live` job.
-3. Confirm the two SNS subscription emails.
-
-The setup is done when the Deploy run on `main` is green.
-
 ## Failed Video Builds
 
 1. Inspect video state and failure details:
@@ -132,7 +103,7 @@ Both calls must return `200`, and the second must show `configured: true`. An ac
    ```bash
    aws ssm get-parameter --profile benjamin --region eu-west-1 --name /vf/<stage>/auth/allowed-emails
    ```
-2. On `live`, ensure the list has **exactly one** email (checked by `npm run test:smoke -- --stage live`).
+2. The list may hold several comma-separated emails.
 
 ## Suspected Compromise
 
@@ -155,5 +126,5 @@ Both calls must return `200`, and the second must show `configured: true`. An ac
 
 ## Rollback
 
-- **Code**: redeploy a previous commit via GitHub Actions `workflow_dispatch` (passes through `dev` first; there is no manual approval gate).
+- **Code**: redeploy a previous commit via GitHub Actions `workflow_dispatch` (passes through `dev`).
 - **Data**: `live` DynamoDB tables have PITR enabled and `live` S3 bucket has versioning enabled. Never delete a `live` stack.
