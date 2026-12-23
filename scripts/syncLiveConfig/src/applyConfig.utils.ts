@@ -77,6 +77,16 @@ export async function applyLiveConfig(
     log(`The user is disabled; ${ALLOWLIST_PARAM} not written.`);
     return;
   }
+
+  // Allowlisting another address would lock the existing admin out: fail without printing either one
+  const email = cfg.email.toLowerCase();
+  const isOtherUser = users.some(
+    (user) => user.Attributes?.find((a) => a.Name === "email")?.Value?.toLowerCase() !== email,
+  );
+  if (isOtherUser) {
+    throw new Error("VF_EMAIL does not match the existing admin user.");
+  }
+
   await awsStep(`Writing ${ALLOWLIST_PARAM}`, () =>
     ssm.send(
       new PutParameterCommand({

@@ -40,6 +40,11 @@ interface Sent {
   input: SentInput;
 }
 
+// Existing Cognito user with the given email attribute
+function user(Enabled: boolean, email = "owner@vf.test"): UserType {
+  return { Enabled, Attributes: [{ Name: "email", Value: email }] };
+}
+
 interface FakeOptions {
   users?: UserType[];
   poolId?: string;
@@ -107,7 +112,7 @@ describe("applyLiveConfig", () => {
   });
 
   it("existing enabled user: no AdminCreateUser and no AdminSetUserPassword", async () => {
-    const fake = fakeDeps({ users: [{ Enabled: true }] });
+    const fake = fakeDeps({ users: [user(true)] });
     await applyLiveConfig(fake.deps, buildLiveConfig(ENV));
 
     assert.ok(!fake.commands().includes("AdminCreateUserCommand"));
@@ -116,15 +121,38 @@ describe("applyLiveConfig", () => {
   });
 
   it("disabled user: allowlist not written", async () => {
-    const fake = fakeDeps({ users: [{ Enabled: false }] });
+    const fake = fakeDeps({ users: [user(false)] });
     await applyLiveConfig(fake.deps, buildLiveConfig(ENV));
 
     assert.equal(fake.put(ALLOWLIST), undefined);
     assert.ok(!fake.commands().includes("AdminCreateUserCommand"));
   });
 
+  it("existing user with another email: fails without writing the allowlist or printing addresses", async () => {
+    const fake = fakeDeps({ users: [user(true, "someone@vf.test")] });
+    await assert.rejects(applyLiveConfig(fake.deps, buildLiveConfig(ENV)), (e: Error) => {
+      assert.equal(e.message, "VF_EMAIL does not match the existing admin user.");
+      return true;
+    });
+    assert.equal(fake.put(ALLOWLIST), undefined);
+    assert.ok(!fake.commands().includes("AdminCreateUserCommand"));
+    assert.doesNotMatch(fake.lines.join("\n"), /@vf\.test/);
+  });
+
+  it("existing user email matches regardless of case", async () => {
+    const fake = fakeDeps({ users: [user(true, "Owner@VF.test")] });
+    await applyLiveConfig(fake.deps, buildLiveConfig(ENV));
+    assert.equal(fake.put(ALLOWLIST)?.Value, "owner@vf.test");
+  });
+
+  it("disabled user with another email: no failure and no allowlist", async () => {
+    const fake = fakeDeps({ users: [user(false, "someone@vf.test")] });
+    await applyLiveConfig(fake.deps, buildLiveConfig(ENV));
+    assert.equal(fake.put(ALLOWLIST), undefined);
+  });
+
   it("no log line contains the password or the key", async () => {
-    for (const users of [[], [{ Enabled: true }], [{ Enabled: false }]]) {
+    for (const users of [[], [user(true)], [user(false)]]) {
       const fake = fakeDeps({ users });
       await applyLiveConfig(fake.deps, buildLiveConfig(ENV));
       assert.ok(fake.lines.length > 0);
