@@ -251,6 +251,8 @@ export class MockSpeechProvider implements SpeechProvider {
 
 // Deterministic mock video provider whose job is complete at the first check
 export class MockVideoProvider implements VideoProvider {
+  async checkModel(_model: string): Promise<void> {}
+
   async submit(): Promise<{ jobId: string }> {
     return { jobId: "mock" };
   }

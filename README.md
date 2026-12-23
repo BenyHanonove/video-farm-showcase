@@ -76,6 +76,7 @@ npm run pipeline
        --name /vf/<stage>/openrouter/api-key --value "<your-openrouter-key>"
      ```
    - To use your own key and models instead, call `PUT /me/openrouter-key` (`DELETE` removes it), `POST /models/catalog` and `PUT /me/models`; they are stored in AWS and need no deploy.
+   - Video spend is capped per video (`/vf/<stage>/limits/video-max-usd`, or `video-max-usd-clips` for clips and mixed, default $20). The cap counts the video's whole history, so raise it before rebuilding a video that is near it. Continue a failed video with retry, not by approving the pitch again.
    - To set stage-wide defaults, supply a JSON file mapping all 11 pipeline steps to non-mock `openrouter` models and apply it with:
      ```bash
      AWS_REGION=eu-west-1 npx tsx scripts/setModelDefaults/index.ts --stage live --file <live-defaults.json>

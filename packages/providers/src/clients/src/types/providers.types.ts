@@ -101,12 +101,15 @@ export interface VideoRequest {
 }
 
 export type VideoJobState =
-  | { status: "running" }
+  // unreachable: the poll itself failed, so the job's real state is unknown
+  | { status: "running"; unreachable?: true }
   | { status: "failed"; message: string; usage: ProviderUsage }
   | { status: "completed"; clip: Uint8Array; usage: ProviderUsage };
 
 // Clips are asynchronous jobs: submit once, then check until the job ends
 export interface VideoProvider {
+  // Rejects a model that cannot work from text alone, before anything is paid
+  checkModel(model: string): Promise<void>;
   submit(req: VideoRequest): Promise<{ jobId: string }>;
   check(jobId: string): Promise<VideoJobState>;
 }

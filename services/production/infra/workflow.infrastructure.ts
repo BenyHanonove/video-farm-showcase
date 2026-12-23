@@ -4,8 +4,9 @@ import * as aws from "@pulumi/aws";
 // Shared stage and JSON types
 import type { JsonObject, Stage } from "@vf/shared";
 
-// Configurable workflow timeout (6 hours) and per-task timeout (Lambda timeout + 30s)
-export const WORKFLOW_TIMEOUT_SECONDS = 6 * 60 * 60;
+// Configurable workflow timeout (10 hours) and per-task timeout (Lambda timeout + 30s).
+// History limit is 25,000 events: two clip lanes polling every 30s for 10h use about 21,600
+export const WORKFLOW_TIMEOUT_SECONDS = 10 * 60 * 60;
 export const DEFAULT_LAMBDA_TIMEOUT_SECONDS = 870;
 export const RENDER_TIMEOUT_SECONDS = 7200;
 

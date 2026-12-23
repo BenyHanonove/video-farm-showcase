@@ -71,6 +71,8 @@ describe("render AMI setup.sh", () => {
     assert.match(script, /^ExecStopPost=\+\/sbin\/shutdown -h now$/m);
     assert.match(script, /^StandardOutput=journal\+console$/m);
     assert.match(script, /ffprobe/);
+    // The worker's TMPDIR is /var/tmp and the unit is otherwise read-only
+    assert.match(script, /^ReadWritePaths=.*\/var\/tmp/m);
     assert.equal(script.trimEnd().split("\n").at(-1), "shutdown -h now");
     assert.doesNotMatch(script, /trap .*shutdown/);
   });

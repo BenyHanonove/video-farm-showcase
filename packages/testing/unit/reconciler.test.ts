@@ -53,8 +53,8 @@ describe("reconcileStrandedVideos for active videos (H5 T12)", () => {
     assert.deepEqual((await reconcileStrandedVideos(deps, NOW)).failed, []);
   });
 
-  it("fails a running video older than 7 h", async () => {
-    const { deps } = makeDeps([video("a", 8 * HOUR, "arn-a")], { "arn-a": "RUNNING" });
+  it("fails a running video older than 11 h", async () => {
+    const { deps } = makeDeps([video("a", 12 * HOUR, "arn-a")], { "arn-a": "RUNNING" });
     assert.deepEqual((await reconcileStrandedVideos(deps, NOW)).failed, ["a"]);
   });
 

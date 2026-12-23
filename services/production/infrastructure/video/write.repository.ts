@@ -1,5 +1,5 @@
 // Shared response helpers and metadata types
-import { err, ok, type JsonValue, type LastEditor, type LayerResponse, type RequestContext, type Visuals } from "@vf/shared";
+import { err, logger, ok, type JsonValue, type LastEditor, type LayerResponse, type RequestContext, type Visuals } from "@vf/shared";
 
 // Runtime CQRS read/write clients and write model
 import {
@@ -57,6 +57,11 @@ export async function createQueuedVideo(
   if (!existingRes.ok) return existingRes;
   const existing = existingRes.data;
   if (!existing || existing.status !== "failed") {
+    return ok({ created: false });
+  }
+  // Starting over would pay again, so a video with recorded spend is only continued by retry
+  if (Object.keys(existing.costs ?? {}).length > 0) {
+    logger.warn("Failed video has paid work; use retry instead of approving the pitch again", { videoId: input.pitchId });
     return ok({ created: false });
   }
 

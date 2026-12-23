@@ -525,6 +525,7 @@ interface VideoModelInfo {
   supported_durations?: number[] | null;
   supported_resolutions?: string[] | null;
   supported_aspect_ratios?: string[] | null;
+  required_input_modalities?: string[] | null;
   output_modalities?: Array<{ supported_parameters?: { generate_audio?: JsonObject } }>;
 }
 
@@ -544,6 +545,16 @@ export class OpenRouterVideoProvider implements VideoProvider {
     this.options = options;
   }
 
+  async checkModel(model: string): Promise<void> {
+    const info = await this.modelInfo(model).catch((error: Error) => {
+      throw providerFailure(error, "video models");
+    });
+    const extra = (info.required_input_modalities ?? []).filter((m) => m !== "text");
+    if (extra.length > 0) {
+      throw new DomainException("Validation", `Video model "${model}" needs ${extra.join(" and ")} input; select a text-to-video model`);
+    }
+  }
+
   async submit(req: VideoRequest): Promise<{ jobId: string }> {
     return this.requestSubmit(req).catch((error: Error) => {
       throw providerFailure(error, "video");
@@ -557,6 +568,8 @@ export class OpenRouterVideoProvider implements VideoProvider {
       if (error instanceof OpenRouterHttpError && [404, 410].includes(error.status)) {
         return { status: "failed", message: error.message, usage: {} };
       }
+      // The job was paid for; a poll that fails for a passing reason is tried again later
+      if (isRetryableOpenRouterError(error)) return { status: "running", unreachable: true };
       throw providerFailure(error, "video");
     });
   }
@@ -580,12 +593,17 @@ export class OpenRouterVideoProvider implements VideoProvider {
     return { jobId: job.id };
   }
 
-  // Only parameters the model lists are sent; the shortest duration that covers the narration, else the longest
-  private async buildBody(req: VideoRequest): Promise<JsonObject> {
+  private async modelInfo(id: string): Promise<VideoModelInfo> {
     const res = await fetchWithRetry(this.fetchFn, `${OPENROUTER_BASE}/videos/models`, this.apiKey, null, "video models", this.options);
     const { data } = (await res.json()) as { data?: VideoModelInfo[] };
-    const model = data?.find((m) => m.id === req.model);
-    if (!model) throw new DomainException("Upstream", `OpenRouter has no video model "${req.model}"`);
+    const model = data?.find((m) => m.id === id);
+    if (!model) throw new DomainException("Upstream", `OpenRouter has no video model "${id}"`);
+    return model;
+  }
+
+  // Only parameters the model lists are sent; the shortest duration that covers the narration, else the longest
+  private async buildBody(req: VideoRequest): Promise<JsonObject> {
+    const model = await this.modelInfo(req.model);
     const durations = (model.supported_durations ?? []).filter((d) => d > 0).sort((a, b) => a - b);
     const duration = durations.find((d) => d >= req.minSeconds) ?? durations.at(-1);
     return {
@@ -614,15 +632,23 @@ export class OpenRouterVideoProvider implements VideoProvider {
     if (!clipUrl.startsWith(`${OPENROUTER_BASE}/videos/`)) {
       throw new DomainException("Upstream", "OpenRouter returned an unexpected video address");
     }
-    const clip = await fetchWithRetry(
-      this.fetchFn,
-      clipUrl,
-      this.apiKey,
-      null,
-      "video download",
-      { ...this.options, attemptTimeoutMs: VIDEO_DOWNLOAD_TIMEOUT_MS, maxResponseBytes: MAX_VIDEO_BYTES },
-      AbortSignal.timeout(VIDEO_DOWNLOAD_TIMEOUT_MS),
-    );
-    return { status: "completed", clip: await readCappedBytes(clip, "video download", MAX_VIDEO_BYTES), usage };
+    try {
+      const clip = await fetchWithRetry(
+        this.fetchFn,
+        clipUrl,
+        this.apiKey,
+        null,
+        "video download",
+        { ...this.options, attemptTimeoutMs: VIDEO_DOWNLOAD_TIMEOUT_MS, maxResponseBytes: MAX_VIDEO_BYTES },
+        AbortSignal.timeout(VIDEO_DOWNLOAD_TIMEOUT_MS),
+      );
+      return { status: "completed", clip: await readCappedBytes(clip, "video download", MAX_VIDEO_BYTES), usage };
+    } catch (error) {
+      // The clip of a billed job is gone: fail it, but keep what it cost
+      if (error instanceof OpenRouterHttpError && [404, 410].includes(error.status)) {
+        return { status: "failed", message: error.message, usage };
+      }
+      throw error;
+    }
   }
 }

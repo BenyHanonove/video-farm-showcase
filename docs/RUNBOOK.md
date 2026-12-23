@@ -13,7 +13,7 @@
    ```bash
    npx tsx packages/testing/cli/vf.ts call POST /videos/<videoId>/retry --stage <dev|live> --service production
    ```
-   - `retry` starts a new attempt (`<videoId>-<attempt>`) and passes `resumeFrom` when `failure.step` is one of `research`, `script`, `planScenes`, `assets`, `finalize`, `manifest`, or `render`.
+   - `retry` starts a new attempt (`<videoId>-<attempt>`) and passes `resumeFrom` when `failure.step` is one of `research`, `script`, `planScenes`, `assets`, `finalize`, `manifest`, or `render`. A `reconciler` failure (for example a workflow timeout) resumes from `assets` when the scene list exists.
    - Any missing or unrecognized `resumeFrom` is routed by `ResumeRouter` to `LoadContext`.
    - `buildGenerateAssets` checks S3 with `HeadObject` before generating each scene image/TTS and skips objects that already exist, recording costs per asset with an idempotent upsert keyed by asset key so retries do not double-charge.
 

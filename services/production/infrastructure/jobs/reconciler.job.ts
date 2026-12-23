@@ -13,8 +13,8 @@ import type { VideoRecord } from "@vf/production/domain/video.domain";
 import { markQueuedFailed, markVideoFailed } from "@vf/production/infrastructure/video/write.repository";
 
 export const DEFAULT_STRANDED_MS = 10 * 60 * 1000;
-// The workflow times out after 6 h, so an active video older than 7 h is stuck whatever its execution says
-export const DEFAULT_ACTIVE_MS = 7 * 60 * 60 * 1000;
+// The workflow times out after 10 h, so an active video older than 11 h is stuck whatever its execution says
+export const DEFAULT_ACTIVE_MS = 11 * 60 * 60 * 1000;
 // Grace before a missing or finished execution counts as a failure (status writes may lag the workflow)
 export const EXECUTION_GRACE_MS = 5 * 60 * 1000;
 

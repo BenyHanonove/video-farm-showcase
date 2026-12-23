@@ -17,6 +17,7 @@ import { startBuildCommand } from "@vf/production/application/commands/build/bui
 import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
 import {
   assertWithinCap,
+  buildFinalize,
   buildListScenes,
   buildLoadManifestInputs,
   buildSceneAssets,
@@ -44,6 +45,7 @@ function fakeClips(states: VideoJobState[]) {
     submits,
     checks,
     provider: {
+      async checkModel(_model: string) {},
       async submit(req: VideoRequest) {
         submits.push(req);
         return { jobId: `job-${submits.length}` };
@@ -104,6 +106,48 @@ describe("choosing the visuals", () => {
     assert.deepEqual(started.map((s) => s.visuals), ["clips", "mixed"]);
   });
 
+  it("retries a reconciler failure from the paid scene assets", async () => {
+    const started: JsonObject[] = [];
+    const invoker: Invoker = {
+      async call(_t, op, payload) {
+        if (op === "videoRepo.getById") return ok({ id: "V", channelId: "C", pitchId: "V", status: "failed", failure: { step: "reconciler" } }) as never;
+        if (op === "build.checkArtifacts") return ok({ present: (payload as { step: string }).step === "assets" }) as never;
+        if (op === "workflow.start") started.push(payload as JsonObject);
+        return ok({ executionArn: "arn" }) as never;
+      },
+    };
+    await retryVideoCommand(invoker, { id: "V" }, ctx);
+    assert.equal(started[0]?.resumeFrom, "assets");
+  });
+
+  it("does not start a failed video over once it has spent money", async () => {
+    for (const [costs, created] of [[{}, true], [{ a: { usd: 1 } }, false]] as const) {
+      let puts = 0;
+      const doc = {
+        send: async (cmd: object) => {
+          if (cmd.constructor.name === "PutCommand") throw Object.assign(new Error("exists"), { name: "ConditionalCheckFailedException" });
+          if (cmd.constructor.name === "GetCommand") return { Item: { owner: "o", id: VIDEO, pitchId: VIDEO, channelId: CHANNEL, status: "failed", createdAt: 1, timestamp: 1, lastEditor: "workflow", attempt: 1, costs } };
+          puts += 1;
+          return {};
+        },
+      } as never;
+      const res = await createQueuedVideo(doc, doc, "videos", { channelId: CHANNEL, pitchId: VIDEO }, ctx);
+      assert.equal(res.ok && res.data.created, created);
+      assert.equal(puts, created ? 1 : 0);
+    }
+  });
+
+  it("never starts a clips workflow with a model that needs more than text", async () => {
+    const provider = new OpenRouterVideoProvider("k", async () =>
+      new Response(JSON.stringify({ data: [{ id: "m", required_input_modalities: ["text", "image"] }] })));
+    const world = makeBuildWorld({ videoProvider: provider });
+    let starts = 0;
+    const deps = { ...world.deps, sfn: { send: async () => ((starts += 1), {}) } as never };
+    const res = await startWorkflow(deps, { videoId: VIDEO, channelId: CHANNEL, visuals: "clips" });
+    assert.match(res.ok ? "" : res.error.message, /needs image input/);
+    assert.equal(starts, 0);
+  });
+
   it("never starts a clips workflow without a selected video model", async () => {
     const world = makeBuildWorld({ stepsWithoutModel: ["video"] });
     let starts = 0;
@@ -159,14 +203,31 @@ describe("generating one clip", () => {
     assert.notEqual(clips.submits[0]!.requestKey, clips.submits[1]!.requestKey);
   });
 
-  it("a job that never finishes fails the scene and keeps its id for a retry", async () => {
-    const job = { [`${clipKey}.json`]: JSON.stringify({ jobId: "old", submittedAt: 1, failures: 0 }) };
+  const oldJob = (minutesAgo: number) => ({
+    ...scenesFile,
+    [`${clipKey}.json`]: JSON.stringify({ jobId: "old", submittedAt: Date.now() - minutesAgo * 60_000, failures: 0 }),
+  });
+
+  it("a slow job fails the scene, and a retry waits for the same job without paying again", async () => {
     const clips = fakeClips([]);
-    const world = makeBuildWorld({ s3: { ...scenesFile, ...job }, videoProvider: clips.provider });
+    const world = makeBuildWorld({ s3: oldJob(31), videoProvider: clips.provider });
     const res = await buildSceneAssets(world.deps, input, ctx);
     assert.match(res.ok ? "" : res.error.message, /did not finish/);
-    assert.match(String(world.s3Objects.get(`${clipKey}.json`)), /old/);
+    assert.deepEqual(await buildSceneAssets(world.deps, { ...input, attempt: 2 }, ctx), ok({ no: 1, pending: true }));
+    assert.deepEqual(await buildSceneAssets(world.deps, { ...input, attempt: 2 }, ctx), ok({ no: 1, pending: true }));
     assert.equal(clips.submits.length, 0);
+  });
+
+  it("gives up a job stuck for a day, unless the poll itself failed", async () => {
+    const clips = fakeClips([{ status: "running", unreachable: true }]);
+    const world = makeBuildWorld({ s3: oldJob(25 * 60), videoProvider: clips.provider });
+    await buildSceneAssets(world.deps, input, ctx);
+    assert.match(String(world.s3Objects.get(`${clipKey}.json`)), /old/);
+    const res = await buildSceneAssets(world.deps, input, ctx);
+    assert.match(res.ok ? "" : res.error.message, /given up/);
+    assert.equal(clips.submits.length, 0);
+    await buildSceneAssets(world.deps, input, ctx);
+    assert.equal(clips.submits.length, 1);
   });
 
   it("does not submit over the clips cap, which is higher than the images cap", async () => {
@@ -181,6 +242,17 @@ describe("generating one clip", () => {
     const allowed = async (visuals: string) =>
       (await assertWithinCap(makeBuildWorld({ video: { visuals, ...costs(12) } }).deps, CHANNEL, VIDEO)).ok;
     assert.deepEqual([await allowed("clips"), await allowed("mixed"), await allowed("images")], [true, true, false]);
+  });
+
+  it("finalize is not refused for a clips video over its cap", async () => {
+    const costs = { a: { step: "clip", provider: "p", model: "m", usd: 25, units: 1 } };
+    const finalizing = async (visuals: string) =>
+      (await assertWithinCap(makeBuildWorld({ video: { visuals, costs } }).deps, CHANNEL, VIDEO, { finalizing: true })).ok;
+    assert.deepEqual([await finalizing("clips"), await finalizing("mixed"), await finalizing("images")], [true, true, false]);
+    for (const visuals of ["clips", "images"]) {
+      const res = await buildFinalize(makeBuildWorld({ video: { visuals, costs } }).deps, { channelId: CHANNEL, videoId: VIDEO }, ctx).catch(() => undefined);
+      assert.equal(res?.ok === false && res.error.type === "Policy", visuals === "images");
+    }
   });
 
   it("runs two scenes at a time once a clip is involved, and names the asset of each scene in the manifest", async () => {
@@ -272,6 +344,26 @@ describe("OpenRouterVideoProvider", () => {
     assert.equal(calls[1]?.url, url);
     assert.equal(calls[1]?.headers.Authorization, "Bearer k");
     assert.deepEqual(await api(model, [done, () => json({}, 409)]).provider.check("job-1"), { status: "running" });
+  });
+
+  it("keeps the cost of a billed job whose clip is gone", async () => {
+    const url = "https://openrouter.ai/api/v1/videos/job-1/content?index=0";
+    for (const status of [404, 410]) {
+      const done = () => json({ status: "completed", unsigned_urls: [url], usage: { cost: 0.25 } });
+      const res = await api(model, [done, () => json({}, status)]).provider.check("job-1");
+      assert.deepEqual(res.status === "failed" && res.usage, { usd: 0.25 });
+    }
+  });
+
+  it("keeps a job running when polling keeps failing", async () => {
+    const down = () => {
+      throw new TypeError("fetch failed");
+    };
+    for (const reply of [() => json({}, 429), () => json({}, 503), down]) {
+      const { calls, provider } = api(model, [reply, reply, reply]);
+      assert.deepEqual(await provider.check("job-1"), { status: "running", unreachable: true });
+      assert.equal(calls.length, 3);
+    }
   });
 
   it("never sends the key to another host", async () => {

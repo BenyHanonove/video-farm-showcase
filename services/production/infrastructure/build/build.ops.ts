@@ -12,6 +12,7 @@ import { z } from "zod";
 // Shared helpers, provider factory, DynamoDB table schema helper, and prompt templates
 import {
   ConfigError,
+  DomainException,
   EnvKey,
   defineDynamoTable,
   err,
@@ -372,6 +373,7 @@ export async function assertWithinCap(
   deps: BuildDeps,
   channelId: string,
   videoId: string,
+  options: { finalizing?: boolean } = {},
 ): Promise<LayerResponse<{ totalUsd: number }>> {
   const res = await deps.doc.send(
     new GetCommand({
@@ -383,7 +385,10 @@ export async function assertWithinCap(
   );
   const costs = (res.Item?.costs ?? {}) as Record<string, { usd?: number }>;
   const totalUsd = Object.values(costs).reduce((sum, e) => sum + (typeof e.usd === "number" ? e.usd : 0), 0);
-  const cap = await readVideoCap(deps, res.Item?.visuals as Visuals | undefined);
+  const visuals = res.Item?.visuals as Visuals | undefined;
+  // Finalize adds little to a video whose clips are already paid for, so it is not refused there
+  if (options.finalizing && (visuals === "clips" || visuals === "mixed")) return ok({ totalUsd });
+  const cap = await readVideoCap(deps, visuals);
   if (totalUsd >= cap) {
     return err("Policy", `Video cost cap exceeded (${totalUsd} of ${cap} USD)`);
   }
@@ -421,6 +426,12 @@ export async function startWorkflow(
   if (input.visuals === "clips" || input.visuals === "mixed") {
     const model = await prepareStep(deps, input.channelId ?? "", "video");
     if (!model.ok) return model;
+    try {
+      await model.data.providers.video.checkModel(model.data.setting.model);
+    } catch (error) {
+      if (error instanceof DomainException) return err(error.type, error.message);
+      throw error;
+    }
   }
   try {
     const res = await deps.sfn.send(
@@ -786,20 +797,25 @@ export async function buildListScenes(
   return ok({ scenes: scenes.map((sc) => ({ no: sc.no })), concurrency: sceneConcurrency(scenes) });
 }
 
-// Longest wait for one clip job before the scene fails
+// Longest wait per attempt for one clip job before the scene fails
 const CLIP_MAX_WAIT_MS = 30 * 60 * 1000;
+// A job still running this long after its submit is given up, so a later retry may pay for a new one
+const CLIP_ABANDON_MS = 24 * 60 * 60 * 1000;
 
 // Clip job of one scene, stored next to the clip; a failed job frees the slot for a new paid one
 interface ClipJob {
   jobId?: string;
   submittedAt: number;
   failures: number;
+  // Attempt that is waiting for the job, and since when (absent: since the submit)
+  attempt?: number;
+  waitFrom?: number;
 }
 
 // Submit a scene's clip once, then check it on every later call until it is stored
 async function ensureClip(
   deps: BuildDeps,
-  input: { channelId: string; videoId: string },
+  input: { channelId: string; videoId: string; attempt?: number },
   scene: RawScene,
   setting: ModelStepConfig,
   provider: VideoProvider,
@@ -823,14 +839,26 @@ async function ensureClip(
       minSeconds: mp3DurationSec(await audio.Body!.transformToByteArray()) ?? scene.estSeconds,
       requestKey: `${clipKey}#${job.failures}`,
     });
-    await putJson(deps.s3, deps.assetsBucket, jobKey, { ...job, jobId, submittedAt: Date.now() });
+    await putJson(deps.s3, deps.assetsBucket, jobKey, { failures: job.failures, jobId, submittedAt: Date.now(), attempt: input.attempt });
     return ok({ pending: true });
   }
 
   const state = await provider.check(job.jobId);
   if (state.status === "running") {
-    if (Date.now() - job.submittedAt < CLIP_MAX_WAIT_MS) return ok({ pending: true });
-    return err("Upstream", `Clip of scene ${scene.no} did not finish within ${CLIP_MAX_WAIT_MS / 60_000} minutes`);
+    const now = Date.now();
+    // Only a real "still running" answer gives the job up; a failed poll says nothing about it
+    if (!state.unreachable && now - job.submittedAt >= CLIP_ABANDON_MS) {
+      await putJson(deps.s3, deps.assetsBucket, jobKey, { submittedAt: 0, failures: job.failures + 1 });
+      return err("Upstream", `Clip of scene ${scene.no} is stuck and was given up; retry to submit a new one`);
+    }
+    // A retry gets its own wait on the same paid job
+    let waitFrom = job.waitFrom ?? job.submittedAt;
+    if (job.attempt !== input.attempt) {
+      waitFrom = now;
+      await putJson(deps.s3, deps.assetsBucket, jobKey, { ...job, attempt: input.attempt, waitFrom });
+    }
+    if (now - waitFrom < CLIP_MAX_WAIT_MS) return ok({ pending: true });
+    return err("Upstream", `Clip of scene ${scene.no} did not finish within ${CLIP_MAX_WAIT_MS / 60_000} minutes; retry to keep waiting`);
   }
 
   const failed = state.status === "failed";
@@ -860,7 +888,7 @@ async function ensureClip(
 // A clip takes minutes, so the workflow calls this again while the result is pending
 export async function buildSceneAssets(
   deps: BuildDeps,
-  input: { channelId: string; videoId: string; no: number },
+  input: { channelId: string; videoId: string; no: number; attempt?: number },
   ctx?: RequestContext,
 ): Promise<LayerResponse<{ no: number; pending: boolean }>> {
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
@@ -950,7 +978,7 @@ export async function buildFinalize(
   if (!thumbPrep.ok) return thumbPrep;
   const { setting: metaSetting, providers: metaProviders } = metaPrep.data;
   const { setting: thumbSetting, providers: thumbProviders } = thumbPrep.data;
-  const cap = await assertWithinCap(deps, input.channelId, input.videoId);
+  const cap = await assertWithinCap(deps, input.channelId, input.videoId, { finalizing: true });
   if (!cap.ok) return cap;
 
   const loaded = await loadChannelAndPitch(deps, input, ctx);
@@ -978,7 +1006,7 @@ export async function buildFinalize(
   });
   const parsed = metaRes.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseFinalizeResponse(metaRes.data);
   if (!parsed.ok) return rejectReply(deps, input, "finalize", metaSetting, metaRes, parsed);
-  const thumbCap = await assertWithinCap(deps, input.channelId, input.videoId);
+  const thumbCap = await assertWithinCap(deps, input.channelId, input.videoId, { finalizing: true });
   if (!thumbCap.ok) return thumbCap;
   const thumb = await thumbProviders.image.generate({
     model: thumbSetting.model,

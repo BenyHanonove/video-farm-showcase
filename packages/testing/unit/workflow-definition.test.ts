@@ -9,6 +9,7 @@ import type { JsonObject } from "@vf/shared/json/index";
 // Workflow builder and application step under test
 import {
   WORKFLOW_TIMEOUT_SECONDS,
+  CLIP_POLL_SECONDS,
   buildStateMachineDefinition,
   type MapStateDefinition,
   type StateDefinition,
@@ -30,6 +31,8 @@ function taskStates(states: Record<string, StateDefinition>): Array<[string, Tas
   );
 }
 
+import { DEFAULT_ACTIVE_MS } from "@vf/production/infrastructure/jobs/reconciler.job";
+
 describe("buildStateMachineDefinition", () => {
   const def = buildStateMachineDefinition({
     apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
@@ -49,7 +52,7 @@ describe("buildStateMachineDefinition", () => {
   it("state machine has top-level TimeoutSeconds", () => {
     assert.equal(typeof def.TimeoutSeconds, "number");
     assert.equal(def.TimeoutSeconds, WORKFLOW_TIMEOUT_SECONDS);
-    assert.equal(def.TimeoutSeconds, 6 * 60 * 60);
+    assert.equal(def.TimeoutSeconds, 10 * 60 * 60);
   });
 
   it("no state retries States.TaskFailed or States.ALL", () => {
@@ -425,5 +428,14 @@ describe("buildEnqueueRender", () => {
     assert.equal(items[0]?.videoId, "vid-1");
     assert.equal(items[0]?.manifestKey, "work/ch-1/vid-1/manifest.json");
     assert.equal(items[0]?.outputKey, "videos/ch-1/vid-1/render/final.mp4");
+  });
+});
+
+describe("workflow time budget", () => {
+  it("leaves room for long clip videos, under the reconciler and the history limit", () => {
+    assert.equal(WORKFLOW_TIMEOUT_SECONDS, 10 * 60 * 60);
+    assert.ok(DEFAULT_ACTIVE_MS > WORKFLOW_TIMEOUT_SECONDS * 1000);
+    // Two clip lanes, about 9 history events per poll
+    assert.ok((WORKFLOW_TIMEOUT_SECONDS / CLIP_POLL_SECONDS) * 2 * 9 < 25_000);
   });
 });

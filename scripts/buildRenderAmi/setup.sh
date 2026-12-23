@@ -47,7 +47,7 @@ StandardError=journal+console
 NoNewPrivileges=yes
 ProtectSystem=strict
 PrivateTmp=yes
-ReadWritePaths=/tmp
+ReadWritePaths=/tmp /var/tmp
 UNIT
 systemctl daemon-reload
 
