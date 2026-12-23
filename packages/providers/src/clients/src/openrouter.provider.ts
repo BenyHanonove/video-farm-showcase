@@ -4,6 +4,7 @@ import { TimeoutError, withRetry } from "@vf/runtime/retry/index";
 
 // Provider interfaces, param sanitiser, injectable fetch type, and OpenRouter constants/types
 import {
+  COST_LOOKUP_TIMEOUT_MS,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   DEFAULT_BASE_DELAY_MS,
   DEFAULT_MAX_ATTEMPTS,
@@ -313,7 +314,7 @@ export class OpenRouterChatProvider implements ChatProvider {
   }
 }
 
-// OpenRouter image generation adapter (reads base64 data URL from chat modalities response)
+// OpenRouter image generation adapter (images endpoint, base64 response)
 export class OpenRouterImageProvider implements ImageProvider {
   private readonly apiKey: string;
   private readonly fetchFn: FetchLike;
@@ -332,32 +333,18 @@ export class OpenRouterImageProvider implements ImageProvider {
   async generate(req: ImageRequest): Promise<ProviderResult<Uint8Array>> {
     const res = await fetchWithFallback(
       this.fetchFn,
-      `${OPENROUTER_BASE}/chat/completions`,
+      `${OPENROUTER_BASE}/images`,
       this.apiKey,
       "image",
       req.model,
       req.fallbackModel ?? this.options.fallbackModel,
-      (model) =>
-        applyParams(
-          {
-            model,
-            modalities: ["image", "text"],
-            messages: [{ role: "user", content: req.prompt }],
-            image_config: { size: req.size },
-          },
-          req.params,
-          "image",
-        ),
+      (model) => ({ model, prompt: req.prompt, aspect_ratio: "16:9", n: 1 }),
       this.options,
     );
 
     const rawBytes = await readCappedBytes(res, "image");
     let body: {
-      choices?: Array<{
-        message?: {
-          images?: Array<{ image_url?: { url?: string } }>;
-        };
-      }>;
+      data?: Array<{ b64_json?: string }>;
       usage?: { cost?: number };
     };
     try {
@@ -366,11 +353,10 @@ export class OpenRouterImageProvider implements ImageProvider {
       throw new DomainException("Upstream", "OpenRouter image response is not valid JSON");
     }
 
-    const dataUrl = body.choices?.[0]?.message?.images?.[0]?.image_url?.url;
-    if (!dataUrl || !dataUrl.includes(",")) {
+    const base64 = body.data?.[0]?.b64_json;
+    if (!base64) {
       throw new DomainException("Upstream", "OpenRouter image response missing base64 image data");
     }
-    const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
     const decoded = new Uint8Array(Buffer.from(base64, "base64"));
     if (decoded.byteLength > MAX_RESPONSE_BYTES) {
       throw new DomainException(
@@ -433,8 +419,25 @@ export class OpenRouterSpeechProvider implements SpeechProvider {
     return {
       data: bytes,
       usage: {
+        usd: await this.generationCost(res.headers.get("x-generation-id")),
         chars: req.text.length,
       },
     };
+  }
+
+  // The audio response carries no cost, so it is read by generation id; a failed lookup never loses the audio
+  private async generationCost(id: string | null): Promise<number | undefined> {
+    if (!id) return undefined;
+    try {
+      const res = await this.fetchFn(`${OPENROUTER_BASE}/generation?id=${encodeURIComponent(id)}`, {
+        headers: authHeaders(this.apiKey, false),
+        signal: AbortSignal.timeout(COST_LOOKUP_TIMEOUT_MS),
+      });
+      if (!res.ok) return undefined;
+      const body = (await res.json()) as { data?: { total_cost?: number } };
+      return body.data?.total_cost;
+    } catch {
+      return undefined;
+    }
   }
 }

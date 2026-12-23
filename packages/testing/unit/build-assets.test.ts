@@ -20,6 +20,7 @@ import {
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import type { CostEntry, RawScene } from "@vf/production/domain/video.domain";
 import type { JsonObject, JsonValue } from "@vf/shared/json/index";
+import type { RequestContext } from "@vf/shared";
 
 interface FakeStore {
   s3Objects: Map<string, Buffer | string>;
@@ -204,6 +205,53 @@ describe("R6 idempotent asset generation and cost upsert", () => {
     const mk = (e: Error) => ({ send: async () => { throw e; } }) as object as BuildDeps["s3"];
     assert.equal(await s3ObjectExists(mk(forbidden), "b", "k"), false);
     await assert.rejects(() => s3ObjectExists(mk(slow), "b", "k"), /slow/);
+  });
+
+  it("narrates with the user's selected voice over the channel bible voice", async () => {
+    const store: FakeStore = {
+      s3Objects: new Map([["work/ch-1/vid-v/scenes.json", JSON.stringify(makeScenes(1))]]),
+      costEntries: [],
+      steps: {},
+    };
+    const requests: Array<{ voice: string; params?: JsonObject }> = [];
+    const base = makeFakeDeps(store);
+    // No channel override, so the user's speech selection serves the voice step
+    const rows: Record<string, JsonObject> = {
+      settings: { userId: "owner-1", speechModelId: "v/tts", speechVoice: "Dennis", hasOpenRouterKey: true, updatedAt: 1 },
+      catalog: { owner: "owner-1", modelId: "v/tts", name: "n", capability: "speech", enabled: true, createdAt: 1 },
+      "VF-Dev-Channel": { owner: "owner-1", id: "ch-1", bible: { narrator: { voiceId: "onyx" } } },
+    };
+    const doc = {
+      async send(cmd: object) {
+        if (cmd instanceof GetCommand) {
+          const table = cmd.input.TableName ?? "";
+          if (table === "VF-Dev-Model" && cmd.input.Key?.step === "voice") return { Item: undefined };
+          if (rows[table]) return { Item: rows[table] };
+        }
+        return (base.doc as object as { send(c: object): Promise<object> }).send(cmd);
+      },
+    };
+    const bundle = base.providersFactory!("mock");
+    const deps: BuildDeps = {
+      ...base,
+      doc: doc as object as BuildDeps["doc"],
+      resolveKey: async () => "key",
+      providersFactory: () => ({
+        ...bundle,
+        speech: {
+          async synthesize(req) {
+            requests.push(req);
+            return bundle.speech.synthesize(req);
+          },
+        },
+      }),
+    };
+    const res = await buildSceneAssets(deps, { channelId: "ch-1", videoId: "vid-v", no: 1 }, {
+      ownerId: "owner-1",
+    } as RequestContext);
+    assert.equal(res.ok, true);
+    assert.equal(requests[0]!.voice, "Dennis");
+    assert.deepEqual(requests[0]!.params, { voice: "Dennis" });
   });
 
   it("a changed imagePrompt regenerates only the image under a new key", async () => {

@@ -786,8 +786,9 @@ export async function buildSceneAssets(
     const audio = await voiceProviders.speech.synthesize({
       model: voiceSetting.model,
       fallbackModel: voiceSetting.fallbackModel,
-      voice: voiceId,
+      voice: typeof voiceSetting.params.voice === "string" ? voiceSetting.params.voice : voiceId,
       text: scene.narration,
+      params: voiceSetting.params,
     });
     await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey, Body: audio.data, ContentType: "audio/mpeg" }));
     await recordStepCost(deps, {

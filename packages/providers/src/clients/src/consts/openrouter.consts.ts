@@ -5,6 +5,7 @@ export const DEFAULT_MAX_ATTEMPTS = 3;
 export const DEFAULT_BASE_DELAY_MS = 500;
 export const DEFAULT_MAX_DELAY_MS = 8_000;
 export const DEFAULT_ATTEMPT_TIMEOUT_MS = 60_000;
+export const COST_LOOKUP_TIMEOUT_MS = 10_000;
 
 export const NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
   "ECONNRESET",

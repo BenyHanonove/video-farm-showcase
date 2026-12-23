@@ -6,17 +6,18 @@ import { UserSettingsRecordSchema } from "@vf/shared";
 
 const ModelIdSchema = z.string().trim().min(1).max(200);
 
-// Inbound request DTO schema (at least one active model)
+// Inbound request DTO schema (at least one active model or the narration voice)
 export const SelectModelsRequestSchema = z
   .object({
     textModelId: ModelIdSchema.optional(),
     imageModelId: ModelIdSchema.optional(),
     speechModelId: ModelIdSchema.optional(),
+    speechVoice: z.string().trim().min(1).max(200).optional(),
   })
   .strict()
   .refine(
     (body) => Object.values(body).some((value) => value !== undefined),
-    "At least one of textModelId, imageModelId, speechModelId is required",
+    "At least one of textModelId, imageModelId, speechModelId, speechVoice is required",
   );
 
 // Inbound key request (fixed messages, because Zod quotes unknown field names and one could be the key itself)

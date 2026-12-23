@@ -30,7 +30,7 @@ Prices from the OpenRouter public API, 2026-12-23. Per-video figures assume abou
 | `elevenlabs/eleven-v3` | 80 | $0.60 | 21 (`george`, `sarah`) |
 | `hexgrad/kokoro-82m` | 1 | $0.01 | 54, for tests |
 
-Voice ids belong to their model. The code still sends the channel bible's `voiceId` (default `onyx`), which none of these have: fixed in plan step 2.
+Voice ids belong to their model. Set `speechVoice` when you select the speech model (step 4); without it the channel bible's `voiceId` (default `onyx`) is sent, which none of these have.
 
 **Suggested set ≈ $1.30 per video** (Sonnet 5.6, Seedream flash, Inworld TTS 2).
 
@@ -58,5 +58,9 @@ read -rsp "OpenRouter key: " K && npm run vf -- call PUT /me/openrouter-key "{\"
 for m in anthropic/claude-sonnet-5.6:text bytedance-seed/seedream-5-0-flash:image inworld/inworld-tts-2:speech; do npm run vf -- call POST /models/catalog "{\"modelId\":\"${m%:*}\",\"capability\":\"${m##*:}\"}" --stage live --service channels; done
 ```
 ```bash
-npm run vf -- call PUT /me/models '{"textModelId":"anthropic/claude-sonnet-5.6","imageModelId":"bytedance-seed/seedream-5-0-flash","speechModelId":"inworld/inworld-tts-2"}' --stage live --service channels
+npm run vf -- call PUT /me/models '{"textModelId":"anthropic/claude-sonnet-5.6","imageModelId":"bytedance-seed/seedream-5-0-flash","speechModelId":"inworld/inworld-tts-2","speechVoice":"Dennis"}' --stage live --service channels
+```
+To change only the narration voice later:
+```bash
+npm run vf -- call PUT /me/models '{"speechVoice":"Ashley"}' --stage live --service channels
 ```

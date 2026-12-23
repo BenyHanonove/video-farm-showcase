@@ -192,10 +192,8 @@ describe("OpenRouter resilience", () => {
       if (String(url).endsWith("/audio/speech")) {
         return new Response(new Uint8Array([0xff, 0xfb]), { status: 200 });
       }
-      if (Array.isArray(body.modalities)) {
-        return jsonResponse({
-          choices: [{ message: { images: [{ image_url: { url: `data:image/png;base64,${fakePngBase64}` } }] } }],
-        });
+      if (String(url).endsWith("/images")) {
+        return jsonResponse({ data: [{ b64_json: fakePngBase64 }] });
       }
       return jsonResponse({ choices: [{ message: { content: "ok" } }] });
     };
@@ -219,7 +217,7 @@ describe("OpenRouter resilience", () => {
       params: { model: "evil", modalities: ["text"], plugins: [1] },
     });
     assert.equal(capturedBodies[1]!.model, "good-img");
-    assert.deepEqual(capturedBodies[1]!.modalities, ["image", "text"]);
+    assert.equal("modalities" in capturedBodies[1]!, false);
     assert.equal("plugins" in capturedBodies[1]!, false);
 
     const speech = new OpenRouterSpeechProvider("k", fakeFetch);
@@ -238,13 +236,7 @@ describe("OpenRouter resilience", () => {
     const fakeTextBase64 = Buffer.from("<html>error page</html>", "utf8").toString("base64");
     const fakeFetch: FetchLike = async () =>
       jsonResponse({
-        choices: [
-          {
-            message: {
-              images: [{ image_url: { url: `data:image/png;base64,${fakeTextBase64}` } }],
-            },
-          },
-        ],
+        data: [{ b64_json: fakeTextBase64 }],
       });
 
     const image = new OpenRouterImageProvider("test-key", fakeFetch, { maxAttempts: 1 });

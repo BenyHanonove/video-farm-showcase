@@ -14,7 +14,7 @@ import { DynamoWriteModel, type DynamoWriteClient } from "@vf/runtime";
 // Domain DTO and input types
 import type { SelectModelsInput, UserSettingsDto } from "@vf/channels/domain/user/user.schema";
 
-// Set the chosen active models, leaving the key flag untouched on existing rows
+// Set the chosen active models and narration voice, leaving the key flag untouched on existing rows
 export async function selectUserModels(
   writeClient: DynamoWriteClient,
   tableName: string,
@@ -28,6 +28,10 @@ export async function selectUserModels(
     if (modelId === undefined) continue;
     sets.push(`${field} = :${field}`);
     values[`:${field}`] = modelId;
+  }
+  if (input.speechVoice !== undefined) {
+    sets.push("speechVoice = :speechVoice");
+    values[":speechVoice"] = input.speechVoice;
   }
   sets.push("hasOpenRouterKey = if_not_exists(hasOpenRouterKey, :noKey)", "updatedAt = :now");
 

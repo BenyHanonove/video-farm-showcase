@@ -102,6 +102,13 @@ describe("resolveUserModel", () => {
     assert.deepEqual(await resolveUserModel(client, TABLES, "owner-a", "voice"), { ok: true, data: null });
   });
 
+  it("returns the selected voice for the voice step only", async () => {
+    select("owner-a", "speechModelId", "vendor/tts");
+    rows.set("settings|owner-a", { ...rows.get("settings|owner-a")!, speechVoice: "Dennis" });
+    const res = await resolveUserModel(client, TABLES, "owner-a", "voice");
+    assert.deepEqual(res.ok && res.data?.params, { voice: "Dennis" });
+  });
+
   it("disabled selection returns Validation naming the model", async () => {
     select("owner-a", "textModelId", "vendor/text", false);
     assertDisabled(await resolveUserModel(client, TABLES, "owner-a", "script"), "vendor/text");

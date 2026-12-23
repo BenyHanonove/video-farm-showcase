@@ -41,5 +41,7 @@ export async function resolveUserModel(
   if (entry.data.capability !== capabilityForStep(step)) {
     return err("Validation", `Selected model "${modelId}" is a ${entry.data.capability} model and cannot serve step ${step}`);
   }
-  return ok({ provider: "openrouter", model: modelId, params: {} });
+  // The narration voice belongs to the speech selection
+  const voice = entry.data.capability === "speech" ? settings.data?.speechVoice : undefined;
+  return ok({ provider: "openrouter", model: modelId, params: voice ? { voice } : {} });
 }

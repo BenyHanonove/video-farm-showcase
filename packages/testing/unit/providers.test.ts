@@ -183,22 +183,20 @@ describe("OpenRouter adapters", () => {
     assert.equal(res.usage.usd, 0.0025);
   });
 
-  it("handles image generation response with base64 data URL", async () => {
-    const fakePngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
-    const fakeFetch: FetchLike = async () =>
-      jsonResponse({
-        choices: [
-          {
-            message: {
-              images: [{ image_url: { url: `data:image/png;base64,${fakePngBase64}` } }],
-            },
-          },
-        ],
-        usage: { cost: 0.01 },
-      });
+  it("generates images through the images endpoint with a 16:9 aspect ratio", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+    let url = "";
+    let body: Record<string, string | number> = {};
+    const fakeFetch: FetchLike = async (input, init) => {
+      url = String(input);
+      body = JSON.parse(String(init?.body)) as typeof body;
+      return jsonResponse({ data: [{ b64_json: png }], usage: { cost: 0.01 } });
+    };
 
     const provider = new OpenRouterImageProvider("test-key", fakeFetch);
-    const res = await provider.generate({ model: "google/gemini-2.5-flash-image", prompt: "planet", size: "1024x576" });
+    const res = await provider.generate({ model: "bytedance-seed/seedream-5-0-flash", prompt: "planet", size: "1024x576" });
+    assert.equal(url, "https://openrouter.ai/api/v1/images");
+    assert.deepEqual(body, { model: "bytedance-seed/seedream-5-0-flash", prompt: "planet", aspect_ratio: "16:9", n: 1 });
     assert.deepEqual(Array.from(res.data.subarray(0, 4)), [0x89, 0x50, 0x4e, 0x47]);
     assert.equal(res.usage.images, 1);
     assert.equal(res.usage.usd, 0.01);
@@ -216,6 +214,33 @@ describe("OpenRouter adapters", () => {
     const res = await provider.synthesize({ model: "openai/tts-1", voice: "onyx", text: "Test audio" });
     assert.deepEqual(Array.from(res.data), [0xff, 0xfb, 0x90, 0x00]);
     assert.equal(res.usage.chars, 10);
+  });
+
+  it("reports the speech cost of the generation", async () => {
+    const urls: string[] = [];
+    const fakeFetch: FetchLike = async (input) => {
+      urls.push(String(input));
+      return urls.length === 1
+        ? new Response(new Uint8Array([0xff, 0xfb]), { headers: { "x-generation-id": "gen-abc 1" } })
+        : jsonResponse({ data: { total_cost: 0.0042 } });
+    };
+    const res = await new OpenRouterSpeechProvider("test-key", fakeFetch).synthesize({ model: "m", voice: "Dennis", text: "hi" });
+    assert.equal(urls[1], "https://openrouter.ai/api/v1/generation?id=gen-abc%201");
+    assert.equal(res.usage.usd, 0.0042);
+  });
+
+  it("still returns speech when the cost lookup fails", async () => {
+    let calls = 0;
+    const fakeFetch: FetchLike = async () => {
+      calls += 1;
+      return calls === 1
+        ? new Response(new Uint8Array([0xff, 0xfb]), { headers: { "x-generation-id": "gen-abc" } })
+        : new Response("not found", { status: 404 });
+    };
+    const res = await new OpenRouterSpeechProvider("test-key", fakeFetch).synthesize({ model: "m", voice: "Dennis", text: "hi" });
+    assert.equal(calls, 2);
+    assert.equal(res.data.length, 2);
+    assert.equal(res.usage.usd, undefined);
   });
 
   it("throws on non-2xx OpenRouter responses", async () => {

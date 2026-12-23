@@ -28,6 +28,7 @@ export const UserSettingsRecordSchema = z
     textModelId: z.string().min(1).optional(),
     imageModelId: z.string().min(1).optional(),
     speechModelId: z.string().min(1).optional(),
+    speechVoice: z.string().min(1).optional(),
     hasOpenRouterKey: z.boolean(),
     updatedAt: TimestampSchema,
   })

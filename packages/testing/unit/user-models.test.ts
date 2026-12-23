@@ -11,7 +11,7 @@ import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 // User model modules under test
 import { selectModelsCommand } from "@vf/channels/application/commands/user/user.selectModels";
 import { userModelsQuery } from "@vf/channels/application/queries/user/user.models";
-import { SelectModelsRequestSchema } from "@vf/channels/domain/user/user.schema";
+import { SelectModelsRequestSchema, UserSettingsDtoSchema } from "@vf/channels/domain/user/user.schema";
 import { getUserSettings } from "@vf/channels/infrastructure/user/read.repository";
 import { selectUserModels } from "@vf/channels/infrastructure/user/write.repository";
 
@@ -42,7 +42,7 @@ function fakeTable(existing: JsonObject = {}) {
       sent.push(c);
       const v = c.input.ExpressionAttributeValues!;
       const attrs: Record<string, string | number | boolean> = {};
-      for (const field of ["textModelId", "imageModelId", "speechModelId"]) {
+      for (const field of ["textModelId", "imageModelId", "speechModelId", "speechVoice"]) {
         const value = v[`:${field}`];
         if (value !== undefined) attrs[field] = value;
       }
@@ -90,6 +90,16 @@ describe("user model selection", () => {
     if (!res.ok) assert.fail(res.error.message);
     assert.deepEqual(sent[0]!.input.Key, { userId: "owner-a" });
     assert.deepEqual(res.data, { ...body, hasOpenRouterKey: false, updatedAt: sent[0]!.input.ExpressionAttributeValues![":now"] });
+  });
+
+  it("a speech voice can be saved on its own", async () => {
+    const { client } = fakeTable({ speechModelId: "vendor/speech" });
+    const res = await selectModelsCommand(invoker([], [], client), { speechVoice: "Dennis" }, ctx);
+    if (!res.ok) assert.fail(res.error.message);
+    const dto = UserSettingsDtoSchema.parse(res.data);
+    assert.equal(dto.speechVoice, "Dennis");
+    assert.equal(dto.speechModelId, "vendor/speech");
+    assert.equal(SelectModelsRequestSchema.safeParse({ speechVoice: "x".repeat(201) }).success, false);
   });
 
   it("model not in the caller's catalog returns Validation", async () => {

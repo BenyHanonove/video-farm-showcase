@@ -35,7 +35,7 @@ export function buildScriptPrompt(input: {
   return [
     {
       role: "system",
-      content: `Return JSON { "hook": string (20+ chars), "body": string (plain narration text, including the ending) } at ~150 words per minute. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Return JSON { "hook": string (20+ chars), "body": string (plain narration text, including the ending; it is narrated right after the hook, so it must not repeat the hook) } at ~150 words per minute. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
