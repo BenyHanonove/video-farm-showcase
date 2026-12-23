@@ -11,7 +11,7 @@ export const ALLOWED_PARAM_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 export const MAX_TOKENS_CAP = 16_000;
-export const DEFAULT_CHAT_MAX_TOKENS = 4_096;
+export const DEFAULT_CHAT_MAX_TOKENS = 16_000;
 
 const SIZE_PATTERN = /^\d{2,4}x\d{2,4}$/;
 

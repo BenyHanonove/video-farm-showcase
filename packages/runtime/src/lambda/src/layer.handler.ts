@@ -1,5 +1,6 @@
 // Shared layer contract and logger utilities
 import {
+  DomainException,
   err,
   logger,
   type JsonObject,
@@ -38,6 +39,8 @@ export function createLayerHandler(registry: LayerRegistry) {
     } catch (error) {
       // Unexpected errors throw across Lambda boundary so caller maps FunctionError to Upstream
       logger.error(error instanceof Error ? error : new Error(String(error)), { op: event.op, requestId: event.ctx.requestId });
+      // Typed domain failures carry a message meant for the caller; anything else stays opaque
+      if (error instanceof DomainException) return err(error.type, error.message);
       throw error;
     }
   };

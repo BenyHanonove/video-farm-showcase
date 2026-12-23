@@ -67,7 +67,7 @@ export function createProductionLayers(
   // Infrastructure adapter: Video RW, upstream Channel/ModelSetting/Pitch RO, S3 work/* and videos/*, SSM defaults, SFN, EventBridge
   const infraFn = new sst.aws.Function("ProductionInfrastructure", {
     handler: "infrastructure/index.handler",
-    timeout: "300 seconds",
+    timeout: "540 seconds",
     memory: "1024 MB",
     environment: {
       VIDEO_TABLE_NAME: videoTable.name,
@@ -132,7 +132,7 @@ export function createProductionLayers(
   // Application orchestration: invokes only its own infrastructure and domain Lambdas
   const appFn = new sst.aws.Function("ProductionApplication", {
     handler: "application/index.handler",
-    timeout: "330 seconds",
+    timeout: "840 seconds",
     memory: "512 MB",
     environment: {
       INFRASTRUCTURE_ARN: infraFn.arn,
@@ -149,7 +149,7 @@ export function createProductionLayers(
   // API entry point: invokes only its own application Lambda
   const apiFn = new sst.aws.Function("ProductionApi", {
     handler: "api/index.handler",
-    timeout: "360 seconds",
+    timeout: "870 seconds",
     memory: "256 MB",
     environment: {
       APPLICATION_ARN: appFn.arn,

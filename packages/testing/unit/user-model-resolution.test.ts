@@ -294,13 +294,12 @@ describe("selection and key reach the provider", () => {
     giveKey("thumb-user");
     const setting = await resolveSetting(pitches, "modelRead.resolveStep", "image", "thumb-user");
     // The fake reply holds no image, so only the outgoing request matters here
-    await assert.rejects(() =>
-      pitches({
-        op: "ai.generateConceptThumb",
-        payload: { channelId: CHANNEL, pitchId: VIDEO, revision: 1, prompt: "p", setting },
-        ctx: { ...ctxOf("thumb-user") },
-      }),
-    );
+    const res = await pitches({
+      op: "ai.generateConceptThumb",
+      payload: { channelId: CHANNEL, pitchId: VIDEO, revision: 1, prompt: "p", setting },
+      ctx: { ...ctxOf("thumb-user") },
+    });
+    assert.ok(res && "ok" in res && !res.ok);
     assert.deepEqual(calls[0], { model: "vendor/img", auth: "Bearer thumb-user-value" });
   });
 

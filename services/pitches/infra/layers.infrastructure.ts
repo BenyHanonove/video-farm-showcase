@@ -51,7 +51,7 @@ export function createPitchesLayers(
   // Infrastructure adapter: Pitch RW, upstream Channel/ModelSetting RO, S3 pitches/*, SSM defaults, EventBridge
   const infraFn = new sst.aws.Function("PitchesInfrastructure", {
     handler: "infrastructure/index.handler",
-    timeout: "300 seconds",
+    timeout: "540 seconds",
     memory: "1024 MB",
     environment: {
       PITCH_TABLE_NAME: pitchTable.name,
@@ -113,7 +113,7 @@ export function createPitchesLayers(
   // Application orchestration: invokes only its own infrastructure and domain Lambdas
   const appFn = new sst.aws.Function("PitchesApplication", {
     handler: "application/index.handler",
-    timeout: "330 seconds",
+    timeout: "840 seconds",
     memory: "512 MB",
     environment: {
       INFRASTRUCTURE_ARN: infraFn.arn,
@@ -130,7 +130,7 @@ export function createPitchesLayers(
   // API entry point: invokes only its own application Lambda
   const apiFn = new sst.aws.Function("PitchesApi", {
     handler: "api/index.handler",
-    timeout: "360 seconds",
+    timeout: "870 seconds",
     memory: "256 MB",
     environment: {
       APPLICATION_ARN: appFn.arn,

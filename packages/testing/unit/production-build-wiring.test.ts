@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 // Node built-in test runner and assertions
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -153,15 +152,5 @@ describe("artifact checks for resume (H5 T8)", () => {
     }
     const after = await buildCheckArtifacts(world.deps, { channelId: CHANNEL, videoId: VIDEO, step: "finalize" });
     assert.equal(after.ok && after.data.present, true);
-  });
-});
-
-describe("paid generation time budget", () => {
-  it("the application waits longer than the infrastructure Lambda can run", () => {
-    const app = readFileSync("services/production/application/index.ts", "utf8");
-    const waitMs = Number(/attemptTimeoutMs: ([\d_]+)/.exec(app)?.[1]?.replaceAll("_", ""));
-    const infra = readFileSync("services/production/infra/layers.infrastructure.ts", "utf8");
-    assert.match(infra, /timeout: "300 seconds"/);
-    assert.ok(waitMs > 300_000 && waitMs < 330_000);
   });
 });

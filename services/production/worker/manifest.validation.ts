@@ -122,6 +122,13 @@ export function sniffImage(bytes: Uint8Array): "png" | "jpeg" | null {
   return null;
 }
 
+// Local scene image name: ffmpeg picks the image2 decoder by extension, so it must match the bytes
+export function imageFileName(no: number, bytes: Uint8Array): string | null {
+  const kind = sniffImage(bytes);
+  if (!kind) return null;
+  return `${no}.${kind === "png" ? "png" : "jpg"}`;
+}
+
 // Identify MP3 audio via ID3 header or MPEG frame sync
 export function sniffAudio(bytes: Uint8Array): "mp3" | null {
   if (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {

@@ -7,6 +7,7 @@ import {
   MAX_RESPONSE_BYTES,
   NETWORK_ERROR_CODES,
   OPENROUTER_BASE,
+  TRUNCATED_REPLY_MESSAGE,
 } from "@vf/providers/clients/src/consts/openrouter.consts";
 import {
   MockChatProvider,
@@ -54,6 +55,7 @@ import type {
 } from "@vf/providers/clients/src/types/providers.types";
 
 export {
+  TRUNCATED_REPLY_MESSAGE,
   ALLOWED_PARAM_KEYS,
   applyParams,
   assertProviderAllowed,

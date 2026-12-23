@@ -21,7 +21,7 @@ import {
 import { isSafeId } from "@vf/production/domain/keys.domain";
 
 // Runtime HTTP router, Lambda invoker, and response helpers
-import { createHttpRouter, LambdaInvoker, parseJobEnvelope, toHttpResponse, UserRole } from "@vf/runtime";
+import { BACKGROUND_ATTEMPT_TIMEOUT_MS, createHttpRouter, LambdaInvoker, parseJobEnvelope, toHttpResponse, UserRole } from "@vf/runtime";
 
 // Registered production HTTP route definitions
 import { productionRoutes } from "@vf/production/api/routes/routes";
@@ -99,7 +99,7 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
       return toHttpResponse(StatusCodes.BAD_REQUEST, job.reason, null);
     }
     if (job.kind === "job") {
-      const res = await invoker.call("application", job.job.op, (job.job.payload ?? {}) as object, job.job.ctx);
+      const res = await invoker.call("application", job.job.op, (job.job.payload ?? {}) as object, job.job.ctx, BACKGROUND_ATTEMPT_TIMEOUT_MS);
       if (!res.ok) {
         logger.error(new Error(res.error.message), { op: job.job.op, type: res.error.type });
         throw new Error(`${res.error.type}: ${res.error.message}`);
@@ -109,7 +109,7 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
 
     // Handle Step Functions task invocations
     if (isStepTaskEvent(event)) {
-      const res = await invoker.call<JsonValue>("application", event.op, event.payload ?? {}, event.ctx);
+      const res = await invoker.call<JsonValue>("application", event.op, event.payload ?? {}, event.ctx, BACKGROUND_ATTEMPT_TIMEOUT_MS);
       if (!res.ok) {
         throw new Error(`${res.error.type}: ${res.error.message}`);
       }
@@ -124,7 +124,7 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
         return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid pitch.approved event", null);
       }
       const ctx: RequestContext = { requestId: `eb-${pitchId}`, ownerId, stage };
-      const res = await invoker.call("application", "production.command.startBuild", { channelId, pitchId }, ctx);
+      const res = await invoker.call("application", "production.command.startBuild", { channelId, pitchId }, ctx, BACKGROUND_ATTEMPT_TIMEOUT_MS);
       if (!res.ok) {
         // A pitch that is not (or no longer) approved will never succeed; do not retry it
         if (res.error.type === "Conflict" || res.error.type === "NotFound") {

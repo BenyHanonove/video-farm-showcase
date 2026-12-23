@@ -105,7 +105,7 @@ describe("Provider parameter policy and stage guard", () => {
   it("validates allowed params and rejects unknown keys or out-of-range values", () => {
     assert.equal(ALLOWED_PARAM_KEYS.has("temperature"), true);
     assert.equal(MAX_TOKENS_CAP, 16_000);
-    assert.equal(DEFAULT_CHAT_MAX_TOKENS, 4_096);
+    assert.equal(DEFAULT_CHAT_MAX_TOKENS, 16_000);
 
     const good = validateParams({ temperature: 0.7, top_p: 0.9, max_tokens: 2048, voice: "onyx", size: "1024x576" });
     assert.equal(good.ok, true);
@@ -142,7 +142,7 @@ describe("Provider parameter policy and stage guard", () => {
     assert.equal("plugins" in out, false);
 
     const defaulted = applyParams({ model: "m" }, undefined, "chat");
-    assert.equal(defaulted.max_tokens, 4_096);
+    assert.equal(defaulted.max_tokens, 16_000);
   });
 
   it("assertProviderAllowed refuses mock on live and allows dev/openrouter", () => {

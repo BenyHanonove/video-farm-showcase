@@ -18,7 +18,7 @@ import { TimeoutError } from "@vf/runtime";
 import { ConfigError, EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
 import { finalVideoKey } from "@vf/production/domain/keys.domain";
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
-import { MAX_MEDIA_BYTES, sniffAudio, sniffImage, validateManifest } from "@vf/production/worker/manifest.validation";
+import { MAX_MEDIA_BYTES, imageFileName, sniffAudio, validateManifest } from "@vf/production/worker/manifest.validation";
 import {
   runWorkerLoop,
   type RawQueueMessage,
@@ -477,7 +477,6 @@ function startWorker(): void {
 
       const clipPaths: string[] = [];
       for (const scene of manifest.scenes) {
-        const imgPath = join(workDir, `${scene.no}.png`);
         const audPath = join(workDir, `${scene.no}.mp3`);
         const clipPath = join(workDir, `${scene.no}.mp4`);
         const textPath = join(workDir, `${scene.no}.txt`);
@@ -490,7 +489,8 @@ function startWorker(): void {
         if (imgBytes.byteLength > MAX_MEDIA_BYTES) {
           throw new Error(`Validation: scene ${scene.no} image exceeds ${MAX_MEDIA_BYTES} bytes`);
         }
-        if (!sniffImage(imgBytes)) {
+        const imgName = imageFileName(scene.no, imgBytes);
+        if (!imgName) {
           throw new Error(`Validation: scene ${scene.no} image is not a PNG or JPEG`);
         }
 
@@ -506,6 +506,7 @@ function startWorker(): void {
           throw new Error(`Validation: scene ${scene.no} audio is not a valid MP3`);
         }
 
+        const imgPath = join(workDir, imgName);
         writeFileSync(imgPath, Buffer.from(imgBytes));
         writeFileSync(audPath, Buffer.from(audBytes));
 

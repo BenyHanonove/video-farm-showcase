@@ -40,7 +40,7 @@ export function createChannelsLayers(
   // Infrastructure adapter: owned tables, SSM defaults read, user key storage, and EventBridge publish
   const infraFn = new sst.aws.Function("ChannelsInfrastructure", {
     handler: "infrastructure/index.handler",
-    timeout: "120 seconds",
+    timeout: "540 seconds",
     memory: "1024 MB",
     environment: {
       CHANNEL_TABLE_NAME: channelTable.name,
@@ -92,7 +92,7 @@ export function createChannelsLayers(
   // Application orchestration: invokes only its own infrastructure and domain Lambdas
   const appFn = new sst.aws.Function("ChannelsApplication", {
     handler: "application/index.handler",
-    timeout: "330 seconds",
+    timeout: "840 seconds",
     memory: "512 MB",
     environment: {
       INFRASTRUCTURE_ARN: infraFn.arn,
@@ -109,7 +109,7 @@ export function createChannelsLayers(
   // API entry point: invokes only its own application Lambda
   const apiFn = new sst.aws.Function("ChannelsApi", {
     handler: "api/index.handler",
-    timeout: "360 seconds",
+    timeout: "870 seconds",
     memory: "256 MB",
     environment: {
       APPLICATION_ARN: appFn.arn,

@@ -10,6 +10,7 @@ import { EnvKey, logger, requireStage, type Invoker, type JsonObject, type Stage
 
 // Runtime HTTP router factory, job envelope parser, response helper, and Lambda invoker
 import {
+  BACKGROUND_ATTEMPT_TIMEOUT_MS,
   createHttpRouter,
   LambdaInvoker,
   parseJobEnvelope,
@@ -53,6 +54,7 @@ export function createChannelsApiHandler(invoker: Invoker, stage: Stage) {
         parsed.job.op,
         (parsed.job.payload ?? {}) as object,
         parsed.job.ctx,
+        BACKGROUND_ATTEMPT_TIMEOUT_MS,
       );
       if (!res.ok) {
         logger.error(new Error(res.error.message), { op: parsed.job.op, type: res.error.type });

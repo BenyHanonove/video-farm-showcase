@@ -1,5 +1,6 @@
 // Lambda subject: inter-layer invocation, handler factory, constants, and types
 import {
+  BACKGROUND_ATTEMPT_TIMEOUT_MS,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   DEFAULT_BASE_DELAY_MS,
   DEFAULT_MAX_ATTEMPTS,
@@ -17,6 +18,7 @@ import type {
 } from "@vf/runtime/lambda/src/types/lambda.types";
 
 export {
+  BACKGROUND_ATTEMPT_TIMEOUT_MS,
   createLayerClients,
   createLayerHandler,
   DEFAULT_ATTEMPT_TIMEOUT_MS,

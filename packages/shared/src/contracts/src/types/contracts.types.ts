@@ -73,6 +73,7 @@ export interface Invoker {
     op: string,
     payload: JsonValue | object,
     ctx: RequestContext,
+    attemptTimeoutMs?: number,
   ): Promise<LayerResponse<Res>>;
 }
 

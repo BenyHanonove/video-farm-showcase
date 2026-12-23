@@ -5,6 +5,11 @@ export const DEFAULT_MAX_ATTEMPTS = 3;
 export const DEFAULT_BASE_DELAY_MS = 500;
 export const DEFAULT_MAX_DELAY_MS = 8_000;
 export const DEFAULT_ATTEMPT_TIMEOUT_MS = 60_000;
+// Total budget of one paid text generation across all attempts (a long script or scene list takes minutes)
+export const CHAT_TIMEOUT_MS = 240_000;
+export const TRUNCATED_REPLY_MESSAGE = "The model reply was cut off at the max_tokens limit (finish_reason length)";
+// Longest provider failure text passed on to the user
+export const MAX_PROVIDER_ERROR_CHARS = 500;
 // Total budget of one paid image generation across all attempts (speech uses the attempt timeout)
 export const IMAGE_TIMEOUT_MS = 90_000;
 // The generation record appears shortly after the response, so a 404 is retried

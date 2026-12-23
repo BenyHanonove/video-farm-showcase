@@ -4,6 +4,7 @@ import { TimeoutError, withRetry } from "@vf/runtime/retry/index";
 
 // Provider interfaces, param sanitiser, injectable fetch type, and OpenRouter constants/types
 import {
+  CHAT_TIMEOUT_MS,
   COST_LOOKUP_DELAYS_MS,
   COST_LOOKUP_TIMEOUT_MS,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
@@ -11,6 +12,7 @@ import {
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_DELAY_MS,
   IMAGE_TIMEOUT_MS,
+  MAX_PROVIDER_ERROR_CHARS,
   MAX_RESPONSE_BYTES,
   NETWORK_ERROR_CODES,
   OPENROUTER_BASE,
@@ -83,6 +85,17 @@ function isRetryableOpenRouterError(error: Error & { code?: string }): boolean {
 // A timed-out request may still be generated and billed, so paid generations are never repeated after one
 function isTimeoutError(error: Error): boolean {
   return error.name === "TimeoutError" || error.name === "AbortError";
+}
+
+// Every provider failure leaves as a typed error whose text is safe to show: no keys, bounded length
+function providerFailure(error: Error, op: string): DomainException {
+  if (error instanceof DomainException) return error;
+  const text = isTimeoutError(error)
+    ? `OpenRouter ${op} timed out`
+    : error instanceof OpenRouterHttpError
+      ? error.message
+      : `OpenRouter ${op} request failed: ${error.message}`;
+  return new DomainException("Upstream", text.replace(/sk-[\w-]+/g, "[key]").slice(0, MAX_PROVIDER_ERROR_CHARS));
 }
 
 // Build standard OpenRouter authorization and JSON headers
@@ -289,6 +302,13 @@ export class OpenRouterChatProvider implements ChatProvider {
   }
 
   async complete(req: ChatRequest): Promise<ProviderResult<string>> {
+    return this.requestCompletion(req).catch((error: Error) => {
+      throw providerFailure(error, "chat");
+    });
+  }
+
+  private async requestCompletion(req: ChatRequest): Promise<ProviderResult<string>> {
+    const timeoutMs = this.options.attemptTimeoutMs ?? CHAT_TIMEOUT_MS;
     const res = await fetchWithFallback(
       this.fetchFn,
       `${OPENROUTER_BASE}/chat/completions`,
@@ -301,25 +321,30 @@ export class OpenRouterChatProvider implements ChatProvider {
           {
             model,
             messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
+            // Reasoning tokens count against max_tokens, so keep them few
+            reasoning: { effort: "low" },
             ...(req.json ? { response_format: { type: "json_object" } } : {}),
           },
           req.params,
           "chat",
         ),
-      this.options,
+      { ...this.options, attemptTimeoutMs: timeoutMs },
+      AbortSignal.timeout(timeoutMs),
     );
 
     const body = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number };
     };
-    const content = body.choices?.[0]?.message?.content;
+    const truncated = body.choices?.[0]?.finish_reason === "length";
+    const content = body.choices?.[0]?.message?.content ?? (truncated ? "" : undefined);
     if (typeof content !== "string") {
       throw new Error("OpenRouter chat response missing message content");
     }
 
     return {
       data: content,
+      ...(truncated ? { truncated } : {}),
       usage: {
         usd: body.usage?.cost,
         inputTokens: body.usage?.prompt_tokens,
@@ -346,6 +371,12 @@ export class OpenRouterImageProvider implements ImageProvider {
   }
 
   async generate(req: ImageRequest): Promise<ProviderResult<Uint8Array>> {
+    return this.requestImage(req).catch((error: Error) => {
+      throw providerFailure(error, "image");
+    });
+  }
+
+  private async requestImage(req: ImageRequest): Promise<ProviderResult<Uint8Array>> {
     const attemptTimeoutMs = this.options.attemptTimeoutMs ?? IMAGE_TIMEOUT_MS;
     const res = await fetchWithFallback(
       this.fetchFn,
@@ -411,6 +442,12 @@ export class OpenRouterSpeechProvider implements SpeechProvider {
   }
 
   async synthesize(req: SpeechRequest): Promise<ProviderResult<Uint8Array>> {
+    return this.requestSpeech(req).catch((error: Error) => {
+      throw providerFailure(error, "speech");
+    });
+  }
+
+  private async requestSpeech(req: SpeechRequest): Promise<ProviderResult<Uint8Array>> {
     const res = await fetchWithFallback(
       this.fetchFn,
       `${OPENROUTER_BASE}/audio/speech`,

@@ -36,7 +36,9 @@ import {
   buildScriptPrompt,
   createProviders,
   imageContentType,
+  TRUNCATED_REPLY_MESSAGE,
   type ProviderBundle,
+  type ProviderResult,
 } from "@vf/providers";
 
 // Domain video types and table schemas
@@ -265,6 +267,7 @@ export async function recordStepCost(
     provider?: string;
     model?: string;
     units?: number;
+    failed?: boolean;
     extraSet?: { expr: string; values: JsonObject };
   },
 ): Promise<void> {
@@ -287,7 +290,7 @@ export async function recordStepCost(
       ExpressionAttributeNames: { "#costs": "costs", "#k": input.key, "#steps": "steps", "#s": input.step, "#ts": "timestamp" },
       ExpressionAttributeValues: {
         ":entry": entry,
-        ":state": { status: "done", startedAt: now, finishedAt: now, attempts: 1, costUsd: entry.usd },
+        ":state": { status: input.failed ? "failed" : "done", startedAt: now, finishedAt: now, attempts: 1, costUsd: entry.usd },
         ":now": now,
         ...(input.extraSet?.values ?? {}),
       },
@@ -296,6 +299,29 @@ export async function recordStepCost(
   if (!updateRes.ok) {
     throw new Error(updateRes.error.message);
   }
+}
+
+// A paid reply that cannot be used is still booked, under its own key so a retry does not overwrite it
+async function rejectReply(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+  step: string,
+  setting: ModelStepConfig,
+  reply: ProviderResult<string>,
+  failure: LayerResponse<never>,
+): Promise<LayerResponse<never>> {
+  await recordStepCost(deps, {
+    channelId: input.channelId,
+    videoId: input.videoId,
+    step,
+    key: `${step}-failed-${Date.now()}`,
+    failed: true,
+    provider: setting.provider,
+    model: setting.model,
+    ...usageUsd(reply.usage, "chat"),
+    units: (reply.usage.inputTokens ?? 0) + (reply.usage.outputTokens ?? 0),
+  });
+  return failure;
 }
 
 // Cap lookup cached for five minutes per stage
@@ -481,6 +507,7 @@ export async function buildResearch(
     json: true,
     params: setting.params,
   });
+  if (res.truncated) return rejectReply(deps, input, "research", setting, res, err("Upstream", TRUNCATED_REPLY_MESSAGE));
   let notes: JsonValue;
   try {
     notes = parseModelJson(res.data);
@@ -624,8 +651,8 @@ export async function buildScript(
     json: true,
     params: setting.params,
   });
-  const parsed = parseScriptResponse(res.data);
-  if (!parsed.ok) return parsed;
+  const parsed = res.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseScriptResponse(res.data);
+  if (!parsed.ok) return rejectReply(deps, input, "script", setting, res, parsed);
   const { hook, body } = parsed.data;
   const key = workKey(input.channelId, input.videoId, "script.json");
   await putJson(deps.s3, deps.assetsBucket, key, { hook, body });
@@ -680,8 +707,8 @@ export async function buildPlanScenesDraft(
     json: true,
     params: setting.params,
   });
-  const parsed = parseScenesResponse(res.data);
-  if (!parsed.ok) return parsed;
+  const parsed = res.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseScenesResponse(res.data);
+  if (!parsed.ok) return rejectReply(deps, input, "scenes", setting, res, parsed);
   const rawScenes = parsed.data;
   await recordStepCost(deps, {
     channelId: input.channelId,
@@ -845,8 +872,8 @@ export async function buildFinalize(
     }),
     json: true,
   });
-  const parsed = parseFinalizeResponse(metaRes.data);
-  if (!parsed.ok) return parsed;
+  const parsed = metaRes.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseFinalizeResponse(metaRes.data);
+  if (!parsed.ok) return rejectReply(deps, input, "finalize", metaSetting, metaRes, parsed);
   const thumbCap = await assertWithinCap(deps, input.channelId, input.videoId);
   if (!thumbCap.ok) return thumbCap;
   const thumb = await thumbProviders.image.generate({

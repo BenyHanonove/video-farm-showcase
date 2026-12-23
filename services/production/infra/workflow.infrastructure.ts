@@ -6,7 +6,7 @@ import type { JsonObject, Stage } from "@vf/shared";
 
 // Configurable workflow timeout (6 hours) and per-task timeout (Lambda timeout + 30s)
 export const WORKFLOW_TIMEOUT_SECONDS = 6 * 60 * 60;
-export const DEFAULT_LAMBDA_TIMEOUT_SECONDS = 360;
+export const DEFAULT_LAMBDA_TIMEOUT_SECONDS = 870;
 export const RENDER_TIMEOUT_SECONDS = 7200;
 
 export interface RetryRule {

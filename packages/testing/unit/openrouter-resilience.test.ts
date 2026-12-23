@@ -90,10 +90,11 @@ describe("OpenRouter resilience", () => {
       if (err instanceof Error) caught = err;
     }
     assert.ok(caught instanceof Error);
-    assert.equal(caught.name, "TimeoutError");
+    assert.match(caught.message, /timed out/);
 
-    assert.equal(calls, 2);
-    assert.equal(abortedSignals.length, 2);
+    // A timed-out generation may be billed, so it is never sent again
+    assert.equal(calls, 1);
+    assert.equal(abortedSignals.length, 1);
   });
 
   it("never repeats a paid image or speech generation that timed out", async () => {
@@ -105,12 +106,12 @@ describe("OpenRouter resilience", () => {
     const options = { attemptTimeoutMs: 20, fallbackModel: "other", sleep: async () => {} };
     await assert.rejects(
       () => new OpenRouterImageProvider("k", hung, options).generate({ model: "img", prompt: "p", size: "1280x720" }),
-      { name: "TimeoutError" },
+      /timed out/,
     );
     assert.equal(calls, 1);
     await assert.rejects(
       () => new OpenRouterSpeechProvider("k", hung, options).synthesize({ model: "tts", voice: "v", text: "t" }),
-      { name: "TimeoutError" },
+      /timed out/,
     );
     assert.equal(calls, 2);
   });
@@ -126,7 +127,7 @@ describe("OpenRouter resilience", () => {
       attemptTimeoutMs: 20,
       sleep: () => new Promise((resolve) => setTimeout(resolve, 40)),
     });
-    await assert.rejects(() => image.generate({ model: "img", prompt: "p", size: "1280x720" }), { name: "TimeoutError" });
+    await assert.rejects(() => image.generate({ model: "img", prompt: "p", size: "1280x720" }), /timed out/);
     assert.deepEqual(aborted, [false, true]);
   });
 
@@ -216,7 +217,7 @@ describe("OpenRouter resilience", () => {
     assert.equal(calls, 2);
   });
 
-  it("openrouter adapters sanitize params so model/messages/plugins cannot be overridden and default chat max_tokens to 4096", async () => {
+  it("openrouter adapters sanitize params so model/messages/plugins cannot be overridden and default chat max_tokens to 16000", async () => {
     const capturedBodies: Array<Record<string, JsonValue>> = [];
     const fakePngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
 
@@ -240,7 +241,7 @@ describe("OpenRouter resilience", () => {
     });
     assert.equal(capturedBodies[0]!.model, "good-chat");
     assert.equal("plugins" in capturedBodies[0]!, false);
-    assert.equal(capturedBodies[0]!.max_tokens, 4_096);
+    assert.equal(capturedBodies[0]!.max_tokens, 16_000);
     assert.equal(capturedBodies[0]!.temperature, 0.4);
 
     const image = new OpenRouterImageProvider("k", fakeFetch);

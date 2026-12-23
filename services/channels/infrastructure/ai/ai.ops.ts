@@ -12,6 +12,7 @@ import {
   type ChatTask,
   type OpenRouterModel,
   type OutputModality,
+  TRUNCATED_REPLY_MESSAGE,
   type ProviderBundle,
 } from "@vf/providers";
 
@@ -64,6 +65,8 @@ async function completeValidated<T>(
       json: true,
       params: setting.params,
     });
+    // Asking again would be billed again and cut off again
+    if (res.truncated) return err("Upstream", TRUNCATED_REPLY_MESSAGE);
 
     let parsed: JsonValue;
     try {

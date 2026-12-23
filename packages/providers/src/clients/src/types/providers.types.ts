@@ -22,6 +22,8 @@ export interface ProviderUsage {
 export interface ProviderResult<T> {
   data: T;
   usage: ProviderUsage;
+  // The text reply hit max_tokens: it is billed but incomplete
+  truncated?: boolean;
 }
 
 // Modality filters supported by GET /models
