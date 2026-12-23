@@ -52,7 +52,7 @@ export function buildScenesPrompt(input: {
   return [
     {
       role: "system",
-      content: `Split the script into ordered 6-14s scenes. Return JSON { "scenes": [{ "narration": string, "overlayText": string, "imagePrompt": string, "estSeconds": number (6-14) }] }. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Split the script into ordered 6-14s scenes. Return JSON { "scenes": [{ "speech": string (the words spoken in this scene), "visual": "image" | "video", "visualPrompt": string (what is on screen), "overlayText": string, "estSeconds": number (6-14) }] }. Choose "video" only where motion really matters, such as the opening or an action moment, for at most one scene in five; describe the movement in its visualPrompt. All other scenes are "image". ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",

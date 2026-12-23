@@ -165,8 +165,8 @@ export class MockChatProvider implements ChatProvider {
     } else if (req.task === "scenes") {
       payload = {
         scenes: [
-          { no: 1, narration: "Minutes before touchdown, contact vanished.", overlayText: "1999", imagePrompt: "space probe descending over red planet", estSeconds: 8 },
-          { no: 2, narration: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", imagePrompt: "radio telescope dish under starry sky", estSeconds: 10 },
+          { no: 1, speech: "Minutes before touchdown, contact vanished.", overlayText: "1999", visualPrompt: "space probe descending over red planet", estSeconds: 8 },
+          { no: 2, speech: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", visualPrompt: "radio telescope dish under starry sky", estSeconds: 10 },
         ],
       };
     } else if (req.task === "script") {
@@ -191,11 +191,11 @@ export class MockChatProvider implements ChatProvider {
       payload = MOCK_BIBLE;
     } else if (prompt.includes("pitch")) {
       payload = MOCK_PITCH_CANDIDATES;
-    } else if (prompt.includes("scenes") && prompt.includes("imageprompt")) {
+    } else if (prompt.includes("scenes") && prompt.includes("visualprompt")) {
       payload = {
         scenes: [
-          { no: 1, narration: "Minutes before touchdown, contact vanished.", overlayText: "1999", imagePrompt: "space probe descending over red planet", estSeconds: 8 },
-          { no: 2, narration: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", imagePrompt: "radio telescope dish under starry sky", estSeconds: 10 },
+          { no: 1, speech: "Minutes before touchdown, contact vanished.", overlayText: "1999", visualPrompt: "space probe descending over red planet", estSeconds: 8 },
+          { no: 2, speech: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", visualPrompt: "radio telescope dish under starry sky", estSeconds: 10 },
         ],
       };
     } else if (prompt.includes("write script")) {

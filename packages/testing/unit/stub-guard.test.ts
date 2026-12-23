@@ -178,7 +178,7 @@ describe("render verification and approval guard (H5 T7)", () => {
         }),
       s3: {
         [`work/${CHANNEL}/${VIDEO}/script.json`]: JSON.stringify({ hook: "h", body: "b" }),
-        [`work/${CHANNEL}/${VIDEO}/scenes.json`]: JSON.stringify([{ no: 1, narration: "n", overlayText: "O", imagePrompt: "p", estSeconds: 8 }]),
+        [`work/${CHANNEL}/${VIDEO}/scenes.json`]: JSON.stringify([{ no: 1, speech: "n", overlayText: "O", visualPrompt: "p", estSeconds: 8 }]),
       },
     });
     const res = await buildFinalize(world.deps, { channelId: CHANNEL, videoId: VIDEO }, ctx);
@@ -193,10 +193,10 @@ describe("render verification and approval guard (H5 T7)", () => {
 
   it("buildPlanScenes returns as many scenes as the model produced", async () => {
     const modelScenes = [
-      { no: 1, narration: "Scene one.", overlayText: "01", imagePrompt: "cargo ship", estSeconds: 7 },
-      { no: 2, narration: "Scene two.", overlayText: "02", imagePrompt: "sonar screen", estSeconds: 9 },
-      { no: 3, narration: "Scene three.", overlayText: "03", imagePrompt: "fiber optic core", estSeconds: 10 },
-      { no: 4, narration: "Scene four.", overlayText: "04", imagePrompt: "control room", estSeconds: 8 },
+      { no: 1, speech: "Scene one.", overlayText: "01", visualPrompt: "cargo ship", estSeconds: 7 },
+      { no: 2, speech: "Scene two.", overlayText: "02", visualPrompt: "sonar screen", estSeconds: 9 },
+      { no: 3, speech: "Scene three.", overlayText: "03", visualPrompt: "fiber optic core", estSeconds: 10 },
+      { no: 4, speech: "Scene four.", overlayText: "04", visualPrompt: "control room", estSeconds: 8 },
     ];
     const world = makeBuildWorld({
       chat: () => JSON.stringify({ scenes: modelScenes }),
@@ -206,7 +206,7 @@ describe("render verification and approval guard (H5 T7)", () => {
     assert.equal(res.ok, true);
     if (res.ok) {
       assert.equal(res.data.rawScenes.length, 4);
-      assert.equal(res.data.rawScenes[3]?.narration, "Scene four.");
+      assert.equal(res.data.rawScenes[3]?.speech, "Scene four.");
     }
   });
 });

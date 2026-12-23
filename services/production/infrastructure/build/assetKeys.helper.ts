@@ -8,10 +8,10 @@ import { workPrefix } from "@vf/production/domain/keys.domain";
 export function sceneAssetKey(
   channelId: string,
   videoId: string,
-  scene: { no: number; imagePrompt: string; narration: string },
+  scene: { no: number; visualPrompt: string; speech: string },
   kind: "image" | "tts",
 ): string {
-  const source = kind === "image" ? scene.imagePrompt : scene.narration;
+  const source = kind === "image" ? scene.visualPrompt : scene.speech;
   const hash8 = createHash("sha256").update(source).digest("hex").slice(0, 8);
   const no = String(scene.no).padStart(3, "0");
   return `${workPrefix(channelId, videoId)}/assets/${no}-${hash8}.${kind === "image" ? "png" : "mp3"}`;

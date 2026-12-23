@@ -45,8 +45,8 @@ describe("production domain", () => {
   it("assembles final image prompts with bible basePrompt, motifs, and negativePrompt", () => {
     const res = planScenes({
       rawScenes: [
-        { no: 1, narration: "Mars was quiet.", overlayText: "1999", imagePrompt: "red desert", estSeconds: 8 },
-        { no: 2, narration: "Then the signal stopped.", overlayText: "LOST", imagePrompt: "silent dish", estSeconds: 10 },
+        { no: 1, speech: "Mars was quiet.", overlayText: "1999", visual: "image" as const, visualPrompt: "red desert", estSeconds: 8 },
+        { no: 2, speech: "Then the signal stopped.", overlayText: "LOST", visual: "image" as const, visualPrompt: "silent dish", estSeconds: 10 },
       ],
       basePrompt: "cinematic retro oil painting",
       motifSnippets: ["glowing radio arc"],
@@ -55,18 +55,34 @@ describe("production domain", () => {
     assert.equal(res.ok, true);
     if (!res.ok) return;
     assert.equal(res.data.length, 2);
-    assert.match(res.data[0]!.imagePrompt, /cinematic retro oil painting/);
-    assert.match(res.data[0]!.imagePrompt, /glowing radio arc/);
-    assert.match(res.data[0]!.imagePrompt, /negative: watermark, text/);
+    assert.match(res.data[0]!.visualPrompt, /cinematic retro oil painting/);
+    assert.match(res.data[0]!.visualPrompt, /glowing radio arc/);
+    assert.match(res.data[0]!.visualPrompt, /negative: watermark, text/);
+  });
+
+  it("times each scene and lets the model use video for at most a fifth of them", () => {
+    const rawScenes = Array.from({ length: 10 }, (_, i) => ({
+      no: i + 1,
+      speech: "s",
+      overlayText: "o",
+      visual: "video" as const,
+      visualPrompt: "p",
+      estSeconds: 10,
+    }));
+    const res = planScenes({ rawScenes, basePrompt: "", motifSnippets: [], negativePrompt: "" });
+    if (!res.ok) assert.fail(res.error.message);
+    assert.deepEqual([res.data[0]!.startSec, res.data[0]!.endSec, res.data[2]!.startSec, res.data[9]!.endSec], [0, 10, 20, 100]);
+    assert.deepEqual(res.data.map((s) => s.visual), ["video", "video", ...Array<string>(8).fill("image")]);
   });
 
   it("rejects more than 110 scenes instead of silently truncating (H5 T14)", () => {
     const make = (n: number) =>
       Array.from({ length: n }, (_, i) => ({
         no: i + 1,
-        narration: "n",
+        speech: "n",
         overlayText: "o",
-        imagePrompt: "p",
+        visual: "image" as const,
+        visualPrompt: "p",
         estSeconds: 8,
       }));
     const tooMany = planScenes({ rawScenes: make(111), basePrompt: "", motifSnippets: [], negativePrompt: "" });

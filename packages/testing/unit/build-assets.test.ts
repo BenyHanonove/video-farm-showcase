@@ -191,9 +191,10 @@ function keyOf(channelId: string, videoId: string, no: number, kind: "image" | "
 function makeScenes(count: number): RawScene[] {
   return Array.from({ length: count }, (_, i) => ({
     no: i + 1,
-    narration: `Narration for scene ${i + 1}`,
+    speech: `Narration for scene ${i + 1}`,
     overlayText: `SCENE ${i + 1}`,
-    imagePrompt: `Prompt for scene ${i + 1}`,
+    visual: "image" as const,
+    visualPrompt: `Prompt for scene ${i + 1}`,
     estSeconds: 8,
   }));
 }
@@ -277,11 +278,11 @@ describe("R6 idempotent asset generation and cost upsert", () => {
     assert.deepEqual(types, ["image/png", "image/jpeg"]);
   });
 
-  it("a changed imagePrompt regenerates only the image under a new key", async () => {
+  it("a changed visualPrompt regenerates only the image under a new key", async () => {
     const scenes = makeScenes(2);
     const oldImage = sceneAssetKey("ch-1", "vid-9", scenes[0]!, "image");
     const oldAudio = sceneAssetKey("ch-1", "vid-9", scenes[0]!, "tts");
-    const changed = [{ ...scenes[0]!, imagePrompt: "A brand new prompt" }, scenes[1]!];
+    const changed = [{ ...scenes[0]!, visualPrompt: "A brand new prompt" }, scenes[1]!];
     const store: FakeStore = {
       s3Objects: new Map<string, Buffer | string>([
         ["work/ch-1/vid-9/scenes.json", JSON.stringify(changed)],

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { finalVideoKey, isSafeId, thumbKey, workKey, workPrefix } from "@vf/production/domain/keys.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 
-const scene = { no: 7, imagePrompt: "a red fox", narration: "The fox runs." };
+const scene = { no: 7, visualPrompt: "a red fox", speech: "The fox runs." };
 
 describe("production S3 keys (D7)", () => {
   it("work keys live under work/ and kept keys under videos/", () => {
@@ -20,12 +20,12 @@ describe("production S3 keys (D7)", () => {
     const a = sceneAssetKey("C", "V", scene, "image");
     assert.equal(a, sceneAssetKey("C", "V", { ...scene }, "image"));
     assert.match(a, /^work\/C\/V\/assets\/007-[0-9a-f]{8}\.png$/);
-    assert.notEqual(a, sceneAssetKey("C", "V", { ...scene, imagePrompt: "a blue fox" }, "image"));
-    assert.equal(a, sceneAssetKey("C", "V", { ...scene, narration: "other" }, "image"));
+    assert.notEqual(a, sceneAssetKey("C", "V", { ...scene, visualPrompt: "a blue fox" }, "image"));
+    assert.equal(a, sceneAssetKey("C", "V", { ...scene, speech: "other" }, "image"));
     const t = sceneAssetKey("C", "V", scene, "tts");
     assert.match(t, /\.mp3$/);
-    assert.notEqual(t, sceneAssetKey("C", "V", { ...scene, narration: "other" }, "tts"));
-    assert.equal(t, sceneAssetKey("C", "V", { ...scene, imagePrompt: "other" }, "tts"));
+    assert.notEqual(t, sceneAssetKey("C", "V", { ...scene, speech: "other" }, "tts"));
+    assert.equal(t, sceneAssetKey("C", "V", { ...scene, visualPrompt: "other" }, "tts"));
   });
 
   it("isSafeId accepts a ULID and rejects path tricks", () => {

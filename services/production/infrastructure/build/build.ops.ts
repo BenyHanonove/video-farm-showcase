@@ -572,15 +572,16 @@ export function parseScenesResponse(raw: string): LayerResponse<RawScene[]> {
       return err("Upstream", `Malformed scenes response from model: scene ${i + 1} must be an object`);
     }
     const r = item;
-    const narration = typeof r.narration === "string" ? r.narration.trim() : "";
-    const imagePrompt = typeof r.imagePrompt === "string" ? r.imagePrompt.trim() : "";
+    const speech = typeof r.speech === "string" ? r.speech.trim() : "";
+    const visualPrompt = typeof r.visualPrompt === "string" ? r.visualPrompt.trim() : "";
     const overlayText = typeof r.overlayText === "string" ? r.overlayText : "";
     const estSeconds = typeof r.estSeconds === "number" && Number.isFinite(r.estSeconds) && r.estSeconds > 0 ? r.estSeconds : NaN;
     const no = typeof r.no === "number" && Number.isFinite(r.no) && r.no > 0 ? r.no : i + 1;
-    if (!narration || !imagePrompt || Number.isNaN(estSeconds)) {
+    if (!speech || !visualPrompt || Number.isNaN(estSeconds)) {
       return err("Upstream", `Malformed scenes response from model: scene ${i + 1} is missing required fields`);
     }
-    scenes.push({ no, narration, overlayText, imagePrompt, estSeconds });
+    const visual = r.visual === "video" ? "video" : "image";
+    scenes.push({ no, speech, overlayText, visual, visualPrompt, estSeconds });
   }
   return ok(scenes);
 }
@@ -792,7 +793,7 @@ export async function buildSceneAssets(
     const img = await imgProviders.image.generate({
       model: imageSetting.model,
       fallbackModel: imageSetting.fallbackModel,
-      prompt: scene.imagePrompt,
+      prompt: scene.visualPrompt,
       size: "1280x720",
     });
     await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: imgKey, Body: img.data, ContentType: imageContentType(img.data) }));
@@ -815,7 +816,7 @@ export async function buildSceneAssets(
       model: voiceSetting.model,
       fallbackModel: voiceSetting.fallbackModel,
       voice: typeof voiceSetting.params.voice === "string" ? voiceSetting.params.voice : voiceId,
-      text: scene.narration,
+      text: scene.speech,
       params: voiceSetting.params,
     });
     await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey, Body: audio.data, ContentType: "audio/mpeg" }));

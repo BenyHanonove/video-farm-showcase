@@ -148,13 +148,24 @@ export function validateScript(input: {
 
 export interface RawScene {
   no: number;
-  narration: string;
+  speech: string;
   overlayText: string;
-  imagePrompt: string;
+  visual: SceneVisual;
+  visualPrompt: string;
   estSeconds: number;
 }
 
+// One segment of the script: what is shown, what is said, and when (estimated from the text)
+export interface Scene extends RawScene {
+  startSec: number;
+  endSec: number;
+}
+
+export type SceneVisual = "image" | "video";
+
 export const MAX_SCENES = 110;
+// Video clips cost far more than images, so only this share of the scenes may use one
+export const MAX_VIDEO_SHARE = 0.2;
 
 // Assemble final scene image prompts from bible basePrompt, motifs, and negativePrompt
 export function planScenes(input: {
@@ -162,25 +173,37 @@ export function planScenes(input: {
   basePrompt: string;
   motifSnippets: string[];
   negativePrompt: string;
-}): LayerResponse<RawScene[]> {
+}): LayerResponse<Scene[]> {
   if (input.rawScenes.length > MAX_SCENES) {
     return err("Validation", `Script produced ${input.rawScenes.length} scenes; maximum is ${MAX_SCENES}`);
   }
   const motifs = input.motifSnippets.filter(Boolean).join(", ");
+  let videoLeft = Math.ceil(input.rawScenes.length * MAX_VIDEO_SHARE);
+  let startSec = 0;
   return ok(
-    input.rawScenes.map((scene, idx) => ({
-      ...scene,
-      no: idx + 1,
-      estSeconds: Math.max(6, Math.min(14, Math.round(scene.estSeconds))),
-      imagePrompt: [
-        input.basePrompt,
-        motifs,
-        scene.imagePrompt,
-        input.negativePrompt ? `negative: ${input.negativePrompt}` : "",
-      ]
-        .filter(Boolean)
-        .join(", "),
-    })),
+    input.rawScenes.map((scene, idx) => {
+      const estSeconds = Math.max(6, Math.min(14, Math.round(scene.estSeconds)));
+      const visual: SceneVisual = scene.visual === "video" && videoLeft > 0 ? "video" : "image";
+      if (visual === "video") videoLeft -= 1;
+      const planned: Scene = {
+        ...scene,
+        no: idx + 1,
+        estSeconds,
+        visual,
+        startSec,
+        endSec: startSec + estSeconds,
+        visualPrompt: [
+          input.basePrompt,
+          motifs,
+          scene.visualPrompt,
+          input.negativePrompt ? `negative: ${input.negativePrompt}` : "",
+        ]
+          .filter(Boolean)
+          .join(", "),
+      };
+      startSec = planned.endSec;
+      return planned;
+    }),
   );
 }
 

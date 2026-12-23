@@ -463,7 +463,7 @@ describe("prompts ask for the shape the parsers require", () => {
     const script = buildScriptPrompt({ title: "t", researchJson: "{}", minMinutes: 8, maxMinutes: 12, bannedTopics: [] });
     assertIncludes(script[0]!.content, ['"hook"', '"body"', "20+"]);
     const scenes = buildScenesPrompt({ scriptJson: "{}", basePrompt: "oil" });
-    assertIncludes(scenes[0]!.content, ['"scenes"', '"narration"', '"overlayText"', '"imagePrompt"', '"estSeconds"']);
+    assertIncludes(scenes[0]!.content, ['"scenes"', '"speech"', '"visual"', '"overlayText"', '"visualPrompt"', '"estSeconds"']);
   });
 
   it("bible and bible revision name every schema key and limit", () => {

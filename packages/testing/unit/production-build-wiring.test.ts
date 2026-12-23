@@ -22,7 +22,7 @@ const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" }
 const input = { channelId: CHANNEL, videoId: VIDEO };
 const SCRIPT = JSON.stringify({ hook: "At dawn the probe fell silent and nobody knew why.", body: "The unique sentence about telemetry loss." });
 const SCENES = JSON.stringify([
-  { no: 1, narration: "Scene one narration.", overlayText: "LOST SIGNAL", imagePrompt: "probe", estSeconds: 8 },
+  { no: 1, speech: "Scene one narration.", overlayText: "LOST SIGNAL", visualPrompt: "probe", estSeconds: 8 },
 ]);
 
 describe("generation steps are wired together (H5 T6)", () => {
@@ -143,7 +143,7 @@ describe("artifact checks for resume (H5 T8)", () => {
   });
 
   it("finalize needs scenes.json and every scene asset", async () => {
-    const scenes = [{ no: 1, narration: "n", overlayText: "o", imagePrompt: "p", estSeconds: 8 }];
+    const scenes = [{ no: 1, speech: "n", overlayText: "o", visualPrompt: "p", estSeconds: 8 }];
     const world = makeBuildWorld({ s3: { [`work/${CHANNEL}/${VIDEO}/scenes.json`]: JSON.stringify(scenes) } });
     const before = await buildCheckArtifacts(world.deps, { channelId: CHANNEL, videoId: VIDEO, step: "finalize" });
     assert.equal(before.ok && before.data.present, false);
