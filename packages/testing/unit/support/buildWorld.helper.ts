@@ -104,6 +104,8 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
     sfn: {} as BuildDeps["sfn"],
     events: {} as BuildDeps["events"],
     stage: "dev",
+    ownerId: "owner-1",
+    userTables: { settings: "settings", catalog: "catalog" },
     resolveKey: async () => undefined,
     videoTable: "videos",
     channelTable: "channels",

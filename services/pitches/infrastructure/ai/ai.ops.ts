@@ -16,6 +16,9 @@ import {
   type ProviderBundle,
 } from "@vf/providers";
 
+// User model resolution
+import { resolveUserModel, type UserModelTables } from "@vf/runtime";
+
 // Domain pitch types and strict validators
 import {
   validatePitchCandidate,
@@ -56,7 +59,7 @@ export async function readChannelUpstream(
   return ok(res.Item);
 }
 
-// Resolve model step from upstream ModelSetting table (owner-scoped) else SSM default
+// Resolve model step from upstream ModelSetting table (owner-scoped), then the user's selection, then the SSM default
 export async function resolveModelUpstream(
   doc: DynamoDBDocumentClient,
   ssm: SSMClient,
@@ -65,6 +68,7 @@ export async function resolveModelUpstream(
   channelId: string,
   step: ModelStep,
   ownerId: string,
+  userTables?: UserModelTables,
 ): Promise<LayerResponse<ModelStepConfig>> {
   const res = await doc.send(new GetCommand({ TableName: tableName, Key: { channelId, step } }));
   if (res.Item && (res.Item as { owner?: string }).owner === ownerId) {
@@ -81,6 +85,11 @@ export async function resolveModelUpstream(
       params: rec.params ?? {},
       ...(rec.fallbackModel ? { fallbackModel: rec.fallbackModel } : {}),
     });
+  }
+  if (userTables) {
+    const selected = await resolveUserModel(doc, userTables, ownerId, step);
+    if (!selected.ok) return selected;
+    if (selected.data) return ok(selected.data);
   }
   const param = await ssm.send(new GetParameterCommand({ Name: `/vf/${stage}/defaults/${step}` }));
   if (!param.Parameter?.Value) return err("Validation", `No default model for step "${step}"`);

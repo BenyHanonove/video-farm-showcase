@@ -254,7 +254,7 @@ describe("infra hardcoded region and coupling guards", () => {
     assert.deepEqual(offenders, [], `Found fail-open STAGE ternary in: ${offenders.join(", ")}`);
   });
 
-  it("channels and pitches infrastructure Lambdas may read only the OpenRouter key parameter, plus user keys in channels", () => {
+  it("channels and pitches infrastructure Lambdas may read only the OpenRouter key parameters, and only channels writes user keys", () => {
     for (const svc of ["channels", "pitches"]) {
       const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
       const src = readFileSync(file, "utf8");
@@ -270,6 +270,33 @@ describe("infra hardcoded region and coupling guards", () => {
     ]);
     assert.match(channels, /userKeysArn = region\.apply\(\(r\) =>\s*buildSsmParameterArn\(r, accountId, `\/vf-secrets\/\$\{stage\}\/users\/\*`\)/);
     assert.equal(channels.match(/vf-secrets/g)?.length, 1);
+  });
+
+  it("pitches and production may only read user keys, the model catalog and user settings", () => {
+    for (const [svc, ssmResources] of [
+      ["pitches", "defaultsParamArn, openRouterKeyArn, userKeysArn"],
+      ["production", "defaultsParamArn, openRouterKeyArn, capParamArn, userKeysArn"],
+    ] as const) {
+      const src = readFileSync(join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts"), "utf8");
+      const statements = (src.match(/actions: \[[^}]*\}/g) ?? []).map((s) => s.replace(/\s+/g, " "));
+      assert.deepEqual(statements.filter((s) => s.includes('"ssm:')), [
+        `actions: ["ssm:GetParameter"], resources: [${ssmResources}], }`,
+      ]);
+      assert.deepEqual(statements.filter((s) => /modelCatalogTableArn|userSettingsTableArn/.test(s)), [
+        'actions: ["dynamodb:GetItem"], resources: [upstream.modelCatalogTableArn, upstream.userSettingsTableArn], }',
+      ]);
+      assert.match(src, /userKeysArn = [^;]*`\/vf-secrets\/\$\{stage\}\/users\/\*`/);
+      assert.equal(src.match(/vf-secrets/g)?.length, 1);
+      assert.match(src, /MODEL_CATALOG_TABLE_NAME: upstream\.modelCatalogTableName/);
+      assert.match(src, /USER_SETTINGS_TABLE_NAME: upstream\.userSettingsTableName/);
+
+      const config = readFileSync(join(REPO_ROOT, "services", svc, "sst.config.ts"), "utf8");
+      for (const table of ["model-catalog", "user-settings"]) {
+        for (const attr of ["name", "arn"]) {
+          assert.ok(config.includes(`/vf/\${stage}/channels/tables/${table}/${attr}`), `${svc} must read ${table}/${attr}`);
+        }
+      }
+    }
   });
 
   it("no service reads process.env.OPENROUTER_API_KEY in channels or pitches", () => {
@@ -347,7 +374,7 @@ describe("production S3 wiring (H5 T1)", () => {
 });
 
 describe("production OpenRouter key access (H5 T2)", () => {
-  it("production infrastructure Lambda reads only the OpenRouter key parameter", () => {
+  it("production infrastructure Lambda reads the OpenRouter key parameter", () => {
     const src = readFileSync(join(REPO_ROOT, "services/production/infra/layers.infrastructure.ts"), "utf8");
     assert.ok(src.includes("openRouterKeyParam(stage)"));
     assert.ok(src.includes("defaultsParamArn, openRouterKeyArn"));

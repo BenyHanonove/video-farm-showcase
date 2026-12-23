@@ -5,7 +5,7 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelCapability, type ModelStep, type ModelStepConfig, type ProviderName, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelCapability, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
@@ -68,11 +68,14 @@ const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
 const modelTable = process.env[EnvKey.ModelTableName] ?? "";
 const catalogTable = process.env[EnvKey.ModelCatalogTableName] ?? "";
 const userSettingsTable = process.env[EnvKey.UserSettingsTableName] ?? "";
+const userTables = { settings: userSettingsTable, catalog: catalogTable };
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
 const secretReader = createSsmSecureReader(ssm);
 const cachedSecretReader = createCachedReader(secretReader);
-const resolveKey = (provider: ProviderName) => resolveProviderKey(provider, stage, cachedSecretReader);
+// Key resolver for the calling user (own key, else the stage key)
+const keyResolverFor = (ctx: RequestContext) => (provider: ProviderName) =>
+  resolveProviderKey(provider, stage, cachedSecretReader, ctx.ownerId);
 
 // Composition root for vf-[dev-]channels-infrastructure
 export const handler = createLayerHandler({
@@ -104,10 +107,10 @@ export const handler = createLayerHandler({
     putModelSetting(writeClient, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig, ctx),
   "modelRepo.resolveStep": (payload, ctx) => {
     const p = payload as { channelId: string; step: ModelStep };
-    return resolveModelStep(readClient, ssm, modelTable, stage, p.channelId, p.step, ctx);
+    return resolveModelStep(readClient, ssm, modelTable, stage, p.channelId, p.step, ctx, userTables);
   },
   "modelRepo.listEffective": (payload, ctx) =>
-    listEffectiveModels(readClient, ssm, modelTable, stage, (payload as { channelId: string }).channelId, ctx),
+    listEffectiveModels(readClient, ssm, modelTable, stage, (payload as { channelId: string }).channelId, ctx, userTables),
   "modelRepo.isModelValid": (payload) =>
     aiIsModelValid(payload as { provider: "mock" | "openrouter"; model: string }),
   "catalogRepo.put": (payload, ctx) =>
@@ -123,10 +126,10 @@ export const handler = createLayerHandler({
   "userKey.status": (_payload, ctx) => getUserKeyStatus(secretReader, stage, ctx),
   "userRead.get": (_payload, ctx) => getUserSettings(readClient, userSettingsTable, ctx),
   "ai.hasCapability": (payload) => aiHasCapability(payload as { modelId: string; capability: ModelCapability }),
-  "ai.generateBible": (payload) =>
-    aiGenerateBible(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }, resolveKey),
-  "ai.reviseBible": (payload) =>
-    aiReviseBible(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }, resolveKey),
+  "ai.generateBible": (payload, ctx) =>
+    aiGenerateBible(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }, keyResolverFor(ctx)),
+  "ai.reviseBible": (payload, ctx) =>
+    aiReviseBible(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }, keyResolverFor(ctx)),
   "ai.listModels": (payload) => aiListModels((payload ?? {}) as { output?: string }),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue | object };

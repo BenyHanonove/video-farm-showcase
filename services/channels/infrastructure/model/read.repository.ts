@@ -17,8 +17,8 @@ import {
 // Provider stage policy
 import { assertProviderAllowed } from "@vf/providers";
 
-// Runtime CQRS read model enforcing ModelSettingTableSchema validation
-import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
+// Runtime CQRS read model and user model resolution
+import { DynamoReadModel, resolveUserModel, type DynamoReadClient, type UserModelTables } from "@vf/runtime";
 
 // Domain model step list and table schema
 import { MODEL_STEPS } from "@vf/channels/domain/model/model.rules";
@@ -26,11 +26,11 @@ import { ModelSettingTableSchema, type ModelSettingRecordContract } from "@vf/ch
 
 export interface EffectiveModelSetting extends ModelStepConfig {
   step: ModelStep;
-  source: "channel" | "default";
+  source: "channel" | "user" | "default";
   timestamp?: number;
 }
 
-// Resolve a single step's effective model config (owner-scoped channel override else SSM default)
+// Resolve a single step's effective model config (owner-scoped channel override, then the user's selection, then the SSM default)
 export async function resolveModelStep(
   client: DynamoReadClient,
   ssm: SSMClient,
@@ -39,6 +39,7 @@ export async function resolveModelStep(
   channelId: string,
   step: ModelStep,
   ctx: RequestContext,
+  userTables?: UserModelTables,
 ): Promise<LayerResponse<EffectiveModelSetting>> {
   const model = new DynamoReadModel(client, tableName, ModelSettingTableSchema);
   const res = await model.get({ channelId, step });
@@ -61,6 +62,12 @@ export async function resolveModelStep(
       source: "channel",
       timestamp: rec.timestamp,
     });
+  }
+
+  if (userTables) {
+    const selected = await resolveUserModel(client, userTables, ctx.ownerId, step);
+    if (!selected.ok) return selected;
+    if (selected.data) return ok({ step, ...selected.data, source: "user" });
   }
 
   try {
@@ -96,6 +103,7 @@ export async function listEffectiveModels(
   stage: Stage,
   channelId: string,
   ctx: RequestContext,
+  userTables?: UserModelTables,
 ): Promise<LayerResponse<EffectiveModelSetting[]>> {
   const model = new DynamoReadModel(client, tableName, ModelSettingTableSchema);
   const q = await model.query({
@@ -126,7 +134,7 @@ export async function listEffectiveModels(
       });
       continue;
     }
-    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step, ctx);
+    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step, ctx, userTables);
     if (resolved.ok) results.push(resolved.data);
   }
   return ok(results);
