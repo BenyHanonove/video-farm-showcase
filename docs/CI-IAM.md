@@ -36,7 +36,12 @@ Every `Effect: "Allow"` statement in `buildDeployStatements` that uses `Resource
 
 Note also that `ScopedApiGatewayV2` uses `arn:aws:apigateway:<region>::/*` because AWS assigns random HTTP API IDs at creation time (compensated by stage-scoped Lambda invoke permissions and live `protect: true`), and `ScopedS3Buckets` / `ScopedSsmParameters` temporarily allow `sst-state-*`, `sst-asset-*`, and `/sst/*` until the owner confirms exact SST v4 key prefixes below.
 
-**Live admin user:** `deploy-live` creates the admin from the `LIVE_ENV` secret, so `gha-vf-live` holds `cognito-idp:AdminCreateUser`, `AdminSetUserPassword`, `AdminAddUserToGroup` and `AdminDeleteUser` on live-tagged pools (`ScopedLiveCognitoAdminUser`). Whoever can push to `main` can act on the live admin user: reset its password, delete it, or add another admin. The controls are branch protection with CODEOWNERS review and the required reviewer on the `production` environment (Owner checklist, step 3). The stage tag is not a hard boundary: `UnscopedCognitoUserPoolIaC` lets both deploy roles call `TagResource` and `UpdateUserPool` on any pool, so code running as either role could retag a pool.
+**Live admin user:** `deploy-live` creates the admin from the `LIVE_ENV` secret, so `gha-vf-live` holds `cognito-idp:AdminCreateUser`, `AdminSetUserPassword`, `AdminAddUserToGroup` and `AdminDeleteUser` on live-tagged pools (`ScopedLiveCognitoAdminUser`). Anyone who can push to `main` can reach the live admin user: reset its password, delete it, or add another admin. A required reviewer on the `production` environment does not contain this, because it gates only `deploy-live`. Two other jobs in `deploy.yml` run code from `main` without production approval:
+
+- `deploy-dev`: `UnscopedCognitoUserPoolIaC` lets `gha-vf-dev` call `TagResource` and `UpdateUserPool` on any pool, so it can retag the live pool `vf:stage = dev`, after which `ScopedDevCognitoE2eUsers` grants it these same Admin actions. The stage tag is not a hard boundary.
+- `bootstrap-ci`: it has no environment, and `gha-vf-bootstrap` can rewrite the `gha-vf-*` role policies from whatever `ciPolicy.utils.ts` is on `main`.
+
+The real control is branch protection on `main` (required status check and CODEOWNERS review), which must be configured by the owner. The required reviewer on `production` must also be configured by the owner, and only adds approval before `deploy-live` (Owner checklist, step 3).
 
 ## Owner checklist
 
