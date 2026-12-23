@@ -620,6 +620,23 @@ export function buildDeployStatements(
               },
             },
           },
+          // syncLiveConfig creates the single admin in an empty live pool (delete is its rollback)
+          {
+            Sid: "ScopedLiveCognitoAdminUser",
+            Effect: "Allow" as const,
+            Action: [
+              "cognito-idp:AdminCreateUser",
+              "cognito-idp:AdminSetUserPassword",
+              "cognito-idp:AdminAddUserToGroup",
+              "cognito-idp:AdminDeleteUser",
+            ],
+            Resource: `arn:aws:cognito-idp:${region}:${acct}:userpool/*`,
+            Condition: {
+              StringEquals: {
+                "aws:ResourceTag/vf:stage": "live",
+              },
+            },
+          },
         ]),
     // Stage-scoped SSM parameters and SST bootstrap parameters
     {

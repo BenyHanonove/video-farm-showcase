@@ -378,6 +378,25 @@ describe("CI deploy policy and permissions boundary", () => {
     }
   });
 
+  it("only the live role may create the admin user, and only in a live-tagged pool", () => {
+    const sid = "ScopedLiveCognitoAdminUser";
+    const stmt = buildDeployStatements(ACCOUNT_ID, REGION, "live").find((s) => s.Sid === sid);
+    assert.deepEqual(stmt, {
+      Sid: sid,
+      Effect: "Allow",
+      Action: [
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminSetUserPassword",
+        "cognito-idp:AdminAddUserToGroup",
+        "cognito-idp:AdminDeleteUser",
+      ],
+      Resource: `arn:aws:cognito-idp:${REGION}:${ACCOUNT_ID}:userpool/*`,
+      Condition: { StringEquals: { "aws:ResourceTag/vf:stage": "live" } },
+    });
+    const devStatements = buildDeployStatements(ACCOUNT_ID, REGION, "dev");
+    assert.equal(devStatements.some((s) => s.Sid === sid), false);
+  });
+
   it("live role denies dev names", () => {
     const liveStatements = buildDeployStatements(ACCOUNT_ID, REGION, "live");
     const liveDeniesText = JSON.stringify(liveStatements.filter((s) => s.Effect === "Deny"));
