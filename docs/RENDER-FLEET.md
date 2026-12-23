@@ -52,9 +52,9 @@ If absent, the fleet falls back to on-demand and logs a warning naming `AuthFail
 Build the AMI once (and again only when `setup.sh` changes):
 
 1. EC2, Launch instance: Amazon Linux 2023 arm64, `c7g.medium`, default VPC, no key pair, "User data" = contents of `scripts/buildRenderAmi/setup.sh`.
-2. Wait until the instance stops by itself. If it keeps running, setup failed: read the system log for `VF SETUP FAILED`.
+2. Wait until the instance stops by itself. If it keeps running, setup failed: read the system log for `VF SETUP FAILED`, then terminate the instance.
 3. Create an image from the stopped instance; when it is `available`, terminate the instance.
-4. Store the AMI ID per stage: `aws ssm put-parameter --name /vf/<stage>/production/render-ami-id --type String --overwrite --value ami-...`
+4. Store the AMI ID per stage: `aws ssm put-parameter --region eu-west-1 --name /vf/<stage>/production/render-ami-id --type String --overwrite --value ami-...`
 
 `npx tsx scripts/buildRenderAmi/index.ts --stage <dev|live>` prints the same steps.
 

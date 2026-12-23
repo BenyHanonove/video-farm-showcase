@@ -43,6 +43,13 @@ describe("render worker userData (H6 T6)", () => {
     assert.ok(copy < script.indexOf("systemctl start vf-worker"));
   });
 
+  it("shuts a failed boot down after a short window", () => {
+    const script = buildUserData(base);
+    const trap = script.indexOf("trap 'shutdown -h +10' ERR");
+    assert.ok(trap > 0, "missing failure trap");
+    assert.ok(trap < script.indexOf("aws s3 cp"));
+  });
+
   it("rejects shell metacharacters or spaces in any input", () => {
     for (const bad of ["bucket;id", "bucket$(whoami)", "bucket name"]) {
       assert.throws(() => buildUserData({ ...base, bucket: bad }), /unsafe/i);
@@ -56,7 +63,8 @@ describe("render AMI setup.sh", () => {
   it("fits EC2 user data, pins checksums and shuts down only on success", () => {
     const script = readFileSync(path, "utf8");
     assert.ok(statSync(path).size < 16 * 1024);
-    assert.match(script, /^set -euo pipefail$/m);
+    // -E so the ERR trap also fires inside fetch()
+    assert.match(script, /^set -Eeuo pipefail$/m);
     assert.match(script, /trap .*FAILED.* ERR/);
     assert.match(script, /^NODE_SHA256=[0-9a-f]{64}$/m);
     assert.match(script, /^FFMPEG_SHA256=[0-9a-f]{64}$/m);

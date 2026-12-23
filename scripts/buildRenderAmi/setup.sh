@@ -1,7 +1,7 @@
 #!/bin/bash
 # EC2 user data for the render AMI (Amazon Linux 2023 arm64). Runs once, then stops the instance.
 # A failed install leaves the instance running; see /var/log/cloud-init-output.log or the system log.
-set -euo pipefail
+set -Eeuo pipefail
 trap 'echo "VF SETUP FAILED at line $LINENO" >&2' ERR
 
 # Pinned downloads (SHA256 from each publisher's checksum file)

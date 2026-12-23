@@ -31,6 +31,8 @@ export function buildUserData(input: RenderUserDataInput): string {
   return [
     "#!/bin/bash",
     "set -euo pipefail",
+    // A failed boot terminates the instance after a short debugging window
+    "trap 'shutdown -h +10' ERR",
     "cat > /etc/vf-worker.env <<'EOF'",
     `STAGE=${stage}`,
     `AWS_REGION=${region}`,
