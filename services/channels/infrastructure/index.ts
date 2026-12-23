@@ -53,8 +53,9 @@ import {
   aiReviseBible,
   publishChannelEvent,
 } from "@vf/channels/infrastructure/ai/ai.ops";
+import { getUserKeyStatus, saveUserKey } from "@vf/channels/infrastructure/key/key.ops";
 import { getUserSettings } from "@vf/channels/infrastructure/user/read.repository";
-import { selectUserModels } from "@vf/channels/infrastructure/user/write.repository";
+import { selectUserModels, setHasOpenRouterKey } from "@vf/channels/infrastructure/user/write.repository";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -69,7 +70,8 @@ const catalogTable = process.env[EnvKey.ModelCatalogTableName] ?? "";
 const userSettingsTable = process.env[EnvKey.UserSettingsTableName] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
-const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
+const secretReader = createSsmSecureReader(ssm);
+const cachedSecretReader = createCachedReader(secretReader);
 const resolveKey = (provider: ProviderName) => resolveProviderKey(provider, stage, cachedSecretReader);
 
 // Composition root for vf-[dev-]channels-infrastructure
@@ -115,6 +117,10 @@ export const handler = createLayerHandler({
   "catalogRead.list": (_payload, ctx) => listCatalogModels(readClient, catalogTable, ctx),
   "userRepo.selectModels": (payload, ctx) =>
     selectUserModels(writeClient, userSettingsTable, payload as SelectModelsInput, ctx),
+  "userRepo.setHasOpenRouterKey": (_payload, ctx) => setHasOpenRouterKey(writeClient, userSettingsTable, ctx),
+  "userKey.save": (payload, ctx) => saveUserKey(ssm, stage, (payload as { apiKey: string }).apiKey, ctx),
+  // Uncached, so a key that was just replaced is the one reported
+  "userKey.status": (_payload, ctx) => getUserKeyStatus(secretReader, stage, ctx),
   "userRead.get": (_payload, ctx) => getUserSettings(readClient, userSettingsTable, ctx),
   "ai.hasCapability": (payload) => aiHasCapability(payload as { modelId: string; capability: ModelCapability }),
   "ai.generateBible": (payload) =>

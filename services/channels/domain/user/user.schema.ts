@@ -19,8 +19,39 @@ export const SelectModelsRequestSchema = z
     "At least one of textModelId, imageModelId, speechModelId is required",
   );
 
+// Inbound key request (fixed messages, because Zod quotes unknown field names and one could be the key itself)
+export const SaveKeyRequestSchema = z
+  .object(
+    {
+      apiKey: z
+        .string()
+        .trim()
+        .min(1)
+        .max(256)
+        .regex(/^[\x21-\x7e]+$/, "must be printable ASCII without spaces"),
+    },
+    "body must contain only apiKey",
+  )
+  .strict();
+
+// Outbound key DTO schemas (never carry the key)
+export const KeySavedDtoSchema = z.object({ hasOpenRouterKey: z.literal(true) }).strict();
+export const KeyStatusDtoSchema = z.discriminatedUnion("configured", [
+  z.object({ configured: z.literal(false) }).strict(),
+  z
+    .object({
+      configured: z.literal(true),
+      usageUsd: z.number(),
+      limitUsd: z.number().nullable(),
+      remainingUsd: z.number().nullable(),
+    })
+    .strict(),
+]);
+
 // Outbound public DTO schema (record without userId; a user with no row has no updatedAt)
 export const UserSettingsDtoSchema = UserSettingsRecordSchema.omit({ userId: true }).partial({ updatedAt: true });
 
 export type SelectModelsInput = z.output<typeof SelectModelsRequestSchema>;
+export type KeySavedDto = z.infer<typeof KeySavedDtoSchema>;
+export type KeyStatusDto = z.infer<typeof KeyStatusDtoSchema>;
 export type UserSettingsDto = z.infer<typeof UserSettingsDtoSchema>;

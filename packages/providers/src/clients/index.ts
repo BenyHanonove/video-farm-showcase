@@ -30,7 +30,11 @@ import {
   isPng,
 } from "@vf/providers/clients/src/openrouter.provider";
 import { createProviders } from "@vf/providers/clients/src/providers.factory";
-import type { OpenRouterResilienceOptions } from "@vf/providers/clients/src/types/openrouter.types";
+import { getOpenRouterKeyInfo } from "@vf/providers/clients/src/openrouterKey.provider";
+import type {
+  OpenRouterKeyInfo,
+  OpenRouterResilienceOptions,
+} from "@vf/providers/clients/src/types/openrouter.types";
 import type {
   ChatMessage,
   ChatProvider,
@@ -58,6 +62,7 @@ export {
   DEFAULT_CHAT_MAX_TOKENS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_DELAY_MS,
+  getOpenRouterKeyInfo,
   MAX_RESPONSE_BYTES,
   MAX_TOKENS_CAP,
   MockChatProvider,
@@ -80,6 +85,7 @@ export type {
   FetchLike,
   ImageProvider,
   ImageRequest,
+  OpenRouterKeyInfo,
   OpenRouterModel,
   OpenRouterResilienceOptions,
   OutputModality,

@@ -7,6 +7,7 @@ import { getChannelQuery } from "@vf/channels/application/queries/channel/channe
 import { listChannelsQuery } from "@vf/channels/application/queries/channel/channel.list";
 import { getChannelModelsQuery } from "@vf/channels/application/queries/model/model.get";
 import { listModelsQuery } from "@vf/channels/application/queries/model/models.list";
+import { keyStatusQuery } from "@vf/channels/application/queries/user/user.keyStatus";
 import { userModelsQuery } from "@vf/channels/application/queries/user/user.models";
 
 // Register all channels query handlers
@@ -20,5 +21,6 @@ export function channelsQueries(invoker: Invoker): LayerRegistry {
       listModelsQuery(invoker, payload as { output?: string }, ctx),
     "channels.query.catalog": (_payload, ctx) => listCatalogQuery(invoker, ctx),
     "channels.query.userModels": (_payload, ctx) => userModelsQuery(invoker, ctx),
+    "channels.query.keyStatus": (_payload, ctx) => keyStatusQuery(invoker, ctx),
   };
 }

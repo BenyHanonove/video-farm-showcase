@@ -577,6 +577,33 @@ describe("CI deploy policy and permissions boundary", () => {
     assert.equal(deniesOrg, true, "boundary must deny organizations:* and account:*");
   });
 
+  it("boundary allows vf-secrets and deploy statements never mention it", () => {
+    const userSecrets = buildPermissionsBoundary(ACCOUNT_ID, REGION).Statement.filter((s) =>
+      JSON.stringify(s).includes("vf-secrets"),
+    );
+    assert.deepEqual(userSecrets, [
+      {
+        Sid: "AllowRuntimeUserSecrets",
+        Effect: "Allow",
+        Action: ["ssm:GetParameter", "ssm:PutParameter"],
+        Resource: [`arn:aws:ssm:${REGION}:${ACCOUNT_ID}:parameter/vf-secrets/*`],
+      },
+    ]);
+
+    // Neither by name nor through a wildcard SSM resource
+    for (const stage of ["dev", "live"] as const) {
+      const deploy = buildDeployStatements(ACCOUNT_ID, REGION, stage);
+      assert.equal(JSON.stringify(deploy).includes("vf-secrets"), false);
+      const ssmResources = deploy
+        .filter((s) => s.Effect === "Allow" && toList(s.Action).some((a) => /^ssm:.*Parameters?(ByPath)?$/.test(a) && a !== "ssm:DescribeParameters"))
+        .flatMap((s) => toList(s.Resource));
+      assert.deepEqual(ssmResources, [
+        `arn:aws:ssm:${REGION}:${ACCOUNT_ID}:parameter/vf/${stage}/*`,
+        `arn:aws:ssm:${REGION}:${ACCOUNT_ID}:parameter/sst/*`,
+      ]);
+    }
+  });
+
   it("docs/CI-IAM.md exists, contains required headings, and documents every wildcard-resource Allow statement by Sid", () => {
     const docPath = join(REPO_ROOT, "docs", "CI-IAM.md");
     assert.equal(existsSync(docPath), true, "docs/CI-IAM.md must exist");

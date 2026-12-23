@@ -16,6 +16,8 @@ import { setChannelModelPutRoute } from "@vf/channels/api/routes/src/channelMode
 
 import { listCatalogGetRoute } from "@vf/channels/api/routes/src/catalog.get";
 import { saveCatalogPutRoute } from "@vf/channels/api/routes/src/catalog.put";
+import { getUserKeyGetRoute } from "@vf/channels/api/routes/src/userKey.get";
+import { saveUserKeyPutRoute } from "@vf/channels/api/routes/src/userKey.put";
 import { getUserModelsGetRoute } from "@vf/channels/api/routes/src/userModels.get";
 import { selectUserModelsPutRoute } from "@vf/channels/api/routes/src/userModels.put";
 
@@ -36,4 +38,6 @@ export const channelsRoutes: readonly RouteDefinition[] = [
   saveCatalogPutRoute,
   getUserModelsGetRoute,
   selectUserModelsPutRoute,
+  getUserKeyGetRoute,
+  saveUserKeyPutRoute,
 ];

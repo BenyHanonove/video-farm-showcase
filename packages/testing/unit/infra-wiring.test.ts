@@ -254,12 +254,22 @@ describe("infra hardcoded region and coupling guards", () => {
     assert.deepEqual(offenders, [], `Found fail-open STAGE ternary in: ${offenders.join(", ")}`);
   });
 
-  it("channels and pitches infrastructure Lambdas may read only the OpenRouter key parameter", () => {
+  it("channels and pitches infrastructure Lambdas may read only the OpenRouter key parameter, plus user keys in channels", () => {
     for (const svc of ["channels", "pitches"]) {
       const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
       const src = readFileSync(file, "utf8");
       assert.match(src, /openRouterKeyParam\(/, `services/${svc}/infra/layers.infrastructure.ts must wire openRouterKeyParam`);
     }
+
+    // Channels alone stores user keys, and only under its own stage prefix
+    const channels = readFileSync(join(REPO_ROOT, "services/channels/infra/layers.infrastructure.ts"), "utf8");
+    const ssmStatements = channels.match(/actions: \["ssm:[^}]*\}/g)?.map((s) => s.replace(/\s+/g, " "));
+    assert.deepEqual(ssmStatements, [
+      'actions: ["ssm:GetParameter"], resources: [defaultsParamArn, openRouterKeyArn], }',
+      'actions: ["ssm:GetParameter", "ssm:PutParameter"], resources: [userKeysArn], }',
+    ]);
+    assert.match(channels, /userKeysArn = region\.apply\(\(r\) =>\s*buildSsmParameterArn\(r, accountId, `\/vf-secrets\/\$\{stage\}\/users\/\*`\)/);
+    assert.equal(channels.match(/vf-secrets/g)?.length, 1);
   });
 
   it("no service reads process.env.OPENROUTER_API_KEY in channels or pitches", () => {
