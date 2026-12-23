@@ -134,7 +134,16 @@ export async function listEffectiveModels(
       });
       continue;
     }
-    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step, ctx, userTables);
+    // A broken user selection fails the list; only a missing stage default skips the step
+    if (userTables) {
+      const selected = await resolveUserModel(client, userTables, ctx.ownerId, step);
+      if (!selected.ok) return selected;
+      if (selected.data) {
+        results.push({ step, ...selected.data, source: "user" });
+        continue;
+      }
+    }
+    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step, ctx);
     if (resolved.ok) results.push(resolved.data);
   }
   return ok(results);

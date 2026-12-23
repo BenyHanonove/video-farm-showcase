@@ -172,6 +172,18 @@ describe("channels effective model list", () => {
     assert.equal(ModelSettingDtoSchema.safeParse(bible).success, true);
     assert.equal(res.data.find((r) => r.step === "image")?.source, "default");
   });
+
+  it("disabled selection makes the list return Validation naming the model", async () => {
+    select("owner-a", "textModelId", "vendor/text", false);
+    assertDisabled(await listEffectiveModels(client, ssm, "models", "dev", CHANNEL, ctxOf("owner-a"), TABLES), "vendor/text");
+  });
+
+  it("still skips steps that have no stage default", async () => {
+    params.delete("/vf/dev/defaults/image");
+    const res = await listEffectiveModels(client, ssm, "models", "dev", CHANNEL, ctxOf("owner-a"), TABLES);
+    assert.equal(res.ok, true);
+    if (res.ok) assert.deepEqual(res.data.map((r) => r.step).sort(), ["bible", "pitch", "research", "script"]);
+  });
 });
 
 // Real composition roots with faked AWS clients and fetch
@@ -308,6 +320,15 @@ describe("selection and key reach the provider", () => {
     select("run-four", "textModelId", "vendor/text");
     assert.equal((await research("run-four")).ok, true);
     assert.equal(calls[0]?.model, "channel/model");
+  });
+
+  it("production: an unreadable channel override is an error, not a missing override", async () => {
+    rows.set(`models|${CHANNEL}|research`, { channelId: CHANNEL, step: "research", provider: "unknown", model: "m" });
+    select("run-six", "textModelId", "vendor/text");
+    const res = await research("run-six");
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.type, "Upstream");
+    assert.equal(calls.length, 0);
   });
 
   it("production: disabled selection returns Validation naming the model and calls no provider", async () => {

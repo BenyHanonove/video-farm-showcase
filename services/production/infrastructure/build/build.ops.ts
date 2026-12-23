@@ -204,7 +204,8 @@ export function parseStepConfig(
 async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep): Promise<LayerResponse<ModelStepConfig>> {
   const modelRead = new DynamoReadModel(deps.doc, deps.modelTable, ModelReadTableSchema);
   const res = await modelRead.get({ channelId, step });
-  if (res.ok && res.data) {
+  if (!res.ok) return res;
+  if (res.data) {
     const r = res.data;
     if (r.provider === "mock" && deps.stage === "live") {
       throw new ConfigError(`Mock provider is not allowed in live stage for step "${step}"`, [step]);
