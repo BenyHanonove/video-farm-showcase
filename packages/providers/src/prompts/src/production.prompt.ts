@@ -35,7 +35,7 @@ export function buildScriptPrompt(input: {
   return [
     {
       role: "system",
-      content: `Return JSON script with hook, sections, and ending at ~150 words per minute. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Return JSON { "hook": string (20+ chars), "body": string (plain narration text, including the ending) } at ~150 words per minute. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
@@ -52,7 +52,7 @@ export function buildScenesPrompt(input: {
   return [
     {
       role: "system",
-      content: `Split the script into ordered 6-14s scenes with narration, overlayText, and imagePrompt. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Split the script into ordered 6-14s scenes. Return JSON { "scenes": [{ "narration": string, "overlayText": string, "imagePrompt": string, "estSeconds": number (6-14) }] }. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
@@ -70,7 +70,7 @@ export function buildMetadataPrompt(input: {
   return [
     {
       role: "system",
-      content: `Return JSON with title (<=70 chars), description (include AI-assisted disclosure), tags, and thumbText (<=5 words). ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Return JSON with title (<=70 chars), description (include AI-assisted disclosure), tags (array of strings), and thumbText (<=5 words). ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",

@@ -17,7 +17,7 @@ export function buildPitchPrompt(input: {
   return [
     {
       role: "system",
-      content: `Return JSON { "candidates": [{ "title", "topic", "brief": { "hook", "story", "angle", "ending" } }] }. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Return JSON { "candidates": [{ "title", "topic", "brief": { "hook", "story", "angle", "ending" } }] }. Lengths in chars: title 30-70, topic 3-120, each brief field 1-600. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
@@ -35,7 +35,7 @@ export function buildPitchRevisionPrompt(input: {
   return [
     {
       role: "system",
-      content: `Revise the pitch based on owner feedback. Return JSON { "title", "brief": { "hook", "story", "angle", "ending" } }. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Revise the pitch based on owner feedback. Return JSON { "title", "brief": { "hook", "story", "angle", "ending" } }. Lengths in chars: title 30-70, each brief field 1-600. ${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",

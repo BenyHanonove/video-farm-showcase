@@ -33,6 +33,9 @@ import {
   type FetchLike,
 } from "@vf/providers";
 
+// Schema the bible prompts must cover
+import { ChannelBibleSchema } from "@vf/channels/domain/bible/bible.schema";
+
 // Recorded JSON fetch response helper
 function jsonResponse(body: object | string | number | boolean | null, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -399,5 +402,33 @@ describe("prompt templates", () => {
     assert.match(buildScriptPrompt({ title: "Mars", researchJson: "{}", minMinutes: 8, maxMinutes: 12, bannedTopics: ["aliens"] })[1]!.content, /aliens/);
     assert.match(buildScenesPrompt({ scriptJson: "{}", basePrompt: "oil painting" })[1]!.content, /oil painting/);
     assert.match(buildMetadataPrompt({ title: "Mars", scriptSummary: "summary text", chapters: ["00:00 Intro"] })[1]!.content, /00:00 Intro/);
+  });
+});
+
+describe("prompts ask for the shape the parsers require", () => {
+  const assertIncludes = (system: string, parts: string[]) => {
+    for (const part of parts) assert.ok(system.includes(part), `Missing ${part} in: ${system}`);
+  };
+
+  it("script and scenes name the parsed keys", () => {
+    const script = buildScriptPrompt({ title: "t", researchJson: "{}", minMinutes: 8, maxMinutes: 12, bannedTopics: [] });
+    assertIncludes(script[0]!.content, ['"hook"', '"body"', "20+"]);
+    const scenes = buildScenesPrompt({ scriptJson: "{}", basePrompt: "oil" });
+    assertIncludes(scenes[0]!.content, ['"scenes"', '"narration"', '"overlayText"', '"imagePrompt"', '"estSeconds"']);
+  });
+
+  it("bible and bible revision name every schema key and limit", () => {
+    const parts = [...Object.keys(ChannelBibleSchema.shape), "basePrompt", "voiceId", "#RRGGBB", "at least 5"];
+    assertIncludes(buildBiblePrompt({ name: "n", nicheSeed: "s", language: "en" })[0]!.content, parts);
+    assertIncludes(buildBibleRevisionPrompt({ currentBibleJson: "{}", comment: "c" })[0]!.content, parts);
+  });
+
+  it("pitch and metadata state the validated types and lengths", () => {
+    const pitch = buildPitchPrompt({ bibleSummary: "b", existingTopics: [], count: 3 });
+    assertIncludes(pitch[0]!.content, ["30-70", "3-120", "1-600"]);
+    const revision = buildPitchRevisionPrompt({ title: "t", briefJson: "{}", comment: "c" });
+    assertIncludes(revision[0]!.content, ["30-70", "1-600"]);
+    const metadata = buildMetadataPrompt({ title: "t", scriptSummary: "s", chapters: [] });
+    assertIncludes(metadata[0]!.content, ["tags (array of strings)"]);
   });
 });

@@ -5,6 +5,17 @@ import {
   wrapUntrusted,
 } from "@vf/providers/prompts/src/promptDelimiters.helper";
 
+// JSON shape and limits mirrored from the channels ChannelBibleSchema
+const BIBLE_SHAPE = `{
+"niche": string (1-300 chars), "angle": string (1-300), "audience": string (1-300), "tone": string (1-300),
+"artStyle": { "name": string (max 600), "description": string (max 600), "basePrompt": string (1-600), "negativePrompt": string (max 600), "palette": [1-8 "#RRGGBB" hex colors], "aspectRatio": "16:9" | "9:16" | "1:1" },
+"motifs": [max 30 of { "name": string (max 200), "description": string (max 200), "promptSnippet": string (max 200) }],
+"narrator": { "voiceId": string (1-64), "style": string (max 200), "pace": "slow" | "normal" | "fast" },
+"hookPatterns": [at least 5 and at most 30 strings, each max 200],
+"titleRules": [max 30 strings, each max 200], "thumbnailRules": [max 30 strings, each max 200], "bannedTopics": [max 30 strings, each max 200],
+"length": { "minMinutes": integer 1-60, "maxMinutes": integer 1-60, not below minMinutes }
+}`;
+
 // Build prompt to generate an initial channel bible as strict JSON
 export function buildBiblePrompt(input: {
   name: string;
@@ -16,7 +27,7 @@ export function buildBiblePrompt(input: {
   return [
     {
       role: "system",
-      content: `You design structured YouTube channel bibles. Return valid JSON only matching ChannelBibleDto. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `You design structured YouTube channel bibles. Return valid JSON only, in exactly this shape:\n${BIBLE_SHAPE}\n${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
@@ -33,7 +44,7 @@ export function buildBibleRevisionPrompt(input: {
   return [
     {
       role: "system",
-      content: `You revise an existing YouTube channel bible JSON according to the owner's comment. Return valid JSON only. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `You revise an existing YouTube channel bible JSON according to the owner's comment. Return valid JSON only, the whole bible in exactly this shape:\n${BIBLE_SHAPE}\n${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
