@@ -338,7 +338,7 @@ describe("ModelsCache and provider factory", () => {
     assert.equal(calls, 1);
 
     // Invalid output modalities outside text|image|speech are dropped
-    const allFromInvalidFilter = await cache.list("video" as "text");
+    const allFromInvalidFilter = await cache.list("bogus" as "text");
     assert.equal(allFromInvalidFilter.length, 1);
 
     // Expire cache and return {}

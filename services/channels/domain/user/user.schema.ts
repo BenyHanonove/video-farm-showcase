@@ -12,12 +12,13 @@ export const SelectModelsRequestSchema = z
     textModelId: ModelIdSchema.optional(),
     imageModelId: ModelIdSchema.optional(),
     speechModelId: ModelIdSchema.optional(),
+    videoModelId: ModelIdSchema.optional(),
     speechVoice: z.string().trim().min(1).max(200).optional(),
   })
   .strict()
   .refine(
     (body) => Object.values(body).some((value) => value !== undefined),
-    "At least one of textModelId, imageModelId, speechModelId, speechVoice is required",
+    "At least one of textModelId, imageModelId, speechModelId, speechVoice, videoModelId is required",
   );
 
 // Inbound key request (fixed messages, because Zod quotes unknown field names and one could be the key itself)

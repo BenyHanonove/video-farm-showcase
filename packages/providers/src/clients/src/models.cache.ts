@@ -7,7 +7,7 @@ import type { FetchLike, OpenRouterModel, OutputModality } from "@vf/providers/c
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
 const DEFAULT_TTL_MS = 3_600_000;
 const DEFAULT_FETCH_TIMEOUT_MS = 10_000;
-const VALID_OUTPUT_MODALITIES: ReadonlySet<string> = new Set<OutputModality>(["text", "image", "speech"]);
+const VALID_OUTPUT_MODALITIES: ReadonlySet<string> = new Set<OutputModality>(["text", "image", "speech", "video"]);
 
 // Map our API modality names to OpenRouter output_modalities values
 function matchesModality(model: OpenRouterModel, modality: OutputModality): boolean {

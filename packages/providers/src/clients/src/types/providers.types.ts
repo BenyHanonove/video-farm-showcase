@@ -27,7 +27,7 @@ export interface ProviderResult<T> {
 }
 
 // Modality filters supported by GET /models
-export type OutputModality = "text" | "image" | "speech";
+export type OutputModality = "text" | "image" | "speech" | "video";
 
 export interface OpenRouterModel {
   id: string;

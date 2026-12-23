@@ -2,7 +2,7 @@
 import type { ModelStep } from "@vf/shared/config/index";
 
 // What a catalog model can produce
-export const ModelCapability = { Text: "text", Image: "image", Speech: "speech" } as const;
+export const ModelCapability = { Text: "text", Image: "image", Speech: "speech", Video: "video" } as const;
 export type ModelCapability = (typeof ModelCapability)[keyof typeof ModelCapability];
 
 // UserSettings field and pipeline steps served by each capability
@@ -13,6 +13,8 @@ export const MODEL_CAPABILITIES = {
   },
   image: { field: "imageModelId", steps: ["image", "thumbnail"] },
   speech: { field: "speechModelId", steps: ["voice"] },
+  // Chosen now, used once clips are generated
+  video: { field: "videoModelId", steps: [] },
 } as const satisfies Record<ModelCapability, { field: string; steps: readonly ModelStep[] }>;
 
 // Capability that serves a pipeline step

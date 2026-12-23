@@ -111,6 +111,15 @@ describe("user model selection", () => {
     await assertRejected([entry("text", false)], { textModelId: "vendor/text" });
   });
 
+  it("a video model is selected by id and cannot serve as an image model", async () => {
+    const catalog = [entry("video")];
+    const id = catalog[0]!.modelId;
+    const saved = await selectModelsCommand(invoker(catalog), { videoModelId: id }, ctx);
+    assert.equal(saved.ok, true);
+    const wrong = await selectModelsCommand(invoker(catalog), { imageModelId: id }, ctx);
+    assert.equal(!wrong.ok && wrong.error.type, "Validation");
+  });
+
   it("image model as speechModelId returns Validation", async () => {
     await assertRejected([entry("image")], { speechModelId: "vendor/image" });
   });
