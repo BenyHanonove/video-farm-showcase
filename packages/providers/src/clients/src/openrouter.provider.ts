@@ -1,14 +1,16 @@
 // Shared typed errors, strict JSON types, and retry/timeout primitives (no AWS imports)
-import { DomainException, type JsonObject } from "@vf/shared";
+import { DomainException, logger, type JsonObject } from "@vf/shared";
 import { TimeoutError, withRetry } from "@vf/runtime/retry/index";
 
 // Provider interfaces, param sanitiser, injectable fetch type, and OpenRouter constants/types
 import {
+  COST_LOOKUP_DELAYS_MS,
   COST_LOOKUP_TIMEOUT_MS,
   DEFAULT_ATTEMPT_TIMEOUT_MS,
   DEFAULT_BASE_DELAY_MS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_DELAY_MS,
+  IMAGE_TIMEOUT_MS,
   MAX_RESPONSE_BYTES,
   NETWORK_ERROR_CODES,
   OPENROUTER_BASE,
@@ -78,6 +80,11 @@ function isRetryableOpenRouterError(error: Error & { code?: string }): boolean {
   return false;
 }
 
+// A timed-out request may still be generated and billed, so paid generations are never repeated after one
+function isTimeoutError(error: Error): boolean {
+  return error.name === "TimeoutError" || error.name === "AbortError";
+}
+
 // Build standard OpenRouter authorization and JSON headers
 function authHeaders(apiKey: string, json = true): Record<string, string> {
   return {
@@ -101,6 +108,11 @@ export function isPng(bytes: Uint8Array): boolean {
 // Verify a JPEG SOI/marker magic prefix
 function isJpeg(bytes: Uint8Array): boolean {
   return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
+
+// Content type of a generated image (only PNG and JPEG pass the adapter)
+export function imageContentType(bytes: Uint8Array): "image/png" | "image/jpeg" {
+  return isJpeg(bytes) ? "image/jpeg" : "image/png";
 }
 
 // Reject oversized responses declared via Content-Length with a typed Upstream error
@@ -184,6 +196,7 @@ async function fetchWithRetry(
   body: JsonObject,
   op: string,
   options: OpenRouterResilienceOptions,
+  deadline?: AbortSignal,
 ): Promise<Response> {
   const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
@@ -207,7 +220,7 @@ async function fetchWithRetry(
         method: "POST",
         headers: authHeaders(apiKey),
         body: JSON.stringify(body),
-        signal,
+        signal: deadline ? AbortSignal.any([signal, deadline]) : signal,
       });
       if (!res.ok) {
         const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
@@ -222,7 +235,7 @@ async function fetchWithRetry(
       baseDelayMs,
       maxDelayMs,
       attemptTimeoutMs,
-      isRetryable: isRetryableOpenRouterError,
+      isRetryable: (error) => !(deadline && isTimeoutError(error)) && isRetryableOpenRouterError(error),
       sleep: retrySleep,
       random: options.random,
     },
@@ -239,19 +252,21 @@ async function fetchWithFallback(
   fallbackModel: string | undefined,
   buildBody: (model: string) => JsonObject,
   options: OpenRouterResilienceOptions,
+  deadline?: AbortSignal,
 ): Promise<Response> {
   try {
-    return await fetchWithRetry(fetchFn, url, apiKey, buildBody(primaryModel), op, options);
+    return await fetchWithRetry(fetchFn, url, apiKey, buildBody(primaryModel), op, options, deadline);
   } catch (primaryError) {
     if (
       !(primaryError instanceof DomainException) &&
+      !(deadline && primaryError instanceof Error && isTimeoutError(primaryError)) &&
       fallbackModel &&
       fallbackModel !== primaryModel
     ) {
       return await fetchWithRetry(fetchFn, url, apiKey, buildBody(fallbackModel), op, {
         ...options,
         maxAttempts: 1,
-      });
+      }, deadline);
     }
     throw primaryError;
   }
@@ -331,6 +346,7 @@ export class OpenRouterImageProvider implements ImageProvider {
   }
 
   async generate(req: ImageRequest): Promise<ProviderResult<Uint8Array>> {
+    const attemptTimeoutMs = this.options.attemptTimeoutMs ?? IMAGE_TIMEOUT_MS;
     const res = await fetchWithFallback(
       this.fetchFn,
       `${OPENROUTER_BASE}/images`,
@@ -339,7 +355,8 @@ export class OpenRouterImageProvider implements ImageProvider {
       req.model,
       req.fallbackModel ?? this.options.fallbackModel,
       (model) => ({ model, prompt: req.prompt, aspect_ratio: "16:9", n: 1 }),
-      this.options,
+      { ...this.options, attemptTimeoutMs },
+      AbortSignal.timeout(attemptTimeoutMs),
     );
 
     const rawBytes = await readCappedBytes(res, "image");
@@ -413,6 +430,7 @@ export class OpenRouterSpeechProvider implements SpeechProvider {
           "speech",
         ),
       this.options,
+      AbortSignal.timeout(this.options.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS),
     );
 
     const bytes = await readCappedBytes(res, "speech");
@@ -427,17 +445,30 @@ export class OpenRouterSpeechProvider implements SpeechProvider {
 
   // The audio response carries no cost, so it is read by generation id; a failed lookup never loses the audio
   private async generationCost(id: string | null): Promise<number | undefined> {
-    if (!id) return undefined;
+    const sleep = this.options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+    let reason = "the response has no generation id";
     try {
-      const res = await this.fetchFn(`${OPENROUTER_BASE}/generation?id=${encodeURIComponent(id)}`, {
-        headers: authHeaders(this.apiKey, false),
-        signal: AbortSignal.timeout(COST_LOOKUP_TIMEOUT_MS),
-      });
-      if (!res.ok) return undefined;
-      const body = (await res.json()) as { data?: { total_cost?: number } };
-      return body.data?.total_cost;
-    } catch {
-      return undefined;
+      for (let attempt = 0; id; attempt += 1) {
+        const res = await this.fetchFn(`${OPENROUTER_BASE}/generation?id=${encodeURIComponent(id)}`, {
+          headers: authHeaders(this.apiKey, false),
+          signal: AbortSignal.timeout(COST_LOOKUP_TIMEOUT_MS),
+        });
+        const delayMs = COST_LOOKUP_DELAYS_MS[attempt];
+        if (res.status === 404 && delayMs !== undefined) {
+          await sleep(delayMs);
+          continue;
+        }
+        if (res.ok) {
+          const body = (await res.json()) as { data?: { total_cost?: number } };
+          if (typeof body.data?.total_cost === "number") return body.data.total_cost;
+        }
+        reason = `status ${res.status} without a cost`;
+        break;
+      }
+    } catch (error) {
+      reason = error instanceof Error ? error.message : "lookup failed";
     }
+    logger.warn("OpenRouter speech cost unknown, an estimate is recorded", { generationId: id, reason });
+    return undefined;
   }
 }

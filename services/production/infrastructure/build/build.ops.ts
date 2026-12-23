@@ -35,6 +35,7 @@ import {
   buildScenesPrompt,
   buildScriptPrompt,
   createProviders,
+  imageContentType,
   type ProviderBundle,
 } from "@vf/providers";
 
@@ -767,7 +768,7 @@ export async function buildSceneAssets(
       prompt: scene.imagePrompt,
       size: "1280x720",
     });
-    await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: imgKey, Body: img.data, ContentType: "image/png" }));
+    await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: imgKey, Body: img.data, ContentType: imageContentType(img.data) }));
     await recordStepCost(deps, {
       channelId: input.channelId,
       videoId: input.videoId,
@@ -857,7 +858,7 @@ export async function buildFinalize(
     size: "1280x720",
   });
   const thumbKey = thumbObjectKey(input.channelId, input.videoId);
-  await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: thumb.data, ContentType: "image/png" }));
+  await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: thumb.data, ContentType: imageContentType(thumb.data) }));
 
   const pkg: VideoPackage = {
     title: parsed.data.title,

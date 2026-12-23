@@ -11,6 +11,7 @@ import {
   buildPitchPrompt,
   buildPitchRevisionPrompt,
   createProviders,
+  imageContentType,
   type ChatMessage,
   type ChatTask,
   type ProviderBundle,
@@ -251,7 +252,7 @@ export async function aiGenerateConceptThumb(
       Bucket: bucket,
       Key: key,
       Body: img.data,
-      ContentType: "image/png",
+      ContentType: imageContentType(img.data),
     }),
   );
   return ok({ key });

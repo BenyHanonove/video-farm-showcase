@@ -254,6 +254,29 @@ describe("R6 idempotent asset generation and cost upsert", () => {
     assert.deepEqual(requests[0]!.params, { voice: "Dennis" });
   });
 
+  it("stores each image with the content type of its bytes", async () => {
+    const types: string[] = [];
+    for (const bytes of [[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], [0xff, 0xd8, 0xff, 0xe0]]) {
+      const store: FakeStore = {
+        s3Objects: new Map([["work/ch-1/vid-c/scenes.json", JSON.stringify(makeScenes(1))]]),
+        costEntries: [],
+        steps: {},
+      };
+      const deps = makeFakeDeps(store, {
+        imageGenerate: async () => ({ data: Buffer.from(bytes), usage: { usd: 0.01 } }),
+      });
+      const s3 = deps.s3 as object as { send(c: object): Promise<object> };
+      const spy = {
+        async send(cmd: object) {
+          if (cmd instanceof PutObjectCommand && cmd.input.Key?.endsWith(".png")) types.push(cmd.input.ContentType!);
+          return s3.send(cmd);
+        },
+      };
+      await buildSceneAssets({ ...deps, s3: spy as object as BuildDeps["s3"] }, { channelId: "ch-1", videoId: "vid-c", no: 1 });
+    }
+    assert.deepEqual(types, ["image/png", "image/jpeg"]);
+  });
+
   it("a changed imagePrompt regenerates only the image under a new key", async () => {
     const scenes = makeScenes(2);
     const oldImage = sceneAssetKey("ch-1", "vid-9", scenes[0]!, "image");

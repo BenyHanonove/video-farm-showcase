@@ -8,7 +8,8 @@ import { productionQueries } from "@vf/production/application/queries/index";
 import { productionSteps } from "@vf/production/application/steps/index";
 
 // Shared invoker reused across warm invocations
-const invoker = new LambdaInvoker();
+// Image and narration steps outlast the default 120s wait, so wait as long as the 300s infrastructure Lambda runs
+const invoker = new LambdaInvoker(undefined, undefined, { attemptTimeoutMs: 310_000 });
 
 // Composition root for vf-[dev-]production-application
 export const handler = createLayerHandler({

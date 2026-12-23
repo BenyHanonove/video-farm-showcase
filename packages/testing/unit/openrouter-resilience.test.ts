@@ -96,6 +96,40 @@ describe("OpenRouter resilience", () => {
     assert.equal(abortedSignals.length, 2);
   });
 
+  it("never repeats a paid image or speech generation that timed out", async () => {
+    let calls = 0;
+    const hung: FetchLike = () => {
+      calls += 1;
+      return new Promise<Response>(() => {});
+    };
+    const options = { attemptTimeoutMs: 20, fallbackModel: "other", sleep: async () => {} };
+    await assert.rejects(
+      () => new OpenRouterImageProvider("k", hung, options).generate({ model: "img", prompt: "p", size: "1280x720" }),
+      { name: "TimeoutError" },
+    );
+    assert.equal(calls, 1);
+    await assert.rejects(
+      () => new OpenRouterSpeechProvider("k", hung, options).synthesize({ model: "tts", voice: "v", text: "t" }),
+      { name: "TimeoutError" },
+    );
+    assert.equal(calls, 2);
+  });
+
+  it("shares one time budget across every attempt of a paid generation", async () => {
+    const aborted: boolean[] = [];
+    const fakeFetch: FetchLike = async (_url, init) => {
+      aborted.push(init!.signal!.aborted);
+      if (init!.signal!.aborted) throw init!.signal!.reason;
+      return new Response("busy", { status: 503 });
+    };
+    const image = new OpenRouterImageProvider("k", fakeFetch, {
+      attemptTimeoutMs: 20,
+      sleep: () => new Promise((resolve) => setTimeout(resolve, 40)),
+    });
+    await assert.rejects(() => image.generate({ model: "img", prompt: "p", size: "1280x720" }), { name: "TimeoutError" });
+    assert.deepEqual(aborted, [false, true]);
+  });
+
   it("openrouter falls back to fallbackModel after primary exhausts retries", async () => {
     const modelsCalled: string[] = [];
 

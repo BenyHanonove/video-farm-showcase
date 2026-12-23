@@ -5,7 +5,11 @@ export const DEFAULT_MAX_ATTEMPTS = 3;
 export const DEFAULT_BASE_DELAY_MS = 500;
 export const DEFAULT_MAX_DELAY_MS = 8_000;
 export const DEFAULT_ATTEMPT_TIMEOUT_MS = 60_000;
-export const COST_LOOKUP_TIMEOUT_MS = 10_000;
+// Total budget of one paid image generation across all attempts (speech uses the attempt timeout)
+export const IMAGE_TIMEOUT_MS = 90_000;
+// The generation record appears shortly after the response, so a 404 is retried
+export const COST_LOOKUP_TIMEOUT_MS = 5_000;
+export const COST_LOOKUP_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 
 export const NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
   "ECONNRESET",

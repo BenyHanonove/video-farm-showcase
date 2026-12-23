@@ -229,18 +229,42 @@ describe("OpenRouter adapters", () => {
     assert.equal(res.usage.usd, 0.0042);
   });
 
-  it("still returns speech when the cost lookup fails", async () => {
+  // First call synthesizes; later calls are cost lookups answered by `lookup`
+  async function synthesizeWithLookups(lookup: (n: number) => Response) {
     let calls = 0;
+    const delays: number[] = [];
     const fakeFetch: FetchLike = async () => {
       calls += 1;
       return calls === 1
         ? new Response(new Uint8Array([0xff, 0xfb]), { headers: { "x-generation-id": "gen-abc" } })
-        : new Response("not found", { status: 404 });
+        : lookup(calls - 1);
     };
-    const res = await new OpenRouterSpeechProvider("test-key", fakeFetch).synthesize({ model: "m", voice: "Dennis", text: "hi" });
-    assert.equal(calls, 2);
+    const provider = new OpenRouterSpeechProvider("test-key", fakeFetch, {
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+    const res = await provider.synthesize({ model: "m", voice: "Dennis", text: "hi" });
+    return { res, delays, lookups: calls - 1 };
+  }
+
+  it("retries the cost lookup while the generation is not recorded yet", async () => {
+    const { res, delays, lookups } = await synthesizeWithLookups((n) =>
+      n < 3 ? new Response("not found", { status: 404 }) : jsonResponse({ data: { total_cost: 0.002 } }),
+    );
+    assert.equal(res.usage.usd, 0.002);
+    assert.equal(lookups, 3);
+    assert.deepEqual(delays, [1_000, 2_000]);
+  });
+
+  it("still returns speech, and logs why, when the cost lookup fails", async (t) => {
+    const lines: string[] = [];
+    t.mock.method(process.stderr, "write", (chunk: string) => lines.push(String(chunk)) > 0);
+    const { res, lookups } = await synthesizeWithLookups(() => new Response("not found", { status: 404 }));
+    assert.equal(lookups, 4);
     assert.equal(res.data.length, 2);
     assert.equal(res.usage.usd, undefined);
+    assert.ok(lines.some((l) => l.includes("gen-abc") && l.includes("404")));
   });
 
   it("throws on non-2xx OpenRouter responses", async () => {

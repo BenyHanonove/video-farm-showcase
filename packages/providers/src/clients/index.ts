@@ -28,6 +28,7 @@ import {
   OpenRouterImageProvider,
   OpenRouterSpeechProvider,
   isPng,
+  imageContentType,
 } from "@vf/providers/clients/src/openrouter.provider";
 import { createProviders } from "@vf/providers/clients/src/providers.factory";
 import { getOpenRouterKeyInfo } from "@vf/providers/clients/src/openrouterKey.provider";
@@ -75,6 +76,7 @@ export {
   OpenRouterImageProvider,
   OpenRouterSpeechProvider,
   isPng,
+  imageContentType,
   validateParams,
 };
 export type {
