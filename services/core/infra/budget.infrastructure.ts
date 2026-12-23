@@ -2,7 +2,7 @@
 import * as aws from "@pulumi/aws";
 
 // Shared config loader and stage type
-import { loadConfig, type Stage } from "@vf/shared";
+import { EnvKey, loadConfig, type Stage } from "@vf/shared";
 
 // Core budget settings and SNS topic policy builders
 import {
@@ -14,9 +14,9 @@ import {
 // Provision monthly AWS Budget alarm, SNS alert topic (ALERT_EMAIL required on live), and SSM threshold param
 export function createBudgetInfrastructure(stage: Stage, isLive: boolean, accountId: string) {
   // Require ALERT_EMAIL on live so budget alert topics never deploy with zero subscribers
-  const { ALERT_EMAIL, BUDGET_MONTHLY_USD } = loadConfig(process.env, {
-    ALERT_EMAIL: { required: stage === "live" },
-    BUDGET_MONTHLY_USD: { required: false },
+  const { [EnvKey.AlertEmail]: ALERT_EMAIL, [EnvKey.BudgetMonthlyUsd]: BUDGET_MONTHLY_USD } = loadConfig(process.env, {
+    [EnvKey.AlertEmail]: { required: stage === "live" },
+    [EnvKey.BudgetMonthlyUsd]: { required: false },
   });
   const alertEmail = ALERT_EMAIL.trim();
   const limitAmount = parseBudgetLimit(BUDGET_MONTHLY_USD, isLive);

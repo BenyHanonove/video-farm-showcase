@@ -341,7 +341,7 @@ function startWorker(): void {
     RENDER_QUEUE_URL: string;
     ASSETS_BUCKET: string;
     RENDER_JOB_TABLE_NAME: string;
-    RENDER_MAX_SECONDS: string;
+    [EnvKey.RenderMaxSeconds]: string;
   };
   try {
     workerConfig = loadConfig(process.env, {
@@ -349,7 +349,7 @@ function startWorker(): void {
       RENDER_QUEUE_URL: { required: true },
       ASSETS_BUCKET: { required: true },
       RENDER_JOB_TABLE_NAME: { required: true },
-      RENDER_MAX_SECONDS: { required: false, default: String(DEFAULT_RENDER_MAX_SECONDS) },
+      [EnvKey.RenderMaxSeconds]: { required: false, default: String(DEFAULT_RENDER_MAX_SECONDS) },
     });
   } catch (err) {
     const keys = err instanceof ConfigError ? err.keys : [];
@@ -361,7 +361,7 @@ function startWorker(): void {
   const BUCKET = workerConfig.ASSETS_BUCKET;
   const RENDER_JOB_TABLE = workerConfig.RENDER_JOB_TABLE_NAME;
   const VIDEO_TABLE = process.env.VIDEO_TABLE_NAME?.trim() || undefined;
-  const RENDER_MAX_MS = parseRenderMaxSeconds(workerConfig.RENDER_MAX_SECONDS) * 1000;
+  const RENDER_MAX_MS = parseRenderMaxSeconds(workerConfig[EnvKey.RenderMaxSeconds]) * 1000;
 
   const sqs = new SQSClient({ region: REGION });
   const s3 = new S3Client({ region: REGION });
@@ -449,7 +449,7 @@ function startWorker(): void {
         throw new Error("Validation: manifest videoId/channelId does not match render job row");
       }
 
-      const fontFile = process.env.VF_FONT_FILE ?? "/opt/vf-worker/fonts/DejaVuSans.ttf";
+      const fontFile = process.env[EnvKey.FontFile] ?? "/opt/vf-worker/fonts/DejaVuSans.ttf";
       const usableFont = existsSync(fontFile) ? fontFile : undefined;
       if (!usableFont) {
         logger.warn("Overlay font file missing; rendering without overlay text", { fontFile });

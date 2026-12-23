@@ -37,10 +37,10 @@ import {
 
 // Validate required runtime environment at cold start
 const insightsConfig = loadConfig(process.env, {
-  YOUTUBE_LINK_TABLE_NAME: { required: true },
-  OAUTH_STATE_TABLE_NAME: { required: true },
-  CHANNEL_METRIC_TABLE_NAME: { required: true },
-  VIDEO_METRIC_TABLE_NAME: { required: true },
+  [EnvKey.YoutubeLinkTableName]: { required: true },
+  [EnvKey.OAuthStateTableName]: { required: true },
+  [EnvKey.ChannelMetricTableName]: { required: true },
+  [EnvKey.VideoMetricTableName]: { required: true },
   EVENT_BUS_NAME: { required: true },
 });
 
@@ -66,9 +66,9 @@ const readSsmString: SecureReader = createCachedReader(async (name: string) => {
 
 const readDeps: InsightsReadDeps = {
   doc: readClient,
-  oauthStateTable: insightsConfig.OAUTH_STATE_TABLE_NAME,
-  channelMetricTable: insightsConfig.CHANNEL_METRIC_TABLE_NAME,
-  videoMetricTable: insightsConfig.VIDEO_METRIC_TABLE_NAME,
+  oauthStateTable: insightsConfig[EnvKey.OAuthStateTableName],
+  channelMetricTable: insightsConfig[EnvKey.ChannelMetricTableName],
+  videoMetricTable: insightsConfig[EnvKey.VideoMetricTableName],
   channelTable: process.env[EnvKey.ChannelTableName],
 };
 
@@ -76,10 +76,10 @@ const writeDeps: InsightsWriteDeps = {
   readDoc: readClient,
   writeDoc: writeClient,
   events,
-  youtubeLinkTable: insightsConfig.YOUTUBE_LINK_TABLE_NAME,
-  oauthStateTable: insightsConfig.OAUTH_STATE_TABLE_NAME,
-  channelMetricTable: insightsConfig.CHANNEL_METRIC_TABLE_NAME,
-  videoMetricTable: insightsConfig.VIDEO_METRIC_TABLE_NAME,
+  youtubeLinkTable: insightsConfig[EnvKey.YoutubeLinkTableName],
+  oauthStateTable: insightsConfig[EnvKey.OAuthStateTableName],
+  channelMetricTable: insightsConfig[EnvKey.ChannelMetricTableName],
+  videoMetricTable: insightsConfig[EnvKey.VideoMetricTableName],
   busName: insightsConfig.EVENT_BUS_NAME,
   fixtureMode: process.env[EnvKey.YoutubeFixture] === "1",
   readParam: readSsmString,

@@ -5,7 +5,7 @@ import { SQSClient } from "@aws-sdk/client-sqs";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared config loader, typed errors, logger, and stage resolver
-import { ConfigError, loadConfig, logger, requireStage, type Stage } from "@vf/shared";
+import { ConfigError, EnvKey, loadConfig, logger, requireStage, type Stage } from "@vf/shared";
 
 // Shared EC2/SQS fleet helpers and pure scaling decision
 import {
@@ -134,12 +134,12 @@ function getDefaultDeps(): FleetScalerDeps {
   if (cachedDeps) return cachedDeps;
   const config = loadConfig(process.env, {
     RENDER_QUEUE_URL: { required: true },
-    LAUNCH_TEMPLATE_ID: { required: true },
+    [EnvKey.LaunchTemplateId]: { required: true },
     STAGE: { required: true },
-    MAX_RENDER_INSTANCES: { required: false, default: String(DEFAULT_MAX_RENDER_INSTANCES) },
+    [EnvKey.MaxRenderInstances]: { required: false, default: String(DEFAULT_MAX_RENDER_INSTANCES) },
   });
   const stage: Stage = requireStage(config.STAGE);
-  const envCap = parseNonNegativeInt(config.MAX_RENDER_INSTANCES, DEFAULT_MAX_RENDER_INSTANCES);
+  const envCap = parseNonNegativeInt(config[EnvKey.MaxRenderInstances], DEFAULT_MAX_RENDER_INSTANCES);
   const cloudwatch = new CloudWatchClient({});
   const ec2 = new EC2Client({});
   const sqs = new SQSClient({});
@@ -212,7 +212,7 @@ function getDefaultDeps(): FleetScalerDeps {
       return launchRenderWorker(
         {
           ec2,
-          launchTemplateId: config.LAUNCH_TEMPLATE_ID,
+          launchTemplateId: config[EnvKey.LaunchTemplateId],
           useSpot,
           renderAmiId: renderAmiId ?? "unconfigured",
           stage,

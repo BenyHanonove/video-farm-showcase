@@ -34,7 +34,7 @@ export function buildOtpAuthUri(input: {
 
 // Resolve Cognito public app client ID from env or SSM
 async function resolveClientId(stage: "dev" | "live", region: string): Promise<string> {
-  const fromEnv = process.env["COGNITO_CLIENT_ID"]?.trim();
+  const fromEnv = process.env[EnvKey.CognitoClientId]?.trim();
   if (fromEnv) return fromEnv;
 
   const ssm = new SSMClient({ region });

@@ -3,7 +3,6 @@ export enum EnvKey {
   // Stage & AWS targeting
   Stage = "STAGE",
   AwsRegion = "AWS_REGION",
-  AwsProfile = "AWS_PROFILE",
   AwsAccountId = "AWS_ACCOUNT_ID",
 
   // Admin Cognito credentials & alerts
@@ -11,6 +10,8 @@ export enum EnvKey {
   VfPassword = "VF_PASSWORD",
   UserPoolId = "USER_POOL_ID",
   AlertEmail = "ALERT_EMAIL",
+  BudgetMonthlyUsd = "BUDGET_MONTHLY_USD",
+  CognitoClientId = "COGNITO_CLIENT_ID",
   AllowedEmailsParam = "ALLOWED_EMAILS_PARAM",
 
   // AI provider & models
@@ -31,6 +32,10 @@ export enum EnvKey {
   UserSettingsTableName = "USER_SETTINGS_TABLE_NAME",
   PitchTableName = "PITCH_TABLE_NAME",
   VideoTableName = "VIDEO_TABLE_NAME",
+  YoutubeLinkTableName = "YOUTUBE_LINK_TABLE_NAME",
+  OAuthStateTableName = "OAUTH_STATE_TABLE_NAME",
+  ChannelMetricTableName = "CHANNEL_METRIC_TABLE_NAME",
+  VideoMetricTableName = "VIDEO_METRIC_TABLE_NAME",
   RenderJobTableName = "RENDER_JOB_TABLE_NAME",
   AssetsBucket = "ASSETS_BUCKET",
   DevAssetsBucket = "DEV_ASSETS_BUCKET",
@@ -39,13 +44,16 @@ export enum EnvKey {
   RenderQueueUrl = "RENDER_QUEUE_URL",
   WorkerId = "WORKER_ID",
 
-  // Optional YouTube / OAuth / logging / CI
-  GoogleOAuthClientId = "GOOGLE_OAUTH_CLIENT_ID",
+  // Render fleet settings
+  LaunchTemplateId = "LAUNCH_TEMPLATE_ID",
+  MaxRenderInstances = "MAX_RENDER_INSTANCES",
+  RenderMaxSeconds = "RENDER_MAX_SECONDS",
+  FontFile = "VF_FONT_FILE",
+
+  // Optional YouTube / logging / CI
   YoutubeFixture = "YOUTUBE_FIXTURE",
-  InsightsApiUrl = "INSIGHTS_API_URL",
   LogStacks = "LOG_STACKS",
   GithubRepo = "GITHUB_REPO",
   GithubOwnerId = "GITHUB_OWNER_ID",
   GithubRepoId = "GITHUB_REPO_ID",
-  Ci = "CI",
 }
