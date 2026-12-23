@@ -438,9 +438,11 @@ describe("render worker network, bootstrap and AMI recipe (H6 T6)", () => {
     );
     assert.equal(entry.includes("benjamin"), false);
     assert.equal(consts.includes("benjamin"), false);
-    assert.match(consts, /vfworker/);
-    assert.match(consts, /sha256sum -c/);
-    assert.match(consts, /EnvironmentFile=\/etc\/vf-worker\.env/);
+    const setup = readFileSync(join(REPO_ROOT, "scripts/buildRenderAmi/setup.sh"), "utf8");
+    assert.equal(setup.includes("benjamin"), false);
+    assert.match(setup, /vfworker/);
+    assert.match(setup, /sha256sum -c/);
+    assert.match(setup, /EnvironmentFile=\/etc\/vf-worker\.env/);
 
     const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
       scripts?: Record<string, string>;

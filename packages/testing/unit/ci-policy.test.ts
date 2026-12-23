@@ -347,6 +347,14 @@ describe("CI deploy policy and permissions boundary", () => {
     });
   }
 
+  it("deploy roles may publish the render worker to their stage bucket", () => {
+    for (const stage of ["dev", "live"] as const) {
+      const s3 = buildDeployStatements(ACCOUNT_ID, REGION, stage).find((s) => s.Sid === "ScopedS3Buckets");
+      assert.ok(toList(s3?.Action).includes("s3:PutObject"));
+      assert.ok(toList(s3?.Resource).includes(`arn:aws:s3:::vf-${stage}-assets-${ACCOUNT_ID}/*`));
+    }
+  });
+
   it("dev statements never reference live names", () => {
     const devText = JSON.stringify(buildDeployStatements(ACCOUNT_ID, REGION, "dev"));
     assert.equal(devText.includes("vf-live"), false, "dev policy must not reference vf-live");

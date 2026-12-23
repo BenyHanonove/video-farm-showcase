@@ -1,6 +1,7 @@
 // Node built-in test runner and assertions
 import { describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 // Worker and fleet helpers under test
 import { TimeoutError } from "@vf/runtime";
@@ -1248,5 +1249,16 @@ describe("render hard deadline", () => {
     } finally {
       dispose();
     }
+  });
+});
+
+describe("render worker IAM policy", () => {
+  it("reads work/ and the worker bundle, writes only render output", () => {
+    // Read as source: importing the infra file would pull SST globals into type-check
+    const source = readFileSync("services/production/infra/render.infrastructure.ts", "utf8");
+    const policy = source.slice(source.indexOf("function buildWorkerPolicy"), source.indexOf("function createRenderFleetInfrastructure"));
+    const s3Resources = [...policy.matchAll(/arn:aws:s3:::\$\{bucket\}\/([^`]*)`/g)].map((m) => m[1]);
+    assert.deepEqual(s3Resources, ["work/*", "worker/*", "videos/*/*/render/*"]);
+    assert.deepEqual(policy.match(/s3:\w+/g), ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"]);
   });
 });

@@ -46,16 +46,17 @@ If absent, the fleet falls back to on-demand and logs a warning naming `AuthFail
 
 ## Worker Bundle & AMI Build
 
-1. Build the worker bundle locally:
-   ```bash
-   npm run build:render-worker
-   ```
-   This outputs `dist/render-worker/main.mjs` and prints its SHA-256 hash.
-2. Print the stage-specific AMI build checklist:
-   ```bash
-   AWS_PROFILE=<profile> AWS_REGION=eu-west-1 npx tsx scripts/buildRenderAmi/index.ts --stage <dev|live>
-   ```
-3. Store the resulting AMI ID **separately per stage** in `/vf/<stage>/production/render-ami-id`.
+- The AMI holds only Node 24, ffmpeg + ffprobe, `DejaVuSans.ttf`, user `vfworker` and the systemd unit. Versions and checksums are pinned at the top of `scripts/buildRenderAmi/setup.sh`.
+- Every deploy publishes the worker to `s3://<assets bucket>/worker/main.mjs`; each instance downloads it at boot, so code changes need no new AMI.
+
+Build the AMI once (and again only when `setup.sh` changes):
+
+1. EC2, Launch instance: Amazon Linux 2023 arm64, `c7g.medium`, default VPC, no key pair, "User data" = contents of `scripts/buildRenderAmi/setup.sh`.
+2. Wait until the instance stops by itself. If it keeps running, setup failed: read the system log for `VF SETUP FAILED`.
+3. Create an image from the stopped instance; when it is `available`, terminate the instance.
+4. Store the AMI ID per stage: `aws ssm put-parameter --name /vf/<stage>/production/render-ami-id --type String --overwrite --value ami-...`
+
+`npx tsx scripts/buildRenderAmi/index.ts --stage <dev|live>` prints the same steps.
 
 ## Dev IAM Verification (`F64`)
 
@@ -65,4 +66,4 @@ After the first `dev` deploy, run:
 AWS_PROFILE=<profile> npm run verify:fleet-iam -- --stage dev
 ```
 
-Paste the resulting Markdown table and `AWSServiceRoleForEC2Spot` status line into `docs/superpowers/plans/2026-12-20-H0-master-status.md` (Section 6 Update log). Any `FAIL` row reopens H6 Task 5.
+It prints a Markdown table and the `AWSServiceRoleForEC2Spot` status. Any `FAIL` row must be fixed before rendering.

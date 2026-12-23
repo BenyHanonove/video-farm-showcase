@@ -19,7 +19,7 @@ export interface RenderUserDataInput {
   videoTable: string;
 }
 
-// Render the EC2 userData bash script writing /etc/vf-worker.env and starting vf-worker
+// Render the EC2 userData bash script writing /etc/vf-worker.env, fetching the worker and starting it
 export function buildUserData(input: RenderUserDataInput): string {
   const stage = assertSafeEnvValue("STAGE", input.stage);
   const region = assertSafeEnvValue("AWS_REGION", input.region);
@@ -43,6 +43,8 @@ export function buildUserData(input: RenderUserDataInput): string {
     "EOF",
     "chown vfworker:vfworker /etc/vf-worker.env",
     "chmod 0640 /etc/vf-worker.env",
+    // Latest published worker; code changes need no new AMI
+    `aws s3 cp s3://${bucket}/worker/main.mjs /opt/vf-worker/main.mjs --region ${region}`,
     "systemctl start vf-worker",
     "",
   ].join("\n");

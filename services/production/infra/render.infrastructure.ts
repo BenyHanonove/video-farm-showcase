@@ -29,7 +29,7 @@ export function buildWorkerPolicy(
       {
         Effect: "Allow" as const,
         Action: ["s3:GetObject"],
-        Resource: `arn:aws:s3:::${bucket}/work/*`,
+        Resource: [`arn:aws:s3:::${bucket}/work/*`, `arn:aws:s3:::${bucket}/worker/*`],
       },
       {
         Effect: "Allow" as const,

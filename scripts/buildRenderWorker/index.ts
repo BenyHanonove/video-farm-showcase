@@ -18,6 +18,8 @@ execFileSync(
     "--platform=node",
     "--format=esm",
     "--target=node24",
+    // Bundled CommonJS dependencies (AWS SDK) need require() inside the ESM output
+    "--banner:js=import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
     `--outfile=${outFile}`,
   ],
   { stdio: "inherit" },

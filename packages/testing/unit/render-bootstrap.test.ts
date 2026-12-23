@@ -1,6 +1,8 @@
 // Node built-in test runner and assertions
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
 
 // Pure userData builder under test
 import { buildUserData } from "@vf/production/infra/renderUserData.infrastructure";
@@ -34,9 +36,46 @@ describe("render worker userData (H6 T6)", () => {
     }
   });
 
+  it("downloads the latest worker before starting it", () => {
+    const script = buildUserData(base);
+    const copy = script.indexOf(`aws s3 cp s3://${base.bucket}/worker/main.mjs /opt/vf-worker/main.mjs`);
+    assert.ok(copy > 0, "missing worker download");
+    assert.ok(copy < script.indexOf("systemctl start vf-worker"));
+  });
+
   it("rejects shell metacharacters or spaces in any input", () => {
     for (const bad of ["bucket;id", "bucket$(whoami)", "bucket name"]) {
       assert.throws(() => buildUserData({ ...base, bucket: bad }), /unsafe/i);
     }
+  });
+});
+
+describe("render AMI setup.sh", () => {
+  const path = "scripts/buildRenderAmi/setup.sh";
+
+  it("fits EC2 user data, pins checksums and shuts down only on success", () => {
+    const script = readFileSync(path, "utf8");
+    assert.ok(statSync(path).size < 16 * 1024);
+    assert.match(script, /^set -euo pipefail$/m);
+    assert.match(script, /trap .*FAILED.* ERR/);
+    assert.match(script, /^NODE_SHA256=[0-9a-f]{64}$/m);
+    assert.match(script, /^FFMPEG_SHA256=[0-9a-f]{64}$/m);
+    assert.match(script, /^ExecStopPost=\+\/sbin\/shutdown -h now$/m);
+    assert.match(script, /^StandardOutput=journal\+console$/m);
+    assert.match(script, /ffprobe/);
+    assert.equal(script.trimEnd().split("\n").at(-1), "shutdown -h now");
+    assert.doesNotMatch(script, /trap .*shutdown/);
+  });
+});
+
+describe("render worker bundle", () => {
+  it("boots under plain node (exits EX_CONFIG without env)", () => {
+    execFileSync("npm", ["run", "build:render-worker"], { stdio: "ignore" });
+    const res = spawnSync(process.execPath, ["dist/render-worker/main.mjs"], {
+      env: { PATH: process.env.PATH },
+      encoding: "utf8",
+      timeout: 20_000,
+    });
+    assert.equal(res.status, 78, res.stderr.slice(-2000));
   });
 });

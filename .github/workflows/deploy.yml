@@ -81,6 +81,11 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_DEV }}
           aws-region: eu-west-1
       - run: npm run deploy:stage -- --stage dev
+      - name: Publish render worker
+        run: |
+          npm run build:render-worker
+          bucket="$(aws ssm get-parameter --name /vf/dev/assets/bucket --query Parameter.Value --output text)"
+          aws s3 cp dist/render-worker/main.mjs "s3://$bucket/worker/main.mjs"
       - run: npm run clean:dev && npm run seed:dev
       - run: npm run test:e2e -- --stage dev
 
@@ -111,3 +116,8 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_LIVE }}
           aws-region: eu-west-1
       - run: npm run deploy:stage -- --stage live
+      - name: Publish render worker
+        run: |
+          npm run build:render-worker
+          bucket="$(aws ssm get-parameter --name /vf/live/assets/bucket --query Parameter.Value --output text)"
+          aws s3 cp dist/render-worker/main.mjs "s3://$bucket/worker/main.mjs"

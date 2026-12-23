@@ -115,6 +115,19 @@ describe("GitHub Actions workflow security guards", () => {
     }
   });
 
+  it("both deploy jobs publish the render worker after deploying", () => {
+    const { jobs } = splitWorkflowJobs(readWorkflow("deploy.yml"));
+    for (const stage of ["dev", "live"]) {
+      const job = jobs[`deploy-${stage}`]!;
+      const deploy = job.indexOf(`npm run deploy:stage -- --stage ${stage}`);
+      const build = job.indexOf("npm run build:render-worker");
+      assert.ok(deploy > 0 && build > deploy, `deploy-${stage} must build the worker after deploy`);
+      assert.ok(job.includes(`--name /vf/${stage}/assets/bucket`));
+      assert.match(job, /aws s3 cp dist\/render-worker\/main\.mjs "s3:\/\/\$bucket\/worker\/main\.mjs"/);
+    }
+    assert.ok(jobs["deploy-dev"]!.indexOf("worker/main.mjs") < jobs["deploy-dev"]!.indexOf("npm run test:e2e"));
+  });
+
   it("deploy-live passes ALERT_EMAIL", () => {
     const { jobs } = splitWorkflowJobs(readWorkflow("deploy.yml"));
     assert.ok(jobs["deploy-live"], "expected deploy-live job");

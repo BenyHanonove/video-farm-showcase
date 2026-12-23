@@ -10,6 +10,7 @@ import {
   isStaleEphemeralE2eUser,
   assertDevStage,
   emptyDevTable,
+  emptyDevBucket,
 } from "@vf/testing/pipeline/cleanDev.script";
 import { isTokenExpired, parseCliArgs } from "@vf/testing/cli/vf.cli";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/index";
@@ -19,6 +20,7 @@ import { storeDriveRefreshToken } from "@vf/scripts/linkDrive/index";
 import type { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import type { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import type { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
+import type { S3Client } from "@aws-sdk/client-s3";
 
 describe("clean-dev guards", () => {
   it("allows only VF-Dev-* tables and exact vf-dev-assets-<accountId> bucket", () => {
@@ -30,6 +32,18 @@ describe("clean-dev guards", () => {
     assert.equal(isDevBucketName("vf-dev-assets-999999999999", "123456789012"), false);
     assert.equal(isDevBucketName("vf-dev-assets-123456789012-evil", "123456789012"), false);
     assert.equal(isDevBucketName("vf-live-assets-123456789012", "123456789012"), false);
+  });
+
+  it("keeps the published render worker when emptying the dev bucket", async () => {
+    const deleted: string[] = [];
+    const s3 = {
+      send: async (cmd: { input: { Delete?: { Objects: { Key: string }[] } } }) => {
+        if (cmd.input.Delete) deleted.push(...cmd.input.Delete.Objects.map((o) => o.Key));
+        return { Contents: [{ Key: "work/a" }, { Key: "worker/main.mjs" }] };
+      },
+    } as object as S3Client;
+    await emptyDevBucket(s3, "vf-dev-assets-123456789012", "123456789012");
+    assert.deepEqual(deleted, ["work/a"]);
   });
 
   it("refuses non-dev stages", () => {

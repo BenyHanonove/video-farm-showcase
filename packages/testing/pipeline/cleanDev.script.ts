@@ -165,7 +165,10 @@ export async function emptyDevBucket(
     const list = await s3.send(
       new ListObjectsV2Command({ Bucket: bucketName, ContinuationToken: token }),
     );
-    const keys = (list.Contents ?? []).map((o) => o.Key).filter((k): k is string => Boolean(k));
+    // worker/ holds the published render worker that instances download at boot
+    const keys = (list.Contents ?? [])
+      .map((o) => o.Key)
+      .filter((k): k is string => k !== undefined && !k.startsWith("worker/"));
     if (keys.length > 0) {
       await s3.send(
         new DeleteObjectsCommand({
