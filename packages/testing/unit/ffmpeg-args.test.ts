@@ -80,7 +80,7 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
     }
   });
 
-  it("sets hardened input flags and clamps duration to 1..120", () => {
+  it("sets hardened input flags and never cuts long narration", () => {
     const plan = buildFfmpegArgs({
       imagePath: "/tmp/vf/1.png",
       audioPath: "/tmp/vf/1.mp3",
@@ -96,10 +96,14 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
     const firstI = plan.args.indexOf("-i");
     assert.ok(img2Idx >= 0 && firstI > img2Idx && plan.args[img2Idx + 1] === "image2");
     const tIdx = plan.args.indexOf("-t");
-    assert.equal(plan.args[tIdx + 1], "120");
+    assert.equal(plan.args[tIdx + 1], "500");
     const d0 = buildFfmpegArgs({ imagePath: "/tmp/1.png", audioPath: "/tmp/1.mp3", outputPath: "/tmp/1.mp4", durationSec: 0 }).args;
     assert.equal(d0[d0.indexOf("-t") + 1], "1");
-    const dNan = buildFfmpegArgs({ imagePath: "/tmp/1.png", audioPath: "/tmp/1.mp3", outputPath: "/tmp/1.mp4", durationSec: Number.NaN }).args;
-    assert.equal(dNan[dNan.indexOf("-t") + 1], "1");
+    for (const durationSec of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(
+        () => buildFfmpegArgs({ imagePath: "/tmp/1.png", audioPath: "/tmp/1.mp3", outputPath: "/tmp/1.mp4", durationSec }),
+        /duration/,
+      );
+    }
   });
 });

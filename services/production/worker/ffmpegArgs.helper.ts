@@ -51,9 +51,11 @@ export function buildFfmpegArgs(input: {
   textFilePath?: string;
   fontFile?: string;
 }): FfmpegScenePlan {
-  const safeDuration = Number.isFinite(input.durationSec)
-    ? Math.min(120, Math.max(1, input.durationSec))
-    : 1;
+  // No upper bound: narration must never be cut (the render deadline bounds runaway jobs)
+  if (!Number.isFinite(input.durationSec)) {
+    throw new Error(`Validation: scene duration is not finite: ${input.durationSec}`);
+  }
+  const safeDuration = Math.max(1, input.durationSec);
   const frames = Math.max(1, Math.round(safeDuration * 30));
   const filters = [
     "scale=1920:1080:force_original_aspect_ratio=increase",
