@@ -36,12 +36,12 @@ Every `Effect: "Allow"` statement in `buildDeployStatements` that uses `Resource
 
 Note also that `ScopedApiGatewayV2` uses `arn:aws:apigateway:<region>::/*` because AWS assigns random HTTP API IDs at creation time (compensated by stage-scoped Lambda invoke permissions and live `protect: true`), and `ScopedS3Buckets` / `ScopedSsmParameters` temporarily allow `sst-state-*`, `sst-asset-*`, and `/sst/*` until the owner confirms exact SST v4 key prefixes below.
 
-**Live admin user:** `deploy-live` creates the admin from the `LIVE_ENV` secret, so `gha-vf-live` holds `cognito-idp:AdminCreateUser`, `AdminSetUserPassword`, `AdminAddUserToGroup` and `AdminDeleteUser` on live-tagged pools (`ScopedLiveCognitoAdminUser`). Anyone who can push to `main` can reach the live admin user: reset its password, delete it, or add another admin. A required reviewer on the `production` environment does not contain this, because it gates only `deploy-live`. Two other jobs in `deploy.yml` run code from `main` without production approval:
+**Live admin user:** `deploy-live` creates the admin from the `LIVE_ENV` secret, so `gha-vf-live` holds `cognito-idp:AdminCreateUser`, `AdminSetUserPassword`, `AdminAddUserToGroup` and `AdminDeleteUser` on live-tagged pools (`ScopedLiveCognitoAdminUser`). Anyone who can push to `main` can reach the live admin user: reset its password, delete it, or add another admin. No approval step contains this today: `production` has no required reviewer and `main` has no branch protection. Besides `deploy-live`, two other jobs in `deploy.yml` run code from `main`:
 
 - `deploy-dev`: `UnscopedCognitoUserPoolIaC` lets `gha-vf-dev` call `TagResource` and `UpdateUserPool` on any pool, so it can retag the live pool `vf:stage = dev`, after which `ScopedDevCognitoE2eUsers` grants it these same Admin actions. The stage tag is not a hard boundary.
 - `bootstrap-ci`: it has no environment, and `gha-vf-bootstrap` can rewrite the `gha-vf-*` role policies from whatever `ciPolicy.utils.ts` is on `main`.
 
-The real control is branch protection on `main` (required status check and CODEOWNERS review), which must be configured by the owner. The required reviewer on `production` must also be configured by the owner, and only adds approval before `deploy-live` (Owner checklist, step 3).
+**What GitHub protects today:** neither a required reviewer on `production` nor branch protection on `main` exists, and on a private repository on GitHub Free both are unavailable. Without GitHub Pro (or a public repository), any push to `main` can reset, delete or add the live admin user with no approval; the owner must accept that or upgrade. On a private repository, Pro adds branch protection, but a required reviewer also needs a public repository (Pro and Team do not include it). Branch protection on `main` (required status check and CODEOWNERS review) is the control that covers all three jobs; a required reviewer would only add approval before `deploy-live`.
 
 ## Owner checklist
 
@@ -65,11 +65,10 @@ Execute these steps in order using your own local admin AWS profile (never from 
    - `AWS_ROLE_DEV` = printed `gha-vf-dev` role ARN
    - `AWS_ROLE_LIVE` = printed `gha-vf-live` role ARN
    - Remove legacy `E2E_EMAIL` / `E2E_PASSWORD` repository secrets if previously created; scope any future dev-only secrets strictly to the `dev` GitHub environment.
-3. **Configure GitHub environments and branch protection:**
-   - Environment `production`: add the secret `LIVE_ENV` (live configuration, including `ALERT_EMAIL`; see [RUNBOOK](RUNBOOK.md)).
-   - Environment `dev`: Deployment branches = **Selected branches -> `main` only**; no required reviewers.
-   - Environment `production`: Deployment branches = **Selected branches -> `main` only**; required reviewers = owner ("prevent self-review" off).
-   - Branch protection on `main`: require status check `CI / verify` and CODEOWNERS review (`.github/CODEOWNERS`).
+3. **Add the live secret, and configure protection where the plan allows it:**
+   - `LIVE_ENV` (live configuration, including `ALERT_EMAIL`; see [RUNBOOK](RUNBOOK.md)): if the GitHub plan supports environment secrets, add `LIVE_ENV` to the `production` environment; otherwise add it as a repository secret named `LIVE_ENV` (`secrets.LIVE_ENV` resolves with no workflow change), at the cost that a workflow on any pushed branch can read it.
+   - Not available on a private repository on GitHub Free: environments `dev` and `production` with Deployment branches = **Selected branches -> `main` only** (needs Pro), and branch protection on `main` requiring status check `CI / verify` and CODEOWNERS review, `.github/CODEOWNERS` (needs Pro). Configure both after an upgrade.
+   - Required reviewers = owner on `production` ("prevent self-review" off), none on `dev`: needs a public repository.
 4. **First dev deploy (validates SST v4 + permissions boundary end-to-end):**
    - Merge hardening changes to `main` or run locally with your admin profile first to verify `vf-core` tags the dev Cognito pool (`vf:stage=dev`) and `npm run deploy:stage -- --stage dev` succeeds.
    - Then trigger a `main` push / workflow run to verify `deploy-dev` succeeds under `gha-vf-dev`.

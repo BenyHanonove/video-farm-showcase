@@ -42,9 +42,8 @@ npm run pipeline
 ## Manual Steps (Owner Checklist)
 
 1. **OWNER ACTION — GitHub repo & environments**:
-   - Configure `dev` and `production` environments with **deployment branches = `main` only**.
-   - Configure `production` with yourself as required reviewer ("prevent self-review" off); leave `dev` without required reviewers.
-   - Enable branch protection on `main` requiring `CI / verify` and CODEOWNERS review.
+   - No required reviewer or branch protection exists, and a private repository on GitHub Free offers neither. Without GitHub Pro (or a public repository), any push to `main` can reset, delete or add the live admin user with no approval; the owner must accept that or upgrade. On a private repository, Pro adds branch protection, but a required reviewer also needs a public repository (Pro and Team do not include it).
+   - Where the plan allows it: `dev` and `production` environments with **deployment branches = `main` only**; branch protection on `main` requiring `CI / verify` and CODEOWNERS review; on a public repository, yourself as required reviewer on `production` ("prevent self-review" off), none on `dev`.
    - Scope any `dev`-only secrets to the `dev` environment rather than the repository level.
    - Rollback policy: never roll back by dispatching an old SHA; rollback is always a forward-fix (or `git revert`) commit merged to `main`.
 2. **OWNER ACTION — CI/CD OIDC bootstrap & variables**:
@@ -52,7 +51,7 @@ npm run pipeline
    AWS_PROFILE=<your-admin-profile> AWS_REGION=eu-west-1 GITHUB_REPO=<owner/repo> AWS_ACCOUNT_ID=<account-id> \
      npx tsx scripts/bootstrapCi/index.ts
    ```
-   - Save printed `AWS_ROLE_DEV` (`gha-vf-dev`) and `AWS_ROLE_LIVE` (`gha-vf-live`) as GitHub repository variables. Live configuration, including `ALERT_EMAIL` (AWS Budget and CloudWatch alarm notifications), comes from the `LIVE_ENV` secret of the `production` environment (see [docs/RUNBOOK.md](docs/RUNBOOK.md)); on `live`, the pipeline also does the manual steps 3 and 5 below, except MFA enrollment and OAuth secrets.
+   - Save printed `AWS_ROLE_DEV` (`gha-vf-dev`) and `AWS_ROLE_LIVE` (`gha-vf-live`) as GitHub repository variables. Live configuration, including `ALERT_EMAIL` (AWS Budget and CloudWatch alarm notifications), comes from the `LIVE_ENV` secret (see [docs/RUNBOOK.md](docs/RUNBOOK.md); if the GitHub plan supports environment secrets, add `LIVE_ENV` to the `production` environment; otherwise add it as a repository secret named `LIVE_ENV` (`secrets.LIVE_ENV` resolves with no workflow change), at the cost that a workflow on any pushed branch can read it); on `live`, the pipeline also does the manual steps 3 and 5 below, except MFA enrollment and OAuth secrets.
    - No `E2E_EMAIL` or `E2E_PASSWORD` secrets are needed: dev lifecycle tests create ephemeral `e2e-*@example.com` Cognito users, temporarily append them to `/vf/dev/auth/allowed-emails`, and delete them plus restore the allowlist in teardown (`npm run clean:dev` also sweeps any stale ephemeral users older than 1 hour).
    - After the first bootstrap, verify that manually dispatching `deploy.yml` from a non-`main` branch cannot assume `gha-vf-dev` or `gha-vf-live` (see [docs/CI-IAM.md](docs/CI-IAM.md)).
 3. **OWNER ACTION — Create single admin user & enroll TOTP MFA (per stage, after `vf-core` deploys)**:
