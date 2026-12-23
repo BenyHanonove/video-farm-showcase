@@ -2,7 +2,7 @@
 import * as aws from "@pulumi/aws";
 
 // Shared config loader and stage type
-import { loadConfig, type Stage } from "@vf/shared";
+import { EnvKey, loadConfig, type Stage } from "@vf/shared";
 
 // Core SNS topic policy builder
 import { buildTopicPolicy } from "@vf/core/infra/budgetSettings.infrastructure";
@@ -10,8 +10,8 @@ import { buildTopicPolicy } from "@vf/core/infra/budgetSettings.infrastructure";
 // Provision shared vf-alerts SNS topic, ALERT_EMAIL subscription (required on live), and SSM param
 export function createAlarmsInfrastructure(stage: Stage, accountId: string) {
   // Require ALERT_EMAIL on live so alert topics never deploy with zero subscribers
-  const { ALERT_EMAIL } = loadConfig(process.env, {
-    ALERT_EMAIL: { required: stage === "live" },
+  const { [EnvKey.AlertEmail]: ALERT_EMAIL } = loadConfig(process.env, {
+    [EnvKey.AlertEmail]: { required: stage === "live" },
   });
   const alertEmail = ALERT_EMAIL.trim();
 
