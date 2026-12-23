@@ -2,13 +2,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Worker ffmpeg helpers under test
 import { buildFfmpegArgs } from "@vf/production/worker/ffmpegArgs.helper";
-import { runFfmpeg } from "@vf/production/worker/worker.handler";
+import { probeDurationSec, runFfmpeg } from "@vf/production/worker/worker.handler";
 
 function hasFfmpeg(): boolean {
   try {
@@ -92,5 +92,28 @@ describe("real ffmpeg overlay rendering (H6 T1)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("probeDurationSec", () => {
+  // Fake ffprobe: a shell script that prints a fixed line
+  async function probeWith(output: string): Promise<number> {
+    const dir = mkdtempSync(join(tmpdir(), "vf-probe-test-"));
+    try {
+      const cmd = join(dir, "ffprobe.sh");
+      writeFileSync(cmd, `#!/bin/sh\necho ${output}\n`, "utf8");
+      chmodSync(cmd, 0o755);
+      return await probeDurationSec(join(dir, "1.mp3"), { cmd, signal: new AbortController().signal, timeoutMs: 10_000 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("returns the printed duration", async () => {
+    assert.equal(await probeWith("7.42"), 7.42);
+  });
+
+  it("rejects when ffprobe prints no usable duration", async () => {
+    await assert.rejects(() => probeWith("N/A"), /duration/);
   });
 });

@@ -78,8 +78,8 @@ export interface RunFfmpegOptions {
 
 const MAX_STDERR_BYTES = 4096;
 
-// Run FFmpeg (or another command in tests) with isolated env, bounded stderr, and timeout enforcement
-export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void> {
+// Run FFmpeg (or ffprobe, or a test command) with isolated env, bounded output, and timeout enforcement; resolves stdout
+export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<string> {
   const cmd = opts.cmd ?? "ffmpeg";
   const killGraceMs = opts.killGraceMs ?? KILL_GRACE_MS;
 
@@ -90,12 +90,16 @@ export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void>
 
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, {
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
       env: {
         PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
         HOME: opts.workDir ?? tmpdir(),
         LANG: "C.UTF-8",
       },
+    });
+    let stdoutBuf = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdoutBuf = (stdoutBuf + chunk.toString("utf8")).slice(-MAX_STDERR_BYTES);
     });
     let stderrBuf = "";
     child.stderr?.on("data", (chunk: Buffer) => {
@@ -149,7 +153,7 @@ export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void>
       cleanup();
       if (settled) return;
       settled = true;
-      if (code === 0) resolve();
+      if (code === 0) resolve(stdoutBuf);
       else {
         const tail = stderrBuf.trim();
         reject(new Error(tail ? `${cmd} exited with code ${code}: ${tail}` : `${cmd} exited with code ${code}`));
@@ -163,6 +167,22 @@ export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<void>
       reject(err);
     });
   });
+}
+
+// Read the real media duration; the manifest value is only an estimate from the MP3 size
+export async function probeDurationSec(
+  path: string,
+  opts: { cmd?: string; signal: AbortSignal; timeoutMs: number },
+): Promise<number> {
+  const out = await runFfmpeg(
+    ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+    { ...opts, cmd: opts.cmd ?? "ffprobe" },
+  );
+  const seconds = Number.parseFloat(out.trim());
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    throw new Error(`Validation: ffprobe returned no usable duration for ${path}`);
+  }
+  return seconds;
 }
 
 // Poll IMDSv2 for a 2-minute EC2 Spot interruption notice every 5s; returns a stop function
@@ -489,11 +509,12 @@ function startWorker(): void {
         writeFileSync(imgPath, Buffer.from(imgBytes));
         writeFileSync(audPath, Buffer.from(audBytes));
 
+        const durationSec = await probeDurationSec(audPath, { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal });
         const plan = buildFfmpegArgs({
           imagePath: imgPath,
           audioPath: audPath,
           outputPath: clipPath,
-          durationSec: scene.durationSec,
+          durationSec,
           overlayText: scene.overlayText,
           textFilePath: usableFont ? textPath : undefined,
           fontFile: usableFont,
