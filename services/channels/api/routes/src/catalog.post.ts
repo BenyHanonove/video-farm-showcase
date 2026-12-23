@@ -11,9 +11,9 @@ import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition }
 // Channels DTO contracts
 import { CatalogModelDtoSchema, SaveCatalogModelRequestSchema } from "@vf/channels/domain/catalog/catalog.schema";
 
-// PUT /models/catalog — add or update a model in the caller's catalog
-export const saveCatalogPutRoute: RouteDefinition = {
-  method: "PUT",
+// POST /models/catalog — create or update a model in the caller's catalog
+export const saveCatalogPostRoute: RouteDefinition = {
+  method: "POST",
   path: "/models/catalog",
   async handler({ event, invoker, ctx }) {
     const parsed = parseJsonBody(event.body);

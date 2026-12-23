@@ -7,7 +7,7 @@ import { DynamoWriteModel, type DynamoWriteClient } from "@vf/runtime";
 // Domain DTO and input types
 import type { CatalogModelDto, ValidatedCatalogModel } from "@vf/channels/domain/catalog/catalog.schema";
 
-// Upsert the caller's catalog model in one write, keeping the original createdAt
+// Upsert the caller's catalog model in one write, keeping createdAt and refusing a capability change
 export async function putCatalogModel(
   writeClient: DynamoWriteClient,
   tableName: string,
@@ -20,6 +20,7 @@ export async function putCatalogModel(
     {
       UpdateExpression:
         "SET #name = :name, capability = :capability, enabled = :enabled, createdAt = if_not_exists(createdAt, :now)",
+      ConditionExpression: "attribute_not_exists(modelId) OR capability = :capability",
       ExpressionAttributeNames: { "#name": "name" },
       ExpressionAttributeValues: {
         ":name": input.name,
@@ -30,7 +31,11 @@ export async function putCatalogModel(
       ReturnValues: "ALL_NEW",
     },
   );
-  if (!res.ok) return res;
+  if (!res.ok) {
+    return res.error.type === "Conflict"
+      ? err("Conflict", `Model "${input.modelId}" already exists with another capability`)
+      : res;
+  }
   if (res.data === null) return err("Upstream", "Catalog model was not returned after saving");
   const { owner: _owner, ...dto } = res.data;
   void _owner;

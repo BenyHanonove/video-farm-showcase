@@ -18,7 +18,7 @@ const PROTECTED_ROUTES = [
   "GET /channels/{id}/models",
   "GET /models",
   "GET /models/catalog",
-  "PUT /models/catalog",
+  "POST /models/catalog",
   "GET /me/models",
   "PUT /me/models",
   "GET /me/openrouter-key",

@@ -107,6 +107,13 @@ describe("resolveUserModel", () => {
     assertDisabled(await resolveUserModel(client, TABLES, "owner-a", "script"), "vendor/text");
   });
 
+  it("never serves a step with a model of another capability", async () => {
+    select("owner-a", "imageModelId", "vendor/voice");
+    rows.set("catalog|owner-a|vendor/voice", { owner: "owner-a", modelId: "vendor/voice", name: "n", capability: "speech", enabled: true, createdAt: 1 });
+    const res = await resolveUserModel(client, TABLES, "owner-a", "image");
+    assert.equal(!res.ok && res.error.type, "Validation");
+  });
+
   it("a selection missing from the caller's own catalog returns Validation naming the model", async () => {
     select("owner-a", "textModelId", "vendor/text");
     rows.delete("catalog|owner-a|vendor/text");

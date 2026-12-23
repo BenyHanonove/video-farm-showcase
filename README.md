@@ -75,7 +75,7 @@ npm run pipeline
      aws ssm put-parameter --profile <your-admin-profile> --region eu-west-1 --type SecureString --overwrite \
        --name /vf/<stage>/openrouter/api-key --value "<your-openrouter-key>"
      ```
-   - To use your own key and models instead, call `PUT /me/openrouter-key` (`DELETE` removes it), `PUT /models/catalog` and `PUT /me/models`; they are stored in AWS and need no deploy.
+   - To use your own key and models instead, call `PUT /me/openrouter-key` (`DELETE` removes it), `POST /models/catalog` and `PUT /me/models`; they are stored in AWS and need no deploy.
    - To set stage-wide defaults, supply a JSON file mapping all 11 pipeline steps to non-mock `openrouter` models and apply it with:
      ```bash
      AWS_REGION=eu-west-1 npx tsx scripts/setModelDefaults/index.ts --stage live --file <live-defaults.json>

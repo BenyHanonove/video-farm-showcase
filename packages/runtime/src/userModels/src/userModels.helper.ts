@@ -38,5 +38,8 @@ export async function resolveUserModel(
   if (!entry.data?.enabled) {
     return err("Validation", `Selected model "${modelId}" is missing from your catalog or disabled`);
   }
+  if (entry.data.capability !== capabilityForStep(step)) {
+    return err("Validation", `Selected model "${modelId}" is a ${entry.data.capability} model and cannot serve step ${step}`);
+  }
   return ok({ provider: "openrouter", model: modelId, params: {} });
 }

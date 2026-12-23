@@ -92,10 +92,10 @@ unset OPENROUTER_KEY
 Both calls must return `200`, and the second must show `configured: true`. An access error on either points at KMS or the boundary.
 
 **Common cases.**
-- A step or `GET /channels/{id}/models` fails with `Selected model "..." is missing from your catalog or disabled`: re-enable it with `PUT /models/catalog`, or select another with `PUT /me/models`.
+- A step or `GET /channels/{id}/models` fails with `Selected model "..." is missing from your catalog or disabled`: re-enable it with `POST /models/catalog`, or select another with `PUT /me/models`.
 - A `voice` step fails after changing the speech model: the model probably does not support the channel's `voiceId` (default `onyx`). Change the voice in the bible or select another model.
 - A replaced or compromised user key: revoke it at OpenRouter, then `PUT` the new one. Warm Lambdas may use the old one for up to 5 minutes.
-- `GET /models` and the channel override do not list image-only or speech models (this predates the catalog); add those through `PUT /models/catalog`.
+- `GET /models` and the channel override do not list image-only or speech models (this predates the catalog); add those through `POST /models/catalog`.
 
 ## Auth Lockout (`PreAuthentication failed`)
 

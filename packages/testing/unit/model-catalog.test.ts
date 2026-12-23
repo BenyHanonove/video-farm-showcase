@@ -25,6 +25,7 @@ interface SentCommand {
     UpdateExpression?: string;
     ExpressionAttributeValues?: Record<string, string | number | boolean>;
     KeyConditionExpression?: string;
+    ConditionExpression?: string;
   };
 }
 
@@ -85,6 +86,20 @@ describe("model catalog repositories", () => {
     if (!res.ok) assert.fail(res.error.message);
     assert.equal(res.data.createdAt, 100);
     assert.equal(res.data.enabled, false);
+  });
+
+  it("a saved model's capability can never change", async () => {
+    const { sent, client } = fakeTable();
+    await putCatalogModel(client, "VF-ModelCatalog", input, ctx);
+    assert.equal(sent[0]!.input.ConditionExpression, "attribute_not_exists(modelId) OR capability = :capability");
+
+    const refuse: DynamoWriteClient = {
+      async send() {
+        throw Object.assign(new Error("failed"), { name: "ConditionalCheckFailedException" });
+      },
+    };
+    const res = await putCatalogModel(refuse, "VF-ModelCatalog", input, ctx);
+    assert.equal(!res.ok && res.error.type, "Conflict");
   });
 
   it("list returns only the caller's rows without owner", async () => {
@@ -192,7 +207,7 @@ describe("model catalog routes", () => {
       },
     }) as never;
 
-  it("serves GET and PUT /models/catalog", async () => {
+  it("serves GET and POST /models/catalog", async () => {
     const ops: string[] = [];
     const dto = { modelId: "vendor/model:free", name: "Free", capability: "text", enabled: true, createdAt: 100 };
     const handler = createChannelsApiHandler(
@@ -205,8 +220,8 @@ describe("model catalog routes", () => {
       "dev",
     );
     assert.equal((await handler(event("GET"))).statusCode, 200);
-    assert.equal((await handler(event("PUT", { modelId: dto.modelId, capability: "text" }))).statusCode, 200);
-    assert.equal((await handler(event("PUT", { modelId: dto.modelId, capability: "text", userId: "x" }))).statusCode, 400);
+    assert.equal((await handler(event("POST", { modelId: dto.modelId, capability: "text" }))).statusCode, 200);
+    assert.equal((await handler(event("POST", { modelId: dto.modelId, capability: "text", userId: "x" }))).statusCode, 400);
     assert.deepEqual(ops, ["channels.query.catalog", "channels.command.saveCatalogModel"]);
   });
 });
