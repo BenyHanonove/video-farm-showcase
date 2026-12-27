@@ -42,22 +42,21 @@ describe("production domain", () => {
     assert.ok(bad.errors.length >= 2);
   });
 
-  it("assembles final image prompts with bible basePrompt, motifs, and negativePrompt", () => {
+  it("assembles final image prompts with bible basePrompt and negativePrompt, and no motifs", () => {
     const res = planScenes({
       rawScenes: [
         { no: 1, speech: "Mars was quiet.", overlayText: "1999", visual: "image" as const, visualPrompt: "red desert", estSeconds: 8 },
         { no: 2, speech: "Then the signal stopped.", overlayText: "LOST", visual: "image" as const, visualPrompt: "silent dish", estSeconds: 10 },
       ],
       basePrompt: "cinematic retro oil painting",
-      motifSnippets: ["glowing radio arc"],
       negativePrompt: "watermark, text",
     });
     assert.equal(res.ok, true);
     if (!res.ok) return;
     assert.equal(res.data.length, 2);
     assert.match(res.data[0]!.visualPrompt, /cinematic retro oil painting/);
-    assert.match(res.data[0]!.visualPrompt, /glowing radio arc/);
-    assert.match(res.data[0]!.visualPrompt, /negative: watermark, text/);
+    assert.match(res.data[0]!.visualPrompt, /Avoid: watermark, text/);
+    assert.match(res.data[0]!.visualPrompt, /no text, letters or captions/);
   });
 
   it("times each scene and lets the model use video for at most a fifth of them", () => {
@@ -69,7 +68,7 @@ describe("production domain", () => {
       visualPrompt: "p",
       estSeconds: 10,
     }));
-    const res = planScenes({ rawScenes, visuals: "mixed", basePrompt: "", motifSnippets: [], negativePrompt: "" });
+    const res = planScenes({ rawScenes, visuals: "mixed", basePrompt: "", negativePrompt: "" });
     if (!res.ok) assert.fail(res.error.message);
     assert.deepEqual([res.data[0]!.startSec, res.data[0]!.endSec, res.data[2]!.startSec, res.data[9]!.endSec], [0, 10, 20, 100]);
     assert.deepEqual(res.data.map((s) => s.visual), ["video", "video", ...Array<string>(8).fill("image")]);
@@ -80,7 +79,7 @@ describe("production domain", () => {
       no: i + 1, speech: "s", overlayText: "o", visual, visualPrompt: "p", estSeconds: 10,
     }));
     const shown = (visuals?: "images" | "clips") => {
-      const res = planScenes({ rawScenes, ...(visuals ? { visuals } : {}), basePrompt: "", motifSnippets: [], negativePrompt: "" });
+      const res = planScenes({ rawScenes, ...(visuals ? { visuals } : {}), basePrompt: "", negativePrompt: "" });
       return res.ok ? res.data.map((s) => s.visual) : [];
     };
     assert.deepEqual(shown(), ["image", "image"]);
@@ -98,13 +97,13 @@ describe("production domain", () => {
         visualPrompt: "p",
         estSeconds: 8,
       }));
-    const tooMany = planScenes({ rawScenes: make(111), basePrompt: "", motifSnippets: [], negativePrompt: "" });
+    const tooMany = planScenes({ rawScenes: make(111), basePrompt: "", negativePrompt: "" });
     assert.equal(tooMany.ok, false);
     if (!tooMany.ok) {
       assert.equal(tooMany.error.type, "Validation");
       assert.match(tooMany.error.message, /111/);
     }
-    const exact = planScenes({ rawScenes: make(110), basePrompt: "", motifSnippets: [], negativePrompt: "" });
+    const exact = planScenes({ rawScenes: make(110), basePrompt: "", negativePrompt: "" });
     assert.equal(exact.ok, true);
     if (exact.ok) {
       assert.equal(exact.data.length, 110);

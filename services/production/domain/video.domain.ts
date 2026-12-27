@@ -177,18 +177,16 @@ export function sceneConcurrency(scenes: Array<{ visual?: SceneVisual }>): numbe
   return scenes.some((s) => s.visual === "video") ? CLIP_CONCURRENCY : IMAGE_CONCURRENCY;
 }
 
-// Assemble final scene prompts and decide image or video per scene from bible basePrompt, motifs, and negativePrompt
+// Assemble final scene prompts and decide image or video per scene from bible basePrompt and negativePrompt (motifs reach only the scenes prompt)
 export function planScenes(input: {
   rawScenes: RawScene[];
   visuals?: Visuals;
   basePrompt: string;
-  motifSnippets: string[];
   negativePrompt: string;
 }): LayerResponse<Scene[]> {
   if (input.rawScenes.length > MAX_SCENES) {
     return err("Validation", `Script produced ${input.rawScenes.length} scenes; maximum is ${MAX_SCENES}`);
   }
-  const motifs = input.motifSnippets.filter(Boolean).join(", ");
   const visuals = input.visuals ?? "images";
   let videoLeft = visuals === "mixed" ? Math.ceil(input.rawScenes.length * MAX_VIDEO_SHARE) : 0;
   let startSec = 0;
@@ -206,9 +204,9 @@ export function planScenes(input: {
         endSec: startSec + estSeconds,
         visualPrompt: [
           input.basePrompt,
-          motifs,
           scene.visualPrompt,
-          input.negativePrompt ? `negative: ${input.negativePrompt}` : "",
+          "no text, letters or captions in the picture",
+          input.negativePrompt ? `Avoid: ${input.negativePrompt}` : "",
         ]
           .filter(Boolean)
           .join(", "),

@@ -454,6 +454,27 @@ describe("prompt templates", () => {
   });
 });
 
+describe("prompts carry the direction for varied, accurate visuals", () => {
+  it("research asks for certainty and how things looked", () => {
+    const system = buildResearchPrompt({ title: "t", briefJson: "{}", tone: "calm" })[0]!.content;
+    for (const part of ['"facts"', '"certainty"', '"visualDetails"', "Never invent"]) assert.ok(system.includes(part), part);
+  });
+
+  it("script receives tone and audience as wrapped data", () => {
+    const [system, user] = buildScriptPrompt({ title: "t", researchJson: "{}", minMinutes: 1, maxMinutes: 2, bannedTopics: [], tone: "eerie", audience: "night owls" });
+    assert.ok(system!.content.includes("Every 30-45 seconds"));
+    assert.match(user!.content, /<<<UNTRUSTED\n[^]*eerie[^]*\nUNTRUSTED>>>/);
+    assert.match(user!.content, /night owls/);
+  });
+
+  it("scenes receives motifs as optional ideas with research, tone and audience", () => {
+    const [system, user] = buildScenesPrompt({ scriptJson: "{}", basePrompt: "oil", motifs: ["tiny astronaut"], researchNotes: "a 1977 printout", tone: "eerie", audience: "night owls" });
+    assert.ok(system!.content.includes("at most 2-3 scenes"));
+    assert.ok(system!.content.includes("Neighbouring scenes must differ"));
+    for (const part of ["tiny astronaut", "a 1977 printout", "eerie", "night owls"]) assert.ok(user!.content.includes(part), part);
+  });
+});
+
 describe("prompts ask for the shape the parsers require", () => {
   const assertIncludes = (system: string, parts: string[]) => {
     for (const part of parts) assert.ok(system.includes(part), `Missing ${part} in: ${system}`);
