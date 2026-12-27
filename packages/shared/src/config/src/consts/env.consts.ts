@@ -46,6 +46,7 @@ export enum EnvKey {
 
   // Render fleet settings
   LaunchTemplateId = "LAUNCH_TEMPLATE_ID",
+  LaunchTemplateVersion = "LAUNCH_TEMPLATE_VERSION",
   MaxRenderInstances = "MAX_RENDER_INSTANCES",
   RenderMaxSeconds = "RENDER_MAX_SECONDS",
   FontFile = "VF_FONT_FILE",

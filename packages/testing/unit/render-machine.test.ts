@@ -20,6 +20,15 @@ import {
   terminateRenderMachine,
   type RenderMachine,
 } from "@vf/production/infrastructure/fleet/fleet.ops";
+import {
+  ensureRenderMachine,
+  onMachineStopped,
+  RESTART_LIMIT,
+  RESTART_WINDOW_MS,
+  type RenderMachineDeps,
+  type RenderMachineSettings,
+} from "@vf/production/infrastructure/jobs/renderMachine.job";
+import { ConfigError } from "@vf/shared";
 
 type Sent =
   | CreateTagsCommand
@@ -178,4 +187,118 @@ test("start, terminate and tag send the matching commands", async () => {
   assert.deepEqual(sent[1].input, { InstanceIds: ["i-1"] });
   assert.ok(sent[2] instanceof CreateTagsCommand);
   assert.deepEqual(sent[2].input, { Resources: ["i-1"], Tags: [{ Key: "vf:ami", Value: AMI }] });
+});
+
+// Lambda decisions against fake dependencies that record every EC2 side effect
+const NOW = 10 * RESTART_WINDOW_MS;
+
+function fakeDeps(
+  options: {
+    machines?: RenderMachine[];
+    queue?: { visible: number; inFlight: number };
+    settings?: Partial<RenderMachineSettings>;
+  } = {},
+): { deps: RenderMachineDeps; calls: string[] } {
+  const calls: string[] = [];
+  const deps: RenderMachineDeps = {
+    listMachines: async () => {
+      calls.push("list");
+      return options.machines ?? [];
+    },
+    getQueueCounts: async () => options.queue ?? { visible: 1, inFlight: 0 },
+    getSettings: async () => ({ amiId: AMI, maxInstances: 1, ...options.settings }),
+    launchTemplateVersion: VERSION,
+    create: async (input) => {
+      calls.push(`create ${input.amiId} ${input.instanceType ?? "-"} ${input.previousId ?? "-"}`);
+      return { instanceId: "i-new" };
+    },
+    start: async (id) => {
+      calls.push(`start ${id}`);
+    },
+    terminate: async (id) => {
+      calls.push(`terminate ${id}`);
+    },
+    setTag: async (id, key, value) => {
+      calls.push(`tag ${id} ${key}=${value}`);
+    },
+  };
+  return { deps, calls };
+}
+
+function stoppedWithRestarts(times: number[]): RenderMachine {
+  const base = machine("stopped");
+  return { ...base, tags: { ...base.tags, "vf:restarts": times.join(",") } };
+}
+
+test("ensureRenderMachine creates, starts, replaces or leaves the machine", async () => {
+  const none = fakeDeps({ settings: { instanceType: "c7g.xlarge" } });
+  assert.deepEqual(await ensureRenderMachine(none.deps), { action: "create" });
+  assert.deepEqual(none.calls, ["list", `create ${AMI} c7g.xlarge -`]);
+
+  const gone = fakeDeps({ machines: [machine("terminated")] });
+  await ensureRenderMachine(gone.deps);
+  assert.deepEqual(gone.calls, ["list", `create ${AMI} - i-1`]);
+
+  const stopped = fakeDeps({ machines: [machine("stopped")] });
+  assert.deepEqual(await ensureRenderMachine(stopped.deps), { action: "start" });
+  assert.deepEqual(stopped.calls, ["list", "start i-1"]);
+
+  const outdated = fakeDeps({ machines: [machine("stopped", "ami-old")] });
+  assert.deepEqual(await ensureRenderMachine(outdated.deps), { action: "replace" });
+  assert.deepEqual(outdated.calls, ["list", "terminate i-1", `create ${AMI} - i-1`]);
+
+  const running = fakeDeps({ machines: [machine("running")] });
+  assert.deepEqual(await ensureRenderMachine(running.deps), { action: "none" });
+  assert.deepEqual(running.calls, ["list"]);
+});
+
+test("ensureRenderMachine rejects a blocked configuration before any EC2 call", async () => {
+  const blocked: [Partial<RenderMachineSettings>, RegExp][] = [
+    [{ amiId: "unconfigured" }, /render-ami-id/],
+    [{ amiId: " " }, /render-ami-id/],
+    [{ maxInstances: 0 }, /max-instances/],
+  ];
+  for (const [settings, named] of blocked) {
+    const { deps, calls } = fakeDeps({ settings });
+    await assert.rejects(ensureRenderMachine(deps), (err: Error) => err instanceof ConfigError && named.test(err.message));
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("onMachineStopped restarts only when a job is waiting", async () => {
+  const idle = fakeDeps({ machines: [machine("stopped")], queue: { visible: 0, inFlight: 0 } });
+  assert.deepEqual(await onMachineStopped(idle.deps, "i-1", NOW), { action: "none" });
+  assert.deepEqual(idle.calls, ["list"]);
+
+  for (const queue of [{ visible: 1, inFlight: 0 }, { visible: 0, inFlight: 1 }]) {
+    const waiting = fakeDeps({ machines: [machine("stopped")], queue });
+    assert.deepEqual(await onMachineStopped(waiting.deps, "i-1", NOW), { action: "start" });
+    assert.deepEqual(waiting.calls, ["list", `tag i-1 vf:restarts=${NOW}`, "start i-1"]);
+  }
+});
+
+test("onMachineStopped stops restarting at the limit within the window", async () => {
+  const recent = Array.from({ length: RESTART_LIMIT }, (_, i) => NOW - 1000 * (i + 1));
+  const { deps, calls } = fakeDeps({ machines: [stoppedWithRestarts(recent)] });
+  await assert.rejects(onMachineStopped(deps, "i-1", NOW), { message: "render machine restart limit reached" });
+  assert.deepEqual(calls, ["list"]);
+});
+
+test("onMachineStopped forgets restarts older than the window", async () => {
+  const old = Array.from({ length: RESTART_LIMIT }, (_, i) => NOW - RESTART_WINDOW_MS - 1000 * i);
+  const { deps, calls } = fakeDeps({ machines: [stoppedWithRestarts([...old, NOW - 5])] });
+  assert.deepEqual(await onMachineStopped(deps, "i-1", NOW), { action: "start" });
+  assert.deepEqual(calls, ["list", `tag i-1 vf:restarts=${NOW - 5},${NOW}`, "start i-1"]);
+});
+
+test("onMachineStopped ignores unknown machines and blocked configurations", async () => {
+  const unknown = fakeDeps({ machines: [machine("stopped")] });
+  assert.deepEqual(await onMachineStopped(unknown.deps, "i-other", NOW), { action: "none" });
+  assert.deepEqual(unknown.calls, ["list"]);
+
+  for (const settings of [{ maxInstances: 0 }, { amiId: "unconfigured" }]) {
+    const { deps, calls } = fakeDeps({ machines: [machine("stopped")], settings });
+    assert.deepEqual(await onMachineStopped(deps, "i-1", NOW), { action: "none" });
+    assert.deepEqual(calls, ["list"]);
+  }
 });
