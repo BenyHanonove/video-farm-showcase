@@ -371,3 +371,16 @@ test("ensureRenderMachine asks for a retry while the machine is still stopping",
     assert.deepEqual(await ensureRenderMachine(up.deps), { action: "none" });
   }
 });
+
+test("an unparsable event time falls back to now and still counts against the limit", async () => {
+  const bad = { ...stoppedEvent, time: "garbage" };
+
+  const first = fakeDeps({ machines: [machine("stopped")] });
+  assert.deepEqual(await routeRenderMachineEvent(first.deps, bad, NOW), { action: "start" });
+  assert.deepEqual(first.calls, ["list", `tag i-1 vf:restarts=${NOW}`, "start i-1"]);
+
+  const recent = Array.from({ length: RESTART_LIMIT }, (_, i) => NOW - 1000 * (i + 1));
+  const full = fakeDeps({ machines: [stoppedWithRestarts(recent)] });
+  await assert.rejects(routeRenderMachineEvent(full.deps, bad, NOW), { message: "render machine restart limit reached" });
+  assert.deepEqual(full.calls, ["list"]);
+});

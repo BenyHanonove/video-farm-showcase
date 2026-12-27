@@ -135,13 +135,14 @@ export async function onMachineStopped(
   if (decision.action === "none") return { action: "none" };
 
   // Restarts are keyed by event time, so a retried event counts once
+  const restartAt = Number.isFinite(eventMs) ? eventMs : nowMs;
   const restarts = (stopped.tags[RESTARTS_TAG] ?? "")
     .split(",")
     .map(Number)
     .filter((at) => at > 0 && nowMs - at < RESTART_WINDOW_MS);
-  if (!restarts.includes(eventMs)) {
+  if (!restarts.includes(restartAt)) {
     if (restarts.length >= RESTART_LIMIT) throw new Error("render machine restart limit reached");
-    await deps.setTag(instanceId, RESTARTS_TAG, [...restarts, eventMs].join(","));
+    await deps.setTag(instanceId, RESTARTS_TAG, [...restarts, restartAt].join(","));
   }
   return applyMachineAction(deps, settings, decision);
 }
