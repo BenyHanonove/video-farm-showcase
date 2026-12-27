@@ -89,8 +89,8 @@ describe("GitHub Actions workflow security guards", () => {
     const { header } = splitWorkflowJobs(readWorkflow("deploy.yml"));
     const block = /paths-ignore:\n((?:\s+- .+\n)+)/.exec(header)?.[1] ?? "";
     const ignored = [...block.matchAll(/- "(.+)"/g)].map((m) => m[1]);
-    // Only documentation may be skipped; anything else listed here would stop code from shipping
-    assert.deepEqual(ignored, ["docs/**", "diargram/**", "*.md"]);
+    // Only documentation and the web app may be skipped; anything else listed here would stop backend code from shipping
+    assert.deepEqual(ignored, ["docs/**", "diargram/**", "*.md", "apps/**"]);
   });
 
   it("deploy jobs install without scripts", () => {

@@ -2,11 +2,12 @@ name: Deploy
 on:
   push:
     branches: [main]
-    # A push that changes only documentation does not deploy
+    # A push that changes only documentation or the web app does not deploy the backend
     paths-ignore:
       - "docs/**"
       - "diargram/**"
       - "*.md"
+      - "apps/**"
   workflow_dispatch:
 concurrency:
   group: deploy
