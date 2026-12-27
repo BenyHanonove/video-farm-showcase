@@ -8,8 +8,7 @@ import { buildSimulationRequests } from "@vf/scripts/verifyFleetIam/index";
 describe("verifyFleetIam simulation requests (H6 T7)", () => {
   const roleArns = {
     worker: "arn:aws:iam::123456789012:role/vf-dev-render-worker-role",
-    scaler: "arn:aws:iam::123456789012:role/vf-dev-fleet-scaler-role",
-    reaper: "arn:aws:iam::123456789012:role/vf-dev-fleet-reaper-role",
+    machine: "arn:aws:iam::123456789012:role/vf-dev-production-RenderMachineRole-abc",
   };
 
   it("builds all expected allowed and implicitDeny checks scoped to vf-dev-* roles", () => {
@@ -33,7 +32,26 @@ describe("verifyFleetIam simulation requests (H6 T7)", () => {
     assert.equal(expectFor("dynamodb:PutItem"), "implicitDeny");
     assert.equal(expectFor("c7g.xlarge"), "allowed");
     assert.equal(expectFor("m5.24xlarge"), "implicitDeny");
-    assert.equal(expectFor("wrong stage"), "implicitDeny");
+    assert.equal(expectFor("TerminateInstances wrong stage"), "implicitDeny");
+  });
+
+  it("checks that the machine role starts only this stage's render machine", () => {
+    for (const [stage, other] of [["dev", "live"], ["live", "dev"]] as const) {
+      const starts = buildSimulationRequests(stage, "123456789012", "eu-west-1", roleArns)
+        .filter((c) => c.actions.includes("ec2:StartInstances"));
+      assert.deepEqual(
+        starts.map((c) => ({
+          role: c.role,
+          expect: c.expect,
+          stage: c.contextEntries?.find((e) => e.ContextKeyName === "ec2:ResourceTag/vf:stage")?.ContextKeyValues,
+          tagRole: c.contextEntries?.find((e) => e.ContextKeyName === "ec2:ResourceTag/vf:role")?.ContextKeyValues,
+        })),
+        [
+          { role: roleArns.machine, expect: "allowed", stage: [stage], tagRole: ["render-worker"] },
+          { role: roleArns.machine, expect: "implicitDeny", stage: [other], tagRole: ["render-worker"] },
+        ],
+      );
+    }
   });
 
   it("rejects invalid stage strings", () => {

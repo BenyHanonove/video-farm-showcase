@@ -3,13 +3,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Shared layer contracts and helpers
-import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
+import { ConfigError, err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import type { JsonObject } from "@vf/shared/json/index";
 
 // Workflow builder and application step under test
 import {
   WORKFLOW_TIMEOUT_SECONDS,
   CLIP_POLL_SECONDS,
+  LAMBDA_RETRY,
   buildStateMachineDefinition,
   type MapStateDefinition,
   type StateDefinition,
@@ -18,6 +19,8 @@ import {
 import { sanitizeFailureMessage, stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
 import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
 import { buildEnqueueRender } from "@vf/production/infrastructure/build/build.ops";
+
+const MACHINE_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-rendermachine";
 
 const ctx: RequestContext = {
   requestId: "req-wf-1",
@@ -36,6 +39,7 @@ import { DEFAULT_ACTIVE_MS } from "@vf/production/infrastructure/jobs/reconciler
 describe("buildStateMachineDefinition", () => {
   const def = buildStateMachineDefinition({
     apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
+    renderMachineArn: MACHINE_ARN,
     renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
     stage: "dev",
   });
@@ -57,6 +61,8 @@ describe("buildStateMachineDefinition", () => {
 
   it("no state retries States.TaskFailed or States.ALL", () => {
     for (const [name, state] of taskStates(def.States)) {
+      // StartMachine alone retries everything: a still-stopping machine needs another try
+      if (name === "StartMachine") continue;
       for (const rule of state.Retry ?? []) {
         assert.equal(
           rule.ErrorEquals.includes("States.TaskFailed"),
@@ -129,6 +135,33 @@ describe("buildStateMachineDefinition", () => {
     assert.equal(findTarget("render"), "PrepareRender");
   });
 
+  it("StartMachine calls the render machine lambda between PrepareRender and Render", () => {
+    const start = def.States.StartMachine as TaskStateDefinition;
+    assert.ok(start && start.Type === "Task", "StartMachine must be a Task state");
+    assert.equal(start.Resource, MACHINE_ARN);
+    assert.deepEqual(start.Parameters, { source: "workflow" });
+    assert.equal(start.TimeoutSeconds, 90);
+    assert.equal(start.ResultPath, null);
+    assert.equal(start.Next, "Render");
+    assert.equal(start.Catch?.[0]?.Next, "FailedStartMachine");
+  });
+
+  it("StartMachine fails at once on ConfigError and retries anything else", () => {
+    const retry = (def.States.StartMachine as TaskStateDefinition).Retry;
+    assert.deepEqual(retry[0]?.ErrorEquals, ["ConfigError"]);
+    assert.equal(retry[0]?.MaxAttempts, 0);
+    assert.deepEqual(retry[1], LAMBDA_RETRY);
+    assert.deepEqual(retry.at(-1), {
+      ErrorEquals: ["States.ALL"],
+      IntervalSeconds: 60,
+      MaxAttempts: 5,
+      BackoffRate: 2,
+      JitterStrategy: "FULL",
+    });
+    // The name Step Functions matches is the thrown error's name
+    assert.equal(new ConfigError("x").name, "ConfigError");
+  });
+
   it("Render state uses waitForTaskToken with TimeoutSeconds and HeartbeatSeconds and Catch to MarkFailed", () => {
     assert.equal(def.States.RenderStub, undefined, "RenderStub must be replaced");
 
@@ -143,12 +176,12 @@ describe("buildStateMachineDefinition", () => {
       "manifestKey.$": "$.data.manifestKey",
     });
     assert.equal(prepare.ResultPath, "$.render");
-    assert.equal(prepare.Next, "Render");
+    assert.equal(prepare.Next, "StartMachine");
 
     const render = def.States.Render as TaskStateDefinition & { HeartbeatSeconds?: number };
     assert.ok(render && render.Type === "Task", "Render must be a Task state");
     assert.equal(render.Resource, "arn:aws:states:::sqs:sendMessage.waitForTaskToken");
-    assert.equal(render.TimeoutSeconds, 7200);
+    assert.equal(render.TimeoutSeconds, 14400);
     assert.equal(render.HeartbeatSeconds, undefined);
     assert.equal(render.Next, "MarkReady");
     assert.equal(
@@ -171,6 +204,7 @@ describe("buildStateMachineDefinition", () => {
 describe("per-step failure handling (H5 T8)", () => {
   const def = buildStateMachineDefinition({
     apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
+    renderMachineArn: MACHINE_ARN,
     renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
     stage: "dev",
   });
@@ -184,6 +218,7 @@ describe("per-step failure handling (H5 T8)", () => {
     Finalize: "finalize",
     BuildManifest: "manifest",
     PrepareRender: "render",
+    StartMachine: "render",
     Render: "render",
     MarkReady: "markReady",
   };
@@ -221,6 +256,7 @@ describe("per-step failure handling (H5 T8)", () => {
 describe("asset Map state (H5 T9)", () => {
   const def = buildStateMachineDefinition({
     apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
+    renderMachineArn: MACHINE_ARN,
     renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
     stage: "dev",
   });

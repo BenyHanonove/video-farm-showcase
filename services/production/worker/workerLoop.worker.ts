@@ -46,6 +46,8 @@ export interface WorkerLoopOptions {
   attemptTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
+  idleMs?: number;
+  now?: () => number;
 }
 
 const TERMINAL_TASK_TOKEN_ERRORS = new Set([
@@ -56,6 +58,8 @@ const TERMINAL_TASK_TOKEN_ERRORS = new Set([
 
 const VISIBILITY_TIMEOUT_SECONDS = 900;
 const MAX_RENDER_ATTEMPTS = 3;
+// How long the machine stays on with an empty queue
+export const IDLE_EXIT_MS = 15 * 60_000;
 
 export const RenderQueueMessageSchema = z.object({
   jobId: z.string().trim().regex(/^[0-9A-Z]{26}$/, "missing or invalid jobId"),
@@ -279,14 +283,17 @@ export async function processRenderMessage(
   }
 }
 
-// Long-poll SQS until 2 consecutive empty polls occur, then exit to self-terminate
+// Long-poll SQS until no message arrives for idleMs (15 minutes), then exit so the machine shuts down
 export async function runWorkerLoop(
   deps: WorkerDeps,
   receiveMessage: () => Promise<RenderQueueMessage | RawQueueMessage | null>,
   opts?: WorkerLoopOptions,
 ): Promise<void> {
-  let emptyPolls = 0;
-  while (emptyPolls < 2 && !deps.isSpotInterrupted() && !opts?.signal?.aborted) {
+  const idleMs = opts?.idleMs ?? IDLE_EXIT_MS;
+  const now = opts?.now ?? Date.now;
+  // When the loop started or last finished a message
+  let idleSince = now();
+  while (!deps.isSpotInterrupted() && !opts?.signal?.aborted) {
     let msg: RenderQueueMessage | RawQueueMessage | null;
     try {
       msg = await withRetry(
@@ -309,10 +316,9 @@ export async function runWorkerLoop(
     }
 
     if (!msg) {
-      emptyPolls += 1;
+      if (now() - idleSince >= idleMs) break;
       continue;
     }
-    emptyPolls = 0;
 
     if ("body" in msg) {
       const parsed = parseRenderMessage(msg.body);
@@ -326,6 +332,7 @@ export async function runWorkerLoop(
         } catch (err) {
           logger.error(err instanceof Error ? err : new Error(String(err)), { stage: "deleteInvalidMessage", messageId: msg.messageId });
         }
+        idleSince = now();
         continue;
       }
       await processRenderMessage(
@@ -336,5 +343,6 @@ export async function runWorkerLoop(
     } else {
       await processRenderMessage(deps, msg, { signal: opts?.signal });
     }
+    idleSince = now();
   }
 }

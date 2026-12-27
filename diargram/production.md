@@ -1,8 +1,8 @@
 # `vf-production` Service Workflow
 
-`services/production` builds videos end-to-end via Step Functions, renders them on an auto-scaled EC2 FFmpeg worker fleet, and manages the human review loop.
+`services/production` builds videos end-to-end via Step Functions, renders them one at a time on a single stop/start EC2 FFmpeg machine, and manages the human review loop.
 
-## 1. Entry Points, CQRS & Scheduled Jobs
+## 1. Entry Points, CQRS & Jobs
 
 ```mermaid
 flowchart LR
@@ -26,14 +26,13 @@ flowchart LR
     class R,W,DB,SFN inf
 ```
 
-**Scheduled guardrail Lambdas (`infrastructure/jobs/`):**
+**Job Lambdas (`infrastructure/jobs/`):**
 - `reconciler.job.ts` (`rate 10m`): marks stranded queued videos (`> 10m` with no `executionArn`) failed.
-- `fleetScaler.job.ts` (`rate 1m`): launches EC2 render workers based on SQS depth, capped by `MAX_RENDER_INSTANCES`.
-- `fleetReaper.job.ts` (`rate 5m`): terminates workers older than 3h or idle `> 15m`.
+- `renderMachine.job.ts` (events only, no timer): creates, starts or replaces the render machine when the workflow asks (`StartMachine`) and when EC2 reports it stopped with jobs still queued (at most 4 restarts an hour).
 
 ---
 
-## 2. Step Functions Build Pipeline (6h Timeout)
+## 2. Step Functions Build Pipeline (10h Timeout)
 
 Every task retries transient AWS errors with `FULL` jitter and catches all failures into `MarkFailed`.
 
@@ -48,16 +47,17 @@ flowchart LR
     S5 --> S6["6. Finalize"]
     S6 --> S7["7. BuildManifest"]
     S7 --> S8["8. PrepareRender"]
-    S8 --> S9["9. Render\n(SQS TaskToken)"]
-    S9 --> S10["10. MarkReady"]
+    S8 --> SM["9. StartMachine\n(renderMachine Lambda)"]
+    SM --> S9["10. Render\n(SQS TaskToken)"]
+    S9 --> S10["11. MarkReady"]
     S10 --> Done(["SUCCEEDED"])
 
-    S1 & S5 & S9 -. "on any error" .-> Fail["MarkFailed\n(sanitized <= 1000 chars)"]
+    S1 & S5 & SM & S9 -. "on any error" .-> Fail["MarkFailed\n(sanitized <= 1000 chars)"]
 
     classDef step fill:#1f2937,stroke:#60a5fa,color:#fff
     classDef ok fill:#065f46,stroke:#34d399,color:#fff
     classDef bad fill:#7f1d1d,stroke:#f87171,color:#fff
-    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10 step
+    class S1,S2,S3,S4,S5,S6,S7,S8,SM,S9,S10 step
     class Done ok
     class Fail bad
 ```
@@ -71,8 +71,9 @@ flowchart LR
     SQS["RenderQueue\n(SQS)"] --> Claim{"Claim Job\n(RenderJob)"}
     Claim -- "claimed" --> Run["FFmpeg Render\n+ 60s Heartbeat"]
     Run -- "ok" --> Up["Stream to S3\n+ SendTaskSuccess"]
-    Run -- "Spot / SIGTERM" --> Req["Release Claim\n+ Requeue"]
+    Run -- "SIGTERM" --> Req["Release Claim\n+ Requeue"]
     Run -- "error / timeout" --> Err["markFailed\n+ SendTaskFailure"]
+    SQS -- "empty for 15 min" --> Off["Worker exits\nMachine stops"]
     SQS -- "max receives" --> DLQ["Render DLQ"] --> DLQFn["dlq/dlq.handler.ts\n(RenderDeadLettered)"]
 
     classDef ok fill:#065f46,stroke:#34d399,color:#fff

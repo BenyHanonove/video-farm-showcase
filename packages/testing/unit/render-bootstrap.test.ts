@@ -6,6 +6,8 @@ import { readFileSync, statSync } from "node:fs";
 
 // Pure userData builder under test
 import { buildUserData } from "@vf/production/infra/renderUserData.infrastructure";
+// Restart limit the failed-boot timing must be able to reach
+import { RESTART_LIMIT, RESTART_WINDOW_MS } from "@vf/production/infrastructure/jobs/renderMachine.job";
 
 describe("render worker userData (H6 T6)", () => {
   const base = {
@@ -45,9 +47,72 @@ describe("render worker userData (H6 T6)", () => {
 
   it("shuts a failed boot down after a short window", () => {
     const script = buildUserData(base);
-    const trap = script.indexOf("trap 'shutdown -h +10' ERR");
+    const trap = script.indexOf("trap 'shutdown -h +5' ERR");
     assert.ok(trap > 0, "missing failure trap");
     assert.ok(trap < script.indexOf("aws s3 cp"));
+  });
+
+  // The limit counts restarts inside a sliding window: if RESTART_LIMIT failed cycles take longer than
+  // the window, old restarts expire first, the limit never triggers and a broken machine loops forever
+  it("keeps a failed boot cycle short enough for the restart limit to trigger", () => {
+    const script = buildUserData(base);
+    const copySeconds = Number(/^timeout (\d+) aws s3 cp /m.exec(script)?.[1]);
+    const delays = [...script.matchAll(/shutdown -h \+(\d+)' ERR/g)].map((m) => Number(m[1]));
+    assert.equal(delays.length, 2, "both scripts need a failure trap");
+    const bootAndStopSeconds = 120;
+    const cycleSeconds = copySeconds + Math.max(...delays) * 60 + bootAndStopSeconds;
+    assert.ok(cycleSeconds * RESTART_LIMIT * 1000 < RESTART_WINDOW_MS, `cycle of ${cycleSeconds}s is too long`);
+  });
+
+  const perBootPath = "/var/lib/cloud/scripts/per-boot/vf-worker.sh";
+  // Body of the script that cloud-init runs on every start
+  const perBootBody = (script: string): string => {
+    const body = /<<'BOOT'\n([\s\S]*?)\nBOOT\n/.exec(script)?.[1];
+    assert.ok(body, "missing per-boot heredoc");
+    return body;
+  };
+
+  it("installs a per-boot script", () => {
+    const script = buildUserData(base);
+    assert.ok(script.includes(`cat > ${perBootPath} <<'BOOT'`), "missing per-boot script");
+    assert.ok(script.includes(`chmod +x ${perBootPath}`), "missing chmod +x");
+    assert.equal(script.trimEnd().split("\n").at(-1), perBootPath);
+    // Everything a restart needs lives in the per-boot script, failure trap included
+    const body = perBootBody(script);
+    assert.ok(body.startsWith("#!/bin/bash\nset -euo pipefail\n"));
+    const trap = body.indexOf("trap 'shutdown -h +5' ERR");
+    const copy = body.indexOf("aws s3 cp");
+    assert.ok(trap > 0 && trap < copy, "trap must precede the download");
+    assert.ok(copy < body.indexOf("systemctl start vf-worker"));
+    for (const text of [script, body]) {
+      assert.equal(spawnSync("bash", ["-n"], { input: text }).status, 0);
+    }
+  });
+
+  it("installs the per-boot script before writing the env file", () => {
+    const script = buildUserData(base);
+    const chmod = script.indexOf(`chmod +x ${perBootPath}`);
+    assert.ok(chmod > 0 && chmod < script.indexOf("cat > /etc/vf-worker.env"));
+  });
+
+  it("fails the boot when the env file is missing", () => {
+    const body = perBootBody(buildUserData(base));
+    const check = body.indexOf("\ntest -s /etc/vf-worker.env\n");
+    assert.ok(check > body.indexOf("trap 'shutdown -h +5' ERR"), "env check must run under the trap");
+    assert.ok(check < body.indexOf("systemctl start vf-worker"));
+  });
+
+  it("bounds the worker download", () => {
+    assert.match(perBootBody(buildUserData(base)), /^timeout \d+ aws s3 cp /m);
+  });
+
+  it("limits the worker service to 8 hours", () => {
+    const body = perBootBody(buildUserData(base));
+    assert.ok(body.includes("cat > /etc/systemd/system/vf-worker.service.d/max-runtime.conf"));
+    assert.match(body, /^\[Service\]\nRuntimeMaxSec=8h$/m);
+    const reload = body.indexOf("systemctl daemon-reload");
+    assert.ok(reload > 0, "missing daemon-reload");
+    assert.ok(reload < body.indexOf("systemctl start vf-worker"));
   });
 
   it("rejects shell metacharacters or spaces in any input", () => {

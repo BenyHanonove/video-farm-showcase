@@ -382,9 +382,9 @@ describe("production OpenRouter key access (H5 T2)", () => {
 });
 
 describe("ops Lambda alarms (H5 T12)", () => {
-  it("sst.config.ts defines an errors alarm for scaler, reaper, DLQ handler and reconciler", () => {
+  it("sst.config.ts defines an errors alarm for render machine, DLQ handler and reconciler", () => {
     const text = readFileSync(join(REPO_ROOT, "services/production/sst.config.ts"), "utf8");
-    for (const slug of ["fleet-scaler", "fleet-reaper", "render-dlq-handler", "build-reconciler"]) {
+    for (const slug of ["render-machine", "render-dlq-handler", "build-reconciler"]) {
       assert.match(text, new RegExp(`createOpsLambdaAlarm\\(stage, "${slug}"`), slug);
     }
   });
@@ -401,7 +401,7 @@ describe("production API stage settings (H5 T13)", () => {
 });
 
 describe("fleet IAM least-privilege guards (H6 T5)", () => {
-  it("worker policy, reaper, scaler, and infra Lambda enforce strict scoping", () => {
+  it("worker policy, render machine, and infra Lambda enforce strict scoping", () => {
     const render = readFileSync(join(REPO_ROOT, "services/production/infra/render.infrastructure.ts"), "utf8");
     assert.match(render, /export function buildWorkerPolicy/);
     assert.equal(render.includes('"dynamodb:PutItem"'), false);
@@ -414,7 +414,6 @@ describe("fleet IAM least-privilege guards (H6 T5)", () => {
     assert.match(sst, /ec2:ResourceTag\/vf:stage/);
     assert.match(sst, /aws:RequestTag\/vf:stage/);
     assert.match(sst, /ec2:InstanceType/);
-    assert.match(sst, /spot-instances-request\/\*/);
 
     const layers = readFileSync(join(REPO_ROOT, "services/production/infra/layers.infrastructure.ts"), "utf8");
     assert.equal(layers.includes('"sqs:SendMessage"'), false);
@@ -448,5 +447,37 @@ describe("render worker network, bootstrap and AMI recipe (H6 T6)", () => {
       scripts?: Record<string, string>;
     };
     assert.equal(typeof pkg.scripts?.["build:render-worker"], "string");
+  });
+});
+
+describe("single render machine wiring", () => {
+  const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), "utf8");
+
+  it("sst.config.ts has the render machine lambda and no scaler, reaper or spot", () => {
+    const sst = read("services/production/sst.config.ts");
+    assert.match(sst, /createOpsLambdaAlarm\(stage, "render-machine"/);
+    assert.match(sst, /handler: "infrastructure\/jobs\/renderMachine\.job\.handler"/);
+    assert.match(sst, /LAUNCH_TEMPLATE_VERSION: launchTemplate\.latestVersion/);
+    assert.match(sst, /ec2:StartInstances/);
+    assert.match(sst, /attachRenderMachineStoppedRule\(stage, renderMachineFn\)/);
+    for (const gone of ["FleetScaler", "FleetReaper", "spot-instances-request", "MAX_RENDER_INSTANCES", "concurrency"]) {
+      assert.equal(sst.includes(gone), false, `sst.config.ts must not mention ${gone}`);
+    }
+  });
+
+  it("render.infrastructure.ts stops on shutdown, listens for stops and has no timer", () => {
+    const render = read("services/production/infra/render.infrastructure.ts");
+    assert.match(render, /instanceInitiatedShutdownBehavior: "stop"/);
+    assert.match(render, /"EC2 Instance State-change Notification"/);
+    assert.match(render, /state: \["stopped"\]/);
+    assert.match(render, /render\/max-instances`, "1"/);
+    for (const gone of ["rate(", "max-workers", "use-spot", "inputTransformer", "inputPath", "RunningRenderInstances", "WorkersLaunched"]) {
+      assert.equal(render.includes(gone), false, `render.infrastructure.ts must not mention ${gone}`);
+    }
+  });
+
+  it("the workflow role may invoke both lambdas", () => {
+    const workflow = read("services/production/infra/workflow.infrastructure.ts");
+    assert.match(workflow, /Resource: \[apiArn, machineArn\]/);
   });
 });

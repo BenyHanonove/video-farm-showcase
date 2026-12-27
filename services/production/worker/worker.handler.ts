@@ -629,7 +629,7 @@ function startWorker(): void {
     isSpotInterrupted: () => spotInterrupted,
   };
 
-  // Poll SQS until idle or interrupted, clean up temp dirs, then exit 0 so EC2 terminates itself
+  // Poll SQS until idle or interrupted, clean up temp dirs, then exit 0 so the machine stops
   runWorkerLoop(
     deps,
     async (): Promise<RawQueueMessage | null> => {
@@ -653,7 +653,8 @@ function startWorker(): void {
     .then(() => {
       stopSpotWatch();
       cleanTempDirs();
-      if (spotInterrupted) process.exit(0);
+      // Always exit: a hung socket would otherwise keep the machine running
+      process.exit(0);
     })
     .catch((err: Error | JsonValue | undefined) => {
       stopSpotWatch();

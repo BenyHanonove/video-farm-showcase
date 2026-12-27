@@ -68,7 +68,6 @@ export function createRenderFleetInfrastructure(
   assetsBucket: string,
   stateMachineArn: Output<string> | string,
   alertsTopicArn?: Output<string> | string,
-  maxRenderInstances = 2,
   videoTableArn?: Output<string> | string,
 ) {
   const renderJobTable = new aws.dynamodb.Table("RenderJobTable", {
@@ -179,13 +178,13 @@ export function createRenderFleetInfrastructure(
       ).toString("base64"),
     );
 
-  // EC2 LaunchTemplate without imageId so initial pre-AMI deploys succeed; launchRenderWorker supplies ImageId from SSM
+  // EC2 LaunchTemplate without imageId so initial pre-AMI deploys succeed; the render machine lambda supplies ImageId from SSM
   const launchTemplate = new aws.ec2.LaunchTemplate("RenderWorkerLaunchTemplate", {
     name: `vf-${stage}-render-worker`,
     updateDefaultVersion: true,
     instanceType: "c7g.xlarge",
     iamInstanceProfile: { arn: workerProfile.arn },
-    instanceInitiatedShutdownBehavior: "terminate",
+    instanceInitiatedShutdownBehavior: "stop",
     userData: workerUserData,
     networkInterfaces: [
       {
@@ -236,38 +235,6 @@ export function createRenderFleetInfrastructure(
     ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
   });
 
-  // CloudWatch alarm if running render instances exceed configured MAX_RENDER_INSTANCES
-  new aws.cloudwatch.MetricAlarm("RenderInstancesHighAlarm", {
-    name: `vf-${stage}-render-instances-high`,
-    comparisonOperator: "GreaterThanThreshold",
-    evaluationPeriods: 1,
-    metricName: "RunningRenderInstances",
-    namespace: "VideoFarm/Render",
-    period: 60,
-    statistic: "Maximum",
-    threshold: maxRenderInstances,
-    treatMissingData: "notBreaching",
-    dimensions: { Stage: stage },
-    alarmDescription: `Running render instances exceeded MAX_RENDER_INSTANCES (${maxRenderInstances})`,
-    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
-  });
-
-  // CloudWatch alarm if scaler launches > 3 workers within 15 minutes (launch storm / boot crash loop)
-  new aws.cloudwatch.MetricAlarm("RenderLaunchStormAlarm", {
-    name: `vf-${stage}-render-launch-storm`,
-    comparisonOperator: "GreaterThanThreshold",
-    evaluationPeriods: 1,
-    metricName: "WorkersLaunched",
-    namespace: "VideoFarm/Render",
-    period: 900,
-    statistic: "Sum",
-    threshold: 3,
-    treatMissingData: "notBreaching",
-    dimensions: { Stage: stage },
-    alarmDescription: "More than 3 render workers launched in 15 minutes",
-    ...(alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {}),
-  });
-
   // CloudWatch alarm if any render message lands in the DLQ
   new aws.cloudwatch.MetricAlarm("RenderDlqAlarm", {
     name: `vf-${stage}-render-dlq-visible`,
@@ -315,10 +282,8 @@ export function createRenderFleetInfrastructure(
 
   // Publish render fleet configuration parameters to SSM
   const ssmParams: Array<[string, string, boolean]> = [
-    [`/vf/${stage}/render/max-workers`, "1", true],
-    [`/vf/${stage}/render/max-instances`, "2", true],
+    [`/vf/${stage}/render/max-instances`, "1", true],
     [`/vf/${stage}/render/instance-type`, "c7g.xlarge", true],
-    [`/vf/${stage}/render/use-spot`, isLive ? "true" : "false", true],
   ];
 
   new aws.ssm.Parameter("SsmRenderJobTableName", {
@@ -358,49 +323,28 @@ export function createRenderFleetInfrastructure(
 // Structural reference for SST Function ARN so this module avoids ambient sst globals
 type FunctionArn = aws.lambda.Permission["function"];
 
-// Attach EventBridge 5-minute schedule rule invoking the fleet reaper Lambda
-export function attachFleetReaperSchedule(
+// Invoke the render machine lambda whenever an instance stops (it ignores instances that are not its own)
+export function attachRenderMachineStoppedRule(
   stage: Stage,
-  reaperFn: { arn: FunctionArn },
+  machineFn: { arn: FunctionArn },
 ) {
-  const rule = new aws.cloudwatch.EventRule("FleetReaperRule", {
-    name: `vf-${stage}-fleet-reaper`,
-    scheduleExpression: "rate(5 minutes)",
+  const rule = new aws.cloudwatch.EventRule("RenderMachineStoppedRule", {
+    name: `vf-${stage}-render-machine-stopped`,
+    eventPattern: JSON.stringify({
+      source: ["aws.ec2"],
+      "detail-type": ["EC2 Instance State-change Notification"],
+      detail: { state: ["stopped"] },
+    }),
   });
 
-  new aws.cloudwatch.EventTarget("FleetReaperTarget", {
+  new aws.cloudwatch.EventTarget("RenderMachineStoppedTarget", {
     rule: rule.name,
-    arn: reaperFn.arn,
+    arn: machineFn.arn,
   });
 
-  new aws.lambda.Permission("FleetReaperPermission", {
+  new aws.lambda.Permission("RenderMachineStoppedPermission", {
     action: "lambda:InvokeFunction",
-    function: reaperFn.arn,
-    principal: "events.amazonaws.com",
-    sourceArn: rule.arn,
-  });
-
-  return { rule };
-}
-
-// Attach EventBridge 1-minute schedule rule invoking the fleet scaler Lambda
-export function attachFleetScalerSchedule(
-  stage: Stage,
-  scalerFn: { arn: FunctionArn },
-) {
-  const rule = new aws.cloudwatch.EventRule("FleetScalerRule", {
-    name: `vf-${stage}-fleet-scaler`,
-    scheduleExpression: "rate(1 minute)",
-  });
-
-  new aws.cloudwatch.EventTarget("FleetScalerTarget", {
-    rule: rule.name,
-    arn: scalerFn.arn,
-  });
-
-  new aws.lambda.Permission("FleetScalerPermission", {
-    action: "lambda:InvokeFunction",
-    function: scalerFn.arn,
+    function: machineFn.arn,
     principal: "events.amazonaws.com",
     sourceArn: rule.arn,
   });
