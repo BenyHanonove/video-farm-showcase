@@ -2,6 +2,11 @@ name: Deploy
 on:
   push:
     branches: [main]
+    # A push that changes only documentation does not deploy
+    paths-ignore:
+      - "docs/**"
+      - "diargram/**"
+      - "*.md"
   workflow_dispatch:
 concurrency:
   group: deploy
