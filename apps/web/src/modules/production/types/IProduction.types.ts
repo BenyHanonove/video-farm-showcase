@@ -1,0 +1,126 @@
+export const VIDEO_STATUSES = [
+  'queued',
+  'preparing',
+  'rendering',
+  'archiving',
+  'awaiting_approval',
+  'approved',
+  'published',
+  'changes_requested',
+  'rejected',
+  'failed',
+] as const
+
+export type VideoStatus = (typeof VIDEO_STATUSES)[number]
+
+export const ACTIVE_VIDEO_STATUSES = new Set<VideoStatus>([
+  'queued',
+  'preparing',
+  'rendering',
+  'archiving',
+  'changes_requested',
+])
+
+export const RESUMABLE_STEPS = [
+  'research',
+  'script',
+  'planScenes',
+  'assets',
+  'finalize',
+  'manifest',
+  'render',
+] as const
+
+export type ResumableStep = (typeof RESUMABLE_STEPS)[number]
+export type ChangeScope = 'metadata' | 'thumbnail' | 'rebuild'
+
+export interface ICostEntry {
+  step: string
+  provider: string
+  model: string
+  usd: number
+  units: number
+  key?: string
+  estimated?: boolean
+}
+
+export interface IStepState {
+  status: 'running' | 'done' | 'failed'
+  startedAt: number
+  finishedAt?: number
+  attempts: number
+  costUsd: number
+}
+
+export interface IVideoPackage {
+  title: string
+  description: string
+  tags: string[]
+  thumbKey: string
+  thumbText: string
+  videoKey?: string
+  videoUrl?: string
+  thumbUrl?: string
+}
+
+export interface IDriveArchive {
+  fileId: string
+  folderId: string
+  webViewLink: string
+}
+
+export interface IReviewComment {
+  at: number
+  text: string
+  scope: string
+}
+
+export interface IVideoFailure {
+  step: string
+  message: string
+}
+
+export interface IVideo {
+  id: string
+  channelId: string
+  pitchId: string
+  status: VideoStatus
+  attempt?: number
+  steps: Record<string, IStepState>
+  scriptKey?: string
+  scenesKey?: string
+  manifestKey?: string
+  sceneCount?: number
+  durationSec?: number
+  costEntries: ICostEntry[]
+  totalCostUsd: number
+  package?: IVideoPackage
+  drive?: IDriveArchive
+  reviewComments: IReviewComment[]
+  youtubeVideoId?: string
+  failure?: IVideoFailure
+  createdAt: number
+  timestamp: number
+}
+
+export interface IVideoListFilters {
+  channelId?: string
+  status?: VideoStatus
+  limit?: number
+  cursor?: string
+}
+
+export interface ICostsSummary {
+  totalUsd: number
+  byStep: Record<string, number>
+  byModel: Record<string, number>
+}
+
+export interface IRenderFleetStatus {
+  queueDepth: number
+  running: number
+  jobs: {
+    queued: number
+    running: number
+  }
+}
