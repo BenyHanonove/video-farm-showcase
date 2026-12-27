@@ -1,12 +1,13 @@
 // Node built-in URL helper for main-module guard
 import { fileURLToPath } from "node:url";
 
-// External AWS IAM SDK for policy simulation and Spot service-linked role check
+// External AWS SDKs for policy simulation and the render machine role lookup
 import {
   GetRoleCommand,
   IAMClient,
   SimulatePrincipalPolicyCommand,
 } from "@aws-sdk/client-iam";
+import { GetFunctionConfigurationCommand, LambdaClient } from "@aws-sdk/client-lambda";
 
 // Shared stage type and CLI helpers
 import { parseStageArg, runScriptMain } from "@vf/scripts/shared/index";
@@ -14,8 +15,7 @@ import type { Stage } from "@vf/shared";
 
 export interface FleetRoleArns {
   worker: string;
-  scaler: string;
-  reaper: string;
+  machine: string;
 }
 
 export interface SimulationRequestCase {
@@ -31,7 +31,7 @@ export interface SimulationRequestCase {
   }>;
 }
 
-// Build IAM SimulatePrincipalPolicy test cases for render worker, scaler, and reaper roles
+// Build IAM SimulatePrincipalPolicy test cases for render worker and render machine roles
 export function buildSimulationRequests(
   stage: Stage,
   accountId: string,
@@ -45,6 +45,11 @@ export function buildSimulationRequests(
   const bucket = stage === "live" ? `vf-assets-${accountId}` : `vf-dev-assets-${accountId}`;
   const jobTable = stage === "live" ? "VF-RenderJob" : "VF-Dev-RenderJob";
   const stateMachine = stage === "live" ? "vf-build-video" : "vf-dev-build-video";
+  // Context of an instance tagged as the given stage's render machine
+  const machineTags = (tagStage: Stage): NonNullable<SimulationRequestCase["contextEntries"]> => [
+    { ContextKeyName: "ec2:ResourceTag/vf:role", ContextKeyValues: ["render-worker"], ContextKeyType: "string" },
+    { ContextKeyName: "ec2:ResourceTag/vf:stage", ContextKeyValues: [tagStage], ContextKeyType: "string" },
+  ];
 
   return [
     {
@@ -90,8 +95,8 @@ export function buildSimulationRequests(
       expect: "implicitDeny",
     },
     {
-      label: "scaler ec2:RunInstances c7g.xlarge with stage+role tags",
-      role: roleArns.scaler,
+      label: "machine ec2:RunInstances c7g.xlarge with stage+role tags",
+      role: roleArns.machine,
       actions: ["ec2:RunInstances"],
       resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
       expect: "allowed",
@@ -102,8 +107,8 @@ export function buildSimulationRequests(
       ],
     },
     {
-      label: "scaler ec2:RunInstances m5.24xlarge denied",
-      role: roleArns.scaler,
+      label: "machine ec2:RunInstances m5.24xlarge denied",
+      role: roleArns.machine,
       actions: ["ec2:RunInstances"],
       resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
       expect: "implicitDeny",
@@ -114,15 +119,28 @@ export function buildSimulationRequests(
       ],
     },
     {
-      label: `reaper ec2:TerminateInstances wrong stage (${otherStage}) denied`,
-      role: roleArns.reaper,
+      label: "machine ec2:StartInstances own render machine",
+      role: roleArns.machine,
+      actions: ["ec2:StartInstances"],
+      resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
+      expect: "allowed",
+      contextEntries: machineTags(stage),
+    },
+    {
+      label: `machine ec2:StartInstances wrong stage (${otherStage}) denied`,
+      role: roleArns.machine,
+      actions: ["ec2:StartInstances"],
+      resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
+      expect: "implicitDeny",
+      contextEntries: machineTags(otherStage),
+    },
+    {
+      label: `machine ec2:TerminateInstances wrong stage (${otherStage}) denied`,
+      role: roleArns.machine,
       actions: ["ec2:TerminateInstances"],
       resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
       expect: "implicitDeny",
-      contextEntries: [
-        { ContextKeyName: "ec2:ResourceTag/vf:role", ContextKeyValues: ["render-worker"], ContextKeyType: "string" },
-        { ContextKeyName: "ec2:ResourceTag/vf:stage", ContextKeyValues: [otherStage], ContextKeyType: "string" },
-      ],
+      contextEntries: machineTags(otherStage),
     },
   ];
 }
@@ -132,6 +150,14 @@ async function resolveRoleArn(iam: IAMClient, name: string): Promise<string> {
   const arn = res.Role?.Arn;
   if (!arn) throw new Error(`Missing ARN for IAM role ${name}`);
   return arn;
+}
+
+// SST generates the role name, so read it from the render machine function itself
+async function resolveMachineRoleArn(lambda: LambdaClient, stage: Stage): Promise<string> {
+  const name = stage === "live" ? "vf-production-rendermachine" : "vf-dev-production-rendermachine";
+  const res = await lambda.send(new GetFunctionConfigurationCommand({ FunctionName: name }));
+  if (!res.Role) throw new Error(`Missing role on Lambda function ${name}`);
+  return res.Role;
 }
 
 async function main(): Promise<void> {
@@ -144,10 +170,9 @@ async function main(): Promise<void> {
   if (!accountMatch?.[1]) throw new Error(`Could not parse account ID from ${worker}`);
   const accountId = accountMatch[1];
 
-  const scaler = await resolveRoleArn(iam, `vf-${stage}-fleet-scaler-role`);
-  const reaper = await resolveRoleArn(iam, `vf-${stage}-fleet-reaper-role`);
+  const machine = await resolveMachineRoleArn(new LambdaClient({ region }), stage);
 
-  const cases = buildSimulationRequests(stage, accountId, region, { worker, scaler, reaper });
+  const cases = buildSimulationRequests(stage, accountId, region, { worker, machine });
   let mismatches = 0;
 
   process.stdout.write(`| Case | Expected | Actual | Status |\n|---|---|---|---|\n`);
@@ -164,23 +189,6 @@ async function main(): Promise<void> {
     const ok = decisions.length > 0 && decisions.every((d) => d === c.expect);
     if (!ok) mismatches += 1;
     process.stdout.write(`| ${c.label} | ${c.expect} | ${decisions.join(", ")} | ${ok ? "PASS" : "FAIL"} |\n`);
-  }
-
-  let spotSlrPresent: boolean;
-  try {
-    await iam.send(new GetRoleCommand({ RoleName: "AWSServiceRoleForEC2Spot" }));
-    spotSlrPresent = true;
-  } catch {
-    spotSlrPresent = false;
-  }
-  if (spotSlrPresent) {
-    process.stdout.write("\nAWSServiceRoleForEC2Spot: PRESENT\n");
-  } else {
-    process.stdout.write(
-      "\nAWSServiceRoleForEC2Spot: MISSING\n" +
-        "Run once per AWS account:\n" +
-        "  aws iam create-service-linked-role --aws-service-name spot.amazonaws.com\n",
-    );
   }
 
   if (mismatches > 0) {

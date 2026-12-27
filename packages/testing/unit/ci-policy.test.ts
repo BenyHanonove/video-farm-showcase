@@ -323,12 +323,13 @@ describe("CI deploy policy and permissions boundary", () => {
         }
       });
 
-      it("deploy roles cannot RunInstances or TerminateInstances", () => {
+      it("deploy roles cannot RunInstances, StartInstances or TerminateInstances", () => {
         const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
         const allows = statements.filter((s) => s.Effect === "Allow");
         for (const stmt of allows) {
           const actions = toList(stmt.Action);
           assert.equal(actions.includes("ec2:RunInstances"), false);
+          assert.equal(actions.includes("ec2:StartInstances"), false);
           assert.equal(actions.includes("ec2:TerminateInstances"), false);
           assert.equal(actions.includes("ec2:*"), false);
         }
@@ -583,6 +584,15 @@ describe("CI deploy policy and permissions boundary", () => {
     );
     assert.equal(deniesIam, true, "boundary must deny iam:* outside worker PassRole");
     assert.equal(deniesOrg, true, "boundary must deny organizations:* and account:*");
+  });
+
+  it("boundary allows the render machine to start instances", () => {
+    const fleet = buildPermissionsBoundary(ACCOUNT_ID, REGION).Statement.find((s) => s.Sid === "AllowRuntimeLogsMetricsAndFleet");
+    assert.ok(fleet);
+    assert.deepEqual(
+      toList(fleet.Action).filter((a) => a.startsWith("ec2:")),
+      ["ec2:DescribeInstances", "ec2:RunInstances", "ec2:StartInstances", "ec2:TerminateInstances", "ec2:CreateTags"],
+    );
   });
 
   it("boundary allows vf-secrets and deploy statements never mention it", () => {
