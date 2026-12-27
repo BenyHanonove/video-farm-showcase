@@ -50,6 +50,40 @@ describe("render worker userData (H6 T6)", () => {
     assert.ok(trap < script.indexOf("aws s3 cp"));
   });
 
+  const perBootPath = "/var/lib/cloud/scripts/per-boot/vf-worker.sh";
+  // Body of the script that cloud-init runs on every start
+  const perBootBody = (script: string): string => {
+    const body = /<<'BOOT'\n([\s\S]*?)\nBOOT\n/.exec(script)?.[1];
+    assert.ok(body, "missing per-boot heredoc");
+    return body;
+  };
+
+  it("installs a per-boot script", () => {
+    const script = buildUserData(base);
+    assert.ok(script.includes(`cat > ${perBootPath} <<'BOOT'`), "missing per-boot script");
+    assert.ok(script.includes(`chmod +x ${perBootPath}`), "missing chmod +x");
+    assert.equal(script.trimEnd().split("\n").at(-1), perBootPath);
+    // Everything a restart needs lives in the per-boot script, failure trap included
+    const body = perBootBody(script);
+    assert.ok(body.startsWith("#!/bin/bash\nset -euo pipefail\n"));
+    const trap = body.indexOf("trap 'shutdown -h +10' ERR");
+    const copy = body.indexOf("aws s3 cp");
+    assert.ok(trap > 0 && trap < copy, "trap must precede the download");
+    assert.ok(copy < body.indexOf("systemctl start vf-worker"));
+    for (const text of [script, body]) {
+      assert.equal(spawnSync("bash", ["-n"], { input: text }).status, 0);
+    }
+  });
+
+  it("limits the worker service to 8 hours", () => {
+    const body = perBootBody(buildUserData(base));
+    assert.ok(body.includes("cat > /etc/systemd/system/vf-worker.service.d/max-runtime.conf"));
+    assert.match(body, /^\[Service\]\nRuntimeMaxSec=8h$/m);
+    const reload = body.indexOf("systemctl daemon-reload");
+    assert.ok(reload > 0, "missing daemon-reload");
+    assert.ok(reload < body.indexOf("systemctl start vf-worker"));
+  });
+
   it("rejects shell metacharacters or spaces in any input", () => {
     for (const bad of ["bucket;id", "bucket$(whoami)", "bucket name"]) {
       assert.throws(() => buildUserData({ ...base, bucket: bad }), /unsafe/i);

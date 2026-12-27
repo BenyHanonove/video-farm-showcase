@@ -19,7 +19,32 @@ export interface RenderUserDataInput {
   videoTable: string;
 }
 
-// Render the EC2 userData bash script writing /etc/vf-worker.env, fetching the worker and starting it
+// cloud-init runs everything in per-boot on each start; user data itself runs on the first boot only
+const PER_BOOT_DIR = "/var/lib/cloud/scripts/per-boot";
+const PER_BOOT_SCRIPT = `${PER_BOOT_DIR}/vf-worker.sh`;
+const DROP_IN_DIR = "/etc/systemd/system/vf-worker.service.d";
+
+// A failed boot shuts the instance down after a short debugging window
+const BOOT_HEADER = ["#!/bin/bash", "set -euo pipefail", "trap 'shutdown -h +10' ERR"];
+
+// Fetch the latest worker, cap its runtime and start it
+function buildPerBootScript(bucket: string, region: string): string[] {
+  return [
+    ...BOOT_HEADER,
+    // Latest published worker; code changes need no new AMI
+    `aws s3 cp s3://${bucket}/worker/main.mjs /opt/vf-worker/main.mjs --region ${region}`,
+    // A hung worker must not keep the machine running
+    `mkdir -p ${DROP_IN_DIR}`,
+    `cat > ${DROP_IN_DIR}/max-runtime.conf <<'UNIT'`,
+    "[Service]",
+    "RuntimeMaxSec=8h",
+    "UNIT",
+    "systemctl daemon-reload",
+    "systemctl start vf-worker",
+  ];
+}
+
+// Render the EC2 userData bash script writing /etc/vf-worker.env and installing the per-boot worker start
 export function buildUserData(input: RenderUserDataInput): string {
   const stage = assertSafeEnvValue("STAGE", input.stage);
   const region = assertSafeEnvValue("AWS_REGION", input.region);
@@ -29,10 +54,7 @@ export function buildUserData(input: RenderUserDataInput): string {
   const videoTable = assertSafeEnvValue("VIDEO_TABLE_NAME", input.videoTable);
 
   return [
-    "#!/bin/bash",
-    "set -euo pipefail",
-    // A failed boot terminates the instance after a short debugging window
-    "trap 'shutdown -h +10' ERR",
+    ...BOOT_HEADER,
     "cat > /etc/vf-worker.env <<'EOF'",
     `STAGE=${stage}`,
     `AWS_REGION=${region}`,
@@ -47,9 +69,13 @@ export function buildUserData(input: RenderUserDataInput): string {
     "EOF",
     "chown vfworker:vfworker /etc/vf-worker.env",
     "chmod 0640 /etc/vf-worker.env",
-    // Latest published worker; code changes need no new AMI
-    `aws s3 cp s3://${bucket}/worker/main.mjs /opt/vf-worker/main.mjs --region ${region}`,
-    "systemctl start vf-worker",
+    `mkdir -p ${PER_BOOT_DIR}`,
+    `cat > ${PER_BOOT_SCRIPT} <<'BOOT'`,
+    ...buildPerBootScript(bucket, region),
+    "BOOT",
+    `chmod +x ${PER_BOOT_SCRIPT}`,
+    // per-boot has already passed on the first boot, so run it here once
+    PER_BOOT_SCRIPT,
     "",
   ].join("\n");
 }
