@@ -25,7 +25,8 @@ const PER_BOOT_SCRIPT = `${PER_BOOT_DIR}/vf-worker.sh`;
 const DROP_IN_DIR = "/etc/systemd/system/vf-worker.service.d";
 
 // A failed boot shuts the instance down after a short debugging window
-const BOOT_HEADER = ["#!/bin/bash", "set -euo pipefail", "trap 'shutdown -h +10' ERR"];
+// The window must stay short enough for failed cycles to reach the restart limit
+const BOOT_HEADER = ["#!/bin/bash", "set -euo pipefail", "trap 'shutdown -h +5' ERR"];
 
 // Fetch the latest worker, cap its runtime and start it
 function buildPerBootScript(bucket: string, region: string): string[] {

@@ -92,7 +92,7 @@ Both calls must return `200`, and the second must show `configured: true`. An ac
        --name /vf/<stage>/openrouter/api-key --value "<new-openrouter-key>"
      ```
    - Infrastructure Lambdas read `/vf/<stage>/openrouter/api-key` at runtime with an in-memory cache; once the old key is revoked at OpenRouter, any cached value fails immediately.
-4. **Halt EC2 render launches** if active abuse is suspected by setting `/vf/<stage>/render/max-instances` to `0` (see Manual Kill-Switch above).
+4. **Halt EC2 render launches** if active abuse is suspected by setting `/vf/<stage>/render/max-instances` to `0` (see the kill switch in the [render guide](RENDER-FLEET.md#settings)). This does not stop a running machine: stop it by hand.
 5. **Re-enable access only after recovery**: reset the owner's password via `AdminSetUserPassword`, re-enable the user (`AdminEnableUser`), re-enroll TOTP MFA (`scripts/enrollMfa/index.ts --stage live`), and restore `/vf/<stage>/auth/allowed-emails`.
 
 ## Rollback

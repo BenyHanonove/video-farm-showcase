@@ -6,6 +6,8 @@ import { readFileSync, statSync } from "node:fs";
 
 // Pure userData builder under test
 import { buildUserData } from "@vf/production/infra/renderUserData.infrastructure";
+// Restart limit the failed-boot timing must be able to reach
+import { RESTART_LIMIT, RESTART_WINDOW_MS } from "@vf/production/infrastructure/jobs/renderMachine.job";
 
 describe("render worker userData (H6 T6)", () => {
   const base = {
@@ -45,9 +47,21 @@ describe("render worker userData (H6 T6)", () => {
 
   it("shuts a failed boot down after a short window", () => {
     const script = buildUserData(base);
-    const trap = script.indexOf("trap 'shutdown -h +10' ERR");
+    const trap = script.indexOf("trap 'shutdown -h +5' ERR");
     assert.ok(trap > 0, "missing failure trap");
     assert.ok(trap < script.indexOf("aws s3 cp"));
+  });
+
+  // The limit counts restarts inside a sliding window: if RESTART_LIMIT failed cycles take longer than
+  // the window, old restarts expire first, the limit never triggers and a broken machine loops forever
+  it("keeps a failed boot cycle short enough for the restart limit to trigger", () => {
+    const script = buildUserData(base);
+    const copySeconds = Number(/^timeout (\d+) aws s3 cp /m.exec(script)?.[1]);
+    const delays = [...script.matchAll(/shutdown -h \+(\d+)' ERR/g)].map((m) => Number(m[1]));
+    assert.equal(delays.length, 2, "both scripts need a failure trap");
+    const bootAndStopSeconds = 120;
+    const cycleSeconds = copySeconds + Math.max(...delays) * 60 + bootAndStopSeconds;
+    assert.ok(cycleSeconds * RESTART_LIMIT * 1000 < RESTART_WINDOW_MS, `cycle of ${cycleSeconds}s is too long`);
   });
 
   const perBootPath = "/var/lib/cloud/scripts/per-boot/vf-worker.sh";
@@ -66,7 +80,7 @@ describe("render worker userData (H6 T6)", () => {
     // Everything a restart needs lives in the per-boot script, failure trap included
     const body = perBootBody(script);
     assert.ok(body.startsWith("#!/bin/bash\nset -euo pipefail\n"));
-    const trap = body.indexOf("trap 'shutdown -h +10' ERR");
+    const trap = body.indexOf("trap 'shutdown -h +5' ERR");
     const copy = body.indexOf("aws s3 cp");
     assert.ok(trap > 0 && trap < copy, "trap must precede the download");
     assert.ok(copy < body.indexOf("systemctl start vf-worker"));
@@ -84,7 +98,7 @@ describe("render worker userData (H6 T6)", () => {
   it("fails the boot when the env file is missing", () => {
     const body = perBootBody(buildUserData(base));
     const check = body.indexOf("\ntest -s /etc/vf-worker.env\n");
-    assert.ok(check > body.indexOf("trap 'shutdown -h +10' ERR"), "env check must run under the trap");
+    assert.ok(check > body.indexOf("trap 'shutdown -h +5' ERR"), "env check must run under the trap");
     assert.ok(check < body.indexOf("systemctl start vf-worker"));
   });
 

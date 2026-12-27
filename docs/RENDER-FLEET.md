@@ -12,14 +12,23 @@ Each stage has at most one render machine (on demand, about $0.155 an hour; its 
 - **Idle stop:** after 15 minutes with no job the worker exits and the machine stops (it is not terminated).
 - **Restart limit:** the "stopped" path restarts at most 4 times in an hour. After that the machine stays off and the Lambda errors (alarm `vf-<stage>-production-render-machine-errors`). The count is a tag on the machine, so replacing the machine resets it.
 - **8 hour limit:** systemd stops the worker after 8 hours of running and the machine shuts down. A frozen operating system is not covered.
-- **Failed boot:** the machine shuts down after 10 minutes.
+- **Failed boot:** the machine shuts down after 5 minutes.
 - **Replacement:** if the image ID or launch template version differs from the machine's tags, the stopped machine is terminated and a new one is created at its next start.
 - **Deploys:** a deploy does not touch a running machine. New worker code and launch template changes reach it at its next start.
 - **Removing the stack:** the machine is not managed by the deploy. Terminate it by hand before removing the stack.
 
 The first real stop and start has not been tried on AWS yet; check it: one render starts the machine, a second video soon after reuses it, and it shows `stopped` about 15 minutes after the last job.
 
-When moving from the old fleet, terminate any old `render-worker` instance by hand.
+**Queued jobs after a block:** after setting `max-instances` back to `1`, or after the restart limit was reached, queued jobs do not start by themselves. Create a new video, or start the machine by hand (instance id as in [Settings](#settings)):
+
+```bash
+aws ec2 start-instances --region eu-west-1 --instance-ids <instance id>
+```
+
+## Moving from the Old Fleet
+
+1. Deploy when no build is running. Otherwise those videos must be retried from `render`.
+2. Terminate every old `render-worker` instance by hand before sending the first video. Old instances terminate instead of stopping, so no event fires for them.
 
 ## Lease & Attempt Model
 
@@ -62,7 +71,7 @@ aws ec2 describe-instances --region eu-west-1 --filters "Name=tag:vf:role,Values
 aws ec2 stop-instances --region eu-west-1 --instance-ids <instance id>
 ```
 
-Set the value back to `1` to allow starts again.
+Set the value back to `1` to allow starts again. Jobs already queued then wait for a new video or a manual `start-instances` (see [One Machine](#one-machine)).
 
 ## Worker Bundle & AMI Build
 
