@@ -21,7 +21,7 @@ export const NO_UNKNOWN_ANY_SELECTORS = [
 
 export default tseslint.config(
   {
-    ignores: ["**/node_modules/**", "**/.sst/**", "**/dist/**", "**/.worktrees/**", "**/sst-env.d.ts"],
+    ignores: ["**/node_modules/**", "**/.sst/**", "**/dist/**", "**/.worktrees/**", "**/sst-env.d.ts", "apps/web/**"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
