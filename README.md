@@ -9,7 +9,7 @@ Backend-only serverless system that produces narrated, illustrated long-form You
 1. `services/core` (`vf-core`) — Cognito single-user pool + `auth-guard` Lambda triggers, private S3 assets bucket, EventBridge bus + 30-day archive, AWS Budget + SNS alerts, SSM defaults.
 2. `services/channels` (`vf-channels`) — 4-layer service (`api -> application -> infrastructure/domain`) for channels, bibles, and per-channel model settings.
 3. `services/pitches` (`vf-pitches`) — 4-layer service for pitch generation with Jaccard dedupe, concept thumbnails, revise loop, approve/reject/batch.
-4. `services/production` (`vf-production`) — 4-layer service with Step Functions build state machine (`PrepareRender` + SQS `waitForTaskToken` `Render` state), cost tracking, EC2 render fleet (`SQS`, `RenderJob`, `LaunchTemplate`, 1-minute `FleetScaler`, 5-minute `FleetReaper`, DLQ handler, worker bundle), Drive archive fixture helper (`uploadFromS3Fixture`; returns `501 NotImplemented` in `live`), and video review loop (blocks approval of `VF_RENDER_STUB_MP4` stub artifacts).
+4. `services/production` (`vf-production`) — 4-layer service with Step Functions build state machine (`PrepareRender` + SQS `waitForTaskToken` `Render` state), cost tracking, single EC2 render machine (`SQS`, `RenderJob`, `LaunchTemplate`, event-driven `RenderMachine` Lambda, DLQ handler, worker bundle), Drive archive fixture helper (`uploadFromS3Fixture`; returns `501 NotImplemented` in `live`), and video review loop (blocks approval of `VF_RENDER_STUB_MP4` stub artifacts).
 5. `services/insights` (`vf-insights`) — 4-layer service for YouTube OAuth link/callback and metric sync (fixture mode via `YOUTUBE_FIXTURE=1` on `dev`; returns `501 NotImplemented` in `live` / outside fixture mode), daily metrics, and summary leaderboard.
 
 Shared workspace packages:
@@ -90,7 +90,7 @@ npm run pipeline
    ```bash
    npx tsx scripts/buildRenderAmi/index.ts --stage <dev|live>
    ```
-   `scripts/buildRenderAmi/index.ts` is an **instruction-only** script that prints the manual AMI build steps. Until `/vf/<stage>/production/render-ami-id` is set to a real AMI ID (no longer `"unconfigured"`), `launchRenderWorker` refuses to launch instances and `FleetScaler` safely skips launches. The build state machine dispatches renders via `PrepareRender` + SQS `waitForTaskToken` `Render` (no `RenderStub`). The fleet scales up via `FleetScaler` (`rate(1 minute)`, counting live EC2 instances tagged `vf:role=render-worker`, capped at `MAX_RENDER_INSTANCES` / `/vf/<stage>/render/max-instances`, default `2`) and cleans up stuck or idle workers via `FleetReaper` (`rate(5 minutes)`, 3h max age / 15m idle). To halt new launches immediately, set `/vf/<stage>/render/max-instances` to `0` (see [docs/RUNBOOK.md](docs/RUNBOOK.md)).
+   `scripts/buildRenderAmi/index.ts` is an **instruction-only** script that prints the manual AMI build steps. Until `/vf/<stage>/production/render-ami-id` is set to a real AMI ID (no longer `"unconfigured"`), a video fails at the `StartMachine` step with a clear message. The build workflow sends renders through `PrepareRender`, `StartMachine` and the SQS `waitForTaskToken` `Render` state. One machine per stage starts when a video needs rendering and stops after 15 minutes with no job. To block starts, set `/vf/<stage>/render/max-instances` to `0` (see [docs/RENDER-FLEET.md](docs/RENDER-FLEET.md)).
 7. **OWNER ACTION — Google Drive archive & YouTube linking (not yet implemented in `live`)**:
    ```bash
    npx tsx scripts/linkDrive/index.ts --stage <dev|live>
