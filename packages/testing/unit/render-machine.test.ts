@@ -1,6 +1,7 @@
 // Single render machine EC2 operations
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   CreateTagsCommand,
   DescribeInstancesCommand,
@@ -58,6 +59,10 @@ test("decideMachineAction covers the machine states", () => {
   assert.deepEqual(decide([machine("running", "ami-old")]), { action: "none" });
   assert.deepEqual(decide([machine("terminated")]), { action: "create", previousId: "i-1" });
   assert.deepEqual(decide([machine("shutting-down")]), { action: "create", previousId: "i-1" });
+  const goneA = machine("terminated", AMI, VERSION, "i-a");
+  const goneB = machine("shutting-down", AMI, VERSION, "i-b");
+  assert.deepEqual(decide([goneB, goneA]), { action: "create", previousId: "i-a,i-b" });
+  assert.deepEqual(decide([goneA, goneB]), { action: "create", previousId: "i-a,i-b" });
   assert.deepEqual(decide([machine("stopped"), machine("running", AMI, VERSION, "i-2")]), { action: "none" });
   assert.deepEqual(decide([machine("stopped", "ami-old"), machine("stopped", AMI, VERSION, "i-2")]), {
     action: "start",
@@ -100,7 +105,7 @@ const createInput = {
   nowMs: 1_200_000,
 };
 
-async function runCreate(overrides: { previousId?: string; nowMs?: number } = {}) {
+async function runCreate(overrides: Partial<Parameters<typeof createRenderMachine>[1]> = {}) {
   const { ec2, sent } = fakeEc2([{ Instances: [{ InstanceId: "i-9" }] }]);
   const result = await createRenderMachine(ec2, { ...createInput, ...overrides });
   return { result, input: (sent[0] as RunInstancesCommand).input };
@@ -137,6 +142,22 @@ test("createRenderMachine ClientToken is stable within a window and changes with
   assert.equal((await runCreate({ nowMs: 1_799_999 })).input.ClientToken, base);
   assert.notEqual((await runCreate({ nowMs: 1_800_000 })).input.ClientToken, base);
   assert.notEqual((await runCreate({ previousId: "i-old" })).input.ClientToken, base);
+});
+
+test("createRenderMachine ClientToken covers every request parameter", async () => {
+  const base = (await runCreate()).input.ClientToken;
+  const expected = createHash("sha256").update(`dev|${AMI}|lt-1|${VERSION}|||2`).digest("hex");
+
+  assert.equal(base, expected);
+  assert.notEqual((await runCreate({ launchTemplateId: "lt-2" })).input.ClientToken, base);
+  assert.notEqual((await runCreate({ instanceType: "c7g.xlarge" })).input.ClientToken, base);
+});
+
+test("createRenderMachine fails when EC2 replays a dead instance", async () => {
+  for (const name of ["terminated", "shutting-down"]) {
+    const { ec2 } = fakeEc2([{ Instances: [{ InstanceId: "i-dead", State: { Name: name } }] }]);
+    await assert.rejects(createRenderMachine(ec2, createInput), /i-dead/);
+  }
 });
 
 test("createRenderMachine fails when EC2 returns no instance", async () => {

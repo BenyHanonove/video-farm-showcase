@@ -247,8 +247,13 @@ export function decideMachineAction(input: {
   if (current) return { action: "start", instanceId: current.instanceId };
   if (stopped[0]) return { action: "replace", instanceId: stopped[0].instanceId };
 
-  const gone = input.machines.find((m) => GONE_MACHINE_STATES.has(m.state));
-  return { action: "create", ...(gone ? { previousId: gone.instanceId } : {}) };
+  // All gone ids, order-independent, so a later create never repeats an earlier ClientToken
+  const previousId = input.machines
+    .filter((m) => GONE_MACHINE_STATES.has(m.state))
+    .map((m) => m.instanceId)
+    .sort()
+    .join(",");
+  return { action: "create", ...(previousId ? { previousId } : {}) };
 }
 
 // Launch the on-demand render machine; shutdown from inside stops it instead of terminating
@@ -267,7 +272,9 @@ export async function createRenderMachine(
   const tokenSource = [
     input.stage,
     input.amiId,
+    input.launchTemplateId,
     input.launchTemplateVersion,
+    input.instanceType ?? "",
     input.previousId ?? "",
     Math.floor(input.nowMs / CREATE_TOKEN_WINDOW_MS),
   ].join("|");
@@ -294,19 +301,27 @@ export async function createRenderMachine(
       ],
     }),
   );
-  const instanceId = res.Instances?.[0]?.InstanceId;
+  const instance = res.Instances?.[0];
+  const instanceId = instance?.InstanceId;
   if (!instanceId) throw new Error("EC2 RunInstances did not return an instanceId");
+  // A reused ClientToken replays the original instance, even after it died
+  if (GONE_MACHINE_STATES.has(instance.State?.Name ?? "")) {
+    throw new Error(`EC2 RunInstances returned a dead instance: ${instanceId}`);
+  }
   return { instanceId };
 }
 
+// Boot the stopped render machine
 export async function startRenderMachine(ec2: Pick<EC2Client, "send">, instanceId: string): Promise<void> {
   await ec2.send(new StartInstancesCommand({ InstanceIds: [instanceId] }));
 }
 
+// Remove a machine that is outdated and about to be replaced
 export async function terminateRenderMachine(ec2: Pick<EC2Client, "send">, instanceId: string): Promise<void> {
   await ec2.send(new TerminateInstancesCommand({ InstanceIds: [instanceId] }));
 }
 
+// Set one tag on the render machine
 export async function tagRenderMachine(
   ec2: Pick<EC2Client, "send">,
   instanceId: string,
