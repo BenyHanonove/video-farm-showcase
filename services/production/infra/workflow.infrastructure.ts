@@ -8,7 +8,8 @@ import type { JsonObject, Stage } from "@vf/shared";
 // History limit is 25,000 events: two clip lanes polling every 30s for 10h use about 21,600
 export const WORKFLOW_TIMEOUT_SECONDS = 10 * 60 * 60;
 export const DEFAULT_LAMBDA_TIMEOUT_SECONDS = 870;
-export const RENDER_TIMEOUT_SECONDS = 7200;
+// A job may wait behind another one on the single render machine
+export const RENDER_TIMEOUT_SECONDS = 4 * 60 * 60;
 
 export interface RetryRule {
   ErrorEquals: string[];
@@ -115,6 +116,7 @@ export interface StateMachineDefinition {
 
 export interface StepArns {
   apiArn: string;
+  renderMachineArn: string;
   renderQueueUrl: string;
   stage: Stage;
   lambdaTimeoutSeconds?: number;
@@ -150,7 +152,7 @@ export const SQS_RETRY: RetryRule = {
 
 // Pure builder for the Step Functions ASL definition (unit-testable without Pulumi)
 export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinition {
-  const { apiArn, renderQueueUrl, stage } = arns;
+  const { apiArn, renderMachineArn, renderQueueUrl, stage } = arns;
   const taskTimeoutSeconds = (arns.lambdaTimeoutSeconds ?? DEFAULT_LAMBDA_TIMEOUT_SECONDS) + 30;
   const workflowTimeoutSeconds = arns.workflowTimeoutSeconds ?? WORKFLOW_TIMEOUT_SECONDS;
 
@@ -265,12 +267,28 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
       Finalize: makeTask("Finalize", "finalize", "production.step.finalize", "BuildManifest"),
       BuildManifest: makeTask("BuildManifest", "manifest", "production.step.buildManifest", "PrepareRender"),
       PrepareRender: {
-        ...makeTask("PrepareRender", "render", "production.step.enqueueRender", "Render"),
+        ...makeTask("PrepareRender", "render", "production.step.enqueueRender", "StartMachine"),
         ResultSelector: {
           "jobId.$": "$.data.jobId",
           "manifestKey.$": "$.data.manifestKey",
         },
         ResultPath: "$.render",
+      },
+      StartMachine: {
+        Type: "Task",
+        Resource: renderMachineArn,
+        TimeoutSeconds: 90,
+        Parameters: { source: "workflow" },
+        ResultPath: null,
+        Retry: [
+          // A missing image or the kill switch will not fix itself
+          { ErrorEquals: ["ConfigError"], IntervalSeconds: 1, MaxAttempts: 0, BackoffRate: 1, JitterStrategy: "FULL" },
+          LAMBDA_RETRY,
+          // Anything else, such as a machine that is still stopping, is worth another try
+          { ErrorEquals: ["States.ALL"], IntervalSeconds: 60, MaxAttempts: 5, BackoffRate: 2, JitterStrategy: "FULL" },
+        ],
+        Catch: [{ ErrorEquals: ["States.ALL"], ResultPath: "$.error", Next: failedFor("StartMachine", "render") }],
+        Next: "Render",
       },
       Render: {
         Type: "Task",
@@ -376,6 +394,7 @@ type FunctionArn = aws.sfn.StateMachine["arn"];
 export function createBuildWorkflow(
   stage: Stage,
   apiFn: { arn: FunctionArn },
+  renderMachineFn: { arn: FunctionArn },
   reconcilerFn?: { arn: FunctionArn },
   renderQueue?: { url: FunctionArn; arn: FunctionArn },
   alertsTopicArn?: FunctionArn | string,
@@ -398,16 +417,20 @@ export function createBuildWorkflow(
     }),
   });
 
+  const lambdaArns = apiFn.arn.apply((apiArn) =>
+    renderMachineFn.arn.apply((machineArn) => ({ apiArn, machineArn })),
+  );
+
   const invokePolicy = new aws.iam.RolePolicy("BuildWorkflowInvokeApi", {
     role: role.id,
-    policy: apiFn.arn.apply((arn) =>
+    policy: lambdaArns.apply(({ apiArn, machineArn }) =>
       JSON.stringify({
         Version: "2012-10-17",
         Statement: [
           {
             Effect: "Allow",
             Action: ["lambda:InvokeFunction"],
-            Resource: arn,
+            Resource: [apiArn, machineArn],
           },
         ],
       }),
@@ -460,15 +483,13 @@ export function createBuildWorkflow(
       })
     : undefined;
 
+  const build = (arns: { apiArn: string; machineArn: string }, renderQueueUrl: string) =>
+    JSON.stringify(
+      buildStateMachineDefinition({ apiArn: arns.apiArn, renderMachineArn: arns.machineArn, renderQueueUrl, stage }),
+    );
   const definition = renderQueue
-    ? apiFn.arn.apply((apiArn) =>
-        renderQueue.url.apply((renderQueueUrl) =>
-          JSON.stringify(buildStateMachineDefinition({ apiArn, renderQueueUrl, stage })),
-        ),
-      )
-    : apiFn.arn.apply((apiArn) =>
-        JSON.stringify(buildStateMachineDefinition({ apiArn, renderQueueUrl: "", stage })),
-      );
+    ? lambdaArns.apply((arns) => renderQueue.url.apply((url) => build(arns, url)))
+    : lambdaArns.apply((arns) => build(arns, ""));
 
   const dependsOn = sqsPolicy
     ? [invokePolicy, loggingPolicy, sqsPolicy]

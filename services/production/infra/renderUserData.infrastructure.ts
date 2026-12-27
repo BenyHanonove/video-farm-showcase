@@ -31,8 +31,10 @@ const BOOT_HEADER = ["#!/bin/bash", "set -euo pipefail", "trap 'shutdown -h +10'
 function buildPerBootScript(bucket: string, region: string): string[] {
   return [
     ...BOOT_HEADER,
+    // Without its env file the worker cannot run; fail so the machine does not idle
+    "test -s /etc/vf-worker.env",
     // Latest published worker; code changes need no new AMI
-    `aws s3 cp s3://${bucket}/worker/main.mjs /opt/vf-worker/main.mjs --region ${region}`,
+    `timeout 300 aws s3 cp s3://${bucket}/worker/main.mjs /opt/vf-worker/main.mjs --region ${region}`,
     // A hung worker must not keep the machine running
     `mkdir -p ${DROP_IN_DIR}`,
     `cat > ${DROP_IN_DIR}/max-runtime.conf <<'UNIT'`,
@@ -55,6 +57,12 @@ export function buildUserData(input: RenderUserDataInput): string {
 
   return [
     ...BOOT_HEADER,
+    // Installed first: a stop before the env file is written still leaves a script that shuts down
+    `mkdir -p ${PER_BOOT_DIR}`,
+    `cat > ${PER_BOOT_SCRIPT} <<'BOOT'`,
+    ...buildPerBootScript(bucket, region),
+    "BOOT",
+    `chmod +x ${PER_BOOT_SCRIPT}`,
     "cat > /etc/vf-worker.env <<'EOF'",
     `STAGE=${stage}`,
     `AWS_REGION=${region}`,
@@ -69,11 +77,6 @@ export function buildUserData(input: RenderUserDataInput): string {
     "EOF",
     "chown vfworker:vfworker /etc/vf-worker.env",
     "chmod 0640 /etc/vf-worker.env",
-    `mkdir -p ${PER_BOOT_DIR}`,
-    `cat > ${PER_BOOT_SCRIPT} <<'BOOT'`,
-    ...buildPerBootScript(bucket, region),
-    "BOOT",
-    `chmod +x ${PER_BOOT_SCRIPT}`,
     // per-boot has already passed on the first boot, so run it here once
     PER_BOOT_SCRIPT,
     "",

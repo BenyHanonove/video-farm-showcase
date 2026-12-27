@@ -75,6 +75,23 @@ describe("render worker userData (H6 T6)", () => {
     }
   });
 
+  it("installs the per-boot script before writing the env file", () => {
+    const script = buildUserData(base);
+    const chmod = script.indexOf(`chmod +x ${perBootPath}`);
+    assert.ok(chmod > 0 && chmod < script.indexOf("cat > /etc/vf-worker.env"));
+  });
+
+  it("fails the boot when the env file is missing", () => {
+    const body = perBootBody(buildUserData(base));
+    const check = body.indexOf("\ntest -s /etc/vf-worker.env\n");
+    assert.ok(check > body.indexOf("trap 'shutdown -h +10' ERR"), "env check must run under the trap");
+    assert.ok(check < body.indexOf("systemctl start vf-worker"));
+  });
+
+  it("bounds the worker download", () => {
+    assert.match(perBootBody(buildUserData(base)), /^timeout \d+ aws s3 cp /m);
+  });
+
   it("limits the worker service to 8 hours", () => {
     const body = perBootBody(buildUserData(base));
     assert.ok(body.includes("cat > /etc/systemd/system/vf-worker.service.d/max-runtime.conf"));

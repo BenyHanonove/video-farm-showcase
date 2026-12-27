@@ -1,6 +1,6 @@
 /// <reference path="./.sst/platform/config.d.ts" />
 
-// Production microservice SST app (build workflow without EC2 render fleet yet)
+// Production microservice SST app (build workflow and single render machine)
 export default $config({
   app(input) {
     return {
@@ -29,11 +29,7 @@ export default $config({
     const { createProductionTables } = await import("@vf/production/infra/tables.infrastructure");
     const { createOpsLambdaAlarm, createProductionLayers } = await import("@vf/production/infra/layers.infrastructure");
     const { createBuildWorkflow } = await import("@vf/production/infra/workflow.infrastructure");
-    const {
-      attachFleetReaperSchedule,
-      attachFleetScalerSchedule,
-      createRenderFleetInfrastructure,
-    } = await import("@vf/production/infra/render.infrastructure");
+    const { attachRenderMachineStoppedRule, createRenderFleetInfrastructure } = await import("@vf/production/infra/render.infrastructure");
     const { createProductionApi } = await import("@vf/production/infra/api.infrastructure");
 
     const accountId = (await aws.getCallerIdentity({})).accountId;
@@ -129,57 +125,15 @@ export default $config({
     });
     createOpsLambdaAlarm(stage, "build-reconciler", "BuildReconciler", reconcilerFn, alertsTopicArn);
     createOpsLambdaAlarm(stage, "render-dlq-handler", "RenderDlqHandler", dlqHandler, alertsTopicArn);
-    const { stateMachine } = createBuildWorkflow(stage, apiFn, reconcilerFn, renderQueue, alertsTopicArn);
-    const reaperFn = new sst.aws.Function("FleetReaper", {
-      handler: "infrastructure/jobs/fleetReaper.job.handler",
-      timeout: "60 seconds",
-      memory: "256 MB",
-      environment: {
-        RENDER_QUEUE_URL: renderQueue.url,
-        RENDER_JOB_TABLE_NAME: renderJobTable.name,
-        STAGE: stage,
-      },
-      permissions: [
-        {
-          actions: ["ec2:DescribeInstances"],
-          resources: ["*"],
-        },
-        {
-          actions: ["ec2:TerminateInstances"],
-          resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
-          conditions: [
-            {
-              test: "StringEquals",
-              variable: "ec2:ResourceTag/vf:role",
-              values: ["render-worker"],
-            },
-            {
-              test: "StringEquals",
-              variable: "ec2:ResourceTag/vf:stage",
-              values: [stage],
-            },
-          ],
-        },
-        {
-          actions: ["sqs:GetQueueAttributes"],
-          resources: [renderQueue.arn],
-        },
-        {
-          actions: ["dynamodb:Scan"],
-          resources: [renderJobTable.arn],
-        },
-      ],
-    });
-    createOpsLambdaAlarm(stage, "fleet-reaper", "FleetReaper", reaperFn, alertsTopicArn);
-    attachFleetReaperSchedule(stage, reaperFn);
-    const scalerFn = new sst.aws.Function("FleetScaler", {
-      handler: "infrastructure/jobs/fleetScaler.job.handler",
+    // Creates, starts and replaces the one render machine
+    const renderMachineFn = new sst.aws.Function("RenderMachine", {
+      handler: "infrastructure/jobs/renderMachine.job.handler",
       timeout: "60 seconds",
       memory: "256 MB",
       environment: {
         RENDER_QUEUE_URL: renderQueue.url,
         LAUNCH_TEMPLATE_ID: launchTemplate.id,
-        MAX_RENDER_INSTANCES: "2",
+        LAUNCH_TEMPLATE_VERSION: launchTemplate.latestVersion.apply(String),
         STAGE: stage,
       },
       permissions: [
@@ -220,7 +174,6 @@ export default $config({
             `arn:aws:ec2:${region}:${accountId}:network-interface/*`,
             `arn:aws:ec2:${region}:${accountId}:security-group/*`,
             `arn:aws:ec2:${region}:${accountId}:volume/*`,
-            `arn:aws:ec2:${region}:${accountId}:spot-instances-request/*`,
             `arn:aws:ec2:${region}::image/*`,
           ],
         },
@@ -235,6 +188,23 @@ export default $config({
               test: "StringEquals",
               variable: "ec2:CreateAction",
               values: ["RunInstances"],
+            },
+          ],
+        },
+        {
+          // Only this stage's render machine can be started, replaced or tagged
+          actions: ["ec2:StartInstances", "ec2:TerminateInstances", "ec2:CreateTags"],
+          resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
+          conditions: [
+            {
+              test: "StringEquals",
+              variable: "ec2:ResourceTag/vf:role",
+              values: ["render-worker"],
+            },
+            {
+              test: "StringEquals",
+              variable: "ec2:ResourceTag/vf:stage",
+              values: [stage],
             },
           ],
         },
@@ -256,25 +226,18 @@ export default $config({
             `arn:aws:ssm:${region}:${accountId}:parameter/vf/${stage}/render/*`,
           ],
         },
-        {
-          actions: ["cloudwatch:GetMetricStatistics"],
-          resources: ["*"],
-        },
-        {
-          actions: ["cloudwatch:PutMetricData"],
-          resources: ["*"],
-          conditions: [
-            {
-              test: "StringEquals",
-              variable: "cloudwatch:namespace",
-              values: ["VideoFarm/Render"],
-            },
-          ],
-        },
       ],
     });
-    createOpsLambdaAlarm(stage, "fleet-scaler", "FleetScaler", scalerFn, alertsTopicArn);
-    attachFleetScalerSchedule(stage, scalerFn);
+    createOpsLambdaAlarm(stage, "render-machine", "RenderMachine", renderMachineFn, alertsTopicArn);
+    attachRenderMachineStoppedRule(stage, renderMachineFn);
+    const { stateMachine } = createBuildWorkflow(
+      stage,
+      apiFn,
+      renderMachineFn,
+      reconcilerFn,
+      renderQueue,
+      alertsTopicArn,
+    );
     const { api } = createProductionApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {

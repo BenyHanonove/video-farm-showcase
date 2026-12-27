@@ -206,7 +206,7 @@ export function createProductionLayers(
   return { domainFn, infraFn, appFn, apiFn };
 }
 
-// Errors > 0 alarm for an ops Lambda (scaler, reaper, DLQ handler, reconciler)
+// Errors > 0 alarm for an ops Lambda (render machine, DLQ handler, reconciler)
 export function createOpsLambdaAlarm(
   stage: Stage,
   slug: string,
