@@ -283,7 +283,7 @@ export async function processRenderMessage(
   }
 }
 
-// Long-poll SQS until 2 consecutive empty polls occur, then exit to self-terminate
+// Long-poll SQS until no message arrives for idleMs (15 minutes), then exit so the machine shuts down
 export async function runWorkerLoop(
   deps: WorkerDeps,
   receiveMessage: () => Promise<RenderQueueMessage | RawQueueMessage | null>,
