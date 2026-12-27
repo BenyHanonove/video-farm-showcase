@@ -11,6 +11,7 @@ import {
   parseRenderMessage,
   processRenderMessage,
   runWorkerLoop,
+  IDLE_EXIT_MS,
   type RawQueueMessage,
   type RenderQueueMessage,
   type WorkerDeps,
@@ -394,7 +395,7 @@ describe("render worker message processing", () => {
     const parsed = parseRenderMessage("{not json");
     assert.ok("invalid" in parsed && parsed.invalid === true);
 
-    await runWorkerLoop(deps, async () => queue[idx++] ?? null);
+    await runWorkerLoop(deps, async () => queue[idx++] ?? null, { idleMs: 0 });
     assert.deepEqual(deleted, ["rh-bad", "rh-good"]);
     assert.deepEqual(events, [`running:${validJobId}`, `done:${validJobId}`, "taskSuccess"]);
   });
@@ -436,7 +437,7 @@ describe("render worker message processing", () => {
     const parsed = parseRenderMessage(missingJobId);
     assert.ok("invalid" in parsed && parsed.invalid === true);
 
-    await runWorkerLoop(deps, async () => queue[idx++] ?? null);
+    await runWorkerLoop(deps, async () => queue[idx++] ?? null, { idleMs: 0 });
     assert.deepEqual(deleted, ["rh-missing", "rh-2"]);
     assert.deepEqual(events, [`running:${validJobId}`, `done:${validJobId}`, "taskSuccess"]);
   });
@@ -609,12 +610,86 @@ describe("render worker message processing", () => {
         maxDelayMs: 30_000,
         sleep: async (ms) => { sleeps.push(ms); },
         random: () => 0.5,
+        idleMs: 0,
       },
     );
 
-    assert.equal(calls, 4); // 1 fail + 1 msg + 2 empty polls
+    assert.equal(calls, 3); // 1 fail + 1 msg + 1 empty poll
     assert.deepEqual(processed, ["j-after-retry"]);
     assert.equal(sleeps.length, 1);
+  });
+
+  it("keeps polling until idle for idleMs", async () => {
+    let clock = 0;
+    let calls = 0;
+    const deps: WorkerDeps = {
+      markRunning: async () => ({ claimed: true }),
+      renderJob: async () => "videos/c1/v1/render/final.mp4",
+      markDone: async () => {},
+      markFailed: async () => {},
+      sendTaskSuccess: async () => {},
+      sendTaskFailure: async () => {},
+      sendHeartbeat: async () => {},
+      changeMessageVisibility: async () => {},
+      deleteMessage: async () => {},
+      requeueMessage: async () => {},
+      isSpotInterrupted: () => false,
+    };
+
+    await runWorkerLoop(
+      deps,
+      async () => {
+        calls += 1;
+        clock += 20_000;
+        return null;
+      },
+      { idleMs: 60_000, now: () => clock },
+    );
+
+    assert.equal(calls, 3);
+  });
+
+  it("a finished job restarts the idle clock", async () => {
+    let clock = 0;
+    let calls = 0;
+    const msg: RenderQueueMessage = {
+      receiptHandle: "rh-idle",
+      jobId: "j-idle",
+      manifestKey: "videos/c1/v1/manifest.json",
+      taskToken: "tok-idle",
+    };
+    const deps: WorkerDeps = {
+      markRunning: async () => ({ claimed: true }),
+      renderJob: async () => {
+        clock += 100_000; // render longer than the idle window
+        return "videos/c1/v1/render/final.mp4";
+      },
+      markDone: async () => {},
+      markFailed: async () => {},
+      sendTaskSuccess: async () => {},
+      sendTaskFailure: async () => {},
+      sendHeartbeat: async () => {},
+      changeMessageVisibility: async () => {},
+      deleteMessage: async () => {},
+      requeueMessage: async () => {},
+      isSpotInterrupted: () => false,
+    };
+
+    await runWorkerLoop(
+      deps,
+      async () => {
+        calls += 1;
+        clock += 20_000;
+        return calls === 3 ? msg : null;
+      },
+      { idleMs: 60_000, now: () => clock },
+    );
+
+    assert.equal(calls, 6); // 2 empty + 1 job + 3 empty after the job ends
+  });
+
+  it("IDLE_EXIT_MS is 15 minutes", () => {
+    assert.equal(IDLE_EXIT_MS, 15 * 60_000);
   });
 
   it("SIGTERM/spot interrupt aborts in-flight render and requeues message (no delete)", async () => {
