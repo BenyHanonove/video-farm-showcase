@@ -72,6 +72,7 @@ const ChannelReadTableSchema = defineDynamoTable({
       bible: z
         .object({
           tone: z.string().optional(),
+          audience: z.string().optional(),
           bannedTopics: z.array(z.string()).optional(),
           length: z.object({ minMinutes: z.number().optional(), maxMinutes: z.number().optional() }).passthrough().optional(),
           narrator: z.object({ voiceId: z.string().optional() }).passthrough().optional(),
@@ -469,6 +470,13 @@ export const MAX_RESEARCH_PROMPT_CHARS = 12_000;
 const MAX_THUMB_PROMPT_CHARS = 400;
 const SCRIPT_SUMMARY_CHARS = 600;
 
+// Research notes of a build, cut to the prompt limit
+async function readResearchNotes(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<string> {
+  const research = await getJson<{ notes?: JsonValue }>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "research.json"));
+  const text = typeof research.notes === "string" ? research.notes : JSON.stringify(research.notes ?? {});
+  return text.slice(0, MAX_RESEARCH_PROMPT_CHARS);
+}
+
 type ChannelRecord = z.output<typeof ChannelReadTableSchema.recordSchema>;
 type PitchRecord = z.output<typeof PitchReadTableSchema.recordSchema>;
 
@@ -664,15 +672,7 @@ export async function buildScript(
   const loaded = await loadChannelAndPitch(deps, input, ctx);
   if (!loaded.ok) return loaded;
   const { channel, pitch } = loaded.data;
-  const research = await getJson<{ title?: string; notes?: JsonValue }>(
-    deps.s3,
-    deps.assetsBucket,
-    workKey(input.channelId, input.videoId, "research.json"),
-  );
-  const notesText = (typeof research.notes === "string" ? research.notes : JSON.stringify(research.notes ?? {})).slice(
-    0,
-    MAX_RESEARCH_PROMPT_CHARS,
-  );
+  const notesText = await readResearchNotes(deps, input);
   const feedback = await loadReviewFeedback(deps, input, ["rebuild"]);
   const researchJson = feedback.length > 0 ? JSON.stringify({ notes: notesText, ownerFeedback: feedback }) : notesText;
   const bannedTopics = channel.bible?.bannedTopics ?? [];
@@ -682,7 +682,15 @@ export async function buildScript(
     model: setting.model,
     fallbackModel: setting.fallbackModel,
     task: "script",
-    messages: buildScriptPrompt({ title: pitch.title ?? "Untitled", researchJson, minMinutes, maxMinutes, bannedTopics }),
+    messages: buildScriptPrompt({
+      title: pitch.title ?? "Untitled",
+      researchJson,
+      minMinutes,
+      maxMinutes,
+      bannedTopics,
+      tone: channel.bible?.tone,
+      audience: channel.bible?.audience,
+    }),
     json: true,
     params: setting.params,
   });
@@ -718,7 +726,7 @@ export async function buildPlanScenesDraft(
   deps: BuildDeps,
   input: { channelId: string; videoId: string; visuals?: Visuals },
   ctx: RequestContext,
-): Promise<LayerResponse<{ rawScenes: RawScene[]; basePrompt: string; motifSnippets: string[]; negativePrompt: string }>> {
+): Promise<LayerResponse<{ rawScenes: RawScene[]; basePrompt: string; negativePrompt: string }>> {
   const prep = await prepareStep(deps, input.channelId, "scenes");
   if (!prep.ok) return prep;
   const { setting, providers } = prep.data;
@@ -734,6 +742,8 @@ export async function buildPlanScenesDraft(
     deps.assetsBucket,
     workKey(input.channelId, input.videoId, "script.json"),
   );
+  // Research gives the illustrator the real look of things; a build without it still plans its scenes
+  const researchNotes = await readResearchNotes(deps, input).catch(() => "");
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
@@ -742,6 +752,10 @@ export async function buildPlanScenesDraft(
       scriptJson: JSON.stringify(script),
       basePrompt: ch.bible?.artStyle?.basePrompt ?? "",
       visuals: input.visuals,
+      motifs: (ch.bible?.motifs ?? []).map((m) => m.promptSnippet ?? "").filter(Boolean),
+      researchNotes,
+      tone: ch.bible?.tone,
+      audience: ch.bible?.audience,
     }),
     json: true,
     params: setting.params,
@@ -763,7 +777,6 @@ export async function buildPlanScenesDraft(
   return ok({
     rawScenes,
     basePrompt: ch.bible?.artStyle?.basePrompt ?? "",
-    motifSnippets: (ch.bible?.motifs ?? []).map((m) => m.promptSnippet ?? "").filter(Boolean),
     negativePrompt: ch.bible?.artStyle?.negativePrompt ?? "",
   });
 }

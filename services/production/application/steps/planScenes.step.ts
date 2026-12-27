@@ -9,7 +9,7 @@ import type { BuildInput } from "@vf/production/application/types/production.typ
 
 // Step 4: plan scenes + domain prompt assembly
 export async function stepPlanScenes(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
-  const raw = await invoker.call<{ rawScenes: RawScene[]; basePrompt: string; motifSnippets: string[]; negativePrompt: string }>(
+  const raw = await invoker.call<{ rawScenes: RawScene[]; basePrompt: string; negativePrompt: string }>(
     "infrastructure",
     "build.planScenesDraft",
     input,
