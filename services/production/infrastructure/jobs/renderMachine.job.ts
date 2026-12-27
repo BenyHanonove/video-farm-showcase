@@ -29,7 +29,7 @@ const RESTARTS_TAG = "vf:restarts";
 
 export type RenderMachineEvent =
   | { source: "workflow" }
-  | { "detail-type": string; detail: { "instance-id": string; state: string } };
+  | { source: "aws.ec2"; "detail-type": string; time: string; detail: { "instance-id": string; state: string } };
 
 export interface RenderMachineSettings {
   amiId: string;
@@ -62,17 +62,24 @@ function findBlocker(settings: RenderMachineSettings): ConfigError | undefined {
   return undefined;
 }
 
-// Decide from the machines EC2 reports and carry the decision out
+// Pure decision for the configured AMI and launch template version
+function decide(deps: RenderMachineDeps, settings: RenderMachineSettings, machines: RenderMachine[]): MachineAction {
+  return decideMachineAction({
+    machines,
+    amiId: settings.amiId.trim(),
+    launchTemplateVersion: deps.launchTemplateVersion,
+  });
+}
+
+// Carry out a decided action
 async function applyMachineAction(
   deps: RenderMachineDeps,
   settings: RenderMachineSettings,
-  machines: RenderMachine[],
+  decision: MachineAction,
 ): Promise<{ action: MachineAction["action"] }> {
-  const amiId = settings.amiId.trim();
-  const decision = decideMachineAction({ machines, amiId, launchTemplateVersion: deps.launchTemplateVersion });
   const create = (previousId?: string) =>
     deps.create({
-      amiId,
+      amiId: settings.amiId.trim(),
       ...(settings.instanceType ? { instanceType: settings.instanceType } : {}),
       ...(previousId ? { previousId } : {}),
     });
@@ -93,7 +100,14 @@ export async function ensureRenderMachine(deps: RenderMachineDeps): Promise<{ ac
   const settings = await deps.getSettings();
   const blocker = findBlocker(settings);
   if (blocker) throw blocker;
-  return applyMachineAction(deps, settings, await deps.listMachines());
+  const machines = await deps.listMachines();
+  const decision = decide(deps, settings, machines);
+  // A stopping machine cannot be started yet; fail so the workflow retries
+  const up = machines.some((m) => m.state === "pending" || m.state === "running");
+  if (decision.action === "none" && !up && machines.some((m) => m.state === "stopping")) {
+    throw new Error("render machine is still stopping");
+  }
+  return applyMachineAction(deps, settings, decision);
 }
 
 // Machine stopped: bring it back if jobs are still waiting, up to the restart limit
@@ -101,9 +115,10 @@ export async function onMachineStopped(
   deps: RenderMachineDeps,
   instanceId: string,
   nowMs: number,
+  eventMs: number = nowMs,
 ): Promise<{ action: MachineAction["action"] }> {
-  const machines = await deps.listMachines();
-  const stopped = machines.find((m) => m.instanceId === instanceId);
+  const listed = await deps.listMachines();
+  const stopped = listed.find((m) => m.instanceId === instanceId);
   if (!stopped) return { action: "none" };
 
   const queue = await deps.getQueueCounts();
@@ -112,14 +127,33 @@ export async function onMachineStopped(
   const settings = await deps.getSettings();
   if (findBlocker(settings)) return { action: "none" };
 
+  // The event is authoritative: the listing may still say "stopping"
+  const machines = listed.map((m) =>
+    m.instanceId === instanceId && m.state === "stopping" ? { ...m, state: "stopped" } : m,
+  );
+  const decision = decide(deps, settings, machines);
+  if (decision.action === "none") return { action: "none" };
+
+  // Restarts are keyed by event time, so a retried event counts once
   const restarts = (stopped.tags[RESTARTS_TAG] ?? "")
     .split(",")
     .map(Number)
     .filter((at) => at > 0 && nowMs - at < RESTART_WINDOW_MS);
-  if (restarts.length >= RESTART_LIMIT) throw new Error("render machine restart limit reached");
+  if (!restarts.includes(eventMs)) {
+    if (restarts.length >= RESTART_LIMIT) throw new Error("render machine restart limit reached");
+    await deps.setTag(instanceId, RESTARTS_TAG, [...restarts, eventMs].join(","));
+  }
+  return applyMachineAction(deps, settings, decision);
+}
 
-  await deps.setTag(instanceId, RESTARTS_TAG, [...restarts, nowMs].join(","));
-  return applyMachineAction(deps, settings, machines);
+// Send workflow calls and EC2 state-change events to their paths
+export async function routeRenderMachineEvent(
+  deps: RenderMachineDeps,
+  event: RenderMachineEvent,
+  nowMs: number,
+): Promise<{ action: MachineAction["action"] }> {
+  if (event.source === "workflow") return ensureRenderMachine(deps);
+  return onMachineStopped(deps, event.detail["instance-id"], nowMs, Date.parse(event.time));
 }
 
 // Validate SSM instance type against ALLOWED_INSTANCE_TYPES
@@ -198,11 +232,7 @@ function getDefaultDeps(): RenderMachineDeps {
 
 // Invoked by the build workflow and by the EC2 "stopped" state-change event
 export async function handler(event: RenderMachineEvent): Promise<{ action: MachineAction["action"] }> {
-  const deps = getDefaultDeps();
-  const result =
-    "source" in event
-      ? await ensureRenderMachine(deps)
-      : await onMachineStopped(deps, event.detail["instance-id"], Date.now());
+  const result = await routeRenderMachineEvent(getDefaultDeps(), event, Date.now());
   if (result.action !== "none") logger.info("Render machine updated", { action: result.action });
   return result;
 }

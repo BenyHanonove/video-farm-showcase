@@ -25,6 +25,7 @@ import {
   onMachineStopped,
   RESTART_LIMIT,
   RESTART_WINDOW_MS,
+  routeRenderMachineEvent,
   type RenderMachineDeps,
   type RenderMachineSettings,
 } from "@vf/production/infrastructure/jobs/renderMachine.job";
@@ -300,5 +301,73 @@ test("onMachineStopped ignores unknown machines and blocked configurations", asy
     const { deps, calls } = fakeDeps({ machines: [machine("stopped")], settings });
     assert.deepEqual(await onMachineStopped(deps, "i-1", NOW), { action: "none" });
     assert.deepEqual(calls, ["list"]);
+  }
+});
+
+// A real EC2 state-change event carries its own source
+const EVENT_AT = NOW - 2000;
+const stoppedEvent = {
+  source: "aws.ec2" as const,
+  "detail-type": "EC2 Instance State-change Notification",
+  time: new Date(EVENT_AT).toISOString(),
+  detail: { "instance-id": "i-1", state: "stopped" },
+};
+
+test("routeRenderMachineEvent sends EC2 events to the stopped path and workflow calls to ensure", async () => {
+  const fromEc2 = fakeDeps({ machines: [machine("stopped")] });
+  assert.deepEqual(await routeRenderMachineEvent(fromEc2.deps, stoppedEvent, NOW), { action: "start" });
+  assert.deepEqual(fromEc2.calls, ["list", `tag i-1 vf:restarts=${EVENT_AT}`, "start i-1"]);
+
+  const fromWorkflow = fakeDeps({ machines: [machine("stopped")], queue: { visible: 0, inFlight: 0 } });
+  assert.deepEqual(await routeRenderMachineEvent(fromWorkflow.deps, { source: "workflow" }, NOW), { action: "start" });
+  assert.deepEqual(fromWorkflow.calls, ["list", "start i-1"]);
+});
+
+test("onMachineStopped trusts the event over a listing that still says stopping", async () => {
+  const lagging = fakeDeps({ machines: [machine("stopping")] });
+  assert.deepEqual(await onMachineStopped(lagging.deps, "i-1", NOW), { action: "start" });
+  assert.deepEqual(lagging.calls, ["list", `tag i-1 vf:restarts=${NOW}`, "start i-1"]);
+
+  for (const state of ["pending", "running"]) {
+    const busy = fakeDeps({ machines: [machine(state)] });
+    assert.deepEqual(await onMachineStopped(busy.deps, "i-1", NOW), { action: "none" });
+    assert.deepEqual(busy.calls, ["list"]);
+  }
+});
+
+test("onMachineStopped does not count a restart when there is nothing to do", async () => {
+  const other = machine("running", AMI, VERSION, "i-2");
+  const { deps, calls } = fakeDeps({ machines: [machine("stopped"), other] });
+  assert.deepEqual(await onMachineStopped(deps, "i-1", NOW), { action: "none" });
+  assert.deepEqual(calls, ["list"]);
+});
+
+test("onMachineStopped counts retries of one event once", async () => {
+  const earlier = Array.from({ length: RESTART_LIMIT - 1 }, (_, i) => NOW - 10_000 * (i + 1));
+  const { deps, calls } = fakeDeps({ machines: [stoppedWithRestarts([...earlier, EVENT_AT])] });
+  assert.deepEqual(await onMachineStopped(deps, "i-1", NOW, EVENT_AT), { action: "start" });
+  assert.deepEqual(calls, ["list", "start i-1"]);
+});
+
+test("onMachineStopped rejects when start fails", async () => {
+  const { deps, calls } = fakeDeps({ machines: [machine("stopped")] });
+  deps.start = async () => {
+    throw new Error("IncorrectInstanceState");
+  };
+  await assert.rejects(onMachineStopped(deps, "i-1", NOW, EVENT_AT), /IncorrectInstanceState/);
+  assert.deepEqual(calls, ["list", `tag i-1 vf:restarts=${EVENT_AT}`]);
+});
+
+test("ensureRenderMachine asks for a retry while the machine is still stopping", async () => {
+  const stopping = fakeDeps({ machines: [machine("stopping")] });
+  await assert.rejects(
+    ensureRenderMachine(stopping.deps),
+    (err: Error) => !(err instanceof ConfigError) && err.message === "render machine is still stopping",
+  );
+  assert.deepEqual(stopping.calls, ["list"]);
+
+  for (const state of ["pending", "running"]) {
+    const up = fakeDeps({ machines: [machine("stopping"), machine(state, AMI, VERSION, "i-2")] });
+    assert.deepEqual(await ensureRenderMachine(up.deps), { action: "none" });
   }
 });
