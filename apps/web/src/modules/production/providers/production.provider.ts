@@ -4,6 +4,9 @@ import productionRepository from '@production/repository/production.repository'
 import type { ICursorPage } from '@shared/types/IApiResponse.types'
 import type {
   ChangeScope,
+  IBuildStarted,
+  ISceneEdit,
+  IScript,
   ICostsSummary,
   IRenderFleetStatus,
   IVideo,
@@ -50,6 +53,22 @@ class ProductionProvider extends BaseProvider {
 
   archiveVideo(id: string): Promise<IProviderResult<Record<string, unknown>>> {
     return this.safeCall(productionRepository.archiveVideo(id), StatusCodes.ACCEPTED)
+  }
+
+  getScript(id: string): Promise<IProviderResult<IScript | null>> {
+    return this.safeCall(productionRepository.getScript(id), StatusCodes.OK)
+  }
+
+  saveScript(id: string, scenes: ISceneEdit[], timestamp: number): Promise<IProviderResult<IScript | null>> {
+    return this.safeCall(productionRepository.saveScript(id, scenes, timestamp), StatusCodes.OK)
+  }
+
+  approveScript(id: string, timestamp: number): Promise<IProviderResult<IBuildStarted | null>> {
+    return this.safeCall(productionRepository.approveScript(id, timestamp), StatusCodes.ACCEPTED)
+  }
+
+  rewriteScript(id: string, comment: string, timestamp: number): Promise<IProviderResult<IBuildStarted | null>> {
+    return this.safeCall(productionRepository.rewriteScript(id, comment, timestamp), StatusCodes.ACCEPTED)
   }
 
   getCosts(params?: { channelId?: string; from?: number; to?: number }): Promise<IProviderResult<ICostsSummary>> {

@@ -134,3 +134,38 @@ export interface IRenderFleetStatus {
     running: number
   }
 }
+
+export interface IScriptScene {
+  no: number
+  chapter?: number
+  speech: string
+  overlayText: string
+  visual: 'image' | 'video'
+  // Absent on older builds, whose scripts cannot be edited
+  picture?: string
+  visualPrompt: string
+  pause: boolean
+  estSeconds: number
+}
+
+export interface IScript {
+  videoId: string
+  status: VideoStatus
+  timestamp: number
+  editable: boolean
+  chapters: { title: string }[]
+  scenes: IScriptScene[]
+}
+
+// `no` names the saved scene it changes; a new scene has none
+export interface ISceneEdit {
+  no?: number
+  speech: string
+  picture?: string
+  overlayText?: string
+  pause?: boolean
+}
+
+export interface IBuildStarted {
+  started: true
+}
