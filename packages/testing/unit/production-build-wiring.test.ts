@@ -7,7 +7,6 @@ import {
   buildCheckArtifacts,
   buildFinalize,
   buildSceneAssets,
-  buildPlanScenesDraft,
   buildResearch,
   MAX_RESEARCH_PROMPT_CHARS,
   resetCostCapCache,
@@ -15,7 +14,9 @@ import {
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { stepScript } from "@vf/production/application/steps/script.step";
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
-import { CHANNEL, makeBuildWorld, promptText, VIDEO, writeScript } from "@vf/testing/unit/support/buildWorld.helper";
+import { CHANNEL, makeBuildWorld,
+  picturesFor,
+  planAllScenes, promptText, VIDEO, writeScript } from "@vf/testing/unit/support/buildWorld.helper";
 
 const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" };
 const input = { channelId: CHANNEL, videoId: VIDEO };
@@ -76,10 +77,11 @@ describe("generation steps are wired together (H5 T6)", () => {
 
   it("scenes prompt contains the saved script", async () => {
     const world = makeBuildWorld({
-      chat: () => SCENES,
+      chat: (_task, messages) => picturesFor(messages),
       s3: { [`work/${CHANNEL}/${VIDEO}/script.json`]: SCRIPT },
     });
-    const res = await buildPlanScenesDraft(world.deps, input, ctx);
+    // The reply answers every segment, so planning finishes
+    const res = await planAllScenes(world.deps, ctx);
     assert.equal(res.ok, true);
     assert.ok(promptText(world, "scenes").includes("unique sentence about telemetry"));
   });

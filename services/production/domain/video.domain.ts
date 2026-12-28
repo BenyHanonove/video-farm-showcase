@@ -173,6 +173,8 @@ export interface RawScene {
   visual: SceneVisual;
   visualPrompt: string;
   estSeconds: number;
+  // 1-based script chapter the scene tells
+  chapter?: number;
 }
 
 // One segment of the script: what is shown, what is said, and when (estimated from the text)

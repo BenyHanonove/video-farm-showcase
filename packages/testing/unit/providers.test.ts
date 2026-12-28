@@ -27,7 +27,6 @@ import {
   buildPitchPrompt,
   buildPitchRevisionPrompt,
   buildResearchPrompt,
-  buildScenesPrompt,
   buildMetadataPrompt,
   buildOutlinePrompt,
   buildChapterPrompt,
@@ -411,7 +410,7 @@ describe("binary format checks and prompt delimiters (F45)", () => {
       buildPitchPrompt({ bibleSummary: probe, existingTopics: ["t1"], count: 3, hint: "h" }),
       buildPitchRevisionPrompt({ title: probe, briefJson: "{}", comment: "c" }),
       buildResearchPrompt({ title: probe, briefJson: "{}", tone: "calm" }),
-      buildScenesPrompt({ scriptJson: probe, basePrompt: "oil" }),
+      buildSceneVisualsPrompt({ segments: [probe], basePrompt: "oil" }),
       buildMetadataPrompt({ title: probe, scriptSummary: "sum", chapters: ["00:00 Intro"] }),
     ];
 
@@ -451,7 +450,7 @@ describe("prompt templates", () => {
     assert.match(revPitchMsgs[1]!.content, /shorter title/);
 
     assert.match(buildResearchPrompt({ title: "Mars Polar Lander", briefJson: "{}", tone: "calm" })[1]!.content, /Mars Polar Lander/);
-    assert.match(buildScenesPrompt({ scriptJson: "{}", basePrompt: "oil painting" })[1]!.content, /oil painting/);
+    assert.match(buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil painting" })[1]!.content, /oil painting/);
     assert.match(buildMetadataPrompt({ title: "Mars", scriptSummary: "summary text", chapters: ["00:00 Intro"] })[1]!.content, /00:00 Intro/);
   });
 });
@@ -462,9 +461,9 @@ describe("prompts carry the direction for varied, accurate visuals", () => {
     for (const part of ['"facts"', '"certainty"', '"visualDetails"', "Never invent"]) assert.ok(system.includes(part), part);
   });
 
-  it("scenes receives motifs as optional ideas with research, tone and audience", () => {
-    const [system, user] = buildScenesPrompt({ scriptJson: "{}", basePrompt: "oil", motifs: ["tiny astronaut"], researchNotes: "a 1977 printout", tone: "eerie", audience: "night owls" });
-    assert.ok(system!.content.includes("at most 2-3 scenes"));
+  it("scene pictures take motifs as optional ideas with research, tone and audience", () => {
+    const [system, user] = buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil", motifs: ["tiny astronaut"], researchNotes: "a 1977 printout", tone: "eerie", audience: "night owls" });
+    assert.ok(system!.content.includes("at most one scene"));
     assert.ok(system!.content.includes("Neighbouring scenes must differ"));
     for (const part of ["tiny astronaut", "a 1977 printout", "eerie", "night owls"]) assert.ok(user!.content.includes(part), part);
   });
@@ -474,11 +473,6 @@ describe("prompts ask for the shape the parsers require", () => {
   const assertIncludes = (system: string, parts: string[]) => {
     for (const part of parts) assert.ok(system.includes(part), `Missing ${part} in: ${system}`);
   };
-
-  it("scenes names the parsed keys", () => {
-    const scenes = buildScenesPrompt({ scriptJson: "{}", basePrompt: "oil" });
-    assertIncludes(scenes[0]!.content, ['"scenes"', '"speech"', '"visual"', '"overlayText"', '"visualPrompt"', '"estSeconds"']);
-  });
 
   it("bible and bible revision name every schema key and limit", () => {
     const parts = [...Object.keys(ChannelBibleSchema.shape), "basePrompt", "voiceId", "#RRGGBB", "at least 5"];
@@ -617,7 +611,7 @@ describe("long-form writing prompts", () => {
 
     const { scenes } = await reply("scenes", buildSceneVisualsPrompt({ segments: ["a", "b", "c"], basePrompt: "oil" }));
     assert.deepEqual(scenes.map((s: { no: number }) => s.no), [1, 2, 3]);
-    for (const s of scenes) assert.ok(s.speech && s.visualPrompt && s.estSeconds && s.visual === "image");
+    for (const s of scenes) assert.ok(s.visualPrompt && s.visual === "image");
     assert.equal((await reply("scenes", [])).scenes.length, 2);
   });
 });

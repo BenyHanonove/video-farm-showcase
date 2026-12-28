@@ -34,7 +34,6 @@ import { DynamoReadModel, DynamoWriteModel, resolveUserModel, type UserModelTabl
 import {
   buildMetadataPrompt,
   buildResearchPrompt,
-  buildScenesPrompt,
   createProviders,
   imageContentType,
   TRUNCATED_REPLY_MESSAGE,
@@ -415,6 +414,17 @@ export async function getJson<T>(s3: S3Client, bucket: string, key: string): Pro
   return JSON.parse(text) as T;
 }
 
+// Reply parsed into a JSON object, or null
+export function parseObject(raw: string): { [key: string]: JsonValue } | null {
+  let parsed: JsonValue;
+  try {
+    parsed = parseModelJson(raw);
+  } catch {
+    return null;
+  }
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as { [key: string]: JsonValue }) : null;
+}
+
 // Start the build Step Functions execution with a deterministic name (${videoId}-${attempt})
 // Every start and retry passes here, so a missing video model stops the video before any paid call
 export async function startWorkflow(
@@ -522,6 +532,17 @@ async function loadReviewFeedback(
   return res.data.reviewComments.filter((c) => scopes.includes(c.scope)).map((c) => c.text);
 }
 
+// Owner comments that asked for a rebuild; their number is the script revision, so a failed read must not pass as none
+export async function loadRebuildFeedback(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+): Promise<LayerResponse<string[]>> {
+  const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
+  const res = await videoRead.get({ channelId: input.channelId, id: input.videoId });
+  if (!res.ok) return res;
+  return ok((res.data?.reviewComments ?? []).filter((c) => c.scope === "rebuild").map((c) => c.text));
+}
+
 // Step 2: research notes -> S3
 export async function buildResearch(
   deps: BuildDeps,
@@ -572,43 +593,6 @@ export async function buildResearch(
   return ok({ researchKey: key });
 }
 
-// Parse and validate scene breakdown JSON returned by the chat model
-export function parseScenesResponse(raw: string): LayerResponse<RawScene[]> {
-  let parsed: JsonValue;
-  try {
-    parsed = parseModelJson(raw);
-  } catch {
-    return err("Upstream", "Malformed scenes response from model: invalid JSON");
-  }
-  const items = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === "object" && Array.isArray(parsed.scenes)
-      ? parsed.scenes
-      : null;
-  if (!items || items.length === 0) {
-    return err("Upstream", "Malformed scenes response from model: expected non-empty scenes array");
-  }
-  const scenes: RawScene[] = [];
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      return err("Upstream", `Malformed scenes response from model: scene ${i + 1} must be an object`);
-    }
-    const r = item;
-    const speech = typeof r.speech === "string" ? r.speech.trim() : "";
-    const visualPrompt = typeof r.visualPrompt === "string" ? r.visualPrompt.trim() : "";
-    const overlayText = typeof r.overlayText === "string" ? r.overlayText : "";
-    const estSeconds = typeof r.estSeconds === "number" && Number.isFinite(r.estSeconds) && r.estSeconds > 0 ? r.estSeconds : NaN;
-    const no = typeof r.no === "number" && Number.isFinite(r.no) && r.no > 0 ? r.no : i + 1;
-    if (!speech || !visualPrompt || Number.isNaN(estSeconds)) {
-      return err("Upstream", `Malformed scenes response from model: scene ${i + 1} is missing required fields`);
-    }
-    const visual = r.visual === "video" ? "video" : "image";
-    scenes.push({ no, speech, overlayText, visual, visualPrompt, estSeconds });
-  }
-  return ok(scenes);
-}
-
 // Parse and validate finalize metadata JSON returned by the chat model
 export function parseFinalizeResponse(
   raw: string,
@@ -637,66 +621,6 @@ export function parseFinalizeResponse(
     tags = record.tags;
   }
   return ok({ title, description, tags, thumbText });
-}
-
-// Step 4: draft scenes for domain prompt assembly
-export async function buildPlanScenesDraft(
-  deps: BuildDeps,
-  input: { channelId: string; videoId: string; visuals?: Visuals },
-  ctx: RequestContext,
-): Promise<LayerResponse<{ rawScenes: RawScene[]; basePrompt: string; negativePrompt: string }>> {
-  const prep = await prepareStep(deps, input.channelId, "scenes");
-  if (!prep.ok) return prep;
-  const { setting, providers } = prep.data;
-  const cap = await assertWithinCap(deps, input.channelId, input.videoId);
-  if (!cap.ok) return cap;
-  const channelRead = new DynamoReadModel(deps.doc, deps.channelTable, ChannelReadTableSchema);
-  const chRes = await channelRead.get({ owner: ctx.ownerId, id: input.channelId });
-  if (!chRes.ok) return chRes;
-  if (!chRes.data) return err("NotFound", `Channel "${input.channelId}" not found`);
-  const ch = chRes.data;
-  const script = await getJson<{ hook: string; body: string }>(
-    deps.s3,
-    deps.assetsBucket,
-    workKey(input.channelId, input.videoId, "script.json"),
-  );
-  // Research gives the illustrator the real look of things; a build without it still plans its scenes
-  const researchNotes = await readResearchNotes(deps, input).catch(() => "");
-  const res = await providers.chat.complete({
-    model: setting.model,
-    fallbackModel: setting.fallbackModel,
-    task: "scenes",
-    messages: buildScenesPrompt({
-      scriptJson: JSON.stringify(script),
-      basePrompt: ch.bible?.artStyle?.basePrompt ?? "",
-      visuals: input.visuals,
-      motifs: (ch.bible?.motifs ?? []).map((m) => m.promptSnippet ?? "").filter(Boolean),
-      researchNotes,
-      tone: ch.bible?.tone,
-      audience: ch.bible?.audience,
-    }),
-    json: true,
-    params: setting.params,
-  });
-  const parsed = res.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseScenesResponse(res.data);
-  if (!parsed.ok) return rejectReply(deps, input, "scenes", setting, res, parsed);
-  const rawScenes = parsed.data;
-  await recordStepCost(deps, {
-    channelId: input.channelId,
-    videoId: input.videoId,
-    step: "scenes",
-    key: "scenes",
-    provider: setting.provider,
-    model: setting.model,
-    ...usageUsd(res.usage, "chat"),
-    units: rawScenes.length,
-  });
-
-  return ok({
-    rawScenes,
-    basePrompt: ch.bible?.artStyle?.basePrompt ?? "",
-    negativePrompt: ch.bible?.artStyle?.negativePrompt ?? "",
-  });
 }
 
 // Persist planned scenes.json to S3

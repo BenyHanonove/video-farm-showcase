@@ -1,0 +1,154 @@
+// Shared helpers and prompt templates
+import { err, ok, type LayerResponse, type ModelStepConfig, type RequestContext, type Visuals } from "@vf/shared";
+import { buildSceneVisualsPrompt, TRUNCATED_REPLY_MESSAGE, type ProviderResult } from "@vf/providers";
+
+// Domain rules and keys
+import { draftKey, workKey } from "@vf/production/domain/keys.domain";
+import { splitNarration } from "@vf/production/domain/narration.domain";
+import { countWords, usageUsd, type RawScene, type SceneVisual } from "@vf/production/domain/video.domain";
+
+// Shared build-step helpers
+import {
+  assertWithinCap,
+  getJson,
+  loadChannelAndPitch,
+  loadRebuildFeedback,
+  parseObject,
+  prepareStep,
+  putJson,
+  readResearchNotes,
+  recordStepCost,
+  rejectReply,
+  s3ObjectExists,
+  type BuildDeps,
+} from "@vf/production/infrastructure/build/build.ops";
+
+// Narration speed used to estimate a scene's length before its audio exists
+const WORDS_PER_SECOND = 2.5;
+
+// A scene of one chapter; numbers are given when all chapters are joined
+type ChapterScene = Omit<RawScene, "no" | "chapter">;
+type Video = { channelId: string; videoId: string };
+type PlanResult =
+  | { pending: true }
+  | { pending: false; rawScenes: RawScene[]; basePrompt: string; negativePrompt: string };
+
+// Match the pictures to the segments by their number; a segment without a picture makes the reply unusable
+function parseVisuals(raw: string, segments: string[]): LayerResponse<ChapterScene[]> {
+  const items = parseObject(raw)?.scenes;
+  const unusable = (why: string) => err("Upstream", `Malformed scenes response from model: ${why}`);
+  if (!Array.isArray(items)) return unusable("expected a scenes array");
+  const scenes: ChapterScene[] = [];
+  for (const [index, speech] of segments.entries()) {
+    const no = index + 1;
+    const item = items.find((i) => !!i && typeof i === "object" && !Array.isArray(i) && i.no === no);
+    if (!item || typeof item !== "object" || Array.isArray(item)) return unusable(`segment ${no} has no picture`);
+    const visualPrompt = typeof item.visualPrompt === "string" ? item.visualPrompt.trim() : "";
+    if (!visualPrompt) return unusable(`segment ${no} has no visualPrompt`);
+    const visual: SceneVisual = item.visual === "video" ? "video" : "image";
+    scenes.push({
+      speech,
+      overlayText: typeof item.overlayText === "string" ? item.overlayText : "",
+      visual,
+      visualPrompt,
+      estSeconds: Math.round(countWords(speech) / WORDS_PER_SECOND),
+    });
+  }
+  return ok(scenes);
+}
+
+// Save the pictures of one chapter, then book their cost
+async function saveChapter(
+  deps: BuildDeps,
+  video: Video,
+  key: string,
+  costKey: string,
+  scenes: ChapterScene[],
+  setting: ModelStepConfig,
+  reply: ProviderResult<string>,
+): Promise<void> {
+  await putJson(deps.s3, deps.assetsBucket, key, { scenes });
+  await recordStepCost(deps, {
+    ...video,
+    step: "scenes",
+    key: costKey,
+    provider: setting.provider,
+    model: setting.model,
+    ...usageUsd(reply.usage, "chat"),
+    units: scenes.length,
+  });
+}
+
+// Step 4: describe the pictures one chapter per invocation; every finished chapter is saved, so a retry never pays twice
+export async function buildPlanScenesDraft(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string; visuals?: Visuals },
+  ctx: RequestContext,
+): Promise<LayerResponse<PlanResult>> {
+  const prep = await prepareStep(deps, input.channelId, "scenes");
+  if (!prep.ok) return prep;
+  const { setting, providers } = prep.data;
+  const video: Video = { channelId: input.channelId, videoId: input.videoId };
+  const loaded = await loadChannelAndPitch(deps, input, ctx);
+  if (!loaded.ok) return loaded;
+  const bible = loaded.data.channel.bible;
+  // A rebuild comment rewrites the script, so its pictures are planned again
+  const feedback = await loadRebuildFeedback(deps, input);
+  if (!feedback.ok) return feedback;
+  const revision = feedback.data.length;
+
+  const script = await getJson<{ hook: string; body: string; chapters?: Array<{ text: string }> }>(
+    deps.s3,
+    deps.assetsBucket,
+    workKey(input.channelId, input.videoId, "script.json"),
+  );
+  const whole = `${script.hook} ${script.body}`;
+  const chapters = script.chapters?.length ? script.chapters.map((c) => c.text) : [whole];
+  // The scene budget belongs to the whole script as written, not as planned
+  const totalWords = countWords(whole);
+
+  const basePrompt = bible?.artStyle?.basePrompt ?? "";
+  const scenes: RawScene[] = [];
+  for (const [index, text] of chapters.entries()) {
+    const chapter = index + 1;
+    const key = draftKey(input.channelId, input.videoId, revision, `scenes-${chapter}`);
+    if (await s3ObjectExists(deps.s3, deps.assetsBucket, key)) {
+      const saved = await getJson<{ scenes: ChapterScene[] }>(deps.s3, deps.assetsBucket, key);
+      for (const scene of saved.scenes) scenes.push({ ...scene, no: scenes.length + 1, chapter });
+      continue;
+    }
+    const cap = await assertWithinCap(deps, input.channelId, input.videoId);
+    if (!cap.ok) return cap;
+    const segments = splitNarration(text, totalWords);
+    // Research gives the illustrator the real look of things; a build without it still plans its scenes
+    const researchNotes = await readResearchNotes(deps, input).catch(() => "");
+    const reply = await providers.chat.complete({
+      model: setting.model,
+      fallbackModel: setting.fallbackModel,
+      task: "scenes",
+      messages: buildSceneVisualsPrompt({
+        segments,
+        basePrompt,
+        visuals: input.visuals,
+        motifs: (bible?.motifs ?? []).map((m) => m.promptSnippet ?? "").filter(Boolean),
+        researchNotes,
+        previousVisual: scenes[scenes.length - 1]?.visualPrompt,
+        tone: bible?.tone,
+        audience: bible?.audience,
+      }),
+      json: true,
+      params: setting.params,
+    });
+    const parsed = reply.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseVisuals(reply.data, segments);
+    if (!parsed.ok) return rejectReply(deps, video, "scenes", setting, reply, parsed);
+    await saveChapter(deps, video, key, `scenes-r${revision}-${chapter}`, parsed.data, setting, reply);
+    return ok<PlanResult>({ pending: true });
+  }
+
+  return ok<PlanResult>({
+    pending: false,
+    rawScenes: scenes,
+    basePrompt,
+    negativePrompt: bible?.artStyle?.negativePrompt ?? "",
+  });
+}

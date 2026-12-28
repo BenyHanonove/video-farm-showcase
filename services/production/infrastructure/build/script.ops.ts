@@ -3,14 +3,13 @@ import {
   err,
   logger,
   ok,
-  parseModelJson,
   type JsonValue,
   type LayerResponse,
   type ModelStep,
   type ModelStepConfig,
   type RequestContext,
 } from "@vf/shared";
-import { DynamoReadModel, DynamoWriteModel } from "@vf/runtime";
+import { DynamoWriteModel } from "@vf/runtime";
 import {
   buildChapterPrompt,
   buildOutlinePrompt,
@@ -32,6 +31,8 @@ import {
   assertWithinCap,
   getJson,
   loadChannelAndPitch,
+  loadRebuildFeedback,
+  parseObject,
   prepareStep,
   putJson,
   readResearchNotes,
@@ -74,17 +75,6 @@ const partKey = (run: Run, name: string) => draftKey(run.video.channelId, run.vi
 const hasPart = (run: Run, name: string) => s3ObjectExists(run.deps.s3, run.deps.assetsBucket, partKey(run, name));
 const readPart = <T>(run: Run, name: string) => getJson<T>(run.deps.s3, run.deps.assetsBucket, partKey(run, name));
 const writePart = (run: Run, name: string, data: object) => putJson(run.deps.s3, run.deps.assetsBucket, partKey(run, name), data);
-
-// Reply parsed into a JSON object, or null
-function parseObject(raw: string): { [key: string]: JsonValue } | null {
-  let parsed: JsonValue;
-  try {
-    parsed = parseModelJson(raw);
-  } catch {
-    return null;
-  }
-  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as { [key: string]: JsonValue }) : null;
-}
 
 const unusable = (what: string) => err("Upstream", `Malformed ${what} response from model`);
 
@@ -252,11 +242,10 @@ export async function buildScript(
   const loaded = await loadChannelAndPitch(deps, input, ctx);
   if (!loaded.ok) return loaded;
   const { channel, pitch } = loaded.data;
-  const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
-  const video = await videoRead.get({ channelId: input.channelId, id: input.videoId });
-  if (!video.ok) return video;
   // A rebuild comment starts a new revision; a retry stays on the same one and reuses its parts
-  const feedback = (video.data?.reviewComments ?? []).filter((c) => c.scope === "rebuild").map((c) => c.text);
+  const rebuild = await loadRebuildFeedback(deps, input);
+  if (!rebuild.ok) return rebuild;
+  const feedback = rebuild.data;
   const run: Run = { deps, video: { channelId: input.channelId, videoId: input.videoId }, revision: feedback.length };
   const capCheck = () => assertWithinCap(deps, input.channelId, input.videoId);
 

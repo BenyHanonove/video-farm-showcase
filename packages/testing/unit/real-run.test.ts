@@ -12,7 +12,8 @@ import { BACKGROUND_ATTEMPT_TIMEOUT_MS, createLayerHandler, DEFAULT_ATTEMPT_TIME
 import { OpenRouterChatProvider, type FetchLike } from "@vf/providers";
 
 // Code under test
-import { buildFinalize, buildPlanScenesDraft } from "@vf/production/infrastructure/build/build.ops";
+import { buildFinalize } from "@vf/production/infrastructure/build/build.ops";
+import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { DEFAULT_LAMBDA_TIMEOUT_SECONDS } from "@vf/production/infra/workflow.infrastructure";
 import { buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";

@@ -15,9 +15,7 @@ import { CHANNEL, makeBuildWorld, VIDEO, writeScript } from "@vf/testing/unit/su
 import {
   buildFinalize,
   buildVerifyRender,
-  buildPlanScenesDraft,
   parseFinalizeResponse,
-  parseScenesResponse,
 } from "@vf/production/infrastructure/build/build.ops";
 
 const ctx: RequestContext = {
@@ -111,16 +109,6 @@ describe("render verification and approval guard (H5 T7)", () => {
     assert.equal(res.ok, false);
   });
 
-  it("parseScenesResponse returns Upstream error on malformed output", () => {
-    const badJson = parseScenesResponse("not-json");
-    assert.equal(badJson.ok, false);
-    if (!badJson.ok) assert.equal(badJson.error.type, "Upstream");
-
-    const empty = parseScenesResponse(JSON.stringify({ scenes: [] }));
-    assert.equal(empty.ok, false);
-    if (!empty.ok) assert.equal(empty.error.type, "Upstream");
-  });
-
   it("parseFinalizeResponse returns Upstream error on malformed output", () => {
     const badJson = parseFinalizeResponse("{{{");
     assert.equal(badJson.ok, false);
@@ -174,22 +162,4 @@ describe("render verification and approval guard (H5 T7)", () => {
     assert.deepEqual(savedPkg.tags, ["engineering", "history"]);
   });
 
-  it("buildPlanScenes returns as many scenes as the model produced", async () => {
-    const modelScenes = [
-      { no: 1, speech: "Scene one.", overlayText: "01", visualPrompt: "cargo ship", estSeconds: 7 },
-      { no: 2, speech: "Scene two.", overlayText: "02", visualPrompt: "sonar screen", estSeconds: 9 },
-      { no: 3, speech: "Scene three.", overlayText: "03", visualPrompt: "fiber optic core", estSeconds: 10 },
-      { no: 4, speech: "Scene four.", overlayText: "04", visualPrompt: "control room", estSeconds: 8 },
-    ];
-    const world = makeBuildWorld({
-      chat: () => JSON.stringify({ scenes: modelScenes }),
-      s3: { [`work/${CHANNEL}/${VIDEO}/script.json`]: JSON.stringify({ hook: "h", body: "b" }) },
-    });
-    const res = await buildPlanScenesDraft(world.deps, { channelId: CHANNEL, videoId: VIDEO }, ctx);
-    assert.equal(res.ok, true);
-    if (res.ok) {
-      assert.equal(res.data.rawScenes.length, 4);
-      assert.equal(res.data.rawScenes[3]?.speech, "Scene four.");
-    }
-  });
 });

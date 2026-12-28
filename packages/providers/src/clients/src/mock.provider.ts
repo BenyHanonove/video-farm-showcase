@@ -148,8 +148,8 @@ const MOCK_OUTLINE: JsonValue = {
 // One mock scene per numbered segment in the prompt, never fewer than the two fixtures
 function buildMockScenes(rawPrompt: string): JsonValue {
   const fixtures = [
-    { speech: "Minutes before touchdown, contact vanished.", overlayText: "1999", visualPrompt: "space probe descending over red planet", estSeconds: 8 },
-    { speech: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", visualPrompt: "radio telescope dish under starry sky", estSeconds: 10 },
+    { overlayText: "1999", visualPrompt: "space probe descending over red planet" },
+    { overlayText: "SILENCE", visualPrompt: "radio telescope dish under starry sky" },
   ];
   const count = Math.max(fixtures.length, rawPrompt.match(/"no":\d/g)?.length ?? 0);
   return {

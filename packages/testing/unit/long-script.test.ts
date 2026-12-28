@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 
 // Code under test
 import { resetCostCapCache } from "@vf/production/infrastructure/build/build.ops";
+import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { buildStateMachineDefinition } from "@vf/production/infra/workflow.infrastructure";
+import { stepPlanScenes } from "@vf/production/application/steps/planScenes.step";
 import { stepScript } from "@vf/production/application/steps/script.step";
 import { mentionedTopics, validateScript } from "@vf/production/domain/video.domain";
 import { ok, type Invoker, type RequestContext } from "@vf/shared";
@@ -14,6 +16,8 @@ import { ok, type Invoker, type RequestContext } from "@vf/shared";
 import {
   CHANNEL,
   makeBuildWorld,
+  picturesFor,
+  planAllScenes,
   promptText,
   VIDEO,
   writeScript,
@@ -410,6 +414,156 @@ describe("script step loop", () => {
       Type: "Choice",
       Choices: [{ Variable: "$.script.pending", BooleanEquals: true, Next: "Script" }],
       Default: "PlanScenes",
+    });
+  });
+});
+
+// Narration of `words` words in varied sentences, each starting with its own tag so that order is checked
+function narration(tag: string, words: number): string {
+  const out: string[] = [];
+  for (let i = 0; out.length < words; i++) {
+    const length = Math.min(8 + (i % 3) * 2, words - out.length);
+    const sentence = Array.from({ length }, (_, w) => (w === 0 ? `${tag}s${i}` : w === 5 ? "then," : "signal"));
+    sentence[length - 1] += ".";
+    out.push(...sentence);
+  }
+  return out.join(" ");
+}
+
+function longScript(chapterCount: number, wordsEach: number) {
+  const chapters = Array.from({ length: chapterCount }, (_, i) => ({ title: `T${i}`, text: narration(`c${i}`, wordsEach) }));
+  const text = chapters.map((c) => c.text).join(" ");
+  const hook = text.split(". ").slice(0, 2).join(". ") + ".";
+  return { hook, body: text.slice(hook.length + 1), chapters };
+}
+
+const scenesWorld = (saved: object, options: BuildWorldOptions = {}) =>
+  makeBuildWorld({
+    bible,
+    chat: (_task, messages) => picturesFor(messages),
+    ...options,
+    s3: { ...research, [`${WORK}/script.json`]: JSON.stringify(saved), ...options.s3 },
+  });
+
+const wordList = (text: string) => text.split(/\s+/).filter(Boolean);
+
+async function plannedScenes(w: ReturnType<typeof makeBuildWorld>) {
+  const res = await planAllScenes(w.deps, ctx);
+  assert.ok(res.ok && !res.data.pending);
+  return res.data.rawScenes;
+}
+
+describe("pictures per chapter", () => {
+  beforeEach(() => resetCostCapCache());
+
+  it("speech equals the script, in order", async () => {
+    const saved = longScript(3, 260);
+    const w = scenesWorld(saved);
+    const scenes = await plannedScenes(w);
+    assert.deepEqual(wordList(scenes.map((s) => s.speech).join(" ")), wordList(`${saved.hook} ${saved.body}`));
+    for (const s of scenes) {
+      assert.ok(wordList(s.speech).length <= 25);
+      assert.equal(s.estSeconds, Math.round(wordList(s.speech).length / 2.5));
+    }
+    assert.deepEqual(scenes.map((s) => s.no), scenes.map((_, i) => i + 1));
+    assert.deepEqual([...new Set(scenes.map((s) => s.chapter))], [1, 2, 3]);
+    assert.deepEqual(tasks(w), ["scenes", "scenes", "scenes"]);
+    assert.deepEqual(costKeys(w), ["scenes-r0-1", "scenes-r0-2", "scenes-r0-3"]);
+    // Each later chapter is told the picture before it
+    assert.ok(w.prompts[1]!.messages[1]!.content.includes("Previous picture"));
+  });
+
+  it("makes at most one model call per invocation", async () => {
+    const w = scenesWorld(longScript(2, 100));
+    for (const calls of [1, 2]) {
+      assert.deepEqual(await buildPlanScenesDraft(w.deps, input, ctx), ok({ pending: true }));
+      assert.equal(w.prompts.length, calls);
+    }
+    const last = await buildPlanScenesDraft(w.deps, input, ctx);
+    assert.ok(last.ok && !last.data.pending);
+    assert.equal(w.prompts.length, 2);
+  });
+
+  it("a 1800-word script gives 80-100 scenes", async () => {
+    const scenes = await plannedScenes(scenesWorld(longScript(7, 257)));
+    assert.ok(scenes.length >= 80 && scenes.length <= 100, String(scenes.length));
+  });
+
+  it("a very long script is split by its whole length, not by each chapter's", async () => {
+    const scenes = await plannedScenes(scenesWorld(longScript(8, 400)));
+    assert.ok(scenes.length <= 120, String(scenes.length));
+  });
+
+  it("a script without chapters counts as one chapter", async () => {
+    const { hook, body } = longScript(1, 100);
+    const w = scenesWorld({ hook, body });
+    const scenes = await plannedScenes(w);
+    assert.equal(w.prompts.length, 1);
+    assert.deepEqual(wordList(scenes.map((s) => s.speech).join(" ")), wordList(`${hook} ${body}`));
+  });
+
+  for (const [name, reply] of [
+    ["fewer pictures than segments", (messages: Parameters<typeof picturesFor>[0]) => picturesFor(messages, 1)],
+    ["a reply that is not JSON", () => "not json"],
+  ] as const) {
+    it(`${name} fails and is billed`, async () => {
+      const w = scenesWorld(longScript(2, 100), { chat: (_task, messages) => reply(messages) });
+      const res = await buildPlanScenesDraft(w.deps, input, ctx);
+      assert.ok(!res.ok);
+      assert.equal(res.error.type, "Upstream");
+      assert.equal(w.s3Objects.has(`${WORK}/draft-r0/scenes-1.json`), false);
+      assert.equal(costKeys(w).filter((k) => k.startsWith("scenes-failed-")).length, 1);
+    });
+  }
+
+  it("saved chapters are not requested again", async () => {
+    const part = { scenes: [{ speech: "kept words", overlayText: "", visual: "image", visualPrompt: "kept", estSeconds: 1 }] };
+    const w = scenesWorld(longScript(2, 100), { s3: { [`${WORK}/draft-r0/scenes-1.json`]: JSON.stringify(part) } });
+    const scenes = await plannedScenes(w);
+    assert.equal(w.prompts.length, 1);
+    assert.equal(scenes[0]!.speech, "kept words");
+    assert.equal(scenes[1]!.no, 2);
+    assert.deepEqual(costKeys(w), ["scenes-r0-2"]);
+  });
+
+  it("a rebuild comment plans the pictures again", async () => {
+    const part = { scenes: [{ speech: "old", overlayText: "", visual: "image", visualPrompt: "old", estSeconds: 1 }] };
+    const w = scenesWorld(longScript(2, 100), {
+      reviewComments: [{ at: 1, text: "again", scope: "rebuild" }],
+      s3: { [`${WORK}/draft-r0/scenes-1.json`]: JSON.stringify(part) },
+    });
+    await plannedScenes(w);
+    assert.deepEqual(costKeys(w), ["scenes-r1-1", "scenes-r1-2"]);
+  });
+
+  it("the step saves scenes only once nothing is pending", async () => {
+    const ops: string[] = [];
+    let pending = true;
+    const invoker: Invoker = {
+      async call(_t, op) {
+        ops.push(op);
+        if (op === "build.planScenesDraft") return ok(pending ? { pending } : { pending, rawScenes: [] }) as never;
+        return ok([]) as never;
+      },
+    };
+    assert.deepEqual(await stepPlanScenes(invoker, { ...input, pitchId: VIDEO }, ctx), ok({ pending: true }));
+    assert.deepEqual(ops, ["build.planScenesDraft"]);
+    pending = false;
+    assert.deepEqual(await stepPlanScenes(invoker, { ...input, pitchId: VIDEO }, ctx), ok({ pending: false }));
+    assert.deepEqual(ops.slice(1), ["build.planScenesDraft", "video.planScenes", "build.saveScenes"]);
+  });
+
+  it("the workflow repeats PlanScenes while it is pending", () => {
+    const def = buildStateMachineDefinition({ apiArn: "a", renderMachineArn: "m", renderQueueUrl: "q", stage: "dev" });
+    const state = def.States.PlanScenes;
+    assert.ok(state?.Type === "Task");
+    assert.equal(state.Next, "ScenesMore");
+    assert.deepEqual(state.ResultSelector, { "pending.$": "$.data.pending" });
+    assert.equal(state.ResultPath, "$.plan");
+    assert.deepEqual(def.States.ScenesMore, {
+      Type: "Choice",
+      Choices: [{ Variable: "$.plan.pending", BooleanEquals: true, Next: "PlanScenes" }],
+      Default: "ListScenes",
     });
   });
 });

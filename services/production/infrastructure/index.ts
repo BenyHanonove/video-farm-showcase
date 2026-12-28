@@ -43,7 +43,6 @@ import {
   buildLoadContext,
   buildListScenes,
   buildLoadManifestInputs,
-  buildPlanScenesDraft,
   buildResearch,
   buildSaveManifest,
   buildSaveScenes,
@@ -53,6 +52,7 @@ import {
   startWorkflow,
   type BuildDeps,
 } from "@vf/production/infrastructure/build/build.ops";
+import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { getFleetStatus } from "@vf/production/infrastructure/fleet/fleet.ops";
 import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive/drive.ops";

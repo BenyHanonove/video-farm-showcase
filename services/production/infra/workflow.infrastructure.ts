@@ -224,7 +224,17 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
         Choices: [{ Variable: "$.script.pending", BooleanEquals: true, Next: "Script" }],
         Default: "PlanScenes",
       },
-      PlanScenes: makeTask("PlanScenes", "planScenes", "production.step.planScenes", "ListScenes"),
+      // Pictures are described one chapter per invocation, so PlanScenes repeats until nothing is left
+      PlanScenes: {
+        ...makeTask("PlanScenes", "planScenes", "production.step.planScenes", "ScenesMore"),
+        ResultSelector: { "pending.$": "$.data.pending" },
+        ResultPath: "$.plan",
+      },
+      ScenesMore: {
+        Type: "Choice",
+        Choices: [{ Variable: "$.plan.pending", BooleanEquals: true, Next: "PlanScenes" }],
+        Default: "ListScenes",
+      },
       ListScenes: {
         ...makeTask("ListScenes", "assets", "production.step.listScenes", "AssetsMap"),
         ResultSelector: { "scenes.$": "$.data.scenes", "concurrency.$": "$.data.concurrency" },

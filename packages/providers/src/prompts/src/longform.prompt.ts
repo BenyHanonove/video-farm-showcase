@@ -1,13 +1,27 @@
 // Shared visuals choice
 import type { Visuals } from "@vf/shared";
 
-// Chat message type, untrusted delimiter helpers and the shared voice and visuals lines
+// Chat message type and untrusted delimiter helpers
 import type { ChatMessage } from "@vf/providers/clients/src/types/providers.types";
-import { VISUALS_INSTRUCTION, voiceLines } from "@vf/providers/prompts/src/production.prompt";
 import {
   UNTRUSTED_DATA_INSTRUCTION,
   wrapUntrusted,
 } from "@vf/providers/prompts/src/promptDelimiters.helper";
+
+// Channel voice lines shared by the writing and picture prompts, omitted when the bible has none
+export function voiceLines(input: { tone?: string; audience?: string }): string {
+  const tone = input.tone ? `\nTone:\n${wrapUntrusted(input.tone)}` : "";
+  const audience = input.audience ? `\nAudience:\n${wrapUntrusted(input.audience)}` : "";
+  return `${tone}${audience}`;
+}
+
+// How the scene pictures prompt asks for each choice of visuals
+export const VISUALS_INSTRUCTION: Record<Visuals, string> = {
+  images: 'Every scene is an "image".',
+  clips: 'Every scene is a "video": describe the movement in its visualPrompt.',
+  mixed:
+    'Choose "video" only where motion really matters, such as the opening or an action moment, for at most one scene in five; describe the movement in its visualPrompt. All other scenes are "image".',
+};
 
 // Direction for the chapter plan of a long video
 const OUTLINE_SYSTEM = `You plan a narrated YouTube documentary as a list of chapters, before anyone writes it. The aim is a video people click and watch to the end.
