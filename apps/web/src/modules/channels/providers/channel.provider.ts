@@ -3,16 +3,26 @@ import { BaseProvider, type IProviderResult } from '@shared/providers/base.provi
 import channelRepository from '@channels/repository/channel.repository'
 import type {
   IChannel,
+  ChannelStatusAction,
   IChannelBible,
   ICreateChannelRequest,
   IModelSetting,
   ISetModelRequest,
+  IUpdateChannelRequest,
   ModelStep,
 } from '@channels/types/IChannel.types'
 
 class ChannelProvider extends BaseProvider {
-  list(): Promise<IProviderResult<IChannel[]>> {
-    return this.safeCall(channelRepository.list(), StatusCodes.OK)
+  list(archived = false): Promise<IProviderResult<IChannel[]>> {
+    return this.safeCall(channelRepository.list(archived), StatusCodes.OK)
+  }
+
+  update(id: string, payload: IUpdateChannelRequest): Promise<IProviderResult<IChannel | null>> {
+    return this.safeCall(channelRepository.update(id, payload), StatusCodes.OK)
+  }
+
+  setStatus(id: string, action: ChannelStatusAction, timestamp: number): Promise<IProviderResult<IChannel | null>> {
+    return this.safeCall(channelRepository.setStatus(id, action, timestamp), StatusCodes.OK)
   }
 
   getById(id: string): Promise<IProviderResult<IChannel | null>> {

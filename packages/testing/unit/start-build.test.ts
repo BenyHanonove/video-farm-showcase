@@ -167,6 +167,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
 
     const invoker: Invoker = {
       async call(_target, op, payload) {
+        if (op === "build.loadContext") return ok({ status: "active", bibleStatus: "approved" }) as never;
         if (op === "videoRepo.getById") {
           return ok({
             id: "vid-42",

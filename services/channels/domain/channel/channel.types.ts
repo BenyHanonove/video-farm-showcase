@@ -5,7 +5,10 @@ import type { JsonValue, LastEditor } from "@vf/shared";
 import type { BibleRevision, BibleStatus, ChannelBible } from "@vf/channels/domain/bible/bible.types";
 
 // Channel lifecycle status
-export type ChannelStatus = "draft" | "active" | "paused";
+export type ChannelStatus = "draft" | "active" | "paused" | "archived";
+
+// Owner actions that change the lifecycle status
+export type ChannelStatusAction = "pause" | "resume" | "archive" | "unarchive";
 
 // Full DynamoDB record including storage-only fields
 export interface ChannelRecord {
@@ -20,6 +23,7 @@ export interface ChannelRecord {
   bible?: ChannelBible;
   bibleRevisions?: BibleRevision[];
   youtubeLinked: boolean;
+  defaultArtStyleId?: string;
   createdAt: number;
   timestamp: number;
   lastEditor: LastEditor;
@@ -37,6 +41,7 @@ export interface ChannelDto {
   bible?: ChannelBible;
   bibleRevisions?: BibleRevision[];
   youtubeLinked: boolean;
+  defaultArtStyleId?: string;
   createdAt: number;
   timestamp: number;
 }
@@ -52,4 +57,12 @@ export interface ValidatedCreateChannel {
   nicheSeed: string;
   language: string;
   nameKey: string;
+}
+
+export interface UpdateChannelInput {
+  id: string;
+  name?: string;
+  nicheSeed?: string;
+  defaultArtStyleId?: string | null;
+  timestamp: number;
 }

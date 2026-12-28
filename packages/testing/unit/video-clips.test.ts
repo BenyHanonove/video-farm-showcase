@@ -96,6 +96,7 @@ describe("choosing the visuals", () => {
     const invoker: Invoker = {
       async call(_t, op, payload) {
         if (op === "videoRepo.createQueued") return ok({ created: true, attempt: 1, visuals: "clips" }) as never;
+        if (op === "build.loadContext") return ok({ status: "active", bibleStatus: "approved" }) as never;
         if (op === "videoRepo.getById") return ok({ id: "V", channelId: "C", pitchId: "V", status: "failed", visuals: "mixed" }) as never;
         if (op === "workflow.start") started.push(payload as JsonObject);
         return ok({ executionArn: "arn" }) as never;
@@ -110,6 +111,7 @@ describe("choosing the visuals", () => {
     const started: JsonObject[] = [];
     const invoker: Invoker = {
       async call(_t, op, payload) {
+        if (op === "build.loadContext") return ok({ status: "active", bibleStatus: "approved" }) as never;
         if (op === "videoRepo.getById") return ok({ id: "V", channelId: "C", pitchId: "V", status: "failed", failure: { step: "reconciler" } }) as never;
         if (op === "build.checkArtifacts") return ok({ present: (payload as { step: string }).step === "assets" }) as never;
         if (op === "workflow.start") started.push(payload as JsonObject);

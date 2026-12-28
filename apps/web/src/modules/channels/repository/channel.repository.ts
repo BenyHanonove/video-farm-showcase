@@ -3,10 +3,12 @@ import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse } from '@shared/types/IApiResponse.types'
 import type {
   IChannel,
+  ChannelStatusAction,
   IChannelBible,
   ICreateChannelRequest,
   IModelSetting,
   ISetModelRequest,
+  IUpdateChannelRequest,
   ModelStep,
 } from '@channels/types/IChannel.types'
 
@@ -15,8 +17,16 @@ class ChannelRepository extends BaseRepository {
     super(channelsApi)
   }
 
-  list(): Promise<IApiResponse<IChannel[]>> {
-    return this.get<IChannel[]>('/channels', [])
+  list(archived = false): Promise<IApiResponse<IChannel[]>> {
+    return this.get<IChannel[]>('/channels', [], archived ? { archived: true } : undefined)
+  }
+
+  update(id: string, payload: IUpdateChannelRequest): Promise<IApiResponse<IChannel | null>> {
+    return this.patch<IChannel | null, IUpdateChannelRequest>(`/channels/${id}`, payload, null)
+  }
+
+  setStatus(id: string, action: ChannelStatusAction, timestamp: number): Promise<IApiResponse<IChannel | null>> {
+    return this.post<IChannel | null, { timestamp: number }>(`/channels/${id}/${action}`, { timestamp }, null)
   }
 
   getById(id: string): Promise<IApiResponse<IChannel | null>> {

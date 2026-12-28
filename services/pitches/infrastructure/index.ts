@@ -56,6 +56,7 @@ const events = new EventBridgeClient({});
 
 const pitchTable = process.env[EnvKey.PitchTableName] ?? "";
 const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
+const artStyleTable = process.env[EnvKey.ArtStyleTableName] ?? "";
 const modelTable = process.env[EnvKey.ModelTableName] ?? "";
 const userTables = {
   settings: process.env[EnvKey.UserSettingsTableName] ?? "",
@@ -71,7 +72,7 @@ const keyResolverFor = (ctx: RequestContext) => (provider: ProviderName) =>
 
 // Composition root for vf-[dev-]pitches-infrastructure
 export const handler = createLayerHandler({
-  "channelRead.get": (payload, ctx) => readChannelUpstream(doc, channelTable, (payload as { id: string }).id, ctx),
+  "channelRead.get": (payload, ctx) => readChannelUpstream(doc, channelTable, artStyleTable, (payload as { id: string }).id, ctx),
   "modelRead.resolveStep": (payload, ctx) => {
     const p = payload as { channelId: string; step: ModelStep };
     return resolveModelUpstream(doc, ssm, modelTable, stage, p.channelId, p.step, ctx.ownerId, userTables);

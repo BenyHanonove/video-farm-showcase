@@ -56,8 +56,8 @@ export default $config({
     const eventBusArn = (await aws.ssm.getParameter({ name: `/vf/${stage}/events/bus-arn` })).value;
     const alertsTopicArn = (await aws.ssm.getParameter({ name: `/vf/${stage}/alerts/topic-arn` })).value;
 
-    const { channelTable, modelSettingTable, modelCatalogTable, userSettingsTable } = createChannelsTables(stage, isLive);
-    const { apiFn } = createChannelsLayers(stage, accountId, channelTable, modelSettingTable, modelCatalogTable, userSettingsTable, eventBusName, eventBusArn, alertsTopicArn);
+    const { channelTable, modelSettingTable, modelCatalogTable, userSettingsTable, artStyleTable } = createChannelsTables(stage, isLive);
+    const { apiFn } = createChannelsLayers(stage, accountId, channelTable, modelSettingTable, modelCatalogTable, userSettingsTable, artStyleTable, eventBusName, eventBusArn, alertsTopicArn);
     const { api } = createChannelsApi(stage, apiFn, userPoolId, clientId, eventBusName);
 
     return {

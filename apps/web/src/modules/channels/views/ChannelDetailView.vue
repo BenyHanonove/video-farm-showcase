@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import BibleEditorCard from '@channels/components/BibleEditorCard.vue'
 import ChannelModelsPanel from '@channels/components/ChannelModelsPanel.vue'
+import ChannelSettingsPanel from '@channels/components/ChannelSettingsPanel.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
 import { formatDateTime } from '@shared/utils/formatters.util'
 
@@ -100,6 +101,7 @@ onMounted(loadChannel)
     <v-tabs v-model="activeTab" color="primary" class="mb-4">
       <v-tab value="bible" prepend-icon="mdi-book-open-page-variant">Bible</v-tab>
       <v-tab value="models" prepend-icon="mdi-tune">Model Overrides</v-tab>
+      <v-tab value="settings" prepend-icon="mdi-cog-outline">Settings</v-tab>
     </v-tabs>
 
     <v-window v-model="activeTab">
@@ -108,6 +110,9 @@ onMounted(loadChannel)
       </v-window-item>
       <v-window-item value="models">
         <ChannelModelsPanel :channel-id="channel.id" />
+      </v-window-item>
+      <v-window-item value="settings">
+        <ChannelSettingsPanel :channel="channel" />
       </v-window-item>
     </v-window>
   </template>

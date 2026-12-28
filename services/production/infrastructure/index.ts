@@ -81,6 +81,7 @@ const deps: Omit<BuildDeps, "ownerId" | "resolveKey"> = {
   videoTable: process.env[EnvKey.VideoTableName] ?? "",
   channelTable: process.env[EnvKey.ChannelTableName] ?? "",
   modelTable: process.env[EnvKey.ModelTableName] ?? "",
+  artStyleTable: process.env[EnvKey.ArtStyleTableName] ?? "",
   pitchTable: process.env[EnvKey.PitchTableName] ?? "",
   assetsBucket: process.env[EnvKey.AssetsBucket] ?? "",
   busName: process.env[EnvKey.EventBusName] ?? "",

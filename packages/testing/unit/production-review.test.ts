@@ -103,6 +103,8 @@ describe("production review loop commands", () => {
     const invoker: Invoker = {
       async call(_target, op, payload) {
         calls.push({ op, payload: payload as JsonObject });
+        if (op === "videoRepo.getById") return ok({ id: "v1", channelId: "c1" }) as never;
+        if (op === "build.loadContext") return ok({ status: "active", bibleStatus: "approved" }) as never;
         if (op === "videoRepo.addComment") {
           return ok({ id: "v1", channelId: "c1", pitchId: "p1", attempt: 2 }) as never;
         }
@@ -135,6 +137,8 @@ describe("production review loop commands", () => {
     const invoker: Invoker = {
       async call(_target, op) {
         ops.push(op);
+        if (op === "videoRepo.getById") return ok({ id: "v1", channelId: "c1" }) as never;
+        if (op === "build.loadContext") return ok({ status: "active", bibleStatus: "approved" }) as never;
         if (op === "videoRepo.addComment") {
           return ok({ id: "v1", channelId: "c1", pitchId: "p1", attempt: 1 }) as never;
         }
@@ -148,7 +152,24 @@ describe("production review loop commands", () => {
     const res = await requestChangesCommand(invoker, { id: "v1", text: "redo", scope: "rebuild", timestamp: 10 }, ctx);
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.type, "Upstream");
-    assert.deepEqual(ops, ["videoRepo.addComment", "videoRepo.setPreparingForRetry", "workflow.start", "videoRepo.updateStatus"]);
+    assert.deepEqual(ops, ["videoRepo.getById", "build.loadContext", "videoRepo.addComment", "videoRepo.setPreparingForRetry", "workflow.start", "videoRepo.updateStatus"]);
+  });
+
+  it("refuses a rebuild on a paused or archived channel before recording or starting anything", async () => {
+    for (const status of ["paused", "archived"]) {
+      const ops: string[] = [];
+      const invoker: Invoker = {
+        async call(_target, op) {
+          ops.push(op);
+          if (op === "videoRepo.getById") return ok({ id: "v1", channelId: "c1" }) as never;
+          if (op === "build.loadContext") return ok({ status, bibleStatus: "approved" }) as never;
+          return err("Validation", `unexpected ${op}`);
+        },
+      };
+      const res = await requestChangesCommand(invoker, { id: "v1", text: "redo", scope: "rebuild", timestamp: 10 }, ctx);
+      assert.equal(!res.ok && res.error.type, "Policy");
+      assert.deepEqual(ops, ["videoRepo.getById", "build.loadContext"]);
+    }
   });
 
   it("rejects video and marks approved video published with video.published event", async () => {

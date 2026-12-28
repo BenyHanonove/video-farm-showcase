@@ -23,6 +23,8 @@ router.onError(() => {
 const navItems = [
   { title: 'Dashboard', icon: 'mdi-view-dashboard-outline', to: '/dashboard' },
   { title: 'Channels', icon: 'mdi-television-classic', to: '/dashboard/channels' },
+  { title: 'Archived', icon: 'mdi-archive-outline', to: '/dashboard/archived-channels' },
+  { title: 'Art Styles', icon: 'mdi-palette-outline', to: '/dashboard/art-styles' },
   { title: 'Pitches', icon: 'mdi-lightbulb-outline', to: '/dashboard/pitches' },
   { title: 'Videos', icon: 'mdi-movie-open-outline', to: '/dashboard/videos' },
   { title: 'Operations', icon: 'mdi-server-network', to: '/dashboard/operations' },

@@ -1,4 +1,5 @@
-export type ChannelStatus = 'draft' | 'active' | 'paused'
+export type ChannelStatus = 'draft' | 'active' | 'paused' | 'archived'
+export type ChannelStatusAction = 'pause' | 'resume' | 'archive' | 'unarchive'
 export type BibleStatus = 'none' | 'generating' | 'ready' | 'approved' | 'failed'
 export type ProviderName = 'mock' | 'openrouter'
 
@@ -77,6 +78,7 @@ export interface IChannel {
   bible?: IChannelBible
   bibleRevisions?: IBibleRevision[]
   youtubeLinked: boolean
+  defaultArtStyleId?: string
   createdAt: number
   timestamp: number
 }
@@ -85,6 +87,14 @@ export interface ICreateChannelRequest {
   name: string
   nicheSeed: string
   language: string
+}
+
+// A null defaultArtStyleId clears it
+export interface IUpdateChannelRequest {
+  name?: string
+  nicheSeed?: string
+  defaultArtStyleId?: string | null
+  timestamp: number
 }
 
 export interface IModelSetting {

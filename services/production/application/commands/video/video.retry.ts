@@ -4,7 +4,8 @@ import { err, ok, type Invoker, type LayerResponse, type RequestContext } from "
 // Domain types
 import type { VideoDto } from "@vf/production/domain/video.domain";
 
-// Internal constants
+// Internal constants and channel check
+import { requireActiveChannel } from "@vf/production/application/commands/video/video.requireActiveChannel";
 import { RESUMABLE_STEPS } from "@vf/production/application/consts/production.consts";
 
 // Resumable steps in pipeline order
@@ -39,6 +40,9 @@ export async function retryVideoCommand(
   if (video.data.status !== "failed") {
     return err("Conflict", `Only failed videos can be retried (status is "${video.data.status}")`);
   }
+
+  const active = await requireActiveChannel(invoker, video.data.channelId, ctx);
+  if (!active.ok) return active;
 
   const nextAttempt = (video.data.attempt ?? 1) + 1;
   const requested = input.resumeFrom && RESUMABLE_STEPS.has(input.resumeFrom) ? input.resumeFrom : undefined;

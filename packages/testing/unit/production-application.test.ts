@@ -53,6 +53,21 @@ describe("production application CQRS", () => {
     assert.deepEqual(dupCalls, ["pitchRead.verifyApproved", "videoRepo.createQueued"]);
   });
 
+  it("refuses to retry on a channel that is no longer active", async () => {
+    const calls: string[] = [];
+    const invoker: Invoker = {
+      async call(_target, op) {
+        calls.push(op);
+        if (op === "videoRepo.getById") return ok({ id: "v1", channelId: "c1", status: "failed" }) as never;
+        if (op === "build.loadContext") return ok({ status: "archived", bibleStatus: "approved" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    const res = await retryVideoCommand(invoker, { id: "v1" }, ctx);
+    assert.equal(!res.ok && res.error.type, "Policy");
+    assert.deepEqual(calls, ["videoRepo.getById", "build.loadContext"]);
+  });
+
   it("retries only videos in failed status", async () => {
     const invoker: Invoker = {
       async call(_target, op) {

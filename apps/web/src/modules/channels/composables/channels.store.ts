@@ -2,17 +2,20 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { createEntityStore } from '../../../config/store/utils/createEntityStore.util'
 import { channelProvider } from '@channels/providers/channel.provider'
+import type { IProviderResult } from '@shared/providers/base.provider'
 import type {
+  ChannelStatusAction,
   IChannel,
   IChannelBible,
   ICreateChannelRequest,
   IModelSetting,
   ISetModelRequest,
+  IUpdateChannelRequest,
   ModelStep,
 } from '@channels/types/IChannel.types'
 
 export const ChannelsStore = defineStore('channels', () => {
-  const { data: channels, loading, error, set, add, update, get, setLoading, setError, reset } =
+  const { data: channels, loading, error, set, add, update, remove, get: getListed, setLoading, setError, reset } =
     createEntityStore<IChannel>((a, b) => b.createdAt - a.createdAt)
 
   const selectedChannel = ref<IChannel | null>(null)
@@ -20,6 +23,26 @@ export const ChannelsStore = defineStore('channels', () => {
   const searchQuery = ref('')
   const loadingDetail = ref(false)
   const loadingModels = ref(false)
+  const archivedChannels = ref<IChannel[]>([])
+
+  // Archived channels stay out of the main list but keep their names resolvable
+  const keep = (channel: IChannel) => {
+    const others = archivedChannels.value.filter((c) => c.id !== channel.id)
+    if (channel.status === 'archived') {
+      remove(channel.id)
+      archivedChannels.value = [channel, ...others]
+    } else {
+      update(channel)
+      archivedChannels.value = others
+    }
+  }
+
+  const get = (id: string) => getListed(id) ?? archivedChannels.value.find((c) => c.id === id)
+
+  const select = (channel: IChannel) => {
+    selectedChannel.value = channel
+    keep(channel)
+  }
 
   const filteredChannels = computed(() => {
     const q = searchQuery.value.trim().toLowerCase()
@@ -32,8 +55,9 @@ export const ChannelsStore = defineStore('channels', () => {
   const fetchChannels = async () => {
     setLoading(true)
     setError(null)
-    const res = await channelProvider.list()
+    const [res, archived] = await Promise.all([channelProvider.list(), channelProvider.list(true)])
     setLoading(false)
+    if (archived.success && archived.data) archivedChannels.value = archived.data
     if (!res.success || !res.data) {
       setError(res.message)
       return false
@@ -51,8 +75,7 @@ export const ChannelsStore = defineStore('channels', () => {
       setError(res.message)
       return null
     }
-    selectedChannel.value = res.data
-    update(res.data)
+    select(res.data)
     return res.data
   }
 
@@ -98,8 +121,7 @@ export const ChannelsStore = defineStore('channels', () => {
       setError(res.message)
       return false
     }
-    selectedChannel.value = res.data
-    update(res.data)
+    select(res.data)
     return true
   }
 
@@ -110,9 +132,40 @@ export const ChannelsStore = defineStore('channels', () => {
       setError(res.message)
       return false
     }
-    selectedChannel.value = res.data
-    update(res.data)
+    select(res.data)
     return true
+  }
+
+  const fetchArchivedChannels = async () => {
+    setError(null)
+    const res = await channelProvider.list(true)
+    if (!res.success || !res.data) {
+      setError(res.message)
+      return false
+    }
+    archivedChannels.value = res.data
+    return true
+  }
+
+  // A conflict means our copy may be stale: reload it, then show why the request failed
+  const applyChange = async (id: string, res: IProviderResult<IChannel | null>) => {
+    if (!res.success || !res.data) {
+      if (res.statusCode === 409) await fetchChannel(id)
+      setError(res.message)
+      return false
+    }
+    select(res.data)
+    return true
+  }
+
+  const updateChannel = async (id: string, payload: IUpdateChannelRequest) => {
+    setError(null)
+    return applyChange(id, await channelProvider.update(id, payload))
+  }
+
+  const setChannelStatus = async (id: string, action: ChannelStatusAction, timestamp: number) => {
+    setError(null)
+    return applyChange(id, await channelProvider.setStatus(id, action, timestamp))
   }
 
   const fetchChannelModels = async (id: string) => {
@@ -160,5 +213,9 @@ export const ChannelsStore = defineStore('channels', () => {
     approveBible,
     fetchChannelModels,
     setChannelModel,
+    archivedChannels,
+    fetchArchivedChannels,
+    updateChannel,
+    setChannelStatus,
   }
 })

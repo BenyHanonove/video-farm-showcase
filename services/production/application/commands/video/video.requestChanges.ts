@@ -4,6 +4,9 @@ import { dispatchAsyncJob, err, ok, requireNonEmpty, type Invoker, type LayerRes
 // Domain types
 import type { VideoDto } from "@vf/production/domain/video.domain";
 
+// Channel check shared with retry
+import { requireActiveChannel } from "@vf/production/application/commands/video/video.requireActiveChannel";
+
 // Request changes (metadata/thumbnail revise in an async job; rebuild restarts the workflow)
 export async function requestChangesCommand(
   invoker: Invoker,
@@ -15,6 +18,13 @@ export async function requestChangesCommand(
 
   if (!["metadata", "thumbnail", "rebuild"].includes(input.scope)) {
     return err("Validation", "scope must be metadata, thumbnail, or rebuild");
+  }
+  // A rebuild is paid work, refused before the comment is recorded
+  if (input.scope === "rebuild") {
+    const video = await invoker.call<VideoDto>("infrastructure", "videoRepo.getById", { id: input.id }, ctx);
+    if (!video.ok) return video;
+    const active = await requireActiveChannel(invoker, video.data.channelId, ctx);
+    if (!active.ok) return active;
   }
   const updated = await invoker.call<VideoDto>("infrastructure", "videoRepo.addComment", input, ctx);
   if (!updated.ok) return updated;

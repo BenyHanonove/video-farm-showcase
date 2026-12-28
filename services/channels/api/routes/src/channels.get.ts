@@ -13,12 +13,12 @@ import { ChannelDtoSchema } from "@vf/channels/domain/channel/channel.schema";
 
 const ChannelDtoListSchema = z.array(ChannelDtoSchema);
 
-// GET /channels — list all channels
+// GET /channels — list channels; ?archived=true lists the archived ones instead
 export const listChannelsGetRoute: RouteDefinition = {
   method: "GET",
   path: "/channels",
-  async handler({ invoker, ctx }) {
-    const res = await invoker.call("application", "channels.query.list", {}, ctx!);
+  async handler({ query, invoker, ctx }) {
+    const res = await invoker.call("application", "channels.query.list", { archived: query.archived === "true" }, ctx!);
     if (!res.ok) return layerErrorToHttp(res);
 
     const out = validateOutputDto(

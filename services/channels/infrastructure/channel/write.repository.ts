@@ -13,9 +13,9 @@ import {
 
 // Domain types, revision helper, DTO projection, and table schema
 import { appendBibleRevision } from "@vf/channels/domain/bible/bible.rules";
-import { toChannelDto } from "@vf/channels/domain/channel/channel.rules";
+import { normalizeChannelNameKey, resolveChannelStatus, toChannelDto } from "@vf/channels/domain/channel/channel.rules";
 import { type ChannelBible } from "@vf/channels/domain/bible/bible.types";
-import { type ChannelDto, type ChannelRecord, type ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
+import { type ChannelDto, type ChannelRecord, type ChannelStatusAction, type UpdateChannelInput, type ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
 import { ChannelTableSchema } from "@vf/channels/domain/channel/channel.schema";
 import { getChannelRecord } from "@vf/channels/infrastructure/channel/read.repository";
 
@@ -79,7 +79,7 @@ export async function putChannel(
   return ok(toChannelDto(validated.data));
 }
 
-// Mark bibleStatus as generating (refusing concurrent generation and demoting active channels to draft)
+// Mark bibleStatus as generating: refuses concurrent runs and archived channels, demotes to draft but keeps paused
 export async function setBibleGenerating(
   writeClient: DynamoWriteClient,
   tableName: string,
@@ -89,28 +89,35 @@ export async function setBibleGenerating(
   const now = Date.now();
   const hasOcc = typeof input.timestamp === "number";
   const model = new DynamoWriteModel(writeClient, tableName, ChannelTableSchema);
-
-  const res = await model.update(
-    { owner: ctx.ownerId, id: input.id },
-    {
-      UpdateExpression: "SET bibleStatus = :generating, #st = :draft, #ts = :now, lastEditor = :ed",
-      ConditionExpression: hasOcc
-        ? "attribute_exists(id) AND bibleStatus <> :generating AND #ts = :expectedTs"
-        : "attribute_exists(id) AND bibleStatus <> :generating",
-      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-      ExpressionAttributeValues: {
-        ":generating": "generating",
-        ":draft": "draft",
-        ":now": now,
-        ":ed": "api" satisfies LastEditor,
-        ...(hasOcc ? { ":expectedTs": input.timestamp } : {}),
+  const base = hasOcc
+    ? "attribute_exists(id) AND bibleStatus <> :generating AND #ts = :expectedTs"
+    : "attribute_exists(id) AND bibleStatus <> :generating";
+  const attempt = (keepPaused: boolean) =>
+    model.update(
+      { owner: ctx.ownerId, id: input.id },
+      {
+        UpdateExpression: keepPaused
+          ? "SET bibleStatus = :generating, #ts = :now, lastEditor = :ed"
+          : "SET bibleStatus = :generating, #st = :draft, #ts = :now, lastEditor = :ed",
+        ConditionExpression: keepPaused ? `${base} AND #st = :paused` : `${base} AND #st <> :paused AND #st <> :archived`,
+        ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+        ExpressionAttributeValues: {
+          ":generating": "generating",
+          ...(keepPaused ? {} : { ":draft": "draft", ":archived": "archived" }),
+          ":paused": "paused",
+          ":now": now,
+          ":ed": "api" satisfies LastEditor,
+          ...(hasOcc ? { ":expectedTs": input.timestamp } : {}),
+        },
+        ReturnValues: "ALL_NEW",
       },
-      ReturnValues: "ALL_NEW",
-    },
-  );
+    );
+
+  let res = await attempt(false);
+  if (!res.ok && res.error.type === "Conflict") res = await attempt(true);
   if (!res.ok) {
     if (res.error.type === "Conflict") {
-      return err("Conflict", "Bible generation already in progress");
+      return err("Conflict", "Bible generation already in progress, or the channel changed or is archived");
     }
     return res;
   }
@@ -178,7 +185,7 @@ export async function saveBible(
   return ok(toChannelDto(res.data));
 }
 
-// Approve a ready bible and transition channel status to active
+// Approve a ready bible and activate the channel; a paused channel stays paused, an archived one is refused
 export async function approveBible(
   writeClient: DynamoWriteClient,
   tableName: string,
@@ -187,27 +194,34 @@ export async function approveBible(
 ): Promise<LayerResponse<ChannelDto>> {
   const now = Date.now();
   const model = new DynamoWriteModel(writeClient, tableName, ChannelTableSchema);
-
-  const res = await model.update(
-    { owner: ctx.ownerId, id: input.id },
-    {
-      UpdateExpression: "SET bibleStatus = :approved, #st = :active, #ts = :now, lastEditor = :ed",
-      ConditionExpression: "attribute_exists(id) AND #ts = :expectedTs AND bibleStatus = :ready",
-      ExpressionAttributeNames: { "#ts": "timestamp", "#st": "status" },
-      ExpressionAttributeValues: {
-        ":approved": "approved",
-        ":active": "active",
-        ":ready": "ready",
-        ":now": now,
-        ":ed": "api" satisfies LastEditor,
-        ":expectedTs": input.timestamp,
+  const base = "attribute_exists(id) AND #ts = :expectedTs AND bibleStatus = :ready";
+  const attempt = (keepPaused: boolean) =>
+    model.update(
+      { owner: ctx.ownerId, id: input.id },
+      {
+        UpdateExpression: keepPaused
+          ? "SET bibleStatus = :approved, #ts = :now, lastEditor = :ed"
+          : "SET bibleStatus = :approved, #st = :active, #ts = :now, lastEditor = :ed",
+        ConditionExpression: keepPaused ? `${base} AND #st = :paused` : `${base} AND #st <> :paused AND #st <> :archived`,
+        ExpressionAttributeNames: { "#ts": "timestamp", "#st": "status" },
+        ExpressionAttributeValues: {
+          ":approved": "approved",
+          ...(keepPaused ? {} : { ":active": "active", ":archived": "archived" }),
+          ":paused": "paused",
+          ":ready": "ready",
+          ":now": now,
+          ":ed": "api" satisfies LastEditor,
+          ":expectedTs": input.timestamp,
+        },
+        ReturnValues: "ALL_NEW",
       },
-      ReturnValues: "ALL_NEW",
-    },
-  );
+    );
+
+  let res = await attempt(false);
+  if (!res.ok && res.error.type === "Conflict") res = await attempt(true);
   if (!res.ok) {
     if (res.error.type === "Conflict") {
-      return err("Conflict", "Bible must be ready and timestamp must match");
+      return err("Conflict", "Bible must be ready, the timestamp must match and the channel must not be archived");
     }
     return res;
   }
@@ -247,5 +261,132 @@ export async function markBibleFailed(
   if (res.data === null) {
     return err("Upstream", "Channel update did not return updated item");
   }
+  return ok(toChannelDto(res.data));
+}
+
+// Rename or edit a channel; a new name moves the uniqueness guard in the same transaction
+export async function updateChannel(
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
+  tableName: string,
+  input: UpdateChannelInput,
+  ctx: RequestContext,
+): Promise<LayerResponse<ChannelDto>> {
+  const current = await getChannelRecord(readClient, tableName, input.id, ctx);
+  if (!current.ok) return current;
+  if (current.data.timestamp !== input.timestamp) return err("Conflict", "Stale timestamp");
+
+  const now = Date.now();
+  const sets = ["#ts = :now", "lastEditor = :ed"];
+  const names: Record<string, string> = { "#ts": "timestamp" };
+  const values: Record<string, string | number> = {
+    ":now": now,
+    ":ed": "api" satisfies LastEditor,
+    ":expectedTs": input.timestamp,
+  };
+  const next = { ...current.data, timestamp: now, lastEditor: "api" as const };
+  if (input.name !== undefined) {
+    sets.push("#name = :name");
+    names["#name"] = "name";
+    values[":name"] = input.name;
+    next.name = input.name;
+  }
+  if (input.nicheSeed !== undefined) {
+    sets.push("nicheSeed = :niche");
+    values[":niche"] = input.nicheSeed;
+    next.nicheSeed = input.nicheSeed;
+  }
+  if (typeof input.defaultArtStyleId === "string") {
+    sets.push("defaultArtStyleId = :style");
+    values[":style"] = input.defaultArtStyleId;
+    next.defaultArtStyleId = input.defaultArtStyleId;
+  }
+  if (input.defaultArtStyleId === null) delete next.defaultArtStyleId;
+
+  const validated = ChannelTableSchema.recordSchema.safeParse(next);
+  if (!validated.success) return err("Validation", "Invalid channel record");
+
+  const update = {
+    UpdateExpression: `SET ${sets.join(", ")}${input.defaultArtStyleId === null ? " REMOVE defaultArtStyleId" : ""}`,
+    ConditionExpression: "#ts = :expectedTs",
+    ExpressionAttributeNames: names,
+    ExpressionAttributeValues: values,
+  };
+  const key = { owner: ctx.ownerId, id: input.id };
+  const oldNameKey = normalizeChannelNameKey(current.data.name);
+  const newNameKey = normalizeChannelNameKey(next.name);
+
+  // Same guard key (also a case-only rename): DynamoDB rejects two operations on one item, so update only
+  if (oldNameKey === newNameKey) {
+    const model = new DynamoWriteModel(writeClient, tableName, ChannelTableSchema);
+    const res = await model.update(key, update);
+    if (!res.ok) return res.error.type === "Conflict" ? err("Conflict", "Stale timestamp") : res;
+    return ok(toChannelDto(validated.data));
+  }
+
+  try {
+    await writeClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          { Delete: { TableName: tableName, Key: { owner: ctx.ownerId, id: oldNameKey } } },
+          {
+            Put: {
+              TableName: tableName,
+              Item: { owner: ctx.ownerId, id: newNameKey, channelId: input.id, createdAt: now },
+              ConditionExpression: "attribute_not_exists(id)",
+            },
+          },
+          { Update: { TableName: tableName, Key: key, ...update } },
+        ],
+      }),
+    );
+  } catch (error) {
+    if (error instanceof Error && error.name === "TransactionCanceledException") {
+      // Reasons are ordered like the items; the second one is the new name guard
+      const reasons = (error as Error & { CancellationReasons?: Array<{ Code?: string }> }).CancellationReasons;
+      if (reasons?.[1]?.Code === "ConditionalCheckFailed") {
+        return err("AlreadyExists", `Channel "${next.name}" already exists`);
+      }
+      return err("Conflict", "Channel changed during the rename, try again");
+    }
+    logger.error(error instanceof Error ? error : new Error(String(error)), { op: "channelRepo.update", requestId: ctx.requestId });
+    throw error;
+  }
+
+  return ok(toChannelDto(validated.data));
+}
+
+// Pause, resume, archive or unarchive; archiving keeps the name guard so unarchive always works
+export async function setChannelStatus(
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
+  tableName: string,
+  input: { id: string; action: ChannelStatusAction; timestamp: number },
+  ctx: RequestContext,
+): Promise<LayerResponse<ChannelDto>> {
+  const current = await getChannelRecord(readClient, tableName, input.id, ctx);
+  if (!current.ok) return current;
+  if (current.data.timestamp !== input.timestamp) return err("Conflict", "Stale timestamp");
+  const target = resolveChannelStatus(input.action, current.data);
+  if (!target.ok) return target;
+
+  const model = new DynamoWriteModel(writeClient, tableName, ChannelTableSchema);
+  const res = await model.update(
+    { owner: ctx.ownerId, id: input.id },
+    {
+      UpdateExpression: "SET #st = :status, #ts = :now, lastEditor = :ed",
+      ConditionExpression: "#ts = :expectedTs",
+      ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
+      ExpressionAttributeValues: {
+        ":status": target.data,
+        ":now": Date.now(),
+        ":ed": "api" satisfies LastEditor,
+        ":expectedTs": input.timestamp,
+      },
+      ReturnValues: "ALL_NEW",
+    },
+  );
+  if (!res.ok) return res.error.type === "Conflict" ? err("Conflict", "Stale timestamp") : res;
+  if (res.data === null) return err("Upstream", "Channel update did not return updated item");
   return ok(toChannelDto(res.data));
 }

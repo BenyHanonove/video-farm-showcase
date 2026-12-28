@@ -17,6 +17,9 @@ export interface BuildWorldOptions {
   title?: string;
   brief?: JsonObject;
   bible?: JsonObject;
+  // The channel's default art style and the stored style it points to
+  defaultArtStyleId?: string;
+  style?: JsonObject;
   reviewComments?: Array<{ at: number; text: string; scope: string }>;
   chat?: (task: string, messages: ChatMessage[]) => string;
   s3?: Record<string, string>;
@@ -51,7 +54,10 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
         const table = cmd.input.TableName;
         if (table === "models" && options.stepsWithoutModel?.includes(String(cmd.input.Key?.step))) return {};
         if (table === "models") return { Item: { channelId: CHANNEL, step: String(cmd.input.Key?.step), provider: "mock", model: "m", params: {} } };
-        if (table === "channels") return { Item: { status: "active", bibleStatus: "approved", bible } };
+        if (table === "channels") {
+          return { Item: { status: "active", bibleStatus: "approved", bible, ...(options.defaultArtStyleId ? { defaultArtStyleId: options.defaultArtStyleId } : {}) } };
+        }
+        if (table === "artStyles") return { Item: options.style };
         if (table === "pitches") return { Item: { title: options.title ?? "Why Apollo's \"Silent\" Probe Failed", brief: options.brief ?? { angle: "a" } } };
         if (table === "videos") {
           return {
@@ -123,6 +129,7 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
     videoTable: "videos",
     channelTable: "channels",
     modelTable: "models",
+    artStyleTable: "artStyles",
     pitchTable: "pitches",
     assetsBucket: "bucket",
     busName: "bus",

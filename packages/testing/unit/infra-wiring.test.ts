@@ -518,3 +518,26 @@ describe("data model tables", () => {
     }
   });
 });
+
+describe("art style wiring", () => {
+  const read = (path: string) => readFileSync(join(REPO_ROOT, "services", path), "utf8");
+
+  it("channels, pitches and production get the art style table with matching IAM", () => {
+    const channels = read("channels/infra/layers.infrastructure.ts").replace(/\s+/g, " ");
+    assert.match(channels, /ART_STYLE_TABLE_NAME: artStyleTable\.name/);
+    assert.match(channels, /"dynamodb:DeleteItem"\], resources: \[channelTable\.arn, artStyleTable\.arn\]/);
+    for (const svc of ["pitches", "production"]) {
+      const layers = read(`${svc}/infra/layers.infrastructure.ts`).replace(/\s+/g, " ");
+      assert.match(layers, /ART_STYLE_TABLE_NAME: upstream\.artStyleTableName/, svc);
+      assert.match(layers, /actions: \["dynamodb:GetItem"\], resources: \[upstream\.artStyleTableArn\]/, svc);
+      assert.match(read(`${svc}/sst.config.ts`), /channels\/tables\/art-style\/name/, svc);
+    }
+  });
+
+  it("every art style route is protected", () => {
+    const api = read("channels/infra/api.infrastructure.ts");
+    for (const route of ["POST /art-styles", "GET /art-styles", "PATCH /art-styles/{id}", "DELETE /art-styles/{id}"]) {
+      assert.ok(api.includes(`"${route}"`), route);
+    }
+  });
+});

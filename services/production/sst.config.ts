@@ -60,6 +60,8 @@ export default $config({
     const assetsBucket = await param(`/vf/${stage}/assets/bucket`);
     const channelTableName = await param(`/vf/${stage}/channels/tables/channel/name`);
     const channelTableArn = await param(`/vf/${stage}/channels/tables/channel/arn`);
+    const artStyleTableName = await param(`/vf/${stage}/channels/tables/art-style/name`);
+    const artStyleTableArn = await param(`/vf/${stage}/channels/tables/art-style/arn`);
     const modelTableName = await param(`/vf/${stage}/channels/tables/model-setting/name`);
     const modelTableArn = await param(`/vf/${stage}/channels/tables/model-setting/arn`);
     const modelCatalogTableName = await param(`/vf/${stage}/channels/tables/model-catalog/name`);
@@ -90,6 +92,8 @@ export default $config({
       {
         channelTableName,
         channelTableArn,
+        artStyleTableName,
+        artStyleTableArn,
         modelTableName,
         modelTableArn,
         modelCatalogTableName,
