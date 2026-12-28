@@ -8,8 +8,8 @@ import {
   wrapUntrusted,
 } from "@vf/providers/prompts/src/promptDelimiters.helper";
 
-// Channel voice lines shared by the script and scenes prompts, omitted when the bible has none
-function voiceLines(input: { tone?: string; audience?: string }): string {
+// Channel voice lines shared by the writing and picture prompts, omitted when the bible has none
+export function voiceLines(input: { tone?: string; audience?: string }): string {
   const tone = input.tone ? `\nTone:\n${wrapUntrusted(input.tone)}` : "";
   const audience = input.audience ? `\nAudience:\n${wrapUntrusted(input.audience)}` : "";
   return `${tone}${audience}`;
@@ -25,7 +25,9 @@ Rules:
 - Only state what you are confident is true. Never invent names, numbers, quotes or sources.
 - Mark anything debated or unproven with its certainty.
 - visualDetails: how the real people, places, instruments and documents of this story looked at that time, and how the instruments work. An illustrator relies on this to draw them correctly.
-- Include surprising, concrete details, not general statements.`;
+- Include surprising, concrete details, not general statements.
+- Spread the facts over different aspects (people, decisions, how things worked, the sequence of events, what went wrong, aftermath, open questions), so that each part of the video has its own material and none is told twice.
+- If you cannot be confident of as many facts as asked, give fewer. A short true list is better than an invented one.`;
 
 // Direction for the narration script
 const SCRIPT_SYSTEM = `You write narration for a YouTube documentary. It is heard, not read.
@@ -59,11 +61,14 @@ export function buildResearchPrompt(input: {
   title: string;
   briefJson: string;
   tone: string;
+  chapters?: number;
 }): ChatMessage[] {
+  // Enough material to fill every chapter without repeating
+  const facts = 8 * (input.chapters ?? 2);
   return [
     {
       role: "system",
-      content: `${RESEARCH_SYSTEM}\n${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `${RESEARCH_SYSTEM}\nGive at least ${facts} facts.\n${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
@@ -96,7 +101,7 @@ export function buildScriptPrompt(input: {
 }
 
 // How the scenes prompt asks for each choice of visuals
-const VISUALS_INSTRUCTION: Record<Visuals, string> = {
+export const VISUALS_INSTRUCTION: Record<Visuals, string> = {
   images: 'Every scene is an "image".',
   clips: 'Every scene is a "video": describe the movement in its visualPrompt.',
   mixed:
@@ -127,20 +132,34 @@ export function buildScenesPrompt(input: {
   ];
 }
 
-// Build YouTube metadata (title, description with chapters, tags, thumbText) prompt
+// Direction for the title, description and thumbnail words
+const METADATA_SYSTEM = `You package a finished YouTube documentary. Return valid JSON only, with title (<=70 chars), description (include AI-assisted disclosure), tags (array of strings), and thumbText.
+"title": made to be clicked: specific, with a real question, surprise or stake from this story. Never promise anything the video does not deliver. No all-caps words, no "you won't believe".
+"thumbText": 2-4 words drawn large on the thumbnail. They add to the title (a stake, a number, a twist) and do not repeat it.
+"description": the first two sentences make someone want to watch without giving away the answer, then say briefly what the video covers, then the AI-assisted disclosure. No timestamps and no chapter list: they are added automatically.
+"tags": 5-15 search phrases about this story and its subject.
+Follow the channel's title rules and thumbnail rules when they are given.`;
+
+// Build YouTube metadata (title, description, tags, thumbText) prompt
 export function buildMetadataPrompt(input: {
   title: string;
   scriptSummary: string;
   chapters: string[];
+  titleRules?: string[];
+  thumbnailRules?: string[];
 }): ChatMessage[] {
+  const titleRules = input.titleRules?.length ? `\nTitle rules:\n${wrapUntrusted(input.titleRules.join("\n"))}` : "";
+  const thumbnailRules = input.thumbnailRules?.length
+    ? `\nThumbnail rules:\n${wrapUntrusted(input.thumbnailRules.join("\n"))}`
+    : "";
   return [
     {
       role: "system",
-      content: `Return JSON with title (<=70 chars), description (include AI-assisted disclosure), tags (array of strings), and thumbText (<=5 words). ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `${METADATA_SYSTEM}\n${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
-      content: `Video title:\n${wrapUntrusted(input.title)}\nSummary:\n${wrapUntrusted(input.scriptSummary)}\nChapters:\n${wrapUntrusted(input.chapters.join("\n"))}`,
+      content: `Video title:\n${wrapUntrusted(input.title)}\nSummary:\n${wrapUntrusted(input.scriptSummary)}\nChapters:\n${wrapUntrusted(input.chapters.join("\n"))}${titleRules}${thumbnailRules}`,
     },
   ];
 }

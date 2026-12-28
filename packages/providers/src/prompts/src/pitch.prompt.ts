@@ -5,6 +5,14 @@ import {
   wrapUntrusted,
 } from "@vf/providers/prompts/src/promptDelimiters.helper";
 
+// What makes a pitch worth clicking and finishing, shared by new and revised pitches
+const PITCH_RULES = `A good pitch:
+- Has a topic with a real question or surprise: something unexplained, a decision with high stakes, a fact that sounds wrong but is true. Not a general overview.
+- Has a title of 30-70 chars that is specific and honest: it names the thing and what is strange or at stake. No all-caps words, no "you won't believe", nothing the video cannot deliver.
+- Has a "hook" that opens a concrete question or moment which the story really pays off.
+- Has a "story" with turns that keep the question open, and an "ending" that answers it or says honestly what is still unknown.
+- Rests on real, checkable events. Never invent facts.`;
+
 // Build prompt to generate candidate video pitches avoiding existing topics
 export function buildPitchPrompt(input: {
   bibleSummary: string;
@@ -17,7 +25,7 @@ export function buildPitchPrompt(input: {
   return [
     {
       role: "system",
-      content: `Return JSON { "candidates": [{ "title", "topic", "brief": { "hook", "story", "angle", "ending" } }] }. Lengths in chars: title 30-70, topic 3-120, each brief field 1-600. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Return JSON { "candidates": [{ "title", "topic", "brief": { "hook", "story", "angle", "ending" } }] }. Lengths in chars: title 30-70, topic 3-120, each brief field 1-600.\n${PITCH_RULES}\nMake the candidates differ from each other in subject and in the kind of question. Follow the titleRules and hookPatterns of the channel bible.\n${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",
@@ -35,7 +43,7 @@ export function buildPitchRevisionPrompt(input: {
   return [
     {
       role: "system",
-      content: `Revise the pitch based on owner feedback. Return JSON { "title", "brief": { "hook", "story", "angle", "ending" } }. Lengths in chars: title 30-70, each brief field 1-600. ${UNTRUSTED_DATA_INSTRUCTION}`,
+      content: `Revise the pitch based on owner feedback. Return JSON { "title", "brief": { "hook", "story", "angle", "ending" } }. Lengths in chars: title 30-70, each brief field 1-600.\n${PITCH_RULES}\nDo what the owner asks, keep what they did not ask to change, and keep these rules.\n${UNTRUSTED_DATA_INSTRUCTION}`,
     },
     {
       role: "user",

@@ -50,6 +50,9 @@ export type ChatTask =
   | "pitch-revision"
   | "research"
   | "script"
+  | "outline"
+  | "chapter"
+  | "review"
   | "scenes"
   | "metadata";
 
