@@ -183,7 +183,7 @@ export async function updateVideoStatus(
   return ok({ ok: true });
 }
 
-// Hand a failed or change-requested video to a new attempt before its execution starts, fenced by the previous attempt.
+// Hand a failed, change-requested or script-approved video to a new attempt before its execution starts, fenced by the previous attempt.
 // A resumed run skips LoadContext, so "preparing" is set here; the ARN is known in advance, so the reconciler can check it.
 export async function setPreparingForRetry(
   writeClient: DynamoWriteClient,
@@ -193,7 +193,7 @@ export async function setPreparingForRetry(
 ): Promise<LayerResponse<{ ok: boolean }>> {
   const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
     to: "preparing",
-    from: ["failed", "changes_requested"],
+    from: ["failed", "changes_requested", "awaiting_script_approval"],
     expectedAttempt: input.expectedAttempt,
     lastEditor: "api",
     set: ["executionArn = :arn", "attempt = :attempt"],
@@ -310,7 +310,7 @@ export async function rejectVideo(
   if (!found.ok) return found;
   const res = await transitionVideo(writeClient, tableName, { channelId: found.data.channelId, id: found.data.id }, {
     to: "rejected",
-    from: ["awaiting_approval", "changes_requested"],
+    from: ["awaiting_approval", "changes_requested", "awaiting_script_approval"],
     expectedTimestamp: input.timestamp,
     lastEditor: "api",
   });

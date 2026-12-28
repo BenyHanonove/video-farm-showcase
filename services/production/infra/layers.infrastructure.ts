@@ -54,6 +54,10 @@ export function createProductionLayers(
     .all([region, accountId])
     .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/limits/video-max-usd*`));
 
+  const scriptApprovalArn = $util
+    .all([region, accountId])
+    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf/${stage}/production/script-approval`));
+
   // Keys that users store themselves (read-only here; channels writes them)
   const userKeysArn = $util
     .all([region, accountId])
@@ -130,7 +134,7 @@ export function createProductionLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn, openRouterKeyArn, capParamArn, userKeysArn],
+        resources: [defaultsParamArn, openRouterKeyArn, capParamArn, scriptApprovalArn, userKeysArn],
       },
       {
         actions: ["secretsmanager:GetSecretValue"],

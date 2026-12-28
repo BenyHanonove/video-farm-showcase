@@ -275,7 +275,7 @@ describe("infra hardcoded region and coupling guards", () => {
   it("pitches and production may only read user keys, the model catalog and user settings", () => {
     for (const [svc, ssmResources] of [
       ["pitches", "defaultsParamArn, openRouterKeyArn, userKeysArn"],
-      ["production", "defaultsParamArn, openRouterKeyArn, capParamArn, userKeysArn"],
+      ["production", "defaultsParamArn, openRouterKeyArn, capParamArn, scriptApprovalArn, userKeysArn"],
     ] as const) {
       const src = readFileSync(join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts"), "utf8");
       const statements = (src.match(/actions: \[[^}]*\}/g) ?? []).map((s) => s.replace(/\s+/g, " "));
@@ -398,6 +398,23 @@ describe("production Drive access", () => {
   it("the archive route needs a login", () => {
     const src = read("services/production/infra/api.infrastructure.ts");
     assert.ok(src.slice(0, src.indexOf("as const")).includes('"POST /videos/{id}/archive"'));
+  });
+});
+
+describe("script approval switch and email", () => {
+  const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), "utf8");
+  const workflow = read("services/production/infra/workflow.infrastructure.ts");
+
+  it("is on on live, off on dev, and a deploy keeps the owner's value", () => {
+    assert.match(
+      workflow,
+      /name: `\/vf\/\$\{stage\}\/production\/script-approval`[^}]*value: stage === "live" \? "on" : "off"[^}]*\},\s*\{ ignoreChanges: \["value"\] \}/,
+    );
+    assert.ok(read("services/production/infra/layers.infrastructure.ts").includes("`/vf/${stage}/production/script-approval`"));
+  });
+
+  it("the workflow role may publish to the alerts topic only", () => {
+    assert.match(workflow, /Action: \["sns:Publish"\], Resource: \w*[tT]opic\w* /);
   });
 });
 

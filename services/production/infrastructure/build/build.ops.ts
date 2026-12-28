@@ -399,6 +399,17 @@ async function readVideoCap(deps: BuildDeps, visuals: Visuals = "images"): Promi
   return value;
 }
 
+// Whether a build stops for the owner to approve its script; a missing parameter means it does not
+export async function readScriptApproval(deps: Pick<BuildDeps, "ssm" | "stage">): Promise<LayerResponse<{ required: boolean }>> {
+  try {
+    const res = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/production/script-approval` }));
+    return ok({ required: res.Parameter?.Value?.trim() === "on" });
+  } catch (error) {
+    if (error instanceof Error && error.name === "ParameterNotFound") return ok({ required: false });
+    throw error;
+  }
+}
+
 // Refuse more provider spend once the video has reached its cap
 export async function assertWithinCap(
   deps: BuildDeps,

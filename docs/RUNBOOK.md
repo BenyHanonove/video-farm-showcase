@@ -17,6 +17,10 @@
    - Any missing or unrecognized `resumeFrom` is routed by `ResumeRouter` to `LoadContext`.
    - `buildGenerateAssets` checks S3 with `HeadObject` before generating each scene image/TTS and skips objects that already exist, recording costs per asset with an idempotent upsert keyed by asset key so retries do not double-charge.
 
+## Script Approval
+
+With `/vf/<stage>/production/script-approval` set to `on` (the default on `live`), a build stops as `awaiting_script_approval` before any image or audio is paid for and an email goes to the alerts topic. `off` (the default on `dev`, needed by its end-to-end tests) or a missing parameter lets builds run through. A deploy keeps the value you set.
+
 ## Video Spend Cap
 
 A build stops with a `Policy` error when the video's recorded spend reaches the cap: $8, or $20 for clips and mixed. An SSM value in `/vf/<stage>/limits/video-max-usd` (or `video-max-usd-clips`) overrides the default, so an older value stays in effect until you change or delete it. The cap counts the video's whole history.

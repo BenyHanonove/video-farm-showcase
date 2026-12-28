@@ -13,6 +13,7 @@ const STATUS_COLORS: Record<string, string> = {
   linked: 'success',
   ready: 'info',
   pending_review: 'warning',
+  awaiting_script_approval: 'warning',
   awaiting_approval: 'warning',
   changes_requested: 'warning',
   paused: 'warning',

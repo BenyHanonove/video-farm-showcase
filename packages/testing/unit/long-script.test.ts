@@ -677,18 +677,22 @@ describe("pictures per chapter", () => {
   it("the step saves scenes only once nothing is pending", async () => {
     const ops: string[] = [];
     let pending = true;
+    let required = false;
     const invoker: Invoker = {
       async call(_t, op) {
         ops.push(op);
         if (op === "build.planScenesDraft") return ok(pending ? { pending } : { pending, rawScenes: [] }) as never;
+        if (op === "build.scriptApproval") return ok({ required }) as never;
         return ok([]) as never;
       },
     };
-    assert.deepEqual(await stepPlanScenes(invoker, { ...input, pitchId: VIDEO }, ctx), ok({ pending: true }));
+    assert.deepEqual(await stepPlanScenes(invoker, { ...input, pitchId: VIDEO }, ctx), ok({ pending: true, stop: false }));
     assert.deepEqual(ops, ["build.planScenesDraft"]);
     pending = false;
-    assert.deepEqual(await stepPlanScenes(invoker, { ...input, pitchId: VIDEO }, ctx), ok({ pending: false }));
-    assert.deepEqual(ops.slice(1), ["build.planScenesDraft", "video.planScenes", "build.saveScenes"]);
+    assert.deepEqual(await stepPlanScenes(invoker, { ...input, pitchId: VIDEO }, ctx), ok({ pending: false, stop: false }));
+    assert.deepEqual(ops.slice(1), ["build.planScenesDraft", "video.planScenes", "build.saveScenes", "build.scriptApproval"]);
+    required = true;
+    assert.deepEqual(await stepPlanScenes(invoker, { ...input, pitchId: VIDEO }, ctx), ok({ pending: false, stop: true }));
   });
 
   it("the workflow repeats PlanScenes while it is pending", () => {
@@ -696,11 +700,14 @@ describe("pictures per chapter", () => {
     const state = def.States.PlanScenes;
     assert.ok(state?.Type === "Task");
     assert.equal(state.Next, "ScenesMore");
-    assert.deepEqual(state.ResultSelector, { "pending.$": "$.data.pending" });
+    assert.deepEqual(state.ResultSelector, { "pending.$": "$.data.pending", "stop.$": "$.data.stop" });
     assert.equal(state.ResultPath, "$.plan");
     assert.deepEqual(def.States.ScenesMore, {
       Type: "Choice",
-      Choices: [{ Variable: "$.plan.pending", BooleanEquals: true, Next: "PlanScenes" }],
+      Choices: [
+        { Variable: "$.plan.pending", BooleanEquals: true, Next: "PlanScenes" },
+        { Variable: "$.plan.stop", BooleanEquals: true, Next: "AwaitScript" },
+      ],
       Default: "ListScenes",
     });
   });

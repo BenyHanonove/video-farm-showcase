@@ -11,6 +11,7 @@ import { err, ok, type LastEditor, type LayerResponse, type Visuals } from "@vf/
 export type VideoStatus =
   | "queued"
   | "preparing"
+  | "awaiting_script_approval"
   | "rendering"
   | "archiving"
   | "awaiting_approval"
@@ -108,7 +109,8 @@ export interface VideoDto {
 // Pure Video status transition table
 const ALLOWED_TRANSITIONS: Record<VideoStatus, readonly VideoStatus[]> = {
   queued: ["preparing", "failed"],
-  preparing: ["rendering", "awaiting_approval", "failed"],
+  preparing: ["awaiting_script_approval", "rendering", "awaiting_approval", "failed"],
+  awaiting_script_approval: ["preparing", "changes_requested", "rejected"],
   rendering: ["archiving", "awaiting_approval", "failed"],
   archiving: ["awaiting_approval", "failed"],
   awaiting_approval: ["approved", "changes_requested", "rejected"],

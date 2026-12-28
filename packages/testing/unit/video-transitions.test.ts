@@ -18,6 +18,7 @@ import {
 } from "@vf/production/infrastructure/video/write.repository";
 import type { VideoScanClient } from "@vf/production/infrastructure/video/read.repository";
 import { canTransitionVideo, transitionSources } from "@vf/production/domain/video.domain";
+import { VideoStatusSchema } from "@vf/production/domain/production.contract";
 import { stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
 import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
 
@@ -95,12 +96,26 @@ describe("fenced Video transitions (H5 T4)", () => {
     assert.equal(w.sent[0]!.input.ExpressionAttributeValues?.[":to"], "changes_requested");
   });
 
-  it("setPreparingForRetry fences on the old attempt and only from failed or changes_requested", async () => {
+  it("a build may stop for the script, and go on, change or be rejected from there", () => {
+    assert.deepEqual(transitionSources("awaiting_script_approval"), ["preparing"]);
+    for (const to of ["preparing", "changes_requested", "rejected"] as const) assert.equal(canTransitionVideo("awaiting_script_approval", to), true);
+    for (const to of ["approved", "rendering", "failed"] as const) assert.equal(canTransitionVideo("awaiting_script_approval", to), false);
+    assert.equal(VideoStatusSchema.safeParse("awaiting_script_approval").success, true);
+  });
+
+  it("a waiting script can be rejected", async () => {
+    const w = writer({ status: "rejected" });
+    const res = await rejectVideo(w.client, reader("awaiting_script_approval"), "T", { id: "V", timestamp: 5 }, ctx);
+    assert.equal(res.ok, true);
+    assert.ok(Object.values(w.sent[0]!.input.ExpressionAttributeValues ?? {}).includes("awaiting_script_approval"));
+  });
+
+  it("setPreparingForRetry fences on the old attempt and only from a stopped status", async () => {
     const w = writer({ status: "preparing" });
     await setPreparingForRetry(w.client, "T", "arn:stateMachine:b", { channelId: "CH", id: "V", attempt: 3, expectedAttempt: 2 });
     const v = w.sent[0]!.input.ExpressionAttributeValues ?? {};
     assert.equal(v[":att"], 2);
-    assert.deepEqual([v[":f0"], v[":f1"]], ["failed", "changes_requested"]);
+    assert.deepEqual([v[":f0"], v[":f1"], v[":f2"], v[":f3"]], ["failed", "changes_requested", "awaiting_script_approval", undefined]);
   });
 
   it("stepMarkFailed treats Conflict as success and never publishes", async () => {

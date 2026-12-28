@@ -1,6 +1,7 @@
 export const VIDEO_STATUSES = [
   'queued',
   'preparing',
+  'awaiting_script_approval',
   'rendering',
   'archiving',
   'awaiting_approval',

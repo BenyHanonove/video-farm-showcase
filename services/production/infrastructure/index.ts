@@ -50,6 +50,7 @@ import {
   buildSceneAssets,
   buildVerifyRender,
   publishProductionEvent,
+  readScriptApproval,
   startWorkflow,
   type BuildDeps,
 } from "@vf/production/infrastructure/build/build.ops";
@@ -148,6 +149,7 @@ export const handler = createLayerHandler({
     buildPlanScenesDraft(depsFor(ctx), payload as { channelId: string; videoId: string; visuals?: Visuals; attempt?: number }, ctx),
   "build.saveScenes": (payload, ctx) =>
     buildSaveScenes(depsFor(ctx), payload as { channelId: string; videoId: string; scenes: RawScene[] }),
+  "build.scriptApproval": () => readScriptApproval(deps),
   "build.listScenes": (payload) => buildListScenes(deps, payload as { channelId: string; videoId: string }),
   "build.sceneAssets": (payload, ctx) =>
     buildSceneAssets(depsFor(ctx), payload as { channelId: string; videoId: string; no: number }, ctx),
