@@ -104,10 +104,24 @@ function pack(pieces: string[][], limit: number): string[] {
   return segments.map((words) => words.join(" "));
 }
 
-// Split narration into scene segments; `totalWords` is the whole script's length when `text` is one part of it
-export function splitNarration(text: string, totalWords?: number): string[] {
+// Scenes of at most `maxWords`, or the shortest length that keeps the whole script within the scene budget
+function splitToLength(text: string, words: string[], total: number, maxWords: number): string[] {
+  const budget = Math.max(1, Math.floor((SCENE_BUDGET * words.length) / total));
+  const sentences = text.split(SENTENCE_BREAK).map(toWords).filter((sentence) => sentence.length);
+  for (let max = Math.max(maxWords, Math.ceil(words.length / budget)); ; max += 1) {
+    const pieces = sentences.flatMap((sentence) => cutClauses(sentence, max)).flatMap((piece) => cutEvenly(piece, max));
+    const segments = pack(pieces, max);
+    // One scene holds everything at the latest when `max` reaches the length of the text
+    if (segments.length <= budget) return segments;
+  }
+}
+
+// Split narration into scene segments; `totalWords` is the whole script's length when `text` is one part of it,
+// and `maxWords` the owner's own scene length
+export function splitNarration(text: string, totalWords?: number, maxWords?: number): string[] {
   const words = toWords(text);
   const total = Math.max(totalWords ?? words.length, 1);
+  if (maxWords !== undefined) return splitToLength(text, words, total, maxWords);
   const target = Math.max(SCENE_TARGET_WORDS, Math.ceil(total / SCENE_BUDGET));
   const max = target + SCENE_MAX_WORDS - SCENE_TARGET_WORDS;
   const stretched = target + SCENE_STRETCH_WORDS;

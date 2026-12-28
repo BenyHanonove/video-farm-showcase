@@ -20,6 +20,7 @@ import {
   parseJsonValue,
   parseModelJson,
   requireStage,
+  ResearchSchema,
   type JsonObject,
   type JsonValue,
   type LayerResponse,
@@ -27,6 +28,7 @@ import {
   type ModelStepConfig,
   type ProviderName,
   type RequestContext,
+  type Research,
   type Stage,
   type Visuals,
 } from "@vf/shared";
@@ -104,6 +106,14 @@ const PitchReadTableSchema = defineDynamoTable({
       title: z.string().optional(),
       status: z.string().optional(),
       brief: z.unknown().optional(),
+      summary: z.string().optional(),
+      productionPrompt: z.string().optional(),
+      targetMinutes: z.number().optional(),
+      maxSecondsPerImage: z.number().optional(),
+      research: ResearchSchema.optional(),
+      conceptThumbKey: z.string().optional(),
+      thumbText: z.string().optional(),
+      source: z.string().optional(),
     })
     .passthrough(),
   buildKey: (key: { channelId: string; id: string }) => ({ channelId: key.channelId, id: key.id }),
@@ -563,8 +573,9 @@ export async function resolveArtStyle(
 
 export type VideoLength = { minMinutes: number; maxMinutes: number };
 
-// Requested video length of the channel; a length the scene limit cannot hold is refused before anything is paid
-export function requestedLength(channel: ChannelRecord): LayerResponse<VideoLength> {
+// Requested video length: the pitch's own, else the channel's; a length the scene limit cannot hold is refused before anything is paid
+export function requestedLength(channel: ChannelRecord, pitch: PitchRecord): LayerResponse<VideoLength> {
+  if (pitch.targetMinutes) return ok({ minMinutes: pitch.targetMinutes, maxMinutes: pitch.targetMinutes });
   const { minMinutes = 8, maxMinutes = 12 } = channel.bible?.length ?? {};
   if (maxMinutes > MAX_VIDEO_MINUTES) {
     return err("Validation", `The channel asks for videos of up to ${maxMinutes} minutes; the longest supported is ${MAX_VIDEO_MINUTES}. Shorten the length in the channel bible`);
@@ -597,41 +608,63 @@ async function loadReviewFeedback(
   return res.data.reviewComments.filter((c) => scopes.includes(c.scope)).map((c) => c.text);
 }
 
-// Owner comments that asked for a rebuild; their number is the script revision, so a failed read must not pass as none
+// Owner comments that asked for a rebuild; their number is the script revision
 export async function loadRebuildFeedback(
   deps: Pick<BuildDeps, "doc" | "videoTable">,
   input: { channelId: string; videoId: string },
 ): Promise<LayerResponse<string[]>> {
+  return loadComments(deps, input, ["rebuild"]);
+}
+
+// Owner comments of the given scopes; a failed read must not pass as none
+async function loadComments(
+  deps: Pick<BuildDeps, "doc" | "videoTable">,
+  input: { channelId: string; videoId: string },
+  scopes: readonly string[],
+): Promise<LayerResponse<string[]>> {
   const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
   const res = await videoRead.get({ channelId: input.channelId, id: input.videoId });
   if (!res.ok) return res;
-  return ok((res.data?.reviewComments ?? []).filter((c) => c.scope === "rebuild").map((c) => c.text));
+  return ok((res.data?.reviewComments ?? []).filter((c) => scopes.includes(c.scope)).map((c) => c.text));
 }
 
-// Step 2: research notes -> S3
+// The owner's own research as the notes the writer reads
+function ownerNotes(research: Research): string {
+  const facts = research.facts.map((f) => `- ${f.claim}${f.sourceUrl ? ` (${f.sourceUrl})` : ""}`);
+  return [research.notes, ...(facts.length ? ["Facts:", ...facts] : [])].join("\n");
+}
+
+// Step 2: research notes -> S3; the owner's own research replaces the paid call
 export async function buildResearch(
   deps: BuildDeps,
   input: { channelId: string; videoId: string; pitchId: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ researchKey: string }>> {
+  const loaded = await loadChannelAndPitch(deps, input, ctx);
+  if (!loaded.ok) return loaded;
+  const { channel, pitch } = loaded.data;
+  const length = requestedLength(channel, pitch);
+  if (!length.ok) return length;
+  const title = pitch.title ?? "Untitled";
+  const key = workKey(input.channelId, input.videoId, "research.json");
+  if (pitch.research?.origin === "owner") {
+    await putJson(deps.s3, deps.assetsBucket, key, { title, notes: ownerNotes(pitch.research) });
+    return ok({ researchKey: key });
+  }
+
   const prep = await prepareStep(deps, input.channelId, "research");
   if (!prep.ok) return prep;
   const { setting, providers } = prep.data;
   const cap = await assertWithinCap(deps, input.channelId, input.videoId);
   if (!cap.ok) return cap;
-  const loaded = await loadChannelAndPitch(deps, input, ctx);
-  if (!loaded.ok) return loaded;
-  const { channel, pitch } = loaded.data;
-  const length = requestedLength(channel);
-  if (!length.ok) return length;
-  const title = pitch.title ?? "Untitled";
+  const { summary, productionPrompt } = pitch;
   const res = await providers.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
     task: "research",
     messages: buildResearchPrompt({
       title,
-      briefJson: JSON.stringify(pitch.brief ?? {}),
+      briefJson: JSON.stringify({ ...(pitch.brief ?? {}), summary, productionPrompt }),
       tone: channel.bible?.tone ?? "calm",
       chapters: chapterPlan(length.data.minMinutes, length.data.maxMinutes).chapters,
     }),
@@ -645,7 +678,6 @@ export async function buildResearch(
   } catch {
     notes = res.data;
   }
-  const key = workKey(input.channelId, input.videoId, "research.json");
   await putJson(deps.s3, deps.assetsBucket, key, { title, notes });
   await recordStepCost(deps, {
     channelId: input.channelId,
@@ -943,7 +975,29 @@ async function withChapterTimes(
   return `${cutText(stripAngles(description), MAX_DESCRIPTION_CHARS - block.length)}${block}`;
 }
 
-// Step 6: generate YouTube metadata and thumbnail image
+// The approved pitch picture, used until the owner asks for a rebuild or another thumbnail; undefined when there is none
+async function approvedPicture(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+  pitch: PitchRecord,
+): Promise<LayerResponse<Uint8Array | undefined>> {
+  // Pitches older than the pitch editor have no source and keep getting a new picture
+  if (!pitch.source || !pitch.conceptThumbKey) return ok(undefined);
+  const requests = await loadComments(deps, input, ["thumbnail", "rebuild"]);
+  if (!requests.ok) return requests;
+  if (requests.data.length) return ok(undefined);
+  try {
+    const picture = await deps.s3.send(new GetObjectCommand({ Bucket: deps.assetsBucket, Key: pitch.conceptThumbKey }));
+    return ok(await picture.Body!.transformToByteArray());
+  } catch (error) {
+    // Pitch pictures expire
+    const e = error as Error | object | null | undefined;
+    if (!isS3NotFound(e) && !isS3Forbidden(e)) throw error;
+    return ok(undefined);
+  }
+}
+
+// Step 6: generate YouTube metadata, and the thumbnail unless the pitch picture is used
 export async function buildFinalize(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
@@ -951,16 +1005,18 @@ export async function buildFinalize(
 ): Promise<LayerResponse<{ thumbKey: string }>> {
   const metaPrep = await prepareStep(deps, input.channelId, "metadata");
   if (!metaPrep.ok) return metaPrep;
-  const thumbPrep = await prepareStep(deps, input.channelId, "thumbnail");
-  if (!thumbPrep.ok) return thumbPrep;
   const { setting: metaSetting, providers: metaProviders } = metaPrep.data;
-  const { setting: thumbSetting, providers: thumbProviders } = thumbPrep.data;
   const cap = await assertWithinCap(deps, input.channelId, input.videoId, { finalizing: true });
   if (!cap.ok) return cap;
 
   const loaded = await loadChannelAndPitch(deps, input, ctx);
   if (!loaded.ok) return loaded;
   const { channel, pitch } = loaded.data;
+  const picture = await approvedPicture(deps, input, pitch);
+  if (!picture.ok) return picture;
+  // Checked before the paid metadata call
+  const thumbPrep = picture.data ? null : await prepareStep(deps, input.channelId, "thumbnail");
+  if (thumbPrep && !thumbPrep.ok) return thumbPrep;
   const script = await getJson<{ hook: string; body: string; chapters?: Array<{ title: string }> }>(
     deps.s3,
     deps.assetsBucket,
@@ -985,29 +1041,37 @@ export async function buildFinalize(
   });
   const parsed = metaRes.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseFinalizeResponse(metaRes.data);
   if (!parsed.ok) return rejectReply(deps, input, "finalize", metaSetting, metaRes, parsed);
-  const thumbCap = await assertWithinCap(deps, input.channelId, input.videoId, { finalizing: true });
-  if (!thumbCap.ok) return thumbCap;
-  const style = await resolveArtStyle(deps, channel, ctx.ownerId);
-  if (!style.ok) return style;
-  const thumb = await thumbProviders.image.generate({
-    model: thumbSetting.model,
-    fallbackModel: thumbSetting.fallbackModel,
-    prompt: buildThumbnailPrompt({ basePrompt: style.data.basePrompt, hook: script.hook, words: parsed.data.thumbText }),
-    size: "1280x720",
-  });
+  let image = picture.data;
+  let thumbUsage = { usd: 0, estimated: false };
+  if (thumbPrep) {
+    const thumbCap = await assertWithinCap(deps, input.channelId, input.videoId, { finalizing: true });
+    if (!thumbCap.ok) return thumbCap;
+    const style = await resolveArtStyle(deps, channel, ctx.ownerId);
+    if (!style.ok) return style;
+    const { setting, providers } = thumbPrep.data;
+    const thumb = await providers.image.generate({
+      model: setting.model,
+      fallbackModel: setting.fallbackModel,
+      prompt: buildThumbnailPrompt({ basePrompt: style.data.basePrompt, hook: script.hook, words: parsed.data.thumbText }),
+      size: "1280x720",
+    });
+    image = thumb.data;
+    thumbUsage = usageUsd(thumb.usage, "image");
+  }
+  if (!image) return err("Upstream", "No thumbnail picture");
   const thumbKey = thumbObjectKey(input.channelId, input.videoId);
-  await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: thumb.data, ContentType: imageContentType(thumb.data) }));
+  await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: image, ContentType: imageContentType(image) }));
 
   const pkg: VideoPackage = {
     title: parsed.data.title,
     description: await withChapterTimes(deps, input, parsed.data.description, chapterTitles, scenes),
     tags: parsed.data.tags,
     thumbKey,
-    thumbText: parsed.data.thumbText,
+    // The words that are really on the picture
+    thumbText: picture.data ? pitch.thumbText ?? "" : parsed.data.thumbText,
   };
 
   const metaUsage = usageUsd(metaRes.usage, "chat");
-  const thumbUsage = usageUsd(thumb.usage, "image");
   await recordStepCost(deps, {
     channelId: input.channelId,
     videoId: input.videoId,

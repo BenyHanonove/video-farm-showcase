@@ -309,3 +309,103 @@ describe("the scene plan chooses the pauses", () => {
     assert.deepEqual(await keys(true), await keys(false));
   });
 });
+
+describe("the build follows the approved pitch", () => {
+  beforeEach(() => resetCostCapCache());
+
+  const work = `work/${CHANNEL}/${VIDEO}`;
+  const RESEARCH = { [`${work}/research.json`]: JSON.stringify({ title: "t", notes: "n" }) };
+
+  it("outline and chapter prompts carry the summary and production prompt as wrapped data", async () => {
+    const world = makeBuildWorld({ chat: writerReplies, s3: RESEARCH, pitch: { summary: "P_SUMMARY", productionPrompt: "P_PROMPT" } });
+    assert.equal((await writeScript(world.deps, ctx)).ok, true);
+    for (const task of ["outline", "chapter"]) {
+      const [system, user] = world.prompts.find((p) => p.task === task)!.messages;
+      assert.ok(system!.content.includes("approved by the channel owner"), task);
+      for (const part of ["P_SUMMARY", "P_PROMPT"]) assert.ok(user!.content.includes(`<<<UNTRUSTED\n${part}\nUNTRUSTED>>>`), `${task} ${part}`);
+    }
+
+    const old = makeBuildWorld({ chat: writerReplies, s3: RESEARCH });
+    await writeScript(old.deps, ctx);
+    for (const task of ["outline", "chapter"]) assert.ok(!/production prompt/i.test(promptText(old, task)), task);
+  });
+
+  it("targetMinutes sets the length and the chapter count, whatever the channel asks", async () => {
+    const bible = { length: { minMinutes: 40, maxMinutes: 60 } };
+    const world = makeBuildWorld({ chat: writerReplies, s3: RESEARCH, bible, pitch: { targetMinutes: 7 } });
+    assert.equal((await writeScript(world.deps, ctx)).ok, true);
+    assert.ok(promptText(world, "outline").includes("Plan exactly 4 chapters"));
+    assert.ok(promptText(world, "chapter").includes("about 263 words"));
+  });
+
+  it("maxSecondsPerImage reaches the scene split and the plan", async () => {
+    const plan = async (pitch?: { maxSecondsPerImage: number }) => {
+      const world = makeBuildWorld({
+        chat: (_task, messages) => picturesFor(messages),
+        s3: { [`${work}/script.json`]: JSON.stringify({ hook: "At dawn the probe fell silent and nobody at all knew why.", body: "The crew looked at the screens for a very long time. ".repeat(6).trim() }) },
+        pitch,
+      });
+      const res = await planAllScenes(world.deps, ctx);
+      assert.ok(res.ok && !res.data.pending);
+      return res.data;
+    };
+    const slow = await plan();
+    const fast = await plan({ maxSecondsPerImage: 3 });
+    assert.ok(fast.rawScenes.length > slow.rawScenes.length);
+    assert.ok(fast.rawScenes.every((scene) => scene.estSeconds <= 3));
+    assert.equal(fast.maxSecondsPerImage, 3);
+    assert.equal("maxSecondsPerImage" in slow, false);
+  });
+
+  it("owner research is saved as the notes with no model call and no cost", async () => {
+    const world = makeBuildWorld({
+      title: "Mine",
+      pitch: { research: { origin: "owner", notes: "My notes", facts: [{ claim: "A fact", sourceUrl: "https://example.com/a" }, { claim: "Another" }] } },
+    });
+    assert.equal((await buildResearch(world.deps, { ...input, pitchId: VIDEO }, ctx)).ok, true);
+    assert.deepEqual(JSON.parse(String(world.s3Objects.get(`${work}/research.json`))), {
+      title: "Mine",
+      notes: "My notes\nFacts:\n- A fact (https://example.com/a)\n- Another",
+    });
+    assert.equal(world.prompts.length, 0);
+    assert.equal(world.updates.length, 0);
+  });
+
+  it("paid research is told what the approved pitch asks for", async () => {
+    const world = makeBuildWorld({ pitch: { productionPrompt: "P_PROMPT" } });
+    await buildResearch(world.deps, { ...input, pitchId: VIDEO }, ctx);
+    assert.ok(promptText(world, "research").includes("P_PROMPT"));
+  });
+
+  // Finalize a video whose pitch picture is stored, unless told otherwise
+  async function finalize(options: { scope?: string; expired?: boolean; pitch?: object } = {}) {
+    const key = `pitches/${CHANNEL}/${VIDEO}/concept-r1.png`;
+    const world = makeBuildWorld({
+      chat: () => JSON.stringify({ title: "T", description: "D", tags: [], thumbText: "BIG" }),
+      pitch: { source: "ai", conceptThumbKey: key, thumbText: "11 DAYS", ...options.pitch },
+      reviewComments: options.scope ? [{ at: 1, text: "again", scope: options.scope }] : [],
+      s3: { [`${work}/script.json`]: SCRIPT, [`${work}/scenes.json`]: SCENES, ...(options.expired ? {} : { [key]: "approved" }) },
+    });
+    assert.equal((await buildFinalize(world.deps, input, ctx)).ok, true);
+    const pkg = world.updates.map((u) => u.values[":pkg"]).find(Boolean) as { thumbText: string };
+    const cost = world.updates.map((u) => u.values[":entry"]).find(Boolean) as { usd: number };
+    return {
+      picture: Buffer.from(world.s3Objects.get(`videos/${CHANNEL}/${VIDEO}/thumb.png`)!).toString(),
+      generated: world.images.length,
+      thumbText: pkg.thumbText,
+      usd: cost.usd,
+    };
+  }
+
+  it("the first build uses the approved pitch picture and pays for no other", async () => {
+    const approved = { picture: "approved", generated: 0, thumbText: "11 DAYS", usd: 0.01 };
+    assert.deepEqual(await finalize(), approved);
+    assert.deepEqual(await finalize({ scope: "metadata" }), approved);
+  });
+
+  it("a rebuild, a thumbnail comment, an expired picture or an older pitch gets a new picture", async () => {
+    for (const options of [{ scope: "thumbnail" }, { scope: "rebuild" }, { expired: true }, { pitch: { source: undefined } }]) {
+      assert.deepEqual(await finalize(options), { picture: "png", generated: 1, thumbText: "BIG", usd: 0.03 }, JSON.stringify(options));
+    }
+  });
+});

@@ -111,6 +111,11 @@ export function createProductionLayers(
       // The channel's default art style
       { actions: ["dynamodb:GetItem"], resources: [upstream.artStyleTableArn] },
       {
+        // The approved pitch thumbnail
+        actions: ["s3:GetObject"],
+        resources: [`arn:aws:s3:::${upstream.assetsBucket}/pitches/*`],
+      },
+      {
         actions: ["s3:GetObject", "s3:PutObject"],
         resources: [
           `arn:aws:s3:::${upstream.assetsBucket}/work/*`,

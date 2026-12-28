@@ -11,7 +11,7 @@ import type { BuildInput } from "@vf/production/application/types/production.typ
 export async function stepPlanScenes(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
   const raw = await invoker.call<
     | { pending: true }
-    | { pending: false; rawScenes: RawScene[]; basePrompt: string; negativePrompt: string }
+    | { pending: false; rawScenes: RawScene[]; basePrompt: string; negativePrompt: string; maxSecondsPerImage?: number }
   >(
     "infrastructure",
     "build.planScenesDraft",

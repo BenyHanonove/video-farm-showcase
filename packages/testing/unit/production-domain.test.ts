@@ -87,6 +87,16 @@ describe("production domain", () => {
     assert.deepEqual(shown("clips"), ["video", "video"]);
   });
 
+  it("clamps scene estimates unless the owner chose the pacing", () => {
+    const rawScenes = [3, 8, 28].map((estSeconds, i) => ({ no: i + 1, speech: "s", overlayText: "", visual: "image" as const, visualPrompt: "p", estSeconds }));
+    const estimates = (maxSecondsPerImage?: number) => {
+      const res = planScenes({ rawScenes, basePrompt: "", negativePrompt: "", maxSecondsPerImage });
+      return res.ok && res.data.map((scene) => scene.estSeconds);
+    };
+    assert.deepEqual(estimates(), [6, 8, 14]);
+    assert.deepEqual(estimates(30), [3, 8, 28]);
+  });
+
   it("rejects more than 120 scenes instead of silently truncating (H5 T14)", () => {
     const make = (n: number) =>
       Array.from({ length: n }, (_, i) => ({
