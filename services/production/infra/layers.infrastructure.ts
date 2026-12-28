@@ -12,6 +12,8 @@ import type { RenderResources } from "@vf/production/infra/render.infrastructure
 export interface ProductionUpstreamConfig {
   channelTableName: string;
   channelTableArn: string;
+  artStyleTableName: string;
+  artStyleTableArn: string;
   modelTableName: string;
   modelTableArn: string;
   modelCatalogTableName: string;
@@ -77,6 +79,7 @@ export function createProductionLayers(
     environment: {
       VIDEO_TABLE_NAME: videoTable.name,
       CHANNEL_TABLE_NAME: upstream.channelTableName,
+      ART_STYLE_TABLE_NAME: upstream.artStyleTableName,
       MODEL_TABLE_NAME: upstream.modelTableName,
       MODEL_CATALOG_TABLE_NAME: upstream.modelCatalogTableName,
       USER_SETTINGS_TABLE_NAME: upstream.userSettingsTableName,
@@ -105,6 +108,8 @@ export function createProductionLayers(
         actions: ["dynamodb:GetItem"],
         resources: [upstream.modelCatalogTableArn, upstream.userSettingsTableArn],
       },
+      // The channel's default art style
+      { actions: ["dynamodb:GetItem"], resources: [upstream.artStyleTableArn] },
       {
         actions: ["s3:GetObject", "s3:PutObject"],
         resources: [

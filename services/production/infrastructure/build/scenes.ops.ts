@@ -22,6 +22,7 @@ import {
   readResearchNotes,
   recordStepCost,
   rejectReply,
+  resolveArtStyle,
   s3ObjectExists,
   toNumber,
   type BuildDeps,
@@ -115,7 +116,9 @@ export async function buildPlanScenesDraft(
   // The scene budget belongs to the whole script as written, not as planned
   const totalWords = countWords(whole);
 
-  const basePrompt = bible?.artStyle?.basePrompt ?? "";
+  const style = await resolveArtStyle(deps, loaded.data.channel, ctx.ownerId);
+  if (!style.ok) return style;
+  const { basePrompt, negativePrompt } = style.data;
   const scenes: RawScene[] = [];
   for (const [index, text] of chapters.entries()) {
     const chapter = index + 1;
@@ -166,6 +169,6 @@ export async function buildPlanScenesDraft(
     // Limited over the whole video, so the plan, the manifest and the chapter times all agree
     rawScenes: limitPauses(scenes),
     basePrompt,
-    negativePrompt: bible?.artStyle?.negativePrompt ?? "",
+    negativePrompt,
   });
 }

@@ -10,5 +10,10 @@ export async function updateChannelCommand(
   input: UpdateChannelInput,
   ctx: RequestContext,
 ): Promise<LayerResponse<ChannelDto>> {
+  // A default style must be one of the caller's own
+  if (input.defaultArtStyleId) {
+    const style = await invoker.call("infrastructure", "artStyleRead.get", { id: input.defaultArtStyleId }, ctx);
+    if (!style.ok) return style;
+  }
   return invoker.call<ChannelDto>("infrastructure", "channelRepo.update", input, ctx);
 }

@@ -49,16 +49,33 @@ async function loadProviders(
   }
 }
 
-// Read upstream Channel record (read-only IAM)
+// Channel fields the default art style touches
+interface UpstreamStyledChannel {
+  defaultArtStyleId?: string;
+  bible?: { artStyle?: { basePrompt?: string; negativePrompt?: string } };
+}
+
+// Read upstream Channel record (read-only IAM); its default art style replaces the bible's prompts
 export async function readChannelUpstream(
   doc: DynamoDBDocumentClient,
   tableName: string,
+  artStyleTableName: string,
   id: string,
   ctx: RequestContext,
 ): Promise<LayerResponse<JsonValue | object>> {
   const res = await doc.send(new GetCommand({ TableName: tableName, Key: { owner: ctx.ownerId, id } }));
   if (!res.Item) return err("NotFound", `Channel "${id}" not found`);
-  return ok(res.Item);
+  const channel = res.Item as UpstreamStyledChannel;
+  if (!channel.defaultArtStyleId || !channel.bible) return ok(res.Item);
+
+  const style = await doc.send(
+    new GetCommand({ TableName: artStyleTableName, Key: { owner: ctx.ownerId, id: channel.defaultArtStyleId } }),
+  );
+  // A style that no longer exists leaves the bible's own art style
+  if (!style.Item) return ok(res.Item);
+  const { basePrompt, negativePrompt } = style.Item as { basePrompt: string; negativePrompt?: string };
+  const artStyle = { ...channel.bible.artStyle, basePrompt, negativePrompt: negativePrompt ?? "" };
+  return ok({ ...res.Item, bible: { ...channel.bible, artStyle } });
 }
 
 // Resolve model step from upstream ModelSetting table (owner-scoped), then the user's selection, then the SSM default

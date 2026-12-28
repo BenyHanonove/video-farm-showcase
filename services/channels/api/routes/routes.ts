@@ -2,6 +2,10 @@
 import type { RouteDefinition } from "@vf/runtime";
 
 // Individual channels HTTP routes
+import { deleteArtStyleRoute } from "@vf/channels/api/routes/src/artStyle.delete";
+import { updateArtStylePatchRoute } from "@vf/channels/api/routes/src/artStyle.patch";
+import { createArtStylePostRoute } from "@vf/channels/api/routes/src/artStyle.post";
+import { listArtStylesGetRoute } from "@vf/channels/api/routes/src/artStyles.get";
 import { approveBiblePostRoute } from "@vf/channels/api/routes/src/bibleApprove.post";
 import { commentBiblePostRoute } from "@vf/channels/api/routes/src/bibleComment.post";
 import { generateBiblePostRoute } from "@vf/channels/api/routes/src/bibleGenerate.post";
@@ -46,6 +50,10 @@ export const channelsRoutes: readonly RouteDefinition[] = [
   approveBiblePostRoute,
   setChannelModelPutRoute,
   listChannelModelsGetRoute,
+  createArtStylePostRoute,
+  listArtStylesGetRoute,
+  updateArtStylePatchRoute,
+  deleteArtStyleRoute,
   listCatalogGetRoute,
   saveCatalogPostRoute,
   getUserModelsGetRoute,

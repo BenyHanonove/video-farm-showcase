@@ -69,6 +69,7 @@ const ChannelReadTableSchema = defineDynamoTable({
     .object({
       status: z.string().optional(),
       bibleStatus: z.string().optional(),
+      defaultArtStyleId: z.string().optional(),
       bible: z
         .object({
           tone: z.string().optional(),
@@ -135,6 +136,7 @@ export interface BuildDeps {
   userTables: UserModelTables;
   videoTable: string;
   channelTable: string;
+  artStyleTable?: string;
   modelTable: string;
   pitchTable: string;
   assetsBucket: string;
@@ -498,6 +500,15 @@ export async function buildLoadContext(
   return ok({ status: res.data.status ?? "", bibleStatus: res.data.bibleStatus ?? "" });
 }
 
+// The channel's default art style
+const ArtStyleReadTableSchema = defineDynamoTable({
+  logicalName: "ArtStyleRead",
+  hashKey: "owner",
+  rangeKey: "id",
+  recordSchema: z.object({ basePrompt: z.string(), negativePrompt: z.string().optional() }),
+  buildKey: (key: { owner: string; id: string }) => ({ owner: key.owner, id: key.id }),
+});
+
 // Largest research notes text forwarded into later prompts
 export const MAX_RESEARCH_PROMPT_CHARS = 30_000;
 const SCRIPT_SUMMARY_CHARS = 600;
@@ -532,6 +543,22 @@ export async function loadChannelAndPitch(
   if (!pitchRes.ok) return pitchRes;
   if (!pitchRes.data) return err("NotFound", `Pitch "${input.videoId}" not found`);
   return ok({ channel: chRes.data, pitch: pitchRes.data });
+}
+
+// Picture style of a build: the channel's default art style, else the bible's (also when the style was deleted)
+export async function resolveArtStyle(
+  deps: Pick<BuildDeps, "doc" | "artStyleTable">,
+  channel: ChannelRecord,
+  ownerId: string,
+): Promise<LayerResponse<{ basePrompt: string; negativePrompt: string }>> {
+  if (channel.defaultArtStyleId && deps.artStyleTable) {
+    const read = new DynamoReadModel(deps.doc, deps.artStyleTable, ArtStyleReadTableSchema);
+    const res = await read.get({ owner: ownerId, id: channel.defaultArtStyleId });
+    if (!res.ok) return res;
+    if (res.data) return ok({ basePrompt: res.data.basePrompt, negativePrompt: res.data.negativePrompt ?? "" });
+  }
+  const artStyle = channel.bible?.artStyle;
+  return ok({ basePrompt: artStyle?.basePrompt ?? "", negativePrompt: artStyle?.negativePrompt ?? "" });
 }
 
 export type VideoLength = { minMinutes: number; maxMinutes: number };
@@ -960,10 +987,12 @@ export async function buildFinalize(
   if (!parsed.ok) return rejectReply(deps, input, "finalize", metaSetting, metaRes, parsed);
   const thumbCap = await assertWithinCap(deps, input.channelId, input.videoId, { finalizing: true });
   if (!thumbCap.ok) return thumbCap;
+  const style = await resolveArtStyle(deps, channel, ctx.ownerId);
+  if (!style.ok) return style;
   const thumb = await thumbProviders.image.generate({
     model: thumbSetting.model,
     fallbackModel: thumbSetting.fallbackModel,
-    prompt: buildThumbnailPrompt({ basePrompt: channel.bible?.artStyle?.basePrompt, hook: script.hook, words: parsed.data.thumbText }),
+    prompt: buildThumbnailPrompt({ basePrompt: style.data.basePrompt, hook: script.hook, words: parsed.data.thumbText }),
     size: "1280x720",
   });
   const thumbKey = thumbObjectKey(input.channelId, input.videoId);

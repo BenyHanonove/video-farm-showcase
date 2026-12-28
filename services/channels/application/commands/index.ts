@@ -2,9 +2,13 @@
 import type { Invoker, JsonObject, JsonValue, LayerRegistry } from "@vf/shared";
 
 // Domain input types
+import type { CreateArtStyleRequest, UpdateArtStyleInput } from "@vf/channels/domain/artStyle/artStyle.schema";
 import type { CreateChannelInput, UpdateChannelInput } from "@vf/channels/domain/channel/channel.types";
 
 // Command handlers
+import { createArtStyleCommand } from "@vf/channels/application/commands/artStyle/artStyle.create";
+import { deleteArtStyleCommand } from "@vf/channels/application/commands/artStyle/artStyle.delete";
+import { updateArtStyleCommand } from "@vf/channels/application/commands/artStyle/artStyle.update";
 import { approveBibleCommand } from "@vf/channels/application/commands/bible/bible.approve";
 import { editBibleCommand } from "@vf/channels/application/commands/bible/bible.edit";
 import { generateBibleCommand } from "@vf/channels/application/commands/bible/bible.generate";
@@ -26,6 +30,12 @@ export function channelsCommands(invoker: Invoker): LayerRegistry {
   return {
     "channels.command.create": (payload, ctx) =>
       createChannelCommand(invoker, payload as CreateChannelInput, ctx),
+    "channels.command.createArtStyle": (payload, ctx) =>
+      createArtStyleCommand(invoker, payload as CreateArtStyleRequest, ctx),
+    "channels.command.updateArtStyle": (payload, ctx) =>
+      updateArtStyleCommand(invoker, payload as UpdateArtStyleInput, ctx),
+    "channels.command.deleteArtStyle": (payload, ctx) =>
+      deleteArtStyleCommand(invoker, payload as { id: string }, ctx),
     "channels.command.update": (payload, ctx) =>
       updateChannelCommand(invoker, payload as UpdateChannelInput, ctx),
     "channels.command.pause": (payload, ctx) =>
