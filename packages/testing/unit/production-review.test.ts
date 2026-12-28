@@ -111,7 +111,7 @@ describe("production review loop commands", () => {
     assert.equal(finalizeCalls, 1);
   });
 
-  it("handles changes scope rebuild with attempt+1, resumeFrom script, and setQueuedForRetry", async () => {
+  it("handles changes scope rebuild with attempt+1, resumeFrom script, and setPreparingForRetry", async () => {
     const calls: Array<{ op: string; payload: JsonObject }> = [];
     const invoker: Invoker = {
       async call(_target, op, payload) {
@@ -122,7 +122,7 @@ describe("production review loop commands", () => {
         if (op === "workflow.start") {
           return ok({ executionArn: "arn:aws:states:exec:v1-3" }) as never;
         }
-        if (op === "videoRepo.setQueuedForRetry") {
+        if (op === "videoRepo.setPreparingForRetry") {
           return ok({ ok: true }) as never;
         }
         return err("Validation", `unexpected ${op}`);
@@ -134,17 +134,16 @@ describe("production review loop commands", () => {
     assert.ok(startCall);
     assert.equal(startCall.payload.attempt, 3);
     assert.equal(startCall.payload.resumeFrom, "script");
-    const retryCall = calls.find((c) => c.op === "videoRepo.setQueuedForRetry");
+    const retryCall = calls.find((c) => c.op === "videoRepo.setPreparingForRetry");
     assert.deepEqual(retryCall?.payload, {
       channelId: "c1",
       id: "v1",
-      executionArn: "arn:aws:states:exec:v1-3",
       attempt: 3,
       expectedAttempt: 2,
     });
   });
 
-  it("propagates workflow.start error on rebuild without calling setQueuedForRetry", async () => {
+  it("propagates workflow.start error on rebuild and puts the video back in review", async () => {
     const ops: string[] = [];
     const invoker: Invoker = {
       async call(_target, op) {
@@ -155,13 +154,14 @@ describe("production review loop commands", () => {
         if (op === "workflow.start") {
           return err("Upstream", "SFN start failed");
         }
+        if (op === "videoRepo.setPreparingForRetry" || op === "videoRepo.updateStatus") return ok({ ok: true }) as never;
         return err("Validation", `unexpected ${op}`);
       },
     };
     const res = await requestChangesCommand(invoker, { id: "v1", text: "redo", scope: "rebuild", timestamp: 10 }, ctx);
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.type, "Upstream");
-    assert.deepEqual(ops, ["videoRepo.addComment", "workflow.start"]);
+    assert.deepEqual(ops, ["videoRepo.addComment", "videoRepo.setPreparingForRetry", "workflow.start", "videoRepo.updateStatus"]);
   });
 
   it("rejects video and marks approved video published with video.published event", async () => {

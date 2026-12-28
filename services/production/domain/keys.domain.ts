@@ -33,3 +33,8 @@ export function thumbKey(channelId: string, videoId: string): string {
 export function finalVideoKey(channelId: string, videoId: string): string {
   return `videos/${channelId}/${videoId}/render/final.mp4`;
 }
+
+// ARN of the build execution of one attempt; its name is deterministic, so the ARN is known before it starts
+export function executionArnOf(stateMachineArn: string, videoId: string, attempt: number): string {
+  return `${stateMachineArn.replace(":stateMachine:", ":execution:")}:${videoId}-${attempt}`;
+}

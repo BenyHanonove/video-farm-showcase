@@ -32,7 +32,7 @@ import {
   rejectVideo,
   setExecutionArn,
   setPackageVideo,
-  setQueuedForRetry,
+  setPreparingForRetry,
   updateVideoStatus,
 } from "@vf/production/infrastructure/video/write.repository";
 import {
@@ -99,14 +99,15 @@ export const handler = createLayerHandler({
   "videoRepo.createQueued": (payload, ctx) =>
     createQueuedVideo(deps.doc, deps.doc, deps.videoTable, payload as { channelId: string; pitchId: string; visuals?: Visuals }, ctx),
   "videoRepo.setExecutionArn": (payload) =>
-    setExecutionArn(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string }),
+    setExecutionArn(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string; attempt?: number }),
   "videoRepo.updateStatus": (payload) =>
     updateVideoStatus(deps.doc, deps.videoTable, payload as { channelId: string; id: string; status: VideoStatus; from?: VideoStatus[]; expectedAttempt?: number }),
-  "videoRepo.setQueuedForRetry": (payload) =>
-    setQueuedForRetry(
+  "videoRepo.setPreparingForRetry": (payload) =>
+    setPreparingForRetry(
       deps.doc,
       deps.videoTable,
-      payload as { channelId: string; id: string; executionArn: string; attempt?: number; expectedAttempt?: number },
+      deps.stateMachineArn,
+      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number },
     ),
   "videoRepo.markQueuedFailed": (payload) =>
     markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),

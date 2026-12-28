@@ -17,6 +17,7 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 import { TimeoutError } from "@vf/runtime";
 import { ConfigError, EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
 import { finalVideoKey } from "@vf/production/domain/keys.domain";
+import { RENDERABLE_STATUSES, type VideoStatus } from "@vf/production/domain/video.domain";
 import { buildJoinArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import {
   MAX_CLIP_BYTES,
@@ -462,7 +463,7 @@ function startWorker(): void {
         }),
       );
       const video = videoRes.Item;
-      const validStatus = video?.status === "preparing" || video?.status === "rendering";
+      const validStatus = RENDERABLE_STATUSES.includes(video?.status as VideoStatus);
       if (!video || !validStatus || video.attempt !== job.attempt) {
         throw new SupersededRenderJobError("superseded");
       }

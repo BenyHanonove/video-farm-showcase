@@ -110,8 +110,11 @@ const ALLOWED_TRANSITIONS: Record<VideoStatus, readonly VideoStatus[]> = {
   approved: ["published"],
   published: [],
   rejected: [],
-  failed: ["queued"],
+  failed: ["queued", "preparing"],
 };
+
+// Statuses in which the render worker accepts a job of the video
+export const RENDERABLE_STATUSES: readonly VideoStatus[] = ["preparing", "rendering"];
 
 // Every status that may move to `to` (used to build write conditions)
 export function transitionSources(to: VideoStatus): VideoStatus[] {

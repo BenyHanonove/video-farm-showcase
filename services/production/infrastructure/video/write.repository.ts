@@ -8,7 +8,8 @@ import {
   type DynamoWriteClient,
 } from "@vf/runtime";
 
-// Domain video types, DTO projection, and table schema
+// Domain video types, DTO projection, keys, and table schema
+import { executionArnOf } from "@vf/production/domain/keys.domain";
 import { toVideoDto, transitionSources, type VideoDto, type VideoRecord, type VideoStatus } from "@vf/production/domain/video.domain";
 import { VideoTableSchema, type VideoRecordContract } from "@vf/production/domain/production.contract";
 import {
@@ -97,15 +98,17 @@ export async function createQueuedVideo(
 export async function setExecutionArn(
   writeClient: DynamoWriteClient,
   tableName: string,
-  input: { channelId: string; id: string; executionArn: string },
+  input: { channelId: string; id: string; executionArn: string; attempt?: number },
 ): Promise<LayerResponse<{ ok: boolean }>> {
+  const fenced = input.attempt !== undefined;
   const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
   const res = await model.update(
     { channelId: input.channelId, id: input.id },
     {
+      ...(fenced ? { ConditionExpression: "attempt = :att" } : {}),
       UpdateExpression: "SET executionArn = :arn, #ts = :now",
       ExpressionAttributeNames: { "#ts": "timestamp" },
-      ExpressionAttributeValues: { ":arn": input.executionArn, ":now": Date.now() },
+      ExpressionAttributeValues: { ":arn": input.executionArn, ":now": Date.now(), ...(fenced ? { ":att": input.attempt } : {}) },
     },
   );
   if (!res.ok) return res;
@@ -180,20 +183,22 @@ export async function updateVideoStatus(
   return ok({ ok: true });
 }
 
-// Requeue a failed or change-requested video under a new attempt, fenced by the previous attempt
-export async function setQueuedForRetry(
+// Hand a failed or change-requested video to a new attempt before its execution starts, fenced by the previous attempt.
+// A resumed run skips LoadContext, so "preparing" is set here; the ARN is known in advance, so the reconciler can check it.
+export async function setPreparingForRetry(
   writeClient: DynamoWriteClient,
   tableName: string,
-  input: { channelId: string; id: string; executionArn: string; attempt?: number; expectedAttempt?: number },
+  stateMachineArn: string,
+  input: { channelId: string; id: string; attempt: number; expectedAttempt: number },
 ): Promise<LayerResponse<{ ok: boolean }>> {
   const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
-    to: "queued",
+    to: "preparing",
     from: ["failed", "changes_requested"],
-    ...(input.expectedAttempt !== undefined ? { expectedAttempt: input.expectedAttempt } : {}),
+    expectedAttempt: input.expectedAttempt,
     lastEditor: "api",
-    set: ["executionArn = :arn", ...(input.attempt !== undefined ? ["attempt = :attempt"] : [])],
+    set: ["executionArn = :arn", "attempt = :attempt"],
     remove: ["failure"],
-    values: { ":arn": input.executionArn, ...(input.attempt !== undefined ? { ":attempt": input.attempt } : {}) },
+    values: { ":arn": executionArnOf(stateMachineArn, input.id, input.attempt), ":attempt": input.attempt },
   });
   if (!res.ok) return res;
   return ok({ ok: true });

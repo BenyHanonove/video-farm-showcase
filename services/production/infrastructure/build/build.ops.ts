@@ -54,7 +54,7 @@ import {
   type VideoPackage,
 } from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
-import { finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
+import { executionArnOf, finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
 import { chapterPlan, chapterStamps, cutText } from "@vf/production/domain/narration.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
@@ -457,8 +457,7 @@ export async function startWorkflow(
     return ok({ executionArn: res.executionArn ?? "" });
   } catch (error) {
     if (error instanceof Error && error.name === "ExecutionAlreadyExists") {
-      const executionArn = `${deps.stateMachineArn.replace(":stateMachine:", ":execution:")}:${name}`;
-      return ok({ executionArn });
+      return ok({ executionArn: executionArnOf(deps.stateMachineArn, videoId, attempt) });
     }
     throw error;
   }

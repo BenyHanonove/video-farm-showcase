@@ -16,6 +16,8 @@ export async function stepLoadContext(invoker: Invoker, input: BuildInput, ctx: 
     channelId: input.channelId,
     id: input.videoId,
     status: "preparing",
+    // A retry is already preparing when its execution starts
+    from: ["queued", "preparing"],
     ...(input.attempt !== undefined ? { expectedAttempt: input.attempt } : {}),
   }, ctx);
   if (!moved.ok) return moved;
