@@ -66,10 +66,11 @@ export default $config({
     const userSettingsTableArn = await param(`/vf/${stage}/channels/tables/user-settings/arn`);
     const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
-    const { pitchTable } = createPitchesTables(stage, isLive);
+    const { pitchTable, pitchChatTable } = createPitchesTables(stage, isLive);
     const { apiFn } = createPitchesLayers(
       stage,
       pitchTable,
+      pitchChatTable,
       {
         accountId,
         channelTableName,

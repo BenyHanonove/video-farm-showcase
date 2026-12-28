@@ -571,3 +571,11 @@ describe("art style wiring", () => {
     }
   });
 });
+
+describe("pitch chat wiring", () => {
+  it("only the pitches infrastructure Lambda gets the chat table, without delete", () => {
+    const layers = readFileSync(join(REPO_ROOT, "services", "pitches", "infra", "layers.infrastructure.ts"), "utf8").replace(/\s+/g, " ");
+    assert.equal(layers.match(/PITCH_CHAT_TABLE_NAME: pitchChatTable\.name/g)?.length, 1);
+    assert.match(layers, /actions: \["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"\], resources: \[pitchChatTable\.arn\]/);
+  });
+});

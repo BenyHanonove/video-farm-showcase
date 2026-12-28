@@ -32,6 +32,7 @@ export enum EnvKey {
   ModelCatalogTableName = "MODEL_CATALOG_TABLE_NAME",
   UserSettingsTableName = "USER_SETTINGS_TABLE_NAME",
   PitchTableName = "PITCH_TABLE_NAME",
+  PitchChatTableName = "PITCH_CHAT_TABLE_NAME",
   VideoTableName = "VIDEO_TABLE_NAME",
   YoutubeLinkTableName = "YOUTUBE_LINK_TABLE_NAME",
   OAuthStateTableName = "OAUTH_STATE_TABLE_NAME",
