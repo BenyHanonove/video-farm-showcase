@@ -50,6 +50,7 @@ function toChannelListDto(record: ChannelRecordContract): ChannelDto {
     bibleStatus: dto.bibleStatus,
     ...(dto.bibleError ? { bibleError: dto.bibleError } : {}),
     youtubeLinked: dto.youtubeLinked,
+    ...(dto.defaultArtStyleId ? { defaultArtStyleId: dto.defaultArtStyleId } : {}),
     createdAt: dto.createdAt,
     timestamp: dto.timestamp,
   };
@@ -60,6 +61,7 @@ export async function listChannels(
   client: DynamoReadClient,
   tableName: string,
   ctx: RequestContext,
+  opts: { archived?: boolean } = {},
 ): Promise<LayerResponse<ChannelDto[]>> {
   const model = new DynamoReadModel(client, tableName, ChannelTableSchema);
   const items: ChannelDto[] = [];
@@ -70,7 +72,7 @@ export async function listChannels(
       // name# guard rows sort after every ULID, and DynamoDB rejects filters on key attributes
       KeyConditionExpression: "#owner = :owner AND #id < :namePrefix",
       ProjectionExpression:
-        "#owner, #id, #name, #language, nicheSeed, #status, bibleStatus, bibleError, youtubeLinked, createdAt, #ts, lastEditor",
+        "#owner, #id, #name, #language, nicheSeed, #status, bibleStatus, bibleError, youtubeLinked, defaultArtStyleId, createdAt, #ts, lastEditor",
       ExpressionAttributeNames: {
         "#owner": "owner",
         "#id": "id",
@@ -86,7 +88,9 @@ export async function listChannels(
       ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
     });
     if (!res.ok) return res;
-    items.push(...res.data.items.map(toChannelListDto));
+    // Either the archived channels or the others, never mixed
+    const wanted = res.data.items.filter((item) => (item.status === "archived") === (opts.archived ?? false));
+    items.push(...wanted.map(toChannelListDto));
     lastKey = res.data.lastEvaluatedKey;
   } while (lastKey);
 

@@ -119,6 +119,7 @@ describe("fenced Video transitions (H5 T4)", () => {
   it("a losing concurrent retry gets Conflict from setPreparingForRetry", async () => {
     const invoker: Invoker = {
       async call(_t, op) {
+        if (op === "build.loadContext") return ok({ status: "active", bibleStatus: "approved" }) as never;
         if (op === "videoRepo.getById") return ok({ id: "V", channelId: "CH", pitchId: "V", status: "failed", attempt: 1 }) as never;
         if (op === "workflow.start") return ok({ executionArn: "arn" }) as never;
         return err("Conflict", "Video is not in the expected state");

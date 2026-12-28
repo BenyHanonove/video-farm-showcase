@@ -54,6 +54,7 @@ function world(status: VideoStatus, start: LayerResponse<{ executionArn: string 
   const invoker: Invoker = {
     async call(_target, op, payload) {
       const p = payload as never;
+      if (op === "build.loadContext") return ok({ status: "active", bibleStatus: "approved" }) as never;
       if (op === "videoRepo.getById") return ok({ ...row }) as never;
       if (op === "videoRepo.addComment") {
         row.status = "changes_requested";

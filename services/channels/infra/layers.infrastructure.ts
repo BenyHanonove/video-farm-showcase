@@ -60,6 +60,8 @@ export function createChannelsLayers(
         ],
         resources: [channelTable.arn, modelSettingTable.arn, modelCatalogTable.arn, userSettingsTable.arn],
       },
+      // Renaming moves the channel name guard item
+      { actions: ["dynamodb:DeleteItem"], resources: [channelTable.arn] },
       {
         actions: ["ssm:GetParameter"],
         resources: [defaultsParamArn, openRouterKeyArn],

@@ -368,3 +368,54 @@ describe("channels API layer", () => {
     assert.equal(called, false);
   });
 });
+
+describe("channel lifecycle routes", () => {
+  function recording(calls: Array<{ op: string; payload: object }>): Invoker {
+    return {
+      async call(_target, op, payload) {
+        calls.push({ op, payload: payload as object });
+        return ok(op === "channels.query.list" ? [] : validChannelDto) as never;
+      },
+    };
+  }
+
+  it("routes PATCH and the status actions to their commands", async () => {
+    const calls: Array<{ op: string; payload: object }> = [];
+    const handler = createChannelsApiHandler(recording(calls), "dev");
+    const patch = await handler(
+      makeEvent("PATCH", `/channels/${VALID_ULID}`, { claims: adminClaims, body: { name: " New ", defaultArtStyleId: null, timestamp: 5 } }),
+    );
+    assert.equal(patch.statusCode, 200);
+    for (const action of ["pause", "resume", "archive", "unarchive"]) {
+      const res = await handler(makeEvent("POST", `/channels/${VALID_ULID}/${action}`, { claims: adminClaims, body: { timestamp: 5 } }));
+      assert.equal(res.statusCode, 200, action);
+    }
+    assert.deepEqual(calls.map((c) => c.op), [
+      "channels.command.update",
+      "channels.command.pause",
+      "channels.command.resume",
+      "channels.command.archive",
+      "channels.command.unarchive",
+    ]);
+    assert.deepEqual(calls[0]!.payload, { id: VALID_ULID, name: "New", defaultArtStyleId: null, timestamp: 5 });
+    assert.deepEqual(calls[1]!.payload, { id: VALID_ULID, timestamp: 5 });
+  });
+
+  it("rejects a PATCH with nothing to change, unknown fields or no timestamp", async () => {
+    const calls: Array<{ op: string; payload: object }> = [];
+    const handler = createChannelsApiHandler(recording(calls), "dev");
+    for (const body of [{ timestamp: 5 }, { name: "x", status: "active", timestamp: 5 }, { name: "x" }]) {
+      const res = await handler(makeEvent("PATCH", `/channels/${VALID_ULID}`, { claims: adminClaims, body }));
+      assert.equal(res.statusCode, 400);
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it("passes ?archived=true to the list query", async () => {
+    const calls: Array<{ op: string; payload: object }> = [];
+    const handler = createChannelsApiHandler(recording(calls), "dev");
+    await handler(makeEvent("GET", "/channels", { claims: adminClaims, query: { archived: "true" } }));
+    await handler(makeEvent("GET", "/channels", { claims: adminClaims }));
+    assert.deepEqual(calls.map((c) => c.payload), [{ archived: true }, { archived: false }]);
+  });
+});

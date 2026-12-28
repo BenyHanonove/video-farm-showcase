@@ -10,7 +10,14 @@ import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 
 // Channel read & write repositories under test
 import { listChannels } from "@vf/channels/infrastructure/channel/read.repository";
-import { saveBible, setBibleGenerating } from "@vf/channels/infrastructure/channel/write.repository";
+import {
+  approveBible,
+  saveBible,
+  setBibleGenerating,
+  setChannelStatus,
+  updateChannel,
+} from "@vf/channels/infrastructure/channel/write.repository";
+import { canChannelTransition } from "@vf/channels/domain/channel/channel.rules";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 
 const VALID_CHANNEL_ID = "01J00000000000000000000001";
@@ -166,5 +173,168 @@ describe("channel write repository guards", () => {
       assert.equal("bibleRevisions" in res.data[0]!, false);
       assert.equal("bible" in res.data[0]!, false);
     }
+  });
+});
+
+// Command input shape as seen by the fake DynamoDB client
+interface SentInput {
+  ConditionExpression?: string;
+  UpdateExpression?: string;
+  ExpressionAttributeValues?: Record<string, string | number>;
+  TransactItems?: Array<{
+    Delete?: { Key: Record<string, string> };
+    Put?: { Item: Record<string, string | number> };
+    Update?: { Key: Record<string, string> };
+  }>;
+}
+
+function fakeClients(record: ReturnType<typeof sampleChannelRecord> | undefined, onWrite?: (input: SentInput, n: number) => void) {
+  const sent: SentInput[] = [];
+  const readClient: DynamoReadClient = {
+    async send() {
+      return { Item: record };
+    },
+  };
+  const writeClient: DynamoWriteClient = {
+    async send(cmd) {
+      const input = (cmd as object as { input: SentInput }).input;
+      sent.push(input);
+      onWrite?.(input, sent.length);
+      return { Attributes: record };
+    },
+  };
+  return { sent, readClient, writeClient };
+}
+
+function namedError(name: string, extra: object = {}): Error {
+  return Object.assign(new Error(name), { name }, extra);
+}
+
+describe("channel update", () => {
+  it("moves the name guard when the name changes", async () => {
+    const { sent, readClient, writeClient } = fakeClients(sampleChannelRecord("approved", "active"));
+    const res = await updateChannel(writeClient, readClient, "VF-Channel", { id: VALID_CHANNEL_ID, name: "Deep Sea", timestamp: 2000 }, ctx);
+    assert.equal(res.ok, true);
+    const items = sent[0]!.TransactItems!;
+    assert.deepEqual(items[0]!.Delete?.Key, { owner: "owner-1", id: "name#lost probes" });
+    assert.equal(items[1]!.Put?.Item.id, "name#deep sea");
+    assert.deepEqual(items[2]!.Update?.Key, { owner: "owner-1", id: VALID_CHANNEL_ID });
+    if (res.ok) assert.equal(res.data.name, "Deep Sea");
+  });
+
+  it("uses a plain update for a case-only rename", async () => {
+    const { sent, readClient, writeClient } = fakeClients(sampleChannelRecord("none"));
+    const res = await updateChannel(writeClient, readClient, "VF-Channel", { id: VALID_CHANNEL_ID, name: "LOST PROBES", timestamp: 2000 }, ctx);
+    assert.equal(res.ok, true);
+    assert.equal(sent[0]!.TransactItems, undefined);
+    assert.match(sent[0]!.ConditionExpression ?? "", /#ts = :expectedTs/);
+  });
+
+  it("returns AlreadyExists (409) when another channel holds the name", async () => {
+    const { readClient, writeClient } = fakeClients(sampleChannelRecord("none"), () => {
+      throw namedError("TransactionCanceledException", {
+        CancellationReasons: [{ Code: "None" }, { Code: "ConditionalCheckFailed" }, { Code: "None" }],
+      });
+    });
+    const res = await updateChannel(writeClient, readClient, "VF-Channel", { id: VALID_CHANNEL_ID, name: "Taken", timestamp: 2000 }, ctx);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.error.type, "AlreadyExists");
+  });
+
+  it("returns Conflict for a stale timestamp and NotFound for another owner's channel", async () => {
+    const stale = fakeClients(sampleChannelRecord("none"));
+    const res = await updateChannel(stale.writeClient, stale.readClient, "VF-Channel", { id: VALID_CHANNEL_ID, nicheSeed: "x", timestamp: 1 }, ctx);
+    assert.equal(!res.ok && res.error.type, "Conflict");
+    assert.equal(stale.sent.length, 0);
+
+    const missing = fakeClients(undefined);
+    const gone = await updateChannel(missing.writeClient, missing.readClient, "VF-Channel", { id: VALID_CHANNEL_ID, nicheSeed: "x", timestamp: 2000 }, ctx);
+    assert.equal(!gone.ok && gone.error.type, "NotFound");
+  });
+
+  it("removes the default art style when it is set to null", async () => {
+    const { sent, readClient, writeClient } = fakeClients({ ...sampleChannelRecord("none") });
+    const res = await updateChannel(writeClient, readClient, "VF-Channel", { id: VALID_CHANNEL_ID, defaultArtStyleId: null, timestamp: 2000 }, ctx);
+    assert.equal(res.ok, true);
+    assert.match(sent[0]!.UpdateExpression ?? "", /REMOVE defaultArtStyleId/);
+  });
+});
+
+describe("channel status", () => {
+  it("allows only the lifecycle transitions", () => {
+    assert.equal(canChannelTransition("active", "paused"), true);
+    assert.equal(canChannelTransition("paused", "archived"), true);
+    assert.equal(canChannelTransition("paused", "paused"), false);
+    assert.equal(canChannelTransition("archived", "paused"), false);
+    assert.equal(canChannelTransition("archived", "archived"), false);
+  });
+
+  const cases = [
+    { action: "pause", from: "active", bible: "approved", to: "paused" },
+    { action: "resume", from: "paused", bible: "approved", to: "active" },
+    { action: "resume", from: "paused", bible: "ready", to: "draft" },
+    { action: "archive", from: "active", bible: "approved", to: "archived" },
+    { action: "unarchive", from: "archived", bible: "approved", to: "active" },
+    { action: "unarchive", from: "archived", bible: "none", to: "draft" },
+  ] as const;
+  for (const c of cases) {
+    it(`${c.action} moves ${c.from} (bible ${c.bible}) to ${c.to}`, async () => {
+      const { sent, readClient, writeClient } = fakeClients(sampleChannelRecord(c.bible, c.from));
+      const res = await setChannelStatus(writeClient, readClient, "VF-Channel", { id: VALID_CHANNEL_ID, action: c.action, timestamp: 2000 }, ctx);
+      assert.equal(res.ok, true);
+      assert.equal(sent[0]!.ExpressionAttributeValues?.[":status"], c.to);
+      assert.match(sent[0]!.ConditionExpression ?? "", /#ts = :expectedTs/);
+    });
+  }
+
+  it("refuses a wrong action and a stale timestamp with Conflict", async () => {
+    const paused = fakeClients(sampleChannelRecord("approved", "paused"));
+    const wrong = await setChannelStatus(paused.writeClient, paused.readClient, "VF-Channel", { id: VALID_CHANNEL_ID, action: "unarchive", timestamp: 2000 }, ctx);
+    assert.equal(!wrong.ok && wrong.error.type, "Conflict");
+    const stale = await setChannelStatus(paused.writeClient, paused.readClient, "VF-Channel", { id: VALID_CHANNEL_ID, action: "resume", timestamp: 1 }, ctx);
+    assert.equal(!stale.ok && stale.error.type, "Conflict");
+    assert.equal(paused.sent.length, 0);
+  });
+
+  it("approve never un-pauses or revives: it keeps paused and refuses archived", async () => {
+    // Paused channel: the activating write fails, the status-preserving write succeeds
+    const paused = fakeClients(sampleChannelRecord("approved", "paused"), (_input, n) => {
+      if (n === 1) throw namedError("ConditionalCheckFailedException");
+    });
+    const res = await approveBible(paused.writeClient, "VF-Channel", { id: VALID_CHANNEL_ID, timestamp: 2000 }, ctx);
+    assert.equal(res.ok, true);
+    assert.match(paused.sent[0]!.ConditionExpression ?? "", /#st <> :paused AND #st <> :archived/);
+    assert.match(paused.sent[1]!.ConditionExpression ?? "", /#st = :paused/);
+    assert.doesNotMatch(paused.sent[1]!.UpdateExpression ?? "", /#st/);
+
+    const archived = fakeClients(sampleChannelRecord("ready", "archived"), () => {
+      throw namedError("ConditionalCheckFailedException");
+    });
+    const refused = await approveBible(archived.writeClient, "VF-Channel", { id: VALID_CHANNEL_ID, timestamp: 2000 }, ctx);
+    assert.equal(!refused.ok && refused.error.type, "Conflict");
+  });
+
+  it("generating a bible never un-pauses or revives", async () => {
+    const paused = fakeClients(sampleChannelRecord("generating", "paused"), (_input, n) => {
+      if (n === 1) throw namedError("ConditionalCheckFailedException");
+    });
+    const res = await setBibleGenerating(paused.writeClient, "VF-Channel", { id: VALID_CHANNEL_ID }, ctx);
+    assert.equal(res.ok, true);
+    assert.match(paused.sent[0]!.ConditionExpression ?? "", /#st <> :paused AND #st <> :archived/);
+    assert.match(paused.sent[1]!.ConditionExpression ?? "", /#st = :paused/);
+    assert.doesNotMatch(paused.sent[1]!.UpdateExpression ?? "", /#st/);
+  });
+
+  it("lists archived channels only when asked for", async () => {
+    const items = [sampleChannelRecord("none"), { ...sampleChannelRecord("none", "archived"), id: "01J00000000000000000000002" }];
+    const readClient: DynamoReadClient = {
+      async send() {
+        return { Items: items };
+      },
+    };
+    const live = await listChannels(readClient, "VF-Channel", ctx);
+    assert.deepEqual(live.ok && live.data.map((c) => c.status), ["draft"]);
+    const old = await listChannels(readClient, "VF-Channel", ctx, { archived: true });
+    assert.deepEqual(old.ok && old.data.map((c) => c.status), ["archived"]);
   });
 });

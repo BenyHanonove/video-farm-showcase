@@ -40,6 +40,13 @@ export async function retryVideoCommand(
     return err("Conflict", `Only failed videos can be retried (status is "${video.data.status}")`);
   }
 
+  // A resumed build skips LoadContext, so the channel is checked here
+  const channel = await invoker.call<{ status: string; bibleStatus: string }>("infrastructure", "build.loadContext", { channelId: video.data.channelId }, ctx);
+  if (!channel.ok) return channel;
+  if (channel.data.status !== "active" || channel.data.bibleStatus !== "approved") {
+    return err("Policy", "Channel must be active with an approved bible");
+  }
+
   const nextAttempt = (video.data.attempt ?? 1) + 1;
   const requested = input.resumeFrom && RESUMABLE_STEPS.has(input.resumeFrom) ? input.resumeFrom : undefined;
   // The reconciler names no step (e.g. workflow timeout): try the paid scene assets, falling back if absent

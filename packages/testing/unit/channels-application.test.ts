@@ -197,7 +197,7 @@ describe("channels application CQRS commands & queries", () => {
       },
     };
 
-    const res = await listChannelsQuery(fakeInvoker, ctx);
+    const res = await listChannelsQuery(fakeInvoker, {}, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, [{ target: "infrastructure", op: "channelRepo.list" }]);
   });

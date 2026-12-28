@@ -21,7 +21,7 @@ import {
 import type { SelectModelsInput } from "@vf/channels/domain/user/user.schema";
 import type { ValidatedCatalogModel } from "@vf/channels/domain/catalog/catalog.schema";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
-import type { ChannelDto, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
+import type { ChannelDto, ChannelStatusAction, UpdateChannelInput, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
 
 // Infrastructure CQRS read/write repositories and AI operations
 import {
@@ -39,6 +39,8 @@ import {
   putChannel,
   saveBible,
   setBibleGenerating,
+  setChannelStatus,
+  updateChannel,
 } from "@vf/channels/infrastructure/channel/write.repository";
 import {
   listEffectiveModels,
@@ -81,7 +83,18 @@ const keyResolverFor = (ctx: RequestContext) => (provider: ProviderName) =>
 export const handler = createLayerHandler({
   "channelRepo.put": (payload, ctx) => putChannel(writeClient, channelTable, payload as ValidatedCreateChannel, ctx),
   "channelRepo.get": (payload, ctx) => getChannel(readClient, channelTable, (payload as { id: string }).id, ctx),
-  "channelRepo.list": (_payload, ctx) => listChannels(readClient, channelTable, ctx),
+  "channelRepo.list": (payload, ctx) =>
+    listChannels(readClient, channelTable, ctx, (payload ?? {}) as { archived?: boolean }),
+  "channelRepo.update": (payload, ctx) =>
+    updateChannel(writeClient, readClient, channelTable, payload as UpdateChannelInput, ctx),
+  "channelRepo.setStatus": (payload, ctx) =>
+    setChannelStatus(
+      writeClient,
+      readClient,
+      channelTable,
+      payload as { id: string; action: ChannelStatusAction; timestamp: number },
+      ctx,
+    ),
   "channelRepo.setBibleGenerating": (payload, ctx) =>
     setBibleGenerating(writeClient, channelTable, payload as { id: string; timestamp?: number }, ctx),
   "channelRepo.saveBible": (payload, ctx) =>

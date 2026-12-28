@@ -6,12 +6,41 @@ import { CreateChannelRequestSchema } from "@vf/channels/domain/channel/channel.
 import type {
   ChannelDto,
   ChannelRecord,
+  ChannelStatus,
+  ChannelStatusAction,
   ValidatedCreateChannel,
 } from "@vf/channels/domain/channel/channel.types";
 
 // Normalize a channel name into its per-owner uniqueness guard sort key
 export function normalizeChannelNameKey(name: string): string {
   return `name#${name.trim().toLowerCase()}`;
+}
+
+// Allowed lifecycle moves
+const CHANNEL_TRANSITIONS: Record<ChannelStatus, readonly ChannelStatus[]> = {
+  draft: ["active", "paused", "archived"],
+  active: ["draft", "paused", "archived"],
+  paused: ["draft", "active", "archived"],
+  archived: ["draft", "active"],
+};
+
+export function canChannelTransition(from: ChannelStatus, to: ChannelStatus): boolean {
+  return CHANNEL_TRANSITIONS[from].includes(to);
+}
+
+// Target status of an owner action; resume and unarchive reactivate only with an approved bible
+export function resolveChannelStatus(
+  action: ChannelStatusAction,
+  channel: { status: ChannelStatus; bibleStatus: string },
+): LayerResponse<ChannelStatus> {
+  const restored: ChannelStatus = channel.bibleStatus === "approved" ? "active" : "draft";
+  const to: ChannelStatus = action === "pause" ? "paused" : action === "archive" ? "archived" : restored;
+  const wrongSource =
+    (action === "resume" && channel.status !== "paused") || (action === "unarchive" && channel.status !== "archived");
+  if (wrongSource || !canChannelTransition(channel.status, to)) {
+    return err("Conflict", `Cannot ${action} a channel that is ${channel.status}`);
+  }
+  return ok(to);
 }
 
 // Validate and normalize channel creation input
@@ -47,6 +76,7 @@ export function toChannelDto(record: Omit<ChannelRecord, "lastEditor"> & { lastE
     ...(record.bible ? { bible: record.bible } : {}),
     ...(record.bibleRevisions ? { bibleRevisions: record.bibleRevisions } : {}),
     youtubeLinked: record.youtubeLinked,
+    ...(record.defaultArtStyleId ? { defaultArtStyleId: record.defaultArtStyleId } : {}),
     createdAt: record.createdAt,
     timestamp: record.timestamp,
   };

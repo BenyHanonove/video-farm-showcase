@@ -346,6 +346,7 @@ describe("resume from the nearest present artifacts (H5 T8)", () => {
     const started: JsonObject[] = [];
     const invoker: Invoker = {
       async call(_t, op, payload) {
+        if (op === "build.loadContext") return ok({ status: "active", bibleStatus: "approved" }) as never;
         if (op === "videoRepo.getById") return ok({ id: "V", channelId: "C", pitchId: "V", status: "failed", attempt: 1, ...(failureStep ? { failure: { step: failureStep, message: "m" } } : {}) }) as never;
         if (op === "build.checkArtifacts") return ok({ present: present[(payload as { step: string }).step] ?? false }) as never;
         if (op === "workflow.start") {
