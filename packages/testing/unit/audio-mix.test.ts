@@ -49,7 +49,7 @@ describe("buildMeasureArgs", () => {
     const args = buildMeasureArgs({ concatPath: "/tmp/vf/concat.txt", totalSec: 10 });
     assert.deepEqual(inputsOf(args), ["/tmp/vf/concat.txt"]);
     assert.equal(valueOf(args, "-loglevel"), "info");
-    assert.match(valueOf(args, "-filter_complex"), /^\[0:a\]loudnorm=I=-14:TP=-1\.5:LRA=11:print_format=json\[a\]$/);
+    assert.match(valueOf(args, "-filter_complex"), /^\[0:a\]loudnorm=I=-14:TP=-2\.5:LRA=11:print_format=json\[a\]$/);
     assert.deepEqual(args.slice(-3), ["-f", "null", "-"]);
     assert.equal(args.includes("0:v:0"), false);
   });
