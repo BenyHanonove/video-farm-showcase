@@ -1,6 +1,9 @@
 // Camera moves of image scenes
 import type { Motion } from "@vf/production/domain/motion.domain";
 
+// Silence before a reveal
+import { PAUSE_SEC } from "@vf/production/domain/sound.domain";
+
 // Shared metadata types and response helpers
 import { err, ok, type LastEditor, type LayerResponse, type Visuals } from "@vf/shared";
 
@@ -180,6 +183,8 @@ export interface RawScene {
   visualPrompt: string;
   // Camera move the scene plan suggested for a still picture
   motion?: Motion;
+  // Short silence before the narration, ahead of a reveal
+  pause?: true;
   estSeconds: number;
   // 1-based script chapter the scene tells
   chapter?: number;
@@ -232,7 +237,7 @@ export function planScenes(input: {
         estSeconds,
         visual,
         startSec,
-        endSec: startSec + estSeconds,
+        endSec: startSec + estSeconds + (scene.pause ? PAUSE_SEC : 0),
         visualPrompt: [
           input.basePrompt,
           scene.visualPrompt,
@@ -255,6 +260,7 @@ export type ManifestSceneInput = {
   durationSec: number;
   overlayText: string;
   motion?: Motion;
+  pause?: true;
 } & ({ visual: "image"; imageKey: string } | { visual: "video"; clipKey: string });
 
 // Build deterministic 1920x1080 30fps render manifest with summed audio durations
@@ -266,7 +272,7 @@ export function buildManifest(input: {
   let cursor = 0;
   const scenes = input.scenes.map((s) => {
     const startSec = Number(cursor.toFixed(3));
-    cursor += s.durationSec;
+    cursor += s.durationSec + (s.pause ? PAUSE_SEC : 0);
     return { ...s, startSec };
   });
   return {

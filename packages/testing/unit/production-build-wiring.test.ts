@@ -271,3 +271,41 @@ describe("the scene plan chooses the motion", () => {
     assert.deepEqual(await keys("zoom_out"), await keys("pan_right"));
   });
 });
+
+describe("the scene plan chooses the pauses", () => {
+  beforeEach(() => resetCostCapCache());
+
+  // Plan, save and load the manifest inputs, the model asking for a pause on every segment or on none
+  async function build(pause: boolean) {
+    const script = JSON.stringify({ hook: "At dawn the probe fell silent and nobody knew why.", body: "The dishes kept listening. ".repeat(20).trim() });
+    const world = makeBuildWorld({
+      chat: (_task, messages) => {
+        const reply = JSON.parse(picturesFor(messages)) as { scenes: object[] };
+        return JSON.stringify({ scenes: reply.scenes.map((scene) => ({ ...scene, pause })) });
+      },
+      s3: { [`work/${CHANNEL}/${VIDEO}/script.json`]: script },
+    });
+    const planned = await planAllScenes(world.deps, ctx);
+    assert.ok(planned.ok && !planned.data.pending);
+    const scenes = planScenes(planned.data);
+    assert.ok(scenes.ok);
+    assert.equal((await buildSaveScenes(world.deps, { ...input, scenes: scenes.data })).ok, true);
+    const loaded = await buildLoadManifestInputs(world.deps, input);
+    assert.ok(loaded.ok);
+    return loaded.data.scenes;
+  }
+
+  it("an allowed pause reaches the manifest inputs, and only there", async () => {
+    const scenes = await build(true);
+    assert.ok(scenes.length >= 2);
+    assert.equal("pause" in scenes[0]!, false);
+    assert.equal(scenes[1]!.pause, true);
+    assert.equal((await build(false)).some((scene) => "pause" in scene), false);
+  });
+
+  it("the pause alone changes no asset key, so nothing is paid again", async () => {
+    const keys = async (pause: boolean) =>
+      (await build(pause)).map((scene) => [scene.visual === "image" ? scene.imageKey : scene.clipKey, scene.audioKey]);
+    assert.deepEqual(await keys(true), await keys(false));
+  });
+});

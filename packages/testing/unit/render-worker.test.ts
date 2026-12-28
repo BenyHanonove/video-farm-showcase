@@ -1,12 +1,14 @@
 // Node built-ins for real ffmpeg verification
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Worker ffmpeg helpers under test
+// Worker ffmpeg and audio helpers under test
+import { measureAudio } from "@vf/production/worker/audioMix.helper";
+import { fetchMusic } from "@vf/production/worker/music.helper";
 import { buildJoinArgs, buildLastFrameArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import { probeDurationSec, runFfmpeg } from "@vf/production/worker/worker.handler";
 
@@ -89,6 +91,7 @@ describe("real ffmpeg join and overlay", () => {
         outputPath: out,
         fontFile,
         captions: true,
+        totalSec: (segments[0]!.frames + segments[1]!.frames) / 30,
         scenes: [
           { frames: segments[0]!.frames, overlayText: "", textFilePath: join(dir, "1.txt") },
           {
@@ -206,5 +209,130 @@ describe("probeDurationSec", () => {
 
   it("rejects when ffprobe prints no usable duration", async () => {
     await assert.rejects(() => probeWith("N/A"), /duration/);
+  });
+});
+
+const signal = new AbortController().signal;
+
+describe("background music in the worker", () => {
+  const mp3 = new Uint8Array([0x49, 0x44, 0x33, 0]);
+  type Command = { constructor: { name: string }; input: { Prefix?: string; Key?: string } };
+
+  // Fake bucket: a listing and one object body
+  const bucketWith = (keys: string[] | Error, bytes: Uint8Array = mp3) => ({
+    send: async (command: Command) => {
+      if (keys instanceof Error) throw keys;
+      if (command.constructor.name === "ListObjectsV2Command") {
+        assert.equal(command.input.Prefix, "music/");
+        return { Contents: keys.map((Key) => ({ Key })) };
+      }
+      return { ContentLength: bytes.byteLength, Body: { transformToByteArray: async () => bytes } };
+    },
+  });
+
+  // The join command the worker would build for this bucket
+  async function joinInputs(s3: ReturnType<typeof bucketWith>, probe: () => Promise<number> = async () => 30) {
+    const dir = mkdtempSync(join(tmpdir(), "vf-music-test-"));
+    try {
+      const musicPath = await fetchMusic({ s3: s3 as never, bucket: "b", videoId: "v1", destPath: join(dir, "music.mp3"), probe });
+      const concatPath = join(dir, "concat.txt");
+      const audio = await measureAudio({ concatPath, musicPath, totalSec: 2 }, async () => "", signal);
+      const { args } = buildJoinArgs({ concatPath, outputPath: join(dir, "out.mp4"), totalSec: 2, scenes: [], ...audio });
+      return args.filter((_, i) => args[i - 1] === "-i").length;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("adds the music file as a second input", async () => {
+    assert.equal(await joinInputs(bucketWith(["music/a.mp3"])), 2);
+  });
+
+  it("joins without a second input when there is no usable music", async () => {
+    assert.equal(await joinInputs(bucketWith([])), 1);
+    assert.equal(await joinInputs(bucketWith(new Error("AccessDenied"))), 1);
+    assert.equal(await joinInputs(bucketWith(["music/a.mp3"], new Uint8Array([1, 2, 3]))), 1);
+    assert.equal(await joinInputs(bucketWith(["music/a.mp3"]), async () => Promise.reject(new Error("no duration"))), 1);
+  });
+});
+
+// Integrated loudness in LUFS as measured by ebur128
+function integratedLufs(path: string): number {
+  const res = spawnSync("ffmpeg", ["-nostdin", "-hide_banner", "-i", path, "-vn", "-af", "ebur128", "-f", "null", "-"], { encoding: "utf8" });
+  return Number.parseFloat([...res.stderr.matchAll(/I:\s+(-?[\d.]+) LUFS/g)].at(-1)?.[1] ?? "NaN");
+}
+
+describe("real ffmpeg loudness and music", () => {
+  // Two short segments, an optional short music tone, and the two-pass join the worker runs
+  async function joinTones(narrationVolume: number, withMusic: boolean, check: (out: string, frames: number, linear: boolean) => void) {
+    const dir = mkdtempSync(join(tmpdir(), "vf-loudness-test-"));
+    try {
+      const make = (...args: string[]) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args], { stdio: "ignore" });
+      const image = join(dir, "1.png");
+      make("-f", "lavfi", "-i", "color=c=blue:s=320x180", "-frames:v", "1", image);
+      const segments: Array<{ path: string; frames: number; overlayText: string; textFilePath: string }> = [];
+      for (const no of [1, 2]) {
+        const audioPath = join(dir, `${no}.mp3`);
+        make("-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-af", `volume=${narrationVolume}`, "-c:a", "libmp3lame", audioPath);
+        const path = join(dir, `${no}.mov`);
+        const plan = buildSegmentArgs({ visual: "image", mediaPath: image, audioPath, outputPath: path, durationSec: 2 });
+        await ffmpeg(plan.args, dir);
+        segments.push({ path, frames: plan.frames, overlayText: "", textFilePath: join(dir, `${no}.txt`) });
+      }
+      let musicPath: string | undefined;
+      if (withMusic) {
+        musicPath = join(dir, "music.mp3");
+        make("-f", "lavfi", "-i", "sine=frequency=220:duration=1.3:sample_rate=44100", "-c:a", "libmp3lame", musicPath);
+      }
+      const concatPath = join(dir, "concat.txt");
+      writeFileSync(concatPath, segments.map((s) => `file '${s.path}'`).join("\n"), "utf8");
+      const frames = segments.reduce((sum, s) => sum + s.frames, 0);
+      const audio = await measureAudio(
+        { concatPath, musicPath, totalSec: frames / 30 },
+        (args) => runFfmpeg(args, { timeoutMs: 60_000, signal, workDir: dir, capture: "stderr" }),
+        signal,
+      );
+      assert.equal(audio.musicPath, musicPath);
+      const out = join(dir, "final.mp4");
+      await ffmpeg(buildJoinArgs({ concatPath, outputPath: out, totalSec: frames / 30, scenes: segments, ...audio }).args, dir);
+      check(out, frames, audio.loudness !== undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const streamOf = (path: string, stream: "v" | "a", entry: string) =>
+    execFileSync("ffprobe", ["-v", "error", "-select_streams", stream, "-show_entries", `stream=${entry}`, "-of", "csv=p=0", path], {
+      encoding: "utf8",
+    }).trim();
+
+  for (const withMusic of [false, true]) {
+    it(`brings a quiet narration to -14 LUFS ${withMusic ? "with" : "without"} music, keeping the length`, async (t) => {
+      if (!hasFfmpeg()) {
+        t.skip("ffmpeg/ffprobe not available");
+        return;
+      }
+      await joinTones(0.3, withMusic, (out, frames, linear) => {
+        assert.equal(linear, true);
+        const lufs = integratedLufs(out);
+        assert.ok(Math.abs(lufs + 14) <= 1.5, `integrated loudness ${lufs}`);
+        for (const stream of ["v", "a"] as const) {
+          const duration = Number.parseFloat(streamOf(out, stream, "duration"));
+          assert.ok(Math.abs(duration - frames / 30) <= 1 / 30, `${stream} duration ${duration}`);
+        }
+        assert.equal(streamOf(out, "a", "sample_rate"), "48000");
+      });
+    });
+  }
+
+  it("still joins silent narration", async (t) => {
+    if (!hasFfmpeg()) {
+      t.skip("ffmpeg/ffprobe not available");
+      return;
+    }
+    await joinTones(0, false, (out, frames, linear) => {
+      assert.equal(linear, false);
+      assert.equal(countFrames(out), String(frames));
+    });
   });
 });

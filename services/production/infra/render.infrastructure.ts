@@ -29,7 +29,14 @@ export function buildWorkerPolicy(
       {
         Effect: "Allow" as const,
         Action: ["s3:GetObject"],
-        Resource: [`arn:aws:s3:::${bucket}/work/*`, `arn:aws:s3:::${bucket}/worker/*`],
+        Resource: [`arn:aws:s3:::${bucket}/work/*`, `arn:aws:s3:::${bucket}/worker/*`, `arn:aws:s3:::${bucket}/music/*`],
+      },
+      {
+        // Background music: only the music folder may be listed
+        Effect: "Allow" as const,
+        Action: ["s3:ListBucket"],
+        Resource: `arn:aws:s3:::${bucket}`,
+        Condition: { StringEquals: { "s3:prefix": "music/" } },
       },
       {
         Effect: "Allow" as const,

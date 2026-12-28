@@ -1,4 +1,5 @@
-// Motion names
+// Audio mix and loudness filters, and motion names
+import { audioInputs, outputAudioGraph, type Loudness } from "@vf/production/worker/audioMix.helper";
 import type { Motion } from "@vf/production/domain/motion.domain";
 
 // Maximum length for rendered overlay captions (in Unicode code points)
@@ -74,6 +75,8 @@ export function buildSegmentArgs(input: {
   audioPath: string;
   outputPath: string;
   durationSec: number;
+  // Silence held before the narration starts
+  pauseSec?: number;
   // Images only: the camera move, and the previous picture to cross-fade from
   motion?: Motion;
   fadeFromPath?: string;
@@ -82,7 +85,8 @@ export function buildSegmentArgs(input: {
   if (!Number.isFinite(input.durationSec)) {
     throw new Error(`Validation: scene duration is not finite: ${input.durationSec}`);
   }
-  const frames = Math.ceil(Math.max(1, input.durationSec) * FPS);
+  const pauseSec = input.pauseSec ?? 0;
+  const frames = Math.ceil(Math.max(1, input.durationSec + pauseSec) * FPS);
   const isImage = input.visual === "image";
   const filter = isImage
     ? `${FILL_STILL},${zoompanFilter(input.motion ?? "zoom_in", frames)}`
@@ -116,7 +120,7 @@ export function buildSegmentArgs(input: {
       ...fadeInput,
       ...video,
       "-af",
-      "apad",
+      pauseSec > 0 ? `adelay=${Math.round(pauseSec * 1000)}:all=1,apad` : "apad",
       // Only the picture's video stream: some clips carry their own audio
       "-map",
       fadeFrom ? "[v]" : "0:v:0",
@@ -150,12 +154,15 @@ export function buildLastFrameArgs(segmentPath: string, outputPath: string): str
   return [...BASE_ARGS, ...LOCAL_ONLY, "-f", "mov", "-sseof", "-0.5", "-i", segmentPath, "-map", "0:v:0", "-update", "1", outputPath];
 }
 
-// Join the segments. Captions are off by the owner's choice; when asked for, each scene's text is drawn only during that scene
+// Join the segments, mix in the music and normalize loudness. Captions are off by the owner's choice; when asked for, each scene's text is drawn only during that scene
 export function buildJoinArgs(input: {
   concatPath: string;
   outputPath: string;
   fontFile?: string;
   captions?: boolean;
+  totalSec: number;
+  musicPath?: string;
+  loudness?: Loudness;
   scenes: Array<{ frames: number; overlayText: string; textFilePath: string }>;
 }): { args: string[]; textFiles: Array<{ path: string; contents: string }> } {
   const textFiles: Array<{ path: string; contents: string }> = [];
@@ -181,13 +188,13 @@ export function buildJoinArgs(input: {
     textFiles,
     args: [
       ...BASE_ARGS,
-      ...LOCAL_ONLY,
-      "-f",
-      "concat",
-      "-safe",
-      "0",
-      "-i",
-      input.concatPath,
+      ...audioInputs(input.concatPath, input.musicPath),
+      "-filter_complex",
+      outputAudioGraph(input),
+      "-map",
+      "0:v:0",
+      "-map",
+      "[a]",
       ...(filters.length > 0 ? ["-vf", filters.join(",")] : []),
       "-c:v",
       "libx264",
@@ -199,6 +206,8 @@ export function buildJoinArgs(input: {
       "aac",
       "-b:a",
       "192k",
+      "-ar",
+      "48000",
       input.outputPath,
     ],
   };

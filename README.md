@@ -97,5 +97,6 @@ npm run pipeline
    ```
    `scripts/linkDrive/index.ts` prints the Google Cloud setup steps, prompts for the refresh token via a hidden TTY prompt (never via argv), and stores or creates `vf/<stage>/drive/refresh-token` in AWS Secrets Manager. Drive archiving (`drive.uploadFromS3` / `uploadFromS3Fixture`) is **not implemented in `live`** and returns `501 NotImplemented` (`"Drive archive not implemented"`); `dev` returns a fixture payload marked `source: "fixture"`. YouTube OAuth link/callback and metric sync (`POST /channels/{channelId}/youtube/link`, redirect URI = `<insights-api-url>/youtube/oauth/callback`) are likewise **not implemented in `live`** and return `501 NotImplemented` outside `YOUTUBE_FIXTURE=1` fixture mode on `dev`.
 8. **OWNER ACTION — Publish**: once a video has real render output (videos carrying the `VF_RENDER_STUB_MP4` marker cannot be approved), upload the approved video to YouTube manually, then call `POST /videos/{id}/mark-published`.
+9. **OWNER ACTION (optional) — Background music**: upload licensed MP3 files to `music/` in each stage's assets bucket (see [docs/RENDER-FLEET.md](docs/RENDER-FLEET.md#background-music)). Without them videos render without music.
 
 See [docs/RUNBOOK.md](docs/RUNBOOK.md) for incident recovery.

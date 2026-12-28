@@ -564,6 +564,13 @@ describe("CI deploy policy and permissions boundary", () => {
     assert.ok(liveMessaging.includes(`arn:aws:events:${REGION}:${ACCOUNT_ID}:rule/vf-*/*`));
   });
 
+  it("boundary lets the render worker list and read the assets bucket for music", () => {
+    const data = buildPermissionsBoundary(ACCOUNT_ID, REGION).Statement.find((s) => s.Sid === "AllowRuntimeDataAndMessaging");
+    for (const action of ["s3:ListBucket", "s3:GetObject"]) assert.ok(toList(data?.Action).includes(action), action);
+    assert.ok(toList(data?.Resource).includes(`arn:aws:s3:::vf-*-assets-${ACCOUNT_ID}`));
+    assert.equal(data?.Condition, undefined);
+  });
+
   it("boundary denies iam except worker PassRole", () => {
     const boundary = buildPermissionsBoundary(ACCOUNT_ID, REGION);
     assert.equal(boundary.Version, "2012-10-17");

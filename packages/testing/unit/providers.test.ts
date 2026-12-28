@@ -547,6 +547,11 @@ describe("long-form writing prompts", () => {
     assert.ok(clips[0]!.content.includes('Every scene is a "video"'));
   });
 
+  it("scene pictures ask for a pause only before a reveal", () => {
+    const system = buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil", bannedTopics: [], feedback: [] })[0]!.content;
+    assertIncludes(system, ['"pause": boolean', '"pause": true only for a segment that delivers a reveal']);
+  });
+
   it("research asks for enough facts to fill every chapter", () => {
     assert.ok(buildResearchPrompt({ title: "t", briefJson: "{}", tone: "calm", chapters: 6 })[0]!.content.includes("48"));
     assert.ok(buildResearchPrompt({ title: "t", briefJson: "{}", tone: "calm" })[0]!.content.includes("16"));

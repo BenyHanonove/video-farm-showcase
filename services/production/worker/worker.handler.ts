@@ -18,7 +18,9 @@ import { TimeoutError } from "@vf/runtime";
 import { ConfigError, EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
 import { finalVideoKey } from "@vf/production/domain/keys.domain";
 import { resolveSceneMotions } from "@vf/production/domain/motion.domain";
+import { PAUSE_SEC } from "@vf/production/domain/sound.domain";
 import { RENDERABLE_STATUSES, type VideoStatus } from "@vf/production/domain/video.domain";
+import { measureAudio } from "@vf/production/worker/audioMix.helper";
 import { buildJoinArgs, buildLastFrameArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import {
   MAX_CLIP_BYTES,
@@ -28,6 +30,7 @@ import {
   sniffVideo,
   validateManifest,
 } from "@vf/production/worker/manifest.validation";
+import { fetchMusic } from "@vf/production/worker/music.helper";
 import {
   runWorkerLoop,
   type RawQueueMessage,
@@ -83,11 +86,13 @@ export interface RunFfmpegOptions {
   cmd?: string;
   killGraceMs?: number;
   workDir?: string;
+  // Which stream to resolve with (default stdout); ffmpeg reports loudness on stderr
+  capture?: "stdout" | "stderr";
 }
 
 const MAX_STDERR_BYTES = 4096;
 
-// Run FFmpeg (or ffprobe, or a test command) with isolated env, bounded output, and timeout enforcement; resolves stdout
+// Run FFmpeg (or ffprobe, or a test command) with isolated env, bounded output, and timeout enforcement; resolves the captured stream
 export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<string> {
   const cmd = opts.cmd ?? "ffmpeg";
   const killGraceMs = opts.killGraceMs ?? KILL_GRACE_MS;
@@ -162,7 +167,7 @@ export function runFfmpeg(args: string[], opts: RunFfmpegOptions): Promise<strin
       cleanup();
       if (settled) return;
       settled = true;
-      if (code === 0) resolve(stdoutBuf);
+      if (code === 0) resolve(opts.capture === "stderr" ? stderrBuf : stdoutBuf);
       else {
         const tail = stderrBuf.trim();
         reject(new Error(tail ? `${cmd} exited with code ${code}: ${tail}` : `${cmd} exited with code ${code}`));
@@ -528,6 +533,7 @@ function startWorker(): void {
           audioPath: audPath,
           outputPath: segmentPath,
           durationSec,
+          pauseSec: scene.pause ? PAUSE_SEC : 0,
           motion: motions[index],
           fadeFromPath,
         });
@@ -556,7 +562,20 @@ function startWorker(): void {
       const concatPath = join(workDir, "concat.txt");
       writeFileSync(concatPath, segments.map((s) => `file '${escapeConcatPath(s.path)}'`).join("\n"), "utf8");
       const finalPath = join(workDir, "final.mp4");
-      const joinPlan = buildJoinArgs({ concatPath, outputPath: finalPath, scenes: segments });
+      const totalSec = segments.reduce((sum, s) => sum + s.frames, 0) / 30;
+      const musicPath = await fetchMusic({
+        s3,
+        bucket: BUCKET,
+        videoId: manifest.videoId,
+        destPath: join(workDir, "music.mp3"),
+        probe: (path) => probeDurationSec(path, { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal }),
+      });
+      const audio = await measureAudio(
+        { concatPath, musicPath, totalSec },
+        (args) => runFfmpeg(args, { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal, workDir, capture: "stderr" }),
+        effectiveSignal,
+      );
+      const joinPlan = buildJoinArgs({ concatPath, outputPath: finalPath, totalSec, scenes: segments, ...audio });
       for (const file of joinPlan.textFiles) {
         writeFileSync(file.path, file.contents, "utf8");
       }

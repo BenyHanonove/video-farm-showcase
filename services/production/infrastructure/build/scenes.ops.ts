@@ -6,6 +6,7 @@ import { buildSceneVisualsPrompt, TRUNCATED_REPLY_MESSAGE, type ProviderResult }
 import { draftKey, workKey } from "@vf/production/domain/keys.domain";
 import { parseMotion } from "@vf/production/domain/motion.domain";
 import { sameWords, splitNarration } from "@vf/production/domain/narration.domain";
+import { limitPauses } from "@vf/production/domain/sound.domain";
 import { countWords, usageUsd, type RawScene, type SceneVisual } from "@vf/production/domain/video.domain";
 
 // Shared build-step helpers
@@ -52,6 +53,7 @@ function parseVisuals(raw: string, segments: string[]): LayerResponse<ChapterSce
     const motion = parseMotion(item.motion);
     scenes.push({
       ...(motion ? { motion } : {}),
+      ...(item.pause === true ? { pause: true as const } : {}),
       speech,
       overlayText: typeof item.overlayText === "string" ? item.overlayText : "",
       visual,
@@ -161,7 +163,8 @@ export async function buildPlanScenesDraft(
 
   return ok<PlanResult>({
     pending: false,
-    rawScenes: scenes,
+    // Limited over the whole video, so the plan, the manifest and the chapter times all agree
+    rawScenes: limitPauses(scenes),
     basePrompt,
     negativePrompt: bible?.artStyle?.negativePrompt ?? "",
   });
