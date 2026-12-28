@@ -1,9 +1,10 @@
 // Shared types
-import type { Invoker, JsonObject, JsonValue, LayerRegistry } from "@vf/shared";
+import type { Invoker, JsonObject, JsonValue, LayerRegistry, PromptKey } from "@vf/shared";
 
 // Domain input types
 import type { CreateArtStyleRequest, UpdateArtStyleInput } from "@vf/channels/domain/artStyle/artStyle.schema";
 import type { CreateChannelInput, UpdateChannelInput } from "@vf/channels/domain/channel/channel.types";
+import type { SavePromptInput } from "@vf/channels/domain/prompt/prompt.schema";
 
 // Command handlers
 import { createArtStyleCommand } from "@vf/channels/application/commands/artStyle/artStyle.create";
@@ -21,6 +22,8 @@ import { resumeChannelCommand } from "@vf/channels/application/commands/channel/
 import { unarchiveChannelCommand } from "@vf/channels/application/commands/channel/channel.unarchive";
 import { updateChannelCommand } from "@vf/channels/application/commands/channel/channel.update";
 import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
+import { resetPromptCommand } from "@vf/channels/application/commands/prompt/prompt.reset";
+import { savePromptCommand } from "@vf/channels/application/commands/prompt/prompt.save";
 import { deleteKeyCommand } from "@vf/channels/application/commands/user/user.deleteKey";
 import { saveKeyCommand } from "@vf/channels/application/commands/user/user.saveKey";
 import { selectModelsCommand } from "@vf/channels/application/commands/user/user.selectModels";
@@ -36,6 +39,9 @@ export function channelsCommands(invoker: Invoker): LayerRegistry {
       updateArtStyleCommand(invoker, payload as UpdateArtStyleInput, ctx),
     "channels.command.deleteArtStyle": (payload, ctx) =>
       deleteArtStyleCommand(invoker, payload as { id: string }, ctx),
+    "channels.command.savePrompt": (payload, ctx) => savePromptCommand(invoker, payload as SavePromptInput, ctx),
+    "channels.command.resetPrompt": (payload, ctx) =>
+      resetPromptCommand(invoker, payload as { key: PromptKey }, ctx),
     "channels.command.update": (payload, ctx) =>
       updateChannelCommand(invoker, payload as UpdateChannelInput, ctx),
     "channels.command.pause": (payload, ctx) =>

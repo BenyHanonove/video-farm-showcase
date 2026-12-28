@@ -26,6 +26,9 @@ import { unarchiveChannelPostRoute } from "@vf/channels/api/routes/src/channelUn
 
 import { listCatalogGetRoute } from "@vf/channels/api/routes/src/catalog.get";
 import { saveCatalogPostRoute } from "@vf/channels/api/routes/src/catalog.post";
+import { resetPromptDeleteRoute } from "@vf/channels/api/routes/src/prompt.delete";
+import { savePromptPutRoute } from "@vf/channels/api/routes/src/prompt.put";
+import { listPromptsGetRoute } from "@vf/channels/api/routes/src/prompts.get";
 import { deleteUserKeyRoute } from "@vf/channels/api/routes/src/userKey.delete";
 import { getUserKeyGetRoute } from "@vf/channels/api/routes/src/userKey.get";
 import { saveUserKeyPutRoute } from "@vf/channels/api/routes/src/userKey.put";
@@ -54,6 +57,9 @@ export const channelsRoutes: readonly RouteDefinition[] = [
   listArtStylesGetRoute,
   updateArtStylePatchRoute,
   deleteArtStyleRoute,
+  listPromptsGetRoute,
+  savePromptPutRoute,
+  resetPromptDeleteRoute,
   listCatalogGetRoute,
   saveCatalogPostRoute,
   getUserModelsGetRoute,

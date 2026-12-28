@@ -103,6 +103,7 @@ export async function aiGenerateBible(
     channel: ChannelDto;
     hint?: string;
     setting: ModelStepConfig;
+    instructions?: string;
   },
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory = createProviders,
@@ -114,6 +115,7 @@ export async function aiGenerateBible(
     nicheSeed: input.channel.nicheSeed,
     language: input.channel.language,
     hint: input.hint,
+    instructions: input.instructions,
   });
   const validated = await completeValidated(
     loaded.data,
@@ -133,6 +135,7 @@ export async function aiReviseBible(
     currentBible: ChannelBible;
     comment: string;
     setting: ModelStepConfig;
+    instructions?: string;
   },
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory = createProviders,
@@ -142,6 +145,7 @@ export async function aiReviseBible(
   const messages = buildBibleRevisionPrompt({
     currentBibleJson: JSON.stringify(input.currentBible),
     comment: input.comment,
+    instructions: input.instructions,
   });
   const validated = await completeValidated(
     loaded.data,

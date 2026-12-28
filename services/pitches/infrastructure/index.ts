@@ -6,13 +6,14 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type ChatMessageDto, type ChatMessageRecord, type JsonValue, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type ChatMessageDto, type ChatMessageRecord, type JsonValue, type ModelStep, type ModelStepConfig, type PromptKey, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
   createCachedReader,
   createLayerHandler,
   createSsmSecureReader,
+  resolvePrompt,
   resolveProviderKey,
   type DynamoReadClient,
   type DynamoWriteClient,
@@ -74,6 +75,7 @@ const pitchTable = process.env[EnvKey.PitchTableName] ?? "";
 const pitchChatTable = process.env[EnvKey.PitchChatTableName] ?? "";
 const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
 const artStyleTable = process.env[EnvKey.ArtStyleTableName] ?? "";
+const promptTable = process.env[EnvKey.PromptTableName] ?? "";
 const modelTable = process.env[EnvKey.ModelTableName] ?? "";
 const userTables = {
   settings: process.env[EnvKey.UserSettingsTableName] ?? "",
@@ -86,6 +88,9 @@ const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
 // Key resolver for the calling user (own key, else the stage key)
 const keyResolverFor = (ctx: RequestContext) => (provider: ProviderName) =>
   resolveProviderKey(provider, stage, cachedSecretReader, ctx.ownerId);
+// The calling user's own instructions for a prompt
+const instructionsFor = (ctx: RequestContext, key: PromptKey) =>
+  resolvePrompt({ client: readClient, table: promptTable }, ctx.ownerId, key);
 
 // Composition root for vf-[dev-]pitches-infrastructure
 export const handler = createLayerHandler({
@@ -156,18 +161,30 @@ export const handler = createLayerHandler({
     saveChatReply(writeClient, pitchTable, pitchChatTable, payload as TurnKey & Pick<ChatMessageRecord, "text" | "proposal" | "before" | "failed">),
   "pitchChat.mark": (payload) =>
     markChatMessage(writeClient, pitchChatTable, payload as { id: string; messageId: string; mark: "appliedAt" | "revertedAt" }),
-  "ai.chatPitch": (payload, ctx) =>
+  "ai.chatPitch": async (payload, ctx) =>
     aiChatPitch(
-      payload as { state: string; background?: string; fields: Array<{ name: string; description: string }>; messages: ChatMessageDto[]; setting: ModelStepConfig },
+      {
+        ...(payload as { state: string; background?: string; fields: Array<{ name: string; description: string }>; messages: ChatMessageDto[]; setting: ModelStepConfig }),
+        instructions: await instructionsFor(ctx, "chat"),
+      },
       keyResolverFor(ctx),
     ),
-  "ai.generatePitches": (payload, ctx) =>
+  "ai.generatePitches": async (payload, ctx) =>
     aiGeneratePitches(
-      payload as { bible: JsonValue | object; existingTopics: string[]; count: number; hint?: string; setting: ModelStepConfig },
+      {
+        ...(payload as { bible: JsonValue | object; existingTopics: string[]; count: number; hint?: string; setting: ModelStepConfig }),
+        instructions: await instructionsFor(ctx, "pitch"),
+      },
       keyResolverFor(ctx),
     ),
-  "ai.revisePitch": (payload, ctx) =>
-    aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; bible?: JsonValue | object; summary?: string; productionPrompt?: string; setting: ModelStepConfig }, keyResolverFor(ctx)),
+  "ai.revisePitch": async (payload, ctx) =>
+    aiRevisePitch(
+      {
+        ...(payload as { title: string; brief: PitchBrief; comment: string; bible?: JsonValue | object; summary?: string; productionPrompt?: string; setting: ModelStepConfig }),
+        instructions: await instructionsFor(ctx, "pitchRevision"),
+      },
+      keyResolverFor(ctx),
+    ),
   "ai.generateConceptThumb": (payload, ctx) =>
     aiGenerateConceptThumb(
       s3,

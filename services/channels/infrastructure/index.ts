@@ -5,13 +5,14 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelCapability, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelCapability, type ModelStep, type ModelStepConfig, type PromptKey, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
   createCachedReader,
   createLayerHandler,
   createSsmSecureReader,
+  resolvePrompt,
   resolveProviderKey,
   type DynamoReadClient,
   type DynamoWriteClient,
@@ -21,6 +22,7 @@ import {
 import type { SelectModelsInput } from "@vf/channels/domain/user/user.schema";
 import type { ValidatedCatalogModel } from "@vf/channels/domain/catalog/catalog.schema";
 import type { CreateArtStyleRequest, UpdateArtStyleInput } from "@vf/channels/domain/artStyle/artStyle.schema";
+import type { SavePromptInput } from "@vf/channels/domain/prompt/prompt.schema";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto, ChannelStatusAction, UpdateChannelInput, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
 
@@ -50,6 +52,8 @@ import {
   resolveModelStep,
 } from "@vf/channels/infrastructure/model/read.repository";
 import { putModelSetting } from "@vf/channels/infrastructure/model/write.repository";
+import { listPrompts } from "@vf/channels/infrastructure/prompt/read.repository";
+import { resetPrompt, savePrompt } from "@vf/channels/infrastructure/prompt/write.repository";
 import {
   aiGenerateBible,
   aiHasCapability,
@@ -75,6 +79,7 @@ const catalogTable = process.env[EnvKey.ModelCatalogTableName] ?? "";
 const userSettingsTable = process.env[EnvKey.UserSettingsTableName] ?? "";
 const userTables = { settings: userSettingsTable, catalog: catalogTable };
 const artStyleTable = process.env[EnvKey.ArtStyleTableName] ?? "";
+const promptTable = process.env[EnvKey.PromptTableName] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
 const secretReader = createSsmSecureReader(ssm);
@@ -82,6 +87,9 @@ const cachedSecretReader = createCachedReader(secretReader);
 // Key resolver for the calling user (own key, else the stage key)
 const keyResolverFor = (ctx: RequestContext) => (provider: ProviderName) =>
   resolveProviderKey(provider, stage, cachedSecretReader, ctx.ownerId);
+// The calling user's own instructions for a prompt
+const instructionsFor = (ctx: RequestContext, key: PromptKey) =>
+  resolvePrompt({ client: readClient, table: promptTable }, ctx.ownerId, key);
 
 // Composition root for vf-[dev-]channels-infrastructure
 export const handler = createLayerHandler({
@@ -126,6 +134,9 @@ export const handler = createLayerHandler({
   "artStyleRepo.update": (payload, ctx) =>
     updateArtStyle(writeClient, readClient, artStyleTable, payload as UpdateArtStyleInput, ctx),
   "artStyleRepo.delete": (payload, ctx) => deleteArtStyle(writeClient, artStyleTable, payload as { id: string }, ctx),
+  "promptRead.list": (_payload, ctx) => listPrompts(readClient, promptTable, ctx),
+  "promptRepo.save": (payload, ctx) => savePrompt(writeClient, promptTable, payload as SavePromptInput, ctx),
+  "promptRepo.reset": (payload, ctx) => resetPrompt(writeClient, promptTable, payload as { key: PromptKey }, ctx),
   "modelRepo.put": (payload, ctx) =>
     putModelSetting(writeClient, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig, ctx),
   "modelRepo.resolveStep": (payload, ctx) => {
@@ -151,10 +162,22 @@ export const handler = createLayerHandler({
   "userKey.status": (_payload, ctx) => getUserKeyStatus(secretReader, stage, ctx),
   "userRead.get": (_payload, ctx) => getUserSettings(readClient, userSettingsTable, ctx),
   "ai.hasCapability": (payload) => aiHasCapability(payload as { modelId: string; capability: ModelCapability }),
-  "ai.generateBible": (payload, ctx) =>
-    aiGenerateBible(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }, keyResolverFor(ctx)),
-  "ai.reviseBible": (payload, ctx) =>
-    aiReviseBible(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }, keyResolverFor(ctx)),
+  "ai.generateBible": async (payload, ctx) =>
+    aiGenerateBible(
+      {
+        ...(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }),
+        instructions: await instructionsFor(ctx, "bible"),
+      },
+      keyResolverFor(ctx),
+    ),
+  "ai.reviseBible": async (payload, ctx) =>
+    aiReviseBible(
+      {
+        ...(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }),
+        instructions: await instructionsFor(ctx, "bibleRevision"),
+      },
+      keyResolverFor(ctx),
+    ),
   "ai.listModels": (payload) => aiListModels((payload ?? {}) as { output?: string }),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue | object };

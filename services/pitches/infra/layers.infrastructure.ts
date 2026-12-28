@@ -12,6 +12,8 @@ export interface PitchesUpstreamConfig {
   channelTableArn: string;
   artStyleTableName: string;
   artStyleTableArn: string;
+  promptTableName: string;
+  promptTableArn: string;
   modelTableName: string;
   modelTableArn: string;
   modelCatalogTableName: string;
@@ -61,6 +63,7 @@ export function createPitchesLayers(
       PITCH_CHAT_TABLE_NAME: pitchChatTable.name,
       CHANNEL_TABLE_NAME: upstream.channelTableName,
       ART_STYLE_TABLE_NAME: upstream.artStyleTableName,
+      PROMPT_TABLE_NAME: upstream.promptTableName,
       MODEL_TABLE_NAME: upstream.modelTableName,
       MODEL_CATALOG_TABLE_NAME: upstream.modelCatalogTableName,
       USER_SETTINGS_TABLE_NAME: upstream.userSettingsTableName,
@@ -92,6 +95,8 @@ export function createPitchesLayers(
       },
       // The channel's default art style
       { actions: ["dynamodb:GetItem"], resources: [upstream.artStyleTableArn] },
+      // The owner's own prompts
+      { actions: ["dynamodb:GetItem"], resources: [upstream.promptTableArn] },
       {
         actions: ["s3:PutObject", "s3:GetObject"],
         resources: [`arn:aws:s3:::${upstream.assetsBucket}/pitches/*`],

@@ -15,6 +15,7 @@ export function createChannelsLayers(
   modelCatalogTable: aws.dynamodb.Table,
   userSettingsTable: aws.dynamodb.Table,
   artStyleTable: aws.dynamodb.Table,
+  promptTable: aws.dynamodb.Table,
   eventBusName: string,
   eventBusArn: string,
   alertsTopicArn?: Output<string> | string,
@@ -49,6 +50,7 @@ export function createChannelsLayers(
       MODEL_CATALOG_TABLE_NAME: modelCatalogTable.name,
       USER_SETTINGS_TABLE_NAME: userSettingsTable.name,
       ART_STYLE_TABLE_NAME: artStyleTable.name,
+      PROMPT_TABLE_NAME: promptTable.name,
       EVENT_BUS_NAME: eventBusName,
       STAGE: stage,
     },
@@ -66,10 +68,11 @@ export function createChannelsLayers(
           modelCatalogTable.arn,
           userSettingsTable.arn,
           artStyleTable.arn,
+          promptTable.arn,
         ],
       },
-      // Renaming moves the channel name guard item; unused art styles can be removed
-      { actions: ["dynamodb:DeleteItem"], resources: [channelTable.arn, artStyleTable.arn] },
+      // Renaming moves the channel name guard item; unused art styles can be removed; resetting a prompt deletes it
+      { actions: ["dynamodb:DeleteItem"], resources: [channelTable.arn, artStyleTable.arn, promptTable.arn] },
       {
         actions: ["ssm:GetParameter"],
         resources: [defaultsParamArn, openRouterKeyArn],

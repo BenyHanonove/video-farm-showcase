@@ -58,6 +58,8 @@ export default $config({
     const channelTableArn = await param(`/vf/${stage}/channels/tables/channel/arn`);
     const artStyleTableName = await param(`/vf/${stage}/channels/tables/art-style/name`);
     const artStyleTableArn = await param(`/vf/${stage}/channels/tables/art-style/arn`);
+    const promptTableName = await param(`/vf/${stage}/channels/tables/prompt/name`);
+    const promptTableArn = await param(`/vf/${stage}/channels/tables/prompt/arn`);
     const modelTableName = await param(`/vf/${stage}/channels/tables/model-setting/name`);
     const modelTableArn = await param(`/vf/${stage}/channels/tables/model-setting/arn`);
     const modelCatalogTableName = await param(`/vf/${stage}/channels/tables/model-catalog/name`);
@@ -77,6 +79,8 @@ export default $config({
         channelTableArn,
         artStyleTableName,
         artStyleTableArn,
+        promptTableName,
+        promptTableArn,
         modelTableName,
         modelTableArn,
         modelCatalogTableName,

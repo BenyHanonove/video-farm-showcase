@@ -22,6 +22,8 @@ export interface BuildWorldOptions {
   // The channel's default art style and the stored style it points to
   defaultArtStyleId?: string;
   style?: JsonObject;
+  // The owner's stored instructions by prompt key; a test may change them between calls
+  ownerPrompts?: Record<string, string>;
   reviewComments?: Array<{ at: number; text: string; scope: string }>;
   chat?: (task: string, messages: ChatMessage[]) => string;
   s3?: Record<string, string>;
@@ -60,6 +62,11 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
           return { Item: { status: "active", bibleStatus: "approved", bible, ...(options.defaultArtStyleId ? { defaultArtStyleId: options.defaultArtStyleId } : {}) } };
         }
         if (table === "artStyles") return { Item: options.style };
+        if (table === "prompts") {
+          const { owner, promptKey } = cmd.input.Key as { owner: string; promptKey: string };
+          const template = owner === "owner-1" ? options.ownerPrompts?.[promptKey] : undefined;
+          return { Item: template && { owner, promptKey, template, version: 1, timestamp: 1, lastEditor: "api" } };
+        }
         if (table === "pitches") return { Item: { title: options.title ?? "Why Apollo's \"Silent\" Probe Failed", brief: options.brief ?? { angle: "a" }, ...options.pitch } };
         if (table === "videos") {
           return {
@@ -132,6 +139,7 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
     channelTable: "channels",
     modelTable: "models",
     artStyleTable: "artStyles",
+    promptTable: "prompts",
     pitchTable: "pitches",
     assetsBucket: "bucket",
     busName: "bus",
