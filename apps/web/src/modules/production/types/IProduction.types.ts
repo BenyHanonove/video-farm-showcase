@@ -31,6 +31,9 @@ export const ARCHIVABLE_VIDEO_STATUSES = new Set<VideoStatus>([
   'rejected',
 ])
 
+// Statuses in which a chat proposal can be applied
+export const CHANGEABLE_VIDEO_STATUSES = new Set<VideoStatus>(['awaiting_script_approval', 'awaiting_approval'])
+
 export const RESUMABLE_STEPS = [
   'research',
   'script',
@@ -68,6 +71,8 @@ export interface IVideoPackage {
   tags: string[]
   thumbKey: string
   thumbText: string
+  // The chat note the current picture was drawn from
+  thumbNote?: string
   videoKey?: string
   videoUrl?: string
   thumbUrl?: string
@@ -109,6 +114,8 @@ export interface IVideo {
   reviewComments: IReviewComment[]
   youtubeVideoId?: string
   failure?: IVideoFailure
+  // The script changed after the last render
+  needsRender?: boolean
   createdAt: number
   timestamp: number
 }

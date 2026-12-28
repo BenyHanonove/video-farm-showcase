@@ -83,6 +83,10 @@ class ProductionRepository extends BaseRepository {
     return this.post<IBuildStarted | null>(`/videos/${id}/script/rewrite`, { comment, timestamp }, null)
   }
 
+  rerender(id: string, timestamp: number): Promise<IApiResponse<IBuildStarted | null>> {
+    return this.post<IBuildStarted | null>(`/videos/${id}/rerender`, { timestamp }, null)
+  }
+
   getCosts(params?: { channelId?: string; from?: number; to?: number }): Promise<IApiResponse<ICostsSummary>> {
     return this.get<ICostsSummary>(
       '/costs',

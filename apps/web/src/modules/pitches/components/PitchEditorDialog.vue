@@ -3,7 +3,9 @@ import { computed, ref, watch } from 'vue'
 import PitchFields from '@pitches/components/PitchFields.vue'
 import { PitchesStore } from '@pitches/composables/pitches.store'
 import type { IPitch } from '@pitches/types/IPitch.types'
+import type { IChatChange } from '@shared/types/IChat.types'
 import { buildPitchPatch, mergePitchForm, pitchFormError, toPitchForm } from '@pitches/utils/pitchForm.util'
+import ChatPanel from '@shared/components/chat/ChatPanel.vue'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 import { usePolling } from '@shared/composables/usePolling.composable'
 
@@ -71,6 +73,17 @@ watch(
     else snackbar.success('New thumbnail ready')
   },
 )
+
+// A generating or failed pitch has no text to talk about
+const canChat = computed(() => ['pending_review', 'revising', 'approved', 'rejected'].includes(props.pitch?.status ?? ''))
+// Bound to one pitch, for the chat that keeps it
+const chatChanged = computed(() => {
+  const id = props.pitch?.id ?? ''
+  return async (change: IChatChange | null) => {
+    if (change?.pitch) pitchesStore.applyPitch(change.pitch as IPitch)
+    else await pitchesStore.refreshPitch(id)
+  }
+})
 
 const report = () => {
   if (pitchesStore.error) snackbar.error(pitchesStore.error)
@@ -145,6 +158,15 @@ const handleDelete = async () => {
         </div>
 
         <PitchFields v-model="form" :disabled="!editable" />
+
+        <ChatPanel
+          v-if="model && canChat"
+          class="mt-4"
+          api="pitches"
+          :path="`/pitches/${pitch.id}`"
+          :can-apply="editable"
+          :on-changed="chatChanged"
+        />
       </v-card-text>
 
       <v-card-actions class="px-4 pb-4">
