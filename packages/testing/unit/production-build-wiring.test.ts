@@ -86,7 +86,7 @@ describe("generation steps are wired together (H5 T6)", () => {
     assert.ok(promptText(world, "scenes").includes("unique sentence about telemetry"));
   });
 
-  it("metadata prompt carries the title and a scene overlay; speech uses the bible voice", async () => {
+  it("metadata prompt carries the title; speech uses the bible voice", async () => {
     const world = makeBuildWorld({
       chat: () => JSON.stringify({ title: "T", description: "D", tags: [], thumbText: "BIG" }),
       s3: { [`work/${CHANNEL}/${VIDEO}/script.json`]: SCRIPT, [`work/${CHANNEL}/${VIDEO}/scenes.json`]: SCENES },
@@ -94,7 +94,7 @@ describe("generation steps are wired together (H5 T6)", () => {
     const fin = await buildFinalize(world.deps, input, ctx);
     assert.equal(fin.ok, true);
     const text = promptText(world, "metadata");
-    assert.ok(text.includes("Silent") && text.includes("LOST SIGNAL"));
+    assert.ok(text.includes("Silent") && !text.includes("LOST SIGNAL"));
     assert.ok((world.images[0] ?? "").startsWith("editorial ink illustration"));
     const assets = await buildSceneAssets(world.deps, { ...input, no: 1 }, ctx);
     assert.equal(assets.ok, true);

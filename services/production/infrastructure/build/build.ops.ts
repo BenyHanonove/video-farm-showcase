@@ -55,7 +55,7 @@ import {
 } from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
 import { finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
-import { chapterPlan } from "@vf/production/domain/narration.domain";
+import { chapterPlan, chapterStamps } from "@vf/production/domain/narration.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
 
@@ -73,6 +73,8 @@ const ChannelReadTableSchema = defineDynamoTable({
           tone: z.string().optional(),
           audience: z.string().optional(),
           bannedTopics: z.array(z.string()).optional(),
+          titleRules: z.array(z.string()).optional(),
+          thumbnailRules: z.array(z.string()).optional(),
           length: z.object({ minMinutes: z.number().optional(), maxMinutes: z.number().optional() }).passthrough().optional(),
           narrator: z.object({ voiceId: z.string().optional() }).passthrough().optional(),
           artStyle: z
@@ -479,6 +481,8 @@ export async function buildLoadContext(
 export const MAX_RESEARCH_PROMPT_CHARS = 30_000;
 const MAX_THUMB_PROMPT_CHARS = 400;
 const SCRIPT_SUMMARY_CHARS = 600;
+// YouTube's limit
+const MAX_DESCRIPTION_CHARS = 5_000;
 
 // Research notes of a build, cut to the prompt limit
 export async function readResearchNotes(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<string> {
@@ -821,6 +825,29 @@ export async function buildSceneAssets(
   return ok({ no: input.no, pending: clip.data.pending });
 }
 
+// Add the chapter times, cutting the model's text so that the whole fits YouTube's limit
+async function withChapterTimes(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+  description: string,
+  titles: string[],
+  scenes: RawScene[],
+): Promise<string> {
+  const chapters = await Promise.all(
+    titles.map(async (title, index) => {
+      const durations = await Promise.all(
+        scenes
+          .filter((s) => s.chapter === index + 1)
+          .map((s) => narrationDurationSec(deps, sceneAssetKey(input.channelId, input.videoId, s, "tts"), s.estSeconds)),
+      );
+      return { title: title.replace(/\s+/g, " ").trim(), durationSec: durations.reduce((sum, sec) => sum + sec, 0) };
+    }),
+  );
+  const stamps = chapterStamps(chapters);
+  const block = stamps ? `\n\nChapters:\n${stamps}` : "";
+  return `${description.slice(0, Math.max(0, MAX_DESCRIPTION_CHARS - block.length))}${block}`.slice(0, MAX_DESCRIPTION_CHARS);
+}
+
 // Step 6: generate YouTube metadata and thumbnail image
 export async function buildFinalize(
   deps: BuildDeps,
@@ -839,12 +866,13 @@ export async function buildFinalize(
   const loaded = await loadChannelAndPitch(deps, input, ctx);
   if (!loaded.ok) return loaded;
   const { channel, pitch } = loaded.data;
-  const script = await getJson<{ hook: string; body: string }>(
+  const script = await getJson<{ hook: string; body: string; chapters?: Array<{ title: string }> }>(
     deps.s3,
     deps.assetsBucket,
     workKey(input.channelId, input.videoId, "script.json"),
   );
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
+  const chapterTitles = script.chapters?.map((c) => c.title) ?? [];
   const feedback = await loadReviewFeedback(deps, input, ["metadata", "thumbnail"]);
   const metaRes = await metaProviders.chat.complete({
     model: metaSetting.model,
@@ -852,10 +880,11 @@ export async function buildFinalize(
     task: "metadata",
     messages: buildMetadataPrompt({
       title: pitch.title ?? "Untitled",
-      scriptSummary: `${`${script.hook} ${script.body}`.slice(0, SCRIPT_SUMMARY_CHARS)}${
-        feedback.length > 0 ? `\nOwner feedback: ${feedback.join(" | ")}` : ""
-      }`,
-      chapters: scenes.map((sc) => sc.overlayText).filter(Boolean),
+      scriptSummary: `${script.hook} ${script.body}`.slice(0, SCRIPT_SUMMARY_CHARS),
+      chapters: chapterTitles,
+      titleRules: channel.bible?.titleRules,
+      thumbnailRules: channel.bible?.thumbnailRules,
+      ownerFeedback: feedback,
     }),
     json: true,
   });
@@ -876,7 +905,7 @@ export async function buildFinalize(
 
   const pkg: VideoPackage = {
     title: parsed.data.title,
-    description: parsed.data.description,
+    description: await withChapterTimes(deps, input, parsed.data.description, chapterTitles, scenes),
     tags: parsed.data.tags,
     thumbKey,
     thumbText: parsed.data.thumbText,
@@ -954,6 +983,21 @@ export async function buildCheckArtifacts(
 export const MP3_BITRATE_BPS = 128_000;
 const RENDER_JOB_TTL_SECONDS = 24 * 60 * 60;
 
+// Narration length estimated from the MP3 object size; the fallback when the object is absent or empty
+async function narrationDurationSec(deps: Pick<BuildDeps, "s3" | "assetsBucket">, audioKey: string, fallback: number): Promise<number> {
+  try {
+    const head = await deps.s3.send(new HeadObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
+    const bytes = head.ContentLength;
+    if (typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0) {
+      return Math.max(1, Number(((bytes * 8) / MP3_BITRATE_BPS).toFixed(3)));
+    }
+  } catch (error) {
+    const e = error as Error | object | null | undefined;
+    if (!isS3NotFound(e) && !isS3Forbidden(e)) throw error;
+  }
+  return fallback;
+}
+
 // Step 7: load manifest inputs from scenes.json with duration derived from narration MP3 size
 export async function buildLoadManifestInputs(
   deps: BuildDeps,
@@ -963,17 +1007,7 @@ export async function buildLoadManifestInputs(
   const resolved = await Promise.all(
     scenes.map(async (s): Promise<ManifestSceneInput> => {
       const audioKey = sceneAssetKey(input.channelId, input.videoId, s, "tts");
-      let durationSec = s.estSeconds;
-      try {
-        const head = await deps.s3.send(new HeadObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
-        const bytes = head.ContentLength;
-        if (typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0) {
-          durationSec = Math.max(1, Number(((bytes * 8) / MP3_BITRATE_BPS).toFixed(3)));
-        }
-      } catch (error) {
-        const e = error as Error | object | null | undefined;
-        if (!isS3NotFound(e) && !isS3Forbidden(e)) throw error;
-      }
+      const durationSec = await narrationDurationSec(deps, audioKey, s.estSeconds);
       return {
         no: s.no,
         ...(s.visual === "video"

@@ -3,13 +3,14 @@ import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Code under test
-import { resetCostCapCache } from "@vf/production/infrastructure/build/build.ops";
+import { buildFinalize, resetCostCapCache } from "@vf/production/infrastructure/build/build.ops";
 import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { buildStateMachineDefinition } from "@vf/production/infra/workflow.infrastructure";
 import { stepPlanScenes } from "@vf/production/application/steps/planScenes.step";
 import { stepScript } from "@vf/production/application/steps/script.step";
 import { mentionedTopics, validateScript } from "@vf/production/domain/video.domain";
+import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { ok, type Invoker, type RequestContext } from "@vf/shared";
 
 // Shared fixtures
@@ -565,5 +566,61 @@ describe("pictures per chapter", () => {
       Choices: [{ Variable: "$.plan.pending", BooleanEquals: true, Next: "PlanScenes" }],
       Default: "ListScenes",
     });
+  });
+});
+
+// A finished build whose narration lasts `seconds` per scene, one list per chapter (16000 bytes per second)
+function finalizeWorld(seconds: number[][], options: BuildWorldOptions & { description?: string } = {}) {
+  const scenes = seconds
+    .flatMap((list, c) => list.map((sec) => ({ chapter: c + 1, sec })))
+    .map(({ chapter, sec }, i) => ({ no: i + 1, chapter, speech: `s${i}`, visual: "image" as const, visualPrompt: `p${i}`, overlayText: "OVERLAY", estSeconds: 1, sec }));
+  const audio = scenes.map((sc) => [sceneAssetKey(CHANNEL, VIDEO, sc, "tts"), Buffer.alloc(sc.sec * 16_000)]);
+  const saved = { hook: "h", body: "b", chapters: seconds.map((_, i) => ({ title: `Part ${i + 1}`, text: "t" })) };
+  const w = makeBuildWorld({
+    bible,
+    chat: () => JSON.stringify({ title: "T", description: options.description ?? "D", tags: [], thumbText: "BIG" }),
+    ...options,
+    s3: { [`${WORK}/script.json`]: JSON.stringify(saved), [`${WORK}/scenes.json`]: JSON.stringify(scenes), ...options.s3 },
+  });
+  for (const [key, body] of audio) w.s3Objects.set(key as string, body as Buffer);
+  return w;
+}
+
+async function finalizedDescription(w: ReturnType<typeof makeBuildWorld>): Promise<string> {
+  const res = await buildFinalize(w.deps, input, ctx);
+  assert.ok(res.ok);
+  const update = w.updates.find((u) => u.values[":pkg"]);
+  return (update!.values[":pkg"] as { description: string }).description;
+}
+
+describe("chapter times and packaging rules", () => {
+  beforeEach(() => resetCostCapCache());
+
+  it("description gets chapter times", async () => {
+    const description = await finalizedDescription(finalizeWorld([[40, 30], [65], [20]]));
+    assert.equal(description, "D\n\nChapters:\n0:00 Part 1\n1:10 Part 2\n2:15 Part 3");
+  });
+
+  it("two chapters get no chapter list", async () => {
+    assert.equal(await finalizedDescription(finalizeWorld([[70], [70]])), "D");
+  });
+
+  it("a long description is cut so that the chapter list fits in 5000 characters", async () => {
+    const description = await finalizedDescription(finalizeWorld([[20], [20], [20]], { description: "x".repeat(6_000) }));
+    assert.equal(description.length, 5_000);
+    assert.ok(description.endsWith("\n\nChapters:\n0:00 Part 1\n0:20 Part 2\n0:40 Part 3"));
+  });
+
+  it("metadata prompt carries title and thumbnail rules", async () => {
+    const w = finalizeWorld([[20], [20], [20]], {
+      bible: { ...bible, titleRules: ["P_TITLERULE"], thumbnailRules: ["P_THUMBRULE"] },
+      reviewComments: [{ scope: "metadata", text: "P_COMMENT", at: 1 }],
+    });
+    await finalizedDescription(w);
+    const user = w.prompts[0]!.messages[1]!.content;
+    assert.ok(user.includes("P_TITLERULE") && user.includes("P_THUMBRULE"));
+    assert.match(user, /Chapters:\n<<<UNTRUSTED\nPart 1\nPart 2\nPart 3\nUNTRUSTED>>>/);
+    assert.match(user, /Owner feedback:\n<<<UNTRUSTED\nP_COMMENT\nUNTRUSTED>>>/);
+    assert.ok(!user.includes("OVERLAY"));
   });
 });
