@@ -35,7 +35,9 @@ import {
   rejectVideo,
   setExecutionArn,
   setPackageVideo,
+  restoreThumbnail,
   setPreparingForRetry,
+  updateVideoPackage,
   updateVideoStatus,
 } from "@vf/production/infrastructure/video/write.repository";
 import {
@@ -56,15 +58,28 @@ import {
   startWorkflow,
   type BuildDeps,
 } from "@vf/production/infrastructure/build/build.ops";
+import { answerVideoChat, buildChatThumbnail } from "@vf/production/infrastructure/build/chat.ops";
 import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { getScript, saveScript } from "@vf/production/infrastructure/build/scriptEdit.ops";
+import { getChatMessage, getVideoChat } from "@vf/production/infrastructure/videoChat/read.repository";
+import {
+  addChatMessage,
+  claimChatTurn,
+  endChatTurn,
+  markChatMessage,
+  saveChatReply,
+  startChatTurn,
+  type TurnKey,
+} from "@vf/production/infrastructure/videoChat/write.repository";
 import { getFleetStatus } from "@vf/production/infrastructure/fleet/fleet.ops";
 import { archiveVideo, createDriveSecretReader, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
 
 const sqs = new SQSClient({});
 const renderJobTable = process.env[EnvKey.RenderJobTableName] ?? "";
 const renderQueueUrl = process.env[EnvKey.RenderQueueUrl] ?? "";
+
+const videoChatTable = process.env[EnvKey.VideoChatTableName] ?? "";
 
 const ssm = new SSMClient({});
 const stage = requireStage(process.env[EnvKey.Stage]);
@@ -123,7 +138,7 @@ export const handler = createLayerHandler({
       deps.doc,
       deps.videoTable,
       deps.stateMachineArn,
-      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number },
+      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number; rerender?: boolean },
     ),
   "videoRepo.markQueuedFailed": (payload) =>
     markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),
@@ -153,14 +168,14 @@ export const handler = createLayerHandler({
   "build.saveScenes": (payload, ctx) =>
     buildSaveScenes(depsFor(ctx), payload as { channelId: string; videoId: string; scenes: RawScene[] }),
   "script.get": (payload, ctx) => getScript(depsFor(ctx), payload as { id: string }, ctx),
-  "script.save": (payload, ctx) => saveScript(depsFor(ctx), payload as SaveScriptRequest & { id: string }, ctx),
+  "script.save": (payload, ctx) => saveScript(depsFor(ctx), payload as SaveScriptRequest & { id: string; chat?: "apply" | "undo" }, ctx),
   "build.scriptApproval": (payload) => readScriptApproval(deps, payload as { channelId: string; videoId: string }),
   "videoRepo.approveScriptRevision": (payload) =>
     approveScriptRevision(deps.doc, deps.videoTable, payload as { channelId: string; id: string; revision: number; expectedAttempt?: number }),
   "build.listScenes": (payload) => buildListScenes(deps, payload as { channelId: string; videoId: string }),
   "build.sceneAssets": (payload, ctx) =>
     buildSceneAssets(depsFor(ctx), payload as { channelId: string; videoId: string; no: number }, ctx),
-  "build.finalize": (payload, ctx) => buildFinalize(depsFor(ctx), payload as { channelId: string; videoId: string }, ctx),
+  "build.finalize": (payload, ctx) => buildFinalize(depsFor(ctx), payload as { channelId: string; videoId: string; revise?: boolean }, ctx),
   "build.loadManifestInputs": (payload, ctx) => buildLoadManifestInputs(depsFor(ctx), payload as { channelId: string; videoId: string }),
   "build.saveManifest": (payload, ctx) =>
     buildSaveManifest(depsFor(ctx), payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),
@@ -187,5 +202,22 @@ export const handler = createLayerHandler({
     rejectVideo(deps.doc, deps.doc, deps.videoTable, payload as { id: string; timestamp: number; reason?: string }, ctx),
   "videoRepo.markPublished": (payload, ctx) =>
     markVideoPublished(deps.doc, deps.doc, deps.videoTable, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
+  "videoRepo.updatePackage": (payload) =>
+    updateVideoPackage(deps.doc, deps.videoTable, payload as Parameters<typeof updateVideoPackage>[2]),
+  "videoRepo.restoreThumbnail": (payload) =>
+    restoreThumbnail(deps.doc, deps.doc, deps.videoTable, payload as { channelId: string; id: string; timestamp: number }),
+  "videoChat.get": (payload, ctx) => getVideoChat(deps.doc, deps.videoTable, videoChatTable, (payload as { id: string }).id, ctx),
+  "videoChat.getMessage": (payload) => getChatMessage(deps.doc, videoChatTable, payload as { id: string; messageId: string }),
+  "videoChat.start": (payload) => startChatTurn(deps.doc, deps.videoTable, payload as TurnKey),
+  "videoChat.claim": (payload) => claimChatTurn(deps.doc, deps.videoTable, payload as TurnKey),
+  "videoChat.end": (payload) => endChatTurn(deps.doc, deps.videoTable, payload as TurnKey),
+  "videoChat.add": (payload) => addChatMessage(deps.doc, videoChatTable, payload as Parameters<typeof addChatMessage>[2]),
+  "videoChat.reply": (payload) =>
+    saveChatReply(deps.doc, deps.videoTable, videoChatTable, payload as Parameters<typeof saveChatReply>[3]),
+  "videoChat.mark": (payload) =>
+    markChatMessage(deps.doc, videoChatTable, payload as { id: string; messageId: string; mark: "appliedAt" | "revertedAt" }),
+  "build.answerChat": (payload, ctx) => answerVideoChat(depsFor(ctx), payload as Parameters<typeof answerVideoChat>[1], ctx),
+  "build.chatThumbnail": (payload, ctx) =>
+    buildChatThumbnail(depsFor(ctx), payload as { channelId: string; videoId: string; note: string }, ctx),
   "drive.archiveVideo": (payload) => archiveVideo(driveDeps, payload as { channelId: string; videoId: string }),
 });

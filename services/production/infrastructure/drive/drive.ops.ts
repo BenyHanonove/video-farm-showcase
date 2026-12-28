@@ -119,10 +119,11 @@ interface ArchiveFile {
 }
 
 // Files of one video in upload order: the video first, so its link is saved as early as possible
-async function listArchiveFiles(deps: DriveDeps, channelId: string, videoId: string): Promise<ArchiveFile[]> {
+async function listArchiveFiles(deps: DriveDeps, video: VideoRecordContract): Promise<ArchiveFile[]> {
+  const { channelId, id: videoId } = video;
   const files: ArchiveFile[] = [
     { name: FINAL_NAME, key: finalVideoKey(channelId, videoId) },
-    { name: "thumb.png", key: thumbKey(channelId, videoId) },
+    { name: "thumb.png", key: video.package?.thumbKey ?? thumbKey(channelId, videoId) },
     { name: "script.json", key: workKey(channelId, videoId, "script.json") },
   ];
   const scenesKey = workKey(channelId, videoId, "scenes.json");
@@ -222,7 +223,7 @@ async function uploadFile(deps: DriveDeps, run: UploadRun, file: ArchiveFile, so
 async function uploadChanges(deps: DriveDeps, credentials: DriveCredentials, video: VideoRecordContract, lease: number): Promise<LayerResponse<{ pending: boolean }>> {
   const now = deps.now ?? Date.now;
   const deadline = now() + CALL_BUDGET_MS;
-  const files = await listArchiveFiles(deps, video.channelId, video.id);
+  const files = await listArchiveFiles(deps, video);
   if (!(await headSource(deps, finalVideoKey(video.channelId, video.id)))) return err("Conflict", "Video has no rendered file");
 
   const drive = createDriveClient(deps.fetch, credentials, sleepOf(deps));

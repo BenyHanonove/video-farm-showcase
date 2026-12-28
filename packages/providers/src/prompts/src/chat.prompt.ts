@@ -48,7 +48,7 @@ Return JSON { "reply": string, "changes": object }.
 "reply": your answer to the owner's new message, at most 1500 chars, in plain words without markdown. Answer directly and honestly, and say so when you do not know. When you propose changes, say in one or two sentences what would change and why. The owner applies a change with a button, so never say that something was already changed.
 "changes": the new values by field name. Every value is a string with the complete new text of that field. Use {} when the owner only asks a question. When a request is unclear, use {} and ask one short question in "reply".
 Fields you can change:
-${fields}
+${fields || "(none in its current state)"}
 You cannot change anything else. When the owner asks for something else, say so in "reply" and leave it out of "changes".
 Change only what the owner asked for. Leave out every other field, and inside a field you change keep the rest word for word.
 Start from the current values, unless the owner refers to an earlier proposal that was not applied: then start from that proposal.

@@ -388,3 +388,54 @@ describe("script routes", () => {
     assert.equal(await send("PUT", "", { scenes, timestamp: 1000 }), 200);
   });
 });
+
+describe("video chat and rerender routes", () => {
+  const MESSAGE_ID = "01J00000000000000000000004";
+  const base = `/videos/${VALID_VIDEO_ID}`;
+  const message = { id: MESSAGE_ID, role: "owner", target: "script", text: "Hi", createdAt: 1 };
+  const send = async (method: string, path: string, reply: LayerResponse<object>, body?: object) => {
+    const calls: Array<{ op: string; payload: JsonValue }> = [];
+    const invoker: Invoker = {
+      async call(_t, op, payload) {
+        calls.push({ op, payload: payload as JsonValue });
+        return reply as never;
+      },
+    };
+    const res = await createProductionApiHandler(invoker, "dev")(makeEvent(method, `${base}${path}`, { claims: adminClaims, ...(body ? { body } : {}) }));
+    return { status: res.statusCode, calls };
+  };
+
+  it("forwards each route to its operation", async () => {
+    const id = VALID_VIDEO_ID;
+    assert.deepEqual(await send("GET", "/chat", ok({ items: [message], pending: false })), { status: 200, calls: [{ op: "production.query.getChat", payload: { id } }] });
+    assert.deepEqual(await send("POST", "/chat", ok(message), { text: " Hi ", target: "script" }), {
+      status: 202, calls: [{ op: "production.command.sendChat", payload: { text: "Hi", target: "script", id } }],
+    });
+    for (const [action, pending, status] of [["apply", false, 200], ["apply", true, 202], ["undo", false, 200]] as const) {
+      assert.deepEqual(await send("POST", `/chat/${MESSAGE_ID}/${action}`, ok({ message, pending })), {
+        status, calls: [{ op: `production.command.${action}Chat`, payload: { id, messageId: MESSAGE_ID } }],
+      });
+    }
+    assert.deepEqual(await send("POST", "/rerender", ok({ started: true }), { timestamp: 1000 }), {
+      status: 202, calls: [{ op: "production.command.rerender", payload: { id, timestamp: 1000 } }],
+    });
+  });
+
+  it("rejects bad input and passes conflicts on", async () => {
+    for (const body of [{ text: "Hi" }, { text: "Hi", target: "pitch" }, { text: " ", target: "video" }]) {
+      assert.deepEqual(await send("POST", "/chat", ok(message), body), { status: 400, calls: [] });
+    }
+    assert.equal((await send("POST", "/chat/bad/apply", ok({}))).status, 400);
+    assert.equal((await send("POST", "/rerender", ok({}), {})).status, 400);
+    assert.equal((await send("POST", `/chat/${MESSAGE_ID}/undo`, err("Conflict", "changed"))).status, 409);
+  });
+
+  it("forwards the chat jobs", async () => {
+    const ops: string[] = [];
+    const handler = createProductionApiHandler({ async call(_t, op) { ops.push(op); return ok({}) as never; } }, "dev");
+    for (const op of ["production.job.chat", "production.job.chatThumbnail"]) {
+      await handler({ source: "vf.production", "detail-type": "production.job.requested", detail: { op, payload: { id: VALID_VIDEO_ID }, ctx: { requestId: "r1", ownerId: "o1", stage: "dev" } } } as never);
+    }
+    assert.deepEqual(ops, ["production.job.chat", "production.job.chatThumbnail"]);
+  });
+});

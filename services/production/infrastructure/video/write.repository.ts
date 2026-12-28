@@ -189,15 +189,15 @@ export async function setPreparingForRetry(
   writeClient: DynamoWriteClient,
   tableName: string,
   stateMachineArn: string,
-  input: { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number },
+  input: { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number; rerender?: boolean },
 ): Promise<LayerResponse<{ ok: boolean }>> {
   const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
     to: "preparing",
-    from: ["failed", "changes_requested", "awaiting_script_approval"],
+    from: input.rerender ? ["awaiting_approval"] : ["failed", "changes_requested", "awaiting_script_approval"],
     expectedAttempt: input.expectedAttempt,
     ...(input.expectedTimestamp !== undefined ? { expectedTimestamp: input.expectedTimestamp } : {}),
     lastEditor: "api",
-    set: ["executionArn = :arn", "attempt = :attempt", ...(input.approvedRevision !== undefined ? ["approvedRevision = :rev"] : [])],
+    set: ["executionArn = :arn", "attempt = :attempt", ...(input.approvedRevision !== undefined ? ["approvedRevision = :rev"] : []), ...(input.rerender ? ["rerenderRevision = :rev"] : [])],
     remove: ["failure"],
     values: {
       ":arn": executionArnOf(stateMachineArn, input.id, input.attempt),
@@ -364,6 +364,53 @@ export async function markVideoPublished(
   return ok(toVideoDto(res.data as VideoRecord));
 }
 
+// Change the YouTube texts of a video in review
+export async function updateVideoPackage(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  input: { channelId: string; id: string; timestamp: number; title?: string; description?: string; tags?: string[] },
+): Promise<LayerResponse<{ timestamp: number }>> {
+  const changes = (["title", "description", "tags"] as const).flatMap((name) => {
+    const value = input[name];
+    return value === undefined ? [] : [{ name, value }];
+  });
+  const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
+    to: "awaiting_approval",
+    from: ["awaiting_approval"],
+    expectedTimestamp: input.timestamp,
+    lastEditor: "api",
+    set: changes.map(({ name }) => `#pkg.#${name} = :${name}`),
+    names: { "#pkg": "package", ...Object.fromEntries(changes.map(({ name }) => [`#${name}`, name])) },
+    values: Object.fromEntries(changes.map(({ name, value }) => [`:${name}`, value])),
+  });
+  return res.ok ? ok({ timestamp: res.data.timestamp }) : res;
+}
+
+// Put back the picture the last chat thumbnail replaced
+export async function restoreThumbnail(
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
+  tableName: string,
+  input: { channelId: string; id: string; timestamp: number },
+): Promise<LayerResponse<{ timestamp: number }>> {
+  const found = await getVideoRecordByKey(readClient, tableName, input.channelId, input.id);
+  if (!found.ok) return found;
+  const history = found.data?.thumbHistory ?? [];
+  const last = history.at(-1);
+  if (!last || found.data?.timestamp !== input.timestamp) return err("Conflict", "The previous thumbnail is not available");
+  const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
+    to: "awaiting_approval",
+    from: ["awaiting_approval"],
+    expectedTimestamp: input.timestamp,
+    lastEditor: "api",
+    set: ["#pkg.thumbKey = :key", ...(last.thumbNote ? ["#pkg.thumbNote = :note"] : [])],
+    remove: [`thumbHistory[${history.length - 1}]`, ...(last.thumbNote ? [] : ["#pkg.thumbNote"])],
+    names: { "#pkg": "package" },
+    values: { ":key": last.thumbKey, ...(last.thumbNote ? { ":note": last.thumbNote } : {}) },
+  });
+  return res.ok ? ok({ timestamp: res.data.timestamp }) : res;
+}
+
 // Record the verified rendered file on the package (only when a package exists)
 export async function setPackageVideo(
   writeClient: DynamoWriteClient,
@@ -375,7 +422,7 @@ export async function setPackageVideo(
     { channelId: input.channelId, id: input.id },
     {
       ConditionExpression: "attribute_exists(#pkg)",
-      UpdateExpression: "SET #pkg.videoKey = :vk",
+      UpdateExpression: "SET #pkg.videoKey = :vk REMOVE needsRender",
       ExpressionAttributeNames: { "#pkg": "package" },
       ExpressionAttributeValues: { ":vk": input.videoKey },
     },

@@ -1017,12 +1017,47 @@ async function approvedPicture(
   }
 }
 
+// The chapter list as withChapterTimes writes it
+const CHAPTER_BLOCK = /\n\nChapters:\n(\d+:\d{2} [^\n]*(?:\n\d+:\d{2} [^\n]*)*)/;
+
+// A rerender keeps the package the owner reviewed; only the chapter times follow the new narration. Undefined when a new one is due
+async function keepPackage(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<LayerResponse<string | undefined>> {
+  const key = { channelId: input.channelId, id: input.videoId };
+  const video = await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get(key);
+  if (!video.ok) return video;
+  const pkg = video.data?.package;
+  if (!pkg || video.data?.rerenderRevision !== scriptRevision(video.data?.reviewComments ?? [])) return ok(undefined);
+
+  const block = pkg.description.match(CHAPTER_BLOCK);
+  if (!block) return ok(pkg.thumbKey);
+  const read = <T>(file: WorkFile) => getJson<T>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, file));
+  const script = await read<{ chapters?: Array<{ title: string }> }>("script.json");
+  const titles = script.chapters?.map((c) => c.title) ?? [];
+  // The owner may have renamed the chapters in the description
+  const shown = block[1]!.split("\n").map((line) => line.replace(/^\S+ /, ""));
+  const renewed = await chapterBlock(deps, input, shown.length === titles.length ? shown : titles, await read<RawScene[]>("scenes.json"));
+  const description = pkg.description.replace(CHAPTER_BLOCK, () => renewed).slice(0, MAX_DESCRIPTION_CHARS);
+  if (description === pkg.description) return ok(pkg.thumbKey);
+  const updated = await new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema).update(key, {
+    UpdateExpression: "SET #pkg.description = :d",
+    ExpressionAttributeNames: { "#pkg": "package" },
+    ExpressionAttributeValues: { ":d": description },
+  });
+  return updated.ok ? ok(pkg.thumbKey) : updated;
+}
+
 // Step 6: generate YouTube metadata, and the thumbnail unless the pitch picture is used
 export async function buildFinalize(
   deps: BuildDeps,
-  input: { channelId: string; videoId: string },
+  // `revise`: the owner's comment asks for a new package
+  input: { channelId: string; videoId: string; revise?: boolean },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ thumbKey: string }>> {
+  if (!input.revise) {
+    const kept = await keepPackage(deps, input);
+    if (!kept.ok) return kept;
+    if (kept.data) return ok({ thumbKey: kept.data });
+  }
   const metaPrep = await prepareStep(deps, input.channelId, "metadata");
   if (!metaPrep.ok) return metaPrep;
   const { setting: metaSetting, providers: metaProviders } = metaPrep.data;
@@ -1082,7 +1117,14 @@ export async function buildFinalize(
   const thumbKey = thumbObjectKey(input.channelId, input.videoId);
   await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: image, ContentType: imageContentType(image) }));
 
+  // A revision changes no frame, so the rendered file stays on the package
+  const current = input.revise
+    ? await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get({ channelId: input.channelId, id: input.videoId })
+    : ok(null);
+  if (!current.ok) return current;
+  const videoKey = current.data?.package?.videoKey;
   const pkg: VideoPackage = {
+    ...(videoKey ? { videoKey } : {}),
     title: parsed.data.title,
     description: await withChapterTimes(deps, input, parsed.data.description, chapterTitles, scenes),
     tags: parsed.data.tags,
@@ -1156,8 +1198,12 @@ export async function buildCheckArtifacts(
   switch (step) {
     case "finalize":
       return ok({ present: await allExist(assetKeys) });
-    case "manifest":
-      return ok({ present: await allExist([...assetKeys, thumbObjectKey(channelId, videoId)]) });
+    case "manifest": {
+      const video = await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get({ channelId, id: videoId });
+      if (!video.ok) return video;
+      const thumb = video.data?.package?.thumbKey ?? thumbObjectKey(channelId, videoId);
+      return ok({ present: await allExist([...assetKeys, thumb]) });
+    }
     case "render": {
       const manifest = await read<{ scenes: ManifestSceneInput[] }>("manifest.json");
       const used = manifest?.scenes.flatMap((sc) => [sc.visual === "video" ? sc.clipKey : sc.imageKey, sc.audioKey]);

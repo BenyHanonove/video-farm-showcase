@@ -34,6 +34,7 @@ export enum EnvKey {
   PitchTableName = "PITCH_TABLE_NAME",
   PitchChatTableName = "PITCH_CHAT_TABLE_NAME",
   VideoTableName = "VIDEO_TABLE_NAME",
+  VideoChatTableName = "VIDEO_CHAT_TABLE_NAME",
   YoutubeLinkTableName = "YOUTUBE_LINK_TABLE_NAME",
   OAuthStateTableName = "OAUTH_STATE_TABLE_NAME",
   ChannelMetricTableName = "CHANNEL_METRIC_TABLE_NAME",

@@ -71,8 +71,8 @@ export function chatReply(
   return Object.keys(proposal).length > 0 ? { text, proposal, before } : { text };
 }
 
-// Values to write for an apply or undo click. A target that already has them is written again: an earlier try
-// may have stopped before marking the message, and the write is what proves that this read was not stale
+// Values to write for an apply or undo click. Fields that already have them are written again: an earlier try
+// may have stopped halfway, and the write is what proves that this read was not stale
 export function planChatChange(
   message: Pick<ChatMessageRecord, "proposal" | "before" | "appliedAt" | "revertedAt">,
   action: "apply" | "undo",
@@ -85,7 +85,9 @@ export function planChatChange(
   if (action === "undo" && message.revertedAt) return err("Conflict", "This change was already undone");
 
   const [from, to] = action === "apply" ? [before, proposal] : [proposal, before];
-  const holds = (values: Record<string, string>) =>
-    Object.entries(values).every(([name, value]) => Object.hasOwn(fields, name) && fields[name]?.current === value);
-  return holds(from) || holds(to) ? ok(to) : err("Conflict", "The text changed after this proposal");
+  const known = Object.keys(to).every((name) => {
+    const current = Object.hasOwn(fields, name) ? fields[name]?.current : undefined;
+    return current !== undefined && (current === from[name] || current === to[name]);
+  });
+  return known ? ok(to) : err("Conflict", "The text changed after this proposal");
 }

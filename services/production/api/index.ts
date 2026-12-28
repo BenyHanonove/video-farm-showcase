@@ -80,7 +80,12 @@ function isHttpEvent(
 }
 
 // Background jobs the API Lambda may run when EventBridge delivers production.job.requested
-const ALLOWED_JOB_OPS: ReadonlySet<string> = new Set(["production.job.reviseMetadata", "production.job.archive"]);
+const ALLOWED_JOB_OPS: ReadonlySet<string> = new Set([
+  "production.job.reviseMetadata",
+  "production.job.archive",
+  "production.job.chat",
+  "production.job.chatThumbnail",
+]);
 
 const createProductionHttpHandler = createHttpRouter({
   routes: productionRoutes,

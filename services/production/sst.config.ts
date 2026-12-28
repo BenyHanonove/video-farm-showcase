@@ -72,7 +72,7 @@ export default $config({
     const pitchTableArn = await param(`/vf/${stage}/pitches/tables/pitch/arn`);
     const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
-    const { videoTable } = createProductionTables(stage, isLive);
+    const { videoTable, videoChatTable } = createProductionTables(stage, isLive);
     const stateMachineArn = buildStateMachineArn(
       region,
       accountId,
@@ -89,6 +89,7 @@ export default $config({
     const { apiFn } = createProductionLayers(
       stage,
       videoTable,
+      videoChatTable,
       {
         channelTableName,
         channelTableArn,

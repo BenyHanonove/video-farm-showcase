@@ -18,6 +18,7 @@ export async function runReviseMetadataJob(
   const finalized = await invoker.call("infrastructure", "build.finalize", {
     channelId: input.channelId,
     videoId: input.videoId,
+    revise: true,
   }, ctx);
   if (finalized.ok) {
     const restored = await invoker.call("infrastructure", "videoRepo.updateStatus", {
