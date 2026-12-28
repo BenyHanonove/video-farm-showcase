@@ -1,14 +1,20 @@
 // Shared types
 import type { Invoker, LayerRegistry, Visuals } from "@vf/shared";
 
+// Script contract
+import type { SaveScriptRequest } from "@vf/production/domain/production.contract";
+
 // Command handlers
 import { startBuildCommand } from "@vf/production/application/commands/build/build.start";
 import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
+import { approveScriptCommand } from "@vf/production/application/commands/video/video.approveScript";
 import { archiveVideoCommand } from "@vf/production/application/commands/video/video.archive";
 import { markPublishedCommand } from "@vf/production/application/commands/video/video.publish";
 import { rejectVideoCommand } from "@vf/production/application/commands/video/video.reject";
 import { requestChangesCommand } from "@vf/production/application/commands/video/video.requestChanges";
 import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
+import { rewriteScriptCommand } from "@vf/production/application/commands/video/video.rewriteScript";
+import { saveScriptCommand } from "@vf/production/application/commands/video/video.saveScript";
 
 // Register all production command handlers
 export function productionCommands(invoker: Invoker): LayerRegistry {
@@ -26,6 +32,12 @@ export function productionCommands(invoker: Invoker): LayerRegistry {
         payload as { id: string; text: string; scope: "metadata" | "thumbnail" | "rebuild"; timestamp: number },
         ctx,
       ),
+    "production.command.saveScript": (payload, ctx) =>
+      saveScriptCommand(invoker, payload as SaveScriptRequest & { id: string }, ctx),
+    "production.command.approveScript": (payload, ctx) =>
+      approveScriptCommand(invoker, payload as { id: string; timestamp: number }, ctx),
+    "production.command.rewriteScript": (payload, ctx) =>
+      rewriteScriptCommand(invoker, payload as { id: string; comment: string; timestamp: number }, ctx),
     "production.command.reject": (payload, ctx) =>
       rejectVideoCommand(invoker, payload as { id: string; timestamp: number; reason?: string }, ctx),
     "production.command.markPublished": (payload, ctx) =>

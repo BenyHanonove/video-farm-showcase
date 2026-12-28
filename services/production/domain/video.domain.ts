@@ -186,6 +186,8 @@ export interface RawScene {
   overlayText: string;
   visual: SceneVisual;
   visualPrompt: string;
+  // The picture's own text inside the assembled visualPrompt (absent on older builds)
+  picture?: string;
   // Camera move the scene plan suggested for a still picture
   motion?: Motion;
   // Short silence before the narration, ahead of a reveal
@@ -246,6 +248,7 @@ export function planScenes(input: {
         visual,
         startSec,
         endSec: startSec + estSeconds + (scene.pause ? PAUSE_SEC : 0),
+        picture: scene.visualPrompt,
         visualPrompt: [
           input.basePrompt,
           scene.visualPrompt,

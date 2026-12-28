@@ -12,6 +12,10 @@ import { videoChangesPostRoute } from "@vf/production/api/routes/src/videoChange
 import { videoMarkPublishedPostRoute } from "@vf/production/api/routes/src/videoMarkPublished.post";
 import { videoRejectPostRoute } from "@vf/production/api/routes/src/videoReject.post";
 import { videoRetryPostRoute } from "@vf/production/api/routes/src/videoRetry.post";
+import { videoScriptGetRoute } from "@vf/production/api/routes/src/videoScript.get";
+import { videoScriptPutRoute } from "@vf/production/api/routes/src/videoScript.put";
+import { videoScriptApprovePostRoute } from "@vf/production/api/routes/src/videoScriptApprove.post";
+import { videoScriptRewritePostRoute } from "@vf/production/api/routes/src/videoScriptRewrite.post";
 import { videosGetRoute } from "@vf/production/api/routes/src/videos.get";
 
 // Ordered list of all HTTP routes for the production service
@@ -26,5 +30,9 @@ export const productionRoutes: readonly RouteDefinition[] = [
   videoRejectPostRoute,
   videoMarkPublishedPostRoute,
   videoArchivePostRoute,
+  videoScriptGetRoute,
+  videoScriptPutRoute,
+  videoScriptApprovePostRoute,
+  videoScriptRewritePostRoute,
   videoGetRoute,
 ];

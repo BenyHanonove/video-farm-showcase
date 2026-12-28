@@ -11,6 +11,8 @@ import { approveVideoCommand } from "@vf/production/application/commands/video/v
 import { markPublishedCommand } from "@vf/production/application/commands/video/video.publish";
 import { rejectVideoCommand } from "@vf/production/application/commands/video/video.reject";
 import { runReviseMetadataJob } from "@vf/production/application/jobs/video/video.reviseMetadata.job";
+import { approveScriptCommand } from "@vf/production/application/commands/video/video.approveScript";
+import { rewriteScriptCommand } from "@vf/production/application/commands/video/video.rewriteScript";
 import { requestChangesCommand } from "@vf/production/application/commands/video/video.requestChanges";
 import { listVideos } from "@vf/production/infrastructure/video/read.repository";
 import { markQueuedFailed } from "@vf/production/infrastructure/video/write.repository";
@@ -108,6 +110,7 @@ describe("production review loop commands", () => {
         if (op === "videoRepo.addComment") {
           return ok({ id: "v1", channelId: "c1", pitchId: "p1", attempt: 2 }) as never;
         }
+        if (op === "build.checkArtifacts") return ok({ present: true }) as never;
         if (op === "workflow.start") {
           return ok({ executionArn: "arn:aws:states:exec:v1-3" }) as never;
         }
@@ -142,6 +145,7 @@ describe("production review loop commands", () => {
         if (op === "videoRepo.addComment") {
           return ok({ id: "v1", channelId: "c1", pitchId: "p1", attempt: 1 }) as never;
         }
+        if (op === "build.checkArtifacts") return ok({ present: true }) as never;
         if (op === "workflow.start") {
           return err("Upstream", "SFN start failed");
         }
@@ -152,7 +156,7 @@ describe("production review loop commands", () => {
     const res = await requestChangesCommand(invoker, { id: "v1", text: "redo", scope: "rebuild", timestamp: 10 }, ctx);
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.type, "Upstream");
-    assert.deepEqual(ops, ["videoRepo.getById", "build.loadContext", "videoRepo.addComment", "videoRepo.setPreparingForRetry", "workflow.start", "videoRepo.updateStatus"]);
+    assert.deepEqual(ops, ["videoRepo.getById", "build.loadContext", "videoRepo.addComment", "build.checkArtifacts", "videoRepo.setPreparingForRetry", "workflow.start", "videoRepo.updateStatus"]);
   });
 
   it("refuses a rebuild on a paused or archived channel before recording or starting anything", async () => {
@@ -242,5 +246,103 @@ describe("production review loop commands", () => {
       reason: "timeout",
     });
     assert.equal(failed.ok, true);
+  });
+});
+
+describe("script approval and rewrite", () => {
+  // A waiting script whose transition succeeds once per attempt; `fail` names the ops that answer with an error
+  function world(options: { status?: string; channel?: string; missing?: string[]; fail?: string[] } = {}) {
+    const calls: Array<{ op: string; payload: JsonObject }> = [];
+    let attempt = 1;
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        const p = payload as JsonObject;
+        calls.push({ op, payload: p });
+        if (options.fail?.includes(op)) return err("Upstream", `${op} down`);
+        const video = { id: "v1", channelId: "c1", pitchId: "v1", attempt: 1, visuals: "mixed", status: options.status ?? "awaiting_script_approval" };
+        if (op === "videoRepo.getById" || op === "videoRepo.addComment") return ok(video) as never;
+        if (op === "build.loadContext") return ok({ status: options.channel ?? "active", bibleStatus: "approved" }) as never;
+        if (op === "build.checkArtifacts") return ok({ present: !options.missing?.includes(String(p.step)) }) as never;
+        if (op === "videoRepo.setPreparingForRetry") {
+          if (p.expectedAttempt !== attempt) return err("Conflict", "Video is not in the expected state");
+          attempt = Number(p.attempt);
+        }
+        return ok({ ok: true }) as never;
+      },
+    };
+    const of = (op: string) => calls.filter((c) => c.op === op).map((c) => c.payload);
+    return { invoker, of };
+  }
+  const approve = (w: ReturnType<typeof world>) => approveScriptCommand(w.invoker, { id: "v1", timestamp: 10 }, ctx);
+  const rewrite = (w: ReturnType<typeof world>) => rewriteScriptCommand(w.invoker, { id: "v1", comment: "darker", timestamp: 10 }, ctx);
+
+  it("approving twice starts one execution, at the assets", async () => {
+    const w = world();
+    const [first, second] = [await approve(w), await approve(w)];
+    assert.equal(first.ok, true);
+    assert.ok(!second.ok && second.error.type === "Conflict");
+    assert.deepEqual(w.of("workflow.start"), [
+      { channelId: "c1", videoId: "v1", pitchId: "v1", ownerId: "owner-1", attempt: 2, visuals: "mixed", resumeFrom: "assets" },
+    ]);
+    assert.equal(w.of("videoRepo.setPreparingForRetry")[0]!.expectedTimestamp, 10);
+  });
+
+  it("neither approves nor rewrites while the build runs or when the video is finished", async () => {
+    for (const status of ["preparing", "awaiting_approval"]) {
+      for (const run of [approve, rewrite]) {
+        const w = world({ status });
+        const res = await run(w);
+        assert.ok(!res.ok && res.error.type === "Conflict");
+        assert.deepEqual([...w.of("workflow.start"), ...w.of("videoRepo.addComment")], []);
+      }
+    }
+  });
+
+  it("does not approve on a paused channel or without the script files", async () => {
+    const paused = await approve(world({ channel: "paused" }));
+    assert.ok(!paused.ok && paused.error.type === "Policy");
+    const w = world({ missing: ["assets"] });
+    const expired = await approve(w);
+    assert.ok(!expired.ok && expired.error.type === "Conflict" && /rewrite/i.test(expired.error.message));
+    assert.deepEqual(w.of("workflow.start"), []);
+  });
+
+  it("an approval that cannot start leaves the script waiting", async () => {
+    const w = world({ fail: ["workflow.start"] });
+    assert.equal((await approve(w)).ok, false);
+    assert.deepEqual(w.of("videoRepo.updateStatus"), [
+      { channelId: "c1", id: "v1", status: "awaiting_script_approval", from: ["preparing"], expectedAttempt: 2 },
+    ]);
+  });
+
+  it("a rewrite records a rebuild comment and resumes from the script, or starts over once the research expired", async () => {
+    const w = world();
+    assert.equal((await rewrite(w)).ok, true);
+    assert.deepEqual(w.of("videoRepo.addComment"), [{ id: "v1", text: "darker", scope: "rebuild", timestamp: 10 }]);
+    assert.equal(w.of("workflow.start")[0]!.resumeFrom, "script");
+    const expired = world({ missing: ["script"] });
+    assert.equal((await rewrite(expired)).ok, true);
+    assert.equal("resumeFrom" in expired.of("workflow.start")[0]!, false);
+  });
+
+  it("a rewrite that cannot start is failed at the script, so a retry does it", async () => {
+    const w = world({ fail: ["workflow.start"] });
+    assert.equal((await rewrite(w)).ok, false);
+    assert.equal(w.of("videoRepo.markFailed")[0]!.step, "script");
+    assert.deepEqual(w.of("videoRepo.updateStatus"), []);
+  });
+
+  it("a waiting script takes no metadata or thumbnail change", async () => {
+    const w = world();
+    const res = await requestChangesCommand(w.invoker, { id: "v1", text: "x", scope: "metadata", timestamp: 10 }, ctx);
+    assert.equal(res.ok, true);
+    const { addReviewComment } = await import("@vf/production/infrastructure/video/write.repository");
+    const row = { owner: "owner-1", channelId: "c1", id: "v1", pitchId: "v1", status: "awaiting_script_approval", steps: {}, costs: {}, reviewComments: [], createdAt: 1, timestamp: 10, lastEditor: "workflow" };
+    for (const scope of ["metadata", "rebuild"]) {
+      let sources: JsonObject = {};
+      const client = { async send(cmd: { input: { ExpressionAttributeValues?: JsonObject } }) { sources = cmd.input.ExpressionAttributeValues ?? {}; return { Items: [row], Attributes: row }; } };
+      await addReviewComment(client as never, client as never, "T", { id: "v1", text: "x", scope, timestamp: 10 }, ctx);
+      assert.equal(Object.values(sources).includes("awaiting_script_approval"), scope === "rebuild");
+    }
   });
 });

@@ -19,18 +19,27 @@ export async function requestChangesCommand(
   if (!["metadata", "thumbnail", "rebuild"].includes(input.scope)) {
     return err("Validation", "scope must be metadata, thumbnail, or rebuild");
   }
+  let scriptStage = false;
   // A rebuild is paid work, refused before the comment is recorded
   if (input.scope === "rebuild") {
     const video = await invoker.call<VideoDto>("infrastructure", "videoRepo.getById", { id: input.id }, ctx);
     if (!video.ok) return video;
     const active = await requireActiveChannel(invoker, video.data.channelId, ctx);
     if (!active.ok) return active;
+    scriptStage = video.data.status === "awaiting_script_approval";
   }
   const updated = await invoker.call<VideoDto>("infrastructure", "videoRepo.addComment", input, ctx);
   if (!updated.ok) return updated;
 
   if (input.scope === "rebuild") {
     const nextAttempt = (updated.data.attempt ?? 1) + 1;
+    // The research a rewrite reads expires with the other work files; without it the build starts over
+    const research = await invoker.call<{ present: boolean }>("infrastructure", "build.checkArtifacts", {
+      channelId: updated.data.channelId,
+      videoId: updated.data.id,
+      step: "script",
+    }, ctx);
+    const startOver = research.ok && !research.data.present;
     // The new attempt is written first, so its execution never runs under a status the render worker refuses
     const prepared = await invoker.call("infrastructure", "videoRepo.setPreparingForRetry", {
       channelId: updated.data.channelId,
@@ -46,9 +55,20 @@ export async function requestChangesCommand(
       pitchId: updated.data.pitchId,
       ownerId: ctx.ownerId,
       attempt: nextAttempt,
-      resumeFrom: "script",
+      ...(startOver ? {} : { resumeFrom: "script" }),
       ...(updated.data.visuals ? { visuals: updated.data.visuals } : {}),
     }, ctx);
+    if (!started.ok && scriptStage) {
+      // The comment already outdated the waiting script, so the rewrite is left to a retry
+      await invoker.call("infrastructure", "videoRepo.markFailed", {
+        channelId: updated.data.channelId,
+        id: updated.data.id,
+        step: "script",
+        message: started.error.message,
+        attempt: nextAttempt,
+      }, ctx);
+      return started;
+    }
     if (!started.ok) {
       // Nothing was rebuilt, so the finished video goes back to review
       await invoker.call("infrastructure", "videoRepo.updateStatus", {

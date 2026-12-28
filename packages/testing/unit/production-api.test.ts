@@ -336,3 +336,55 @@ describe("production API input validation (H5 T13)", () => {
     assert.equal((list as { statusCode: number }).statusCode, 400);
   });
 });
+
+describe("script routes", () => {
+  const scriptDto = {
+    videoId: VALID_VIDEO_ID, status: "awaiting_script_approval", timestamp: 1000, editable: true, chapters: [{ title: "One" }],
+    scenes: [{ no: 1, chapter: 1, speech: "Words.", overlayText: "", visual: "image", picture: "a door", visualPrompt: "ink, a door", pause: false, estSeconds: 8 }],
+  };
+  function setup(reply: LayerResponse<object>) {
+    const calls: Array<{ op: string; payload: JsonValue }> = [];
+    const invoker: Invoker = {
+      async call(_t, op, payload) {
+        calls.push({ op, payload: payload as JsonValue });
+        return reply as never;
+      },
+    };
+    const handler = createProductionApiHandler(invoker, "dev");
+    const send = async (method: string, path = "", body?: object) =>
+      (await handler(makeEvent(method, `/videos/${VALID_VIDEO_ID}/script${path}`, { claims: adminClaims, ...(body ? { body } : {}) }))).statusCode;
+    return { calls, send };
+  }
+  const scene = { no: 1, speech: "Words.", picture: "a door", overlayText: "", pause: true };
+
+  it("reads and saves the script, and starts an approval or a rewrite", async () => {
+    const script = setup(ok(scriptDto));
+    assert.equal(await script.send("GET"), 200);
+    assert.equal(await script.send("PUT", "", { scenes: [scene], timestamp: 1000 }), 200);
+    const start = setup(ok({ started: true }));
+    assert.equal(await start.send("POST", "/approve", { timestamp: 1000 }), 202);
+    assert.equal(await start.send("POST", "/rewrite", { comment: "darker", timestamp: 1000 }), 202);
+    assert.deepEqual([...script.calls, ...start.calls].map((c) => c.op), [
+      "production.query.script", "production.command.saveScript", "production.command.approveScript", "production.command.rewriteScript",
+    ]);
+  });
+
+  it("answers 400 to a bad body and 409 to a conflict", async () => {
+    const { calls, send } = setup(ok(scriptDto));
+    for (const scenes of [[], Array.from({ length: 121 }, () => scene), [{ ...scene, speech: " " }], [{ ...scene, visualPrompt: "x" }]]) {
+      assert.equal(await send("PUT", "", { scenes, timestamp: 1000 }), 400);
+    }
+    assert.equal(await send("PUT", "", { scenes: [scene] }), 400);
+    assert.equal(await send("POST", "/approve", {}), 400);
+    assert.equal(await send("POST", "/rewrite", { comment: " ", timestamp: 1000 }), 400);
+    assert.equal(calls.length, 0);
+    const conflict = setup(err("Conflict", "moved on"));
+    assert.equal(await conflict.send("POST", "/approve", { timestamp: 1 }), 409);
+  });
+
+  it("accepts the longest script, which is larger than the default body limit", async () => {
+    const { send } = setup(ok(scriptDto));
+    const scenes = Array.from({ length: 120 }, (_, i) => ({ no: i + 1, speech: "word ".repeat(40), picture: "p".repeat(600) }));
+    assert.equal(await send("PUT", "", { scenes, timestamp: 1000 }), 200);
+  });
+});

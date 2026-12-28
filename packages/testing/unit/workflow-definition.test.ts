@@ -401,6 +401,12 @@ describe("resume from the nearest present artifacts (H5 T8)", () => {
     assert.equal(started[0]?.resumeFrom, "script");
   });
 
+  it("a finished render that failed its check is rendered again, not written again", async () => {
+    const { invoker, started } = invokerFor({ render: true }, "markReady");
+    await retryVideoCommand(invoker, { id: "V" }, ctx);
+    assert.equal(started[0]?.resumeFrom, "render");
+  });
+
   it("a failure before any artifact restarts from LoadContext", async () => {
     const { invoker, started } = invokerFor({}, "loadContext");
     await retryVideoCommand(invoker, { id: "V" }, ctx);

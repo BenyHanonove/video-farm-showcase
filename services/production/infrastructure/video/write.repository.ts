@@ -189,12 +189,13 @@ export async function setPreparingForRetry(
   writeClient: DynamoWriteClient,
   tableName: string,
   stateMachineArn: string,
-  input: { channelId: string; id: string; attempt: number; expectedAttempt: number },
+  input: { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number },
 ): Promise<LayerResponse<{ ok: boolean }>> {
   const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
     to: "preparing",
     from: ["failed", "changes_requested", "awaiting_script_approval"],
     expectedAttempt: input.expectedAttempt,
+    ...(input.expectedTimestamp !== undefined ? { expectedTimestamp: input.expectedTimestamp } : {}),
     lastEditor: "api",
     set: ["executionArn = :arn", "attempt = :attempt"],
     remove: ["failure"],
@@ -288,7 +289,8 @@ export async function addReviewComment(
   if (!found.ok) return found;
   const res = await transitionVideo(writeClient, tableName, { channelId: found.data.channelId, id: found.data.id }, {
     to: "changes_requested",
-    from: ["awaiting_approval", "changes_requested"],
+    // A script that waits for approval has no metadata or thumbnail yet
+    from: ["awaiting_approval", "changes_requested", ...(input.scope === "rebuild" ? (["awaiting_script_approval"] as const) : [])],
     expectedTimestamp: input.timestamp,
     lastEditor: "api",
     set: ["reviewComments = list_append(if_not_exists(reviewComments, :empty), :c)"],

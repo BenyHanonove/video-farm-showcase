@@ -47,7 +47,9 @@ export async function retryVideoCommand(
   const nextAttempt = (video.data.attempt ?? 1) + 1;
   const requested = input.resumeFrom && RESUMABLE_STEPS.has(input.resumeFrom) ? input.resumeFrom : undefined;
   // The reconciler names no step (e.g. workflow timeout): try the paid scene assets, falling back if absent
-  const failedStep = video.data.failure?.step === "reconciler" ? "assets" : video.data.failure?.step;
+  // and a render that failed its check is rendered again
+  const recorded = video.data.failure?.step;
+  const failedStep = recorded === "reconciler" ? "assets" : recorded === "markReady" ? "render" : recorded;
   const wanted = requested ?? (failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined);
   const resumeFrom = wanted ? await nearestResumableStep(invoker, video.data.channelId, video.data.id, wanted, ctx) : undefined;
 

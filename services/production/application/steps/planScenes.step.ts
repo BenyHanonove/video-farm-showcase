@@ -12,7 +12,7 @@ import type { BuildInput } from "@vf/production/application/types/production.typ
 export async function stepPlanScenes(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
   const raw = await invoker.call<
     | { pending: true }
-    | { pending: false; rawScenes: RawScene[]; basePrompt: string; negativePrompt: string; maxSecondsPerImage?: number }
+    | { pending: false; rawScenes: RawScene[]; basePrompt: string; negativePrompt: string; maxSecondsPerImage?: number; kept?: true }
   >(
     "infrastructure",
     "build.planScenesDraft",
@@ -21,10 +21,12 @@ export async function stepPlanScenes(invoker: Invoker, input: BuildInput, ctx: R
   );
   if (!raw.ok) return raw;
   if (raw.data.pending) return ok({ pending: true, stop: false });
-  const planned = await invoker.call<RawScene[]>("domain", "video.planScenes", { ...raw.data, visuals: input.visuals ?? "images" }, ctx);
-  if (!planned.ok) return planned;
-  const saved = await invoker.call("infrastructure", "build.saveScenes", { ...input, scenes: planned.data }, ctx);
-  if (!saved.ok) return saved;
+  if (!raw.data.kept) {
+    const planned = await invoker.call<RawScene[]>("domain", "video.planScenes", { ...raw.data, visuals: input.visuals ?? "images" }, ctx);
+    if (!planned.ok) return planned;
+    const saved = await invoker.call("infrastructure", "build.saveScenes", { ...input, scenes: planned.data }, ctx);
+    if (!saved.ok) return saved;
+  }
   const approval = await invoker.call<{ required: boolean }>("infrastructure", "build.scriptApproval", {}, ctx);
   if (!approval.ok) return approval;
   return ok({ pending: false, stop: approval.data.required });

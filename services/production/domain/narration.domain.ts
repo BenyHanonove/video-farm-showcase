@@ -13,6 +13,8 @@ const MIN_CLAUSE_WORDS = 8;
 // Chapter length and narration speed
 const CHAPTER_MINUTES = 1.75;
 const WORDS_PER_MINUTE = 150;
+// Used to estimate a scene's length before its audio exists
+export const WORDS_PER_SECOND = WORDS_PER_MINUTE / 60;
 // Longest video whose scenes stay a watchable length under the scene limit
 export const MAX_VIDEO_MINUTES = 30;
 

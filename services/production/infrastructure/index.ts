@@ -14,7 +14,8 @@ import { EnvKey, requireStage, type JsonObject, type JsonValue, type RequestCont
 // Runtime layer handler wrapper
 import { createCachedReader, createLayerHandler, createSsmSecureReader, resolveProviderKey } from "@vf/runtime";
 
-// Domain video types
+// Domain video types and script contract
+import type { SaveScriptRequest } from "@vf/production/domain/production.contract";
 import type { RawScene, VideoStatus } from "@vf/production/domain/video.domain";
 
 // Infrastructure CQRS repositories and build step operations
@@ -56,6 +57,7 @@ import {
 } from "@vf/production/infrastructure/build/build.ops";
 import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
+import { getScript, saveScript } from "@vf/production/infrastructure/build/scriptEdit.ops";
 import { getFleetStatus } from "@vf/production/infrastructure/fleet/fleet.ops";
 import { archiveVideo, createDriveSecretReader, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
 
@@ -120,7 +122,7 @@ export const handler = createLayerHandler({
       deps.doc,
       deps.videoTable,
       deps.stateMachineArn,
-      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number },
+      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number },
     ),
   "videoRepo.markQueuedFailed": (payload) =>
     markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),
@@ -149,6 +151,8 @@ export const handler = createLayerHandler({
     buildPlanScenesDraft(depsFor(ctx), payload as { channelId: string; videoId: string; visuals?: Visuals; attempt?: number }, ctx),
   "build.saveScenes": (payload, ctx) =>
     buildSaveScenes(depsFor(ctx), payload as { channelId: string; videoId: string; scenes: RawScene[] }),
+  "script.get": (payload, ctx) => getScript(depsFor(ctx), payload as { id: string }, ctx),
+  "script.save": (payload, ctx) => saveScript(depsFor(ctx), payload as SaveScriptRequest & { id: string }, ctx),
   "build.scriptApproval": () => readScriptApproval(deps),
   "build.listScenes": (payload) => buildListScenes(deps, payload as { channelId: string; videoId: string }),
   "build.sceneAssets": (payload, ctx) =>

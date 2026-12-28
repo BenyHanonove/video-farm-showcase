@@ -413,6 +413,14 @@ describe("script approval switch and email", () => {
     assert.ok(read("services/production/infra/layers.infrastructure.ts").includes("`/vf/${stage}/production/script-approval`"));
   });
 
+  it("the script routes need a login", () => {
+    const src = read("services/production/infra/api.infrastructure.ts");
+    const routes = src.slice(0, src.indexOf("as const"));
+    for (const route of ["GET /videos/{id}/script", "PUT /videos/{id}/script", "POST /videos/{id}/script/approve", "POST /videos/{id}/script/rewrite"]) {
+      assert.ok(routes.includes(`"${route}"`), route);
+    }
+  });
+
   it("the workflow role may publish to the alerts topic only", () => {
     assert.match(workflow, /Action: \["sns:Publish"\], Resource: \w*[tT]opic\w* /);
   });
