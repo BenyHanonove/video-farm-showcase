@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Motion rules under test
-import { MOTIONS, parseMotion, resolveMotions, type Motion } from "@vf/production/domain/motion.domain";
+import { MOTIONS, parseMotion, resolveMotions, resolveSceneMotions, type Motion } from "@vf/production/domain/motion.domain";
 
 const noEqualNeighbours = (motions: Motion[]) => motions.every((m, i) => i === 0 || m !== motions[i - 1]);
 
@@ -31,5 +31,17 @@ describe("motion rules", () => {
   it("keeps an explicit sequence that already differs", () => {
     const wanted: Motion[] = ["pan_left", "zoom_out", "pan_right", "zoom_in", "pan_left"];
     assert.deepEqual(resolveMotions(wanted), wanted);
+  });
+});
+
+describe("resolveSceneMotions", () => {
+  it("clip scenes take no part, so an image keeps its own motion", () => {
+    const scenes = [
+      { visual: "video" as const },
+      { visual: "image" as const, motion: "zoom_in" as const },
+      { visual: "video" as const, motion: "pan_left" as const },
+      { visual: "image" as const, motion: "pan_left" as const },
+    ];
+    assert.deepEqual(resolveSceneMotions(scenes), [undefined, "zoom_in", undefined, "pan_left"]);
   });
 });

@@ -17,7 +17,7 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 import { TimeoutError } from "@vf/runtime";
 import { ConfigError, EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
 import { finalVideoKey } from "@vf/production/domain/keys.domain";
-import { resolveMotions } from "@vf/production/domain/motion.domain";
+import { resolveSceneMotions } from "@vf/production/domain/motion.domain";
 import { RENDERABLE_STATUSES, type VideoStatus } from "@vf/production/domain/video.domain";
 import { buildJoinArgs, buildLastFrameArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import {
@@ -490,7 +490,7 @@ function startWorker(): void {
 
       // Render each scene without text; its inputs are deleted at once so clips do not pile up on disk
       const segments: Array<{ path: string; frames: number; overlayText: string; textFilePath: string }> = [];
-      const motions = resolveMotions(manifest.scenes.map((scene) => scene.motion));
+      const motions = resolveSceneMotions(manifest.scenes);
       // Last picture of the previous image scene, to cross-fade from
       let fadeFromPath: string | undefined;
       for (const [index, scene] of manifest.scenes.entries()) {

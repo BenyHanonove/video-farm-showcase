@@ -24,3 +24,12 @@ export function resolveMotions(wanted: Array<Motion | undefined>): Motion[] {
   }
   return motions;
 }
+
+// Motion of each scene of a video: only images move, so clips neither get nor influence one
+export function resolveSceneMotions(
+  scenes: Array<{ visual: "image" | "video"; motion?: Motion }>,
+): Array<Motion | undefined> {
+  const moves = resolveMotions(scenes.filter((scene) => scene.visual === "image").map((scene) => scene.motion));
+  let next = 0;
+  return scenes.map((scene) => (scene.visual === "image" ? moves[next++] : undefined));
+}

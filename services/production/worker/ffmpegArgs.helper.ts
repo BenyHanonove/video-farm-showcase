@@ -48,8 +48,8 @@ const FILL_FRAME = fillFrame(1920, 1080);
 // zoompan rounds its window to whole pixels, so stills are upscaled first to stop jitter
 const FILL_STILL = fillFrame(3840, 2160);
 export const FADE_FRAMES = 8;
-const MAX_ZOOM = 1.18;
 const ZOOM_SPAN = 0.18;
+const MAX_ZOOM = 1 + ZOOM_SPAN;
 
 // One camera move across the whole segment ("on" is the output frame number)
 function zoompanFilter(motion: Motion, frames: number): string {
