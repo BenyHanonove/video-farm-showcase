@@ -210,6 +210,16 @@ function namedError(name: string, extra: object = {}): Error {
   return Object.assign(new Error(name), { name }, extra);
 }
 
+describe("bible job on an archived channel", () => {
+  it("saves the bible without touching the status", async () => {
+    const { sent, readClient, writeClient } = fakeClients(sampleChannelRecord("generating", "archived"));
+    const res = await saveBible(writeClient, readClient, "VF-Channel", { id: VALID_CHANNEL_ID, bible: validBible, lastEditor: "workflow", mode: "job" }, ctx);
+    assert.equal(res.ok, true);
+    assert.doesNotMatch(sent[0]!.UpdateExpression ?? "", /#st|\bstatus\b/);
+    assert.equal(sent[0]!.ExpressionAttributeValues?.[":active"], undefined);
+  });
+});
+
 describe("channel update", () => {
   it("moves the name guard when the name changes", async () => {
     const { sent, readClient, writeClient } = fakeClients(sampleChannelRecord("approved", "active"));

@@ -376,6 +376,8 @@ describe("pitches application commands and queries", () => {
     const commentInvoker: Invoker = {
       async call(_target, op) {
         commentCalls.push(op);
+        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1" }) as never;
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved" }) as never;
         if (op === "pitchRepo.setRevising") return ok({ id: "p1", channelId: "c1", status: "revising" }) as never;
         if (op === "jobs.dispatch") return err("Upstream", "bus down");
         if (op === "pitchRepo.revertRevising") return ok({ id: "p1", channelId: "c1", status: "pending_review" }) as never;
@@ -384,7 +386,24 @@ describe("pitches application commands and queries", () => {
     };
     const commentRes = await commentPitchCommand(commentInvoker, { id: "p1", text: "tighter", timestamp: 100 }, ctx);
     assert.equal(commentRes.ok, false);
-    assert.deepEqual(commentCalls, ["pitchRepo.setRevising", "jobs.dispatch", "pitchRepo.revertRevising"]);
+    assert.deepEqual(commentCalls, ["pitchRepo.getById", "channelRead.get", "pitchRepo.setRevising", "jobs.dispatch", "pitchRepo.revertRevising"]);
+  });
+
+  it("refuses a pitch revision on a paused or archived channel before anything is changed", async () => {
+    for (const status of ["paused", "archived"]) {
+      const ops: string[] = [];
+      const invoker: Invoker = {
+        async call(_target, op) {
+          ops.push(op);
+          if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1" }) as never;
+          if (op === "channelRead.get") return ok({ id: "c1", status, bibleStatus: "approved" }) as never;
+          return err("Validation", `unexpected ${op}`);
+        },
+      };
+      const res = await commentPitchCommand(invoker, { id: "p1", text: "tighter", timestamp: 100 }, ctx);
+      assert.equal(!res.ok && res.error.type, "Policy");
+      assert.deepEqual(ops, ["pitchRepo.getById", "channelRead.get"]);
+    }
   });
 
   it("runGeneratePitchesJob marks all remaining placeholders failed on ai failure and handles dedupe shortfall", async () => {

@@ -4,7 +4,8 @@ import { err, ok, type Invoker, type LayerResponse, type RequestContext } from "
 // Domain types
 import type { VideoDto } from "@vf/production/domain/video.domain";
 
-// Internal constants
+// Internal constants and channel check
+import { requireActiveChannel } from "@vf/production/application/commands/video/video.requireActiveChannel";
 import { RESUMABLE_STEPS } from "@vf/production/application/consts/production.consts";
 
 // Resumable steps in pipeline order
@@ -40,12 +41,8 @@ export async function retryVideoCommand(
     return err("Conflict", `Only failed videos can be retried (status is "${video.data.status}")`);
   }
 
-  // A resumed build skips LoadContext, so the channel is checked here
-  const channel = await invoker.call<{ status: string; bibleStatus: string }>("infrastructure", "build.loadContext", { channelId: video.data.channelId }, ctx);
-  if (!channel.ok) return channel;
-  if (channel.data.status !== "active" || channel.data.bibleStatus !== "approved") {
-    return err("Policy", "Channel must be active with an approved bible");
-  }
+  const active = await requireActiveChannel(invoker, video.data.channelId, ctx);
+  if (!active.ok) return active;
 
   const nextAttempt = (video.data.attempt ?? 1) + 1;
   const requested = input.resumeFrom && RESUMABLE_STEPS.has(input.resumeFrom) ? input.resumeFrom : undefined;
