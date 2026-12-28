@@ -10,8 +10,8 @@ import {
 
 // Domain video types, DTO projection, keys, and table schema
 import { executionArnOf } from "@vf/production/domain/keys.domain";
-import { toVideoDto, transitionSources, type VideoDto, type VideoRecord, type VideoStatus } from "@vf/production/domain/video.domain";
-import { VideoTableSchema, type VideoRecordContract } from "@vf/production/domain/production.contract";
+import { ARCHIVABLE_STATUSES, toVideoDto, transitionSources, type VideoDto, type VideoRecord, type VideoStatus } from "@vf/production/domain/video.domain";
+import { VideoTableSchema, type DriveArchiveContract, type DriveUpload, type VideoRecordContract } from "@vf/production/domain/production.contract";
 import {
   findVideoRecord,
   getVideoRecordByKey,
@@ -358,4 +358,59 @@ export async function setPackageVideo(
   );
   if (!res.ok) return res.error.type === "Conflict" ? err("Conflict", "Video has no package yet") : res;
   return ok({ ok: true });
+}
+
+// Drive archive writes leave timestamp alone: an open review must stay valid while files are copied
+
+// Claim the archive of a finished video until `until`; Conflict when another run holds it or the video is being rebuilt
+export async function acquireDriveLease(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  key: { channelId: string; id: string },
+  input: { now: number; until: number },
+): Promise<LayerResponse<VideoRecordContract>> {
+  const statuses = ARCHIVABLE_STATUSES.map((status, i) => [`:s${i}`, status] as const);
+  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
+  const res = await model.update(key, {
+    ConditionExpression: `#st IN (${statuses.map(([name]) => name).join(",")}) AND (attribute_not_exists(driveLeaseUntil) OR driveLeaseUntil <= :now)`,
+    UpdateExpression: "SET driveLeaseUntil = :until",
+    ExpressionAttributeNames: { "#st": "status" },
+    ExpressionAttributeValues: { ...Object.fromEntries(statuses), ":now": input.now, ":until": input.until },
+    ReturnValues: "ALL_NEW",
+  });
+  if (!res.ok) return res;
+  if (res.data === null) return err("Upstream", "Video update did not return updated item");
+  return ok(res.data);
+}
+
+// Save the upload state, and the link once the video itself has arrived; only the lease holder may write
+export async function saveDriveUpload(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  key: { channelId: string; id: string },
+  input: { lease: number; progress: DriveUpload; link?: DriveArchiveContract },
+): Promise<LayerResponse<{ ok: boolean }>> {
+  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
+  const res = await model.update({ channelId: key.channelId, id: key.id }, {
+    ConditionExpression: "driveLeaseUntil = :mine",
+    UpdateExpression: `SET driveUpload = :upload${input.link ? ", drive = :drive" : ""}`,
+    ExpressionAttributeValues: { ":mine": input.lease, ":upload": input.progress, ...(input.link ? { ":drive": input.link } : {}) },
+  });
+  if (!res.ok) return res.error.type === "Conflict" ? err("Conflict", "Another archive run took over") : res;
+  return ok({ ok: true });
+}
+
+// Give the archive back; a lease that already passed to another run is left alone
+export async function releaseDriveLease(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  key: { channelId: string; id: string },
+  lease: number,
+): Promise<void> {
+  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
+  await model.update(key, {
+    ConditionExpression: "driveLeaseUntil = :mine",
+    UpdateExpression: "REMOVE driveLeaseUntil",
+    ExpressionAttributeValues: { ":mine": lease },
+  });
 }

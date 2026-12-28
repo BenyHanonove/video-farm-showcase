@@ -3,12 +3,13 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { S3Client } from "@aws-sdk/client-s3";
+import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { SFNClient } from "@aws-sdk/client-sfn";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and JSON types
-import { EnvKey, err, NotImplementedError, requireStage, type JsonObject, type JsonValue, type RequestContext, type Visuals } from "@vf/shared";
+import { EnvKey, requireStage, type JsonObject, type JsonValue, type RequestContext, type Visuals } from "@vf/shared";
 
 // Runtime layer handler wrapper
 import { createCachedReader, createLayerHandler, createSsmSecureReader, resolveProviderKey } from "@vf/runtime";
@@ -55,7 +56,7 @@ import {
 import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { getFleetStatus } from "@vf/production/infrastructure/fleet/fleet.ops";
-import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive/drive.ops";
+import { archiveVideo, createDriveSecretReader, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
 
 const sqs = new SQSClient({});
 const renderJobTable = process.env[EnvKey.RenderJobTableName] ?? "";
@@ -85,6 +86,16 @@ const deps: Omit<BuildDeps, "ownerId" | "resolveKey"> = {
   busName: process.env[EnvKey.EventBusName] ?? "",
   stateMachineArn: process.env[EnvKey.BuildStateMachineArn] ?? "",
   renderJobTable,
+};
+
+const driveDeps: DriveDeps = {
+  doc: deps.doc,
+  s3: deps.s3,
+  videoTable: deps.videoTable,
+  channelTable: deps.channelTable,
+  assetsBucket: deps.assetsBucket,
+  fetch: globalThis.fetch,
+  readSecret: createDriveSecretReader(new SecretsManagerClient({}), stage),
 };
 
 // Build deps of one request, bound to the user in its context
@@ -166,14 +177,5 @@ export const handler = createLayerHandler({
     rejectVideo(deps.doc, deps.doc, deps.videoTable, payload as { id: string; timestamp: number; reason?: string }, ctx),
   "videoRepo.markPublished": (payload, ctx) =>
     markVideoPublished(deps.doc, deps.doc, deps.videoTable, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
-  "drive.uploadFromS3": async (payload) => {
-    try {
-      return await uploadFromS3Fixture(payload as { channelId: string; videoId: string }, deps.stage);
-    } catch (error) {
-      if (error instanceof NotImplementedError) {
-        return err("NotImplemented", "Drive archive not implemented", { code: error.code });
-      }
-      throw error;
-    }
-  },
+  "drive.archiveVideo": (payload) => archiveVideo(driveDeps, payload as { channelId: string; videoId: string }),
 });

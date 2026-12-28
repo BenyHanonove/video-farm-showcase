@@ -36,7 +36,6 @@ import {
   syncChannelMetrics,
   type InsightsWriteDeps,
 } from "@vf/insights/infrastructure/insights/write.repository";
-import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive/drive.ops";
 
 function makeCtx(stage: "dev" | "live", ownerId = "owner-1"): RequestContext {
   return { requestId: "req-1", ownerId, stage };
@@ -190,28 +189,6 @@ describe("insights honesty and ownership (R8, R13, R24)", () => {
     assert.equal(res.ok, true);
     assert.deepEqual(order, ["delete", "put"]);
     assert.equal(writtenItem?.source, "fixture");
-  });
-
-  it("uploadFromS3Fixture in live throws NotImplementedError", async () => {
-    let caught: Error | undefined;
-    try {
-      await uploadFromS3Fixture({ channelId: "ch-1", videoId: "v-1" }, "live");
-    } catch (err: unknown) {
-      if (err instanceof Error) caught = err;
-    }
-    assert.ok(caught instanceof NotImplementedError);
-    assert.equal(caught.code, "NOT_IMPLEMENTED");
-  });
-
-  it("uploadFromS3Fixture in dev returns fixture payload marked source: 'fixture'", async () => {
-    const res = await uploadFromS3Fixture(
-      { channelId: "01ARZ3NDEKTSV4RRFFQ69G5FAV", videoId: "01ARZ3NDEKTSV4RRFFQ69G5FB0" },
-      "dev",
-    );
-    assert.equal(res.ok, true);
-    if (res.ok) {
-      assert.equal(res.data.source, "fixture");
-    }
   });
 
   it("syncChannelMetrics outside fixture mode returns NotImplementedError, not { synced: false }", async () => {
