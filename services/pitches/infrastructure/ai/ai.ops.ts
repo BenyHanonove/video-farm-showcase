@@ -9,7 +9,7 @@ import { ConfigError, DomainException, err, ok, parseModelJson, type JsonValue, 
 import {
   assertProviderAllowed,
   buildPitchPrompt,
-  buildPitchRevisionPrompt,
+  buildPitchRevisionPrompt, buildThumbnailPrompt,
   createProviders,
   imageContentType,
   type ChatMessage,
@@ -214,7 +214,7 @@ export async function aiRevisePitch(
   },
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory = createProviders,
-): Promise<LayerResponse<{ title: string; brief: PitchBrief }>> {
+): Promise<LayerResponse<{ title: string; brief: PitchBrief; thumbText?: string }>> {
   const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
   if (!loaded.ok) return loaded;
   const messages = buildPitchRevisionPrompt({
@@ -237,7 +237,7 @@ export async function aiRevisePitch(
 export async function aiGenerateConceptThumb(
   s3: S3Client,
   bucket: string,
-  input: { channelId: string; pitchId: string; revision: number; prompt: string; setting: ModelStepConfig },
+  input: { channelId: string; pitchId: string; revision: number; basePrompt?: string; hook: string; words?: string; setting: ModelStepConfig },
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory = createProviders,
 ): Promise<LayerResponse<{ key: string }>> {
@@ -247,7 +247,7 @@ export async function aiGenerateConceptThumb(
   const img = await providers.image.generate({
     model: input.setting.model,
     fallbackModel: input.setting.fallbackModel,
-    prompt: input.prompt,
+    prompt: buildThumbnailPrompt({ basePrompt: input.basePrompt, hook: input.hook, words: input.words }),
     size: "1024x576",
     params: input.setting.params,
   });

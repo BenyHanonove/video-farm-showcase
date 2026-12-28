@@ -128,7 +128,7 @@ export const handler = createLayerHandler({
     aiGenerateConceptThumb(
       s3,
       assetsBucket,
-      payload as { channelId: string; pitchId: string; revision: number; prompt: string; setting: ModelStepConfig },
+      payload as { channelId: string; pitchId: string; revision: number; basePrompt?: string; hook: string; words?: string; setting: ModelStepConfig },
       keyResolverFor(ctx),
     ),
   "events.publish": (payload) => {

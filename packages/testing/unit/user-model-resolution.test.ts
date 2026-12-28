@@ -296,7 +296,7 @@ describe("selection and key reach the provider", () => {
     // The fake reply holds no image, so only the outgoing request matters here
     const res = await pitches({
       op: "ai.generateConceptThumb",
-      payload: { channelId: CHANNEL, pitchId: VIDEO, revision: 1, prompt: "p", setting },
+      payload: { channelId: CHANNEL, pitchId: VIDEO, revision: 1, hook: "h", setting },
       ctx: { ...ctxOf("thumb-user") },
     });
     assert.ok(res && "ok" in res && !res.ok);

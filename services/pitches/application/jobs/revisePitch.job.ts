@@ -36,7 +36,7 @@ export async function runRevisePitchJob(
   const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
   if (!channel.ok) return fail(channel);
 
-  const revised = await invoker.call<{ title: string; brief: PitchBrief }>("infrastructure", "ai.revisePitch", {
+  const revised = await invoker.call<{ title: string; brief: PitchBrief; thumbText?: string }>("infrastructure", "ai.revisePitch", {
     title: pitch.data.title ?? "",
     brief: pitch.data.brief ?? { hook: "", story: "", angle: "", ending: "" },
     comment: input.text,
@@ -53,7 +53,9 @@ export async function runRevisePitchJob(
     channelId: input.channelId,
     pitchId: input.id,
     revision: nextRev,
-    prompt: revised.data.title,
+    basePrompt: channel.data.bible?.artStyle?.basePrompt,
+    hook: revised.data.brief.hook,
+    words: revised.data.thumbText,
     setting: imageModel.data,
   }, ctx);
   if (!thumb.ok) return fail(thumb);

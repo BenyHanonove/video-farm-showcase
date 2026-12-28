@@ -32,6 +32,7 @@ export interface PitchCandidate {
   title: string;
   topic: string;
   brief: PitchBrief;
+  thumbText?: string;
 }
 
 // Accepted candidate after dedupe and validation
@@ -39,6 +40,7 @@ export interface AcceptedPitchCandidate {
   title: string;
   topicKey: string;
   brief: PitchBrief;
+  thumbText?: string;
 }
 
 // Full DynamoDB item including storage-only fields
@@ -160,6 +162,12 @@ function validatePitchBrief(raw: JsonValue | object | undefined): LayerResponse<
   });
 }
 
+// Thumbnail words are optional: a bad value is dropped rather than rejecting the pitch
+function thumbWords(raw: JsonValue | undefined): { thumbText?: string } {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  return text && text.length <= 60 ? { thumbText: text } : {};
+}
+
 // Strictly validate an LLM pitch candidate and return a clean object with known fields only
 export function validatePitchCandidate(raw: JsonValue | object | undefined): LayerResponse<PitchCandidate> {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -178,13 +186,13 @@ export function validatePitchCandidate(raw: JsonValue | object | undefined): Lay
   }
   const brief = validatePitchBrief(obj.brief);
   if (!brief.ok) return brief;
-  return ok({ title, topic, brief: brief.data });
+  return ok({ title, topic, brief: brief.data, ...thumbWords(obj.thumbText) });
 }
 
 // Strictly validate a revised pitch reply (title 30..70 and structured brief)
 export function validatePitchRevision(
   raw: JsonValue | object | undefined,
-): LayerResponse<{ title: string; brief: PitchBrief }> {
+): LayerResponse<{ title: string; brief: PitchBrief; thumbText?: string }> {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return err("Validation", "Revised pitch must be an object");
   }
@@ -196,7 +204,7 @@ export function validatePitchRevision(
   }
   const brief = validatePitchBrief(obj.brief);
   if (!brief.ok) return brief;
-  return ok({ title, brief: brief.data });
+  return ok({ title, brief: brief.data, ...thumbWords(obj.thumbText) });
 }
 
 // Dedupe candidates by Jaccard >= 0.6, drop invalid or banned candidates without throwing
@@ -217,7 +225,7 @@ export function dedupePitchCandidates(input: {
     const valid = validatePitchCandidate(rawCandidate);
     if (!valid.ok) continue;
 
-    const { title, topic, brief } = valid.data;
+    const { title, topic, brief, thumbText } = valid.data;
     const topicKey = normalizeTopicKey(topic);
     if (!topicKey) continue;
 
@@ -232,7 +240,7 @@ export function dedupePitchCandidates(input: {
     if (isDup) continue;
 
     seenKeys.push(topicKey);
-    kept.push({ title, topicKey, brief });
+    kept.push({ title, topicKey, brief, ...(thumbText ? { thumbText } : {}) });
   }
 
   return kept;
