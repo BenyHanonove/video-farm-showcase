@@ -1,6 +1,7 @@
 // Node built-in test runner and assertions
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 // External AWS Lambda event types
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
@@ -15,6 +16,8 @@ const { createPitchesApiHandler } = await import("@vf/pitches/api/index").finall
   if (prevStage === undefined) delete process.env[EnvKey.Stage];
   else process.env[EnvKey.Stage] = prevStage;
 });
+
+const { pitchesRoutes } = await import("@vf/pitches/api/routes/routes");
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";
@@ -357,6 +360,14 @@ describe("pitch create, edit, delete and thumbnail routes", () => {
     assert.equal((await send("PATCH", pitchPath, { body: { summary: "s", timestamp: 1 } }, conflict)).status, 409);
     assert.equal((await send("DELETE", pitchPath, { query: { timestamp: "1" } }, conflict)).status, 409);
     assert.equal((await send("POST", `${pitchPath}/thumbnail`, { body: { timestamp: 1 } }, conflict)).status, 409);
+  });
+
+  it("API Gateway protects exactly the routes the service answers", () => {
+    const infra = readFileSync(new URL("../../../services/pitches/infra/api.infrastructure.ts", import.meta.url), "utf8");
+    const list = /PROTECTED_ROUTES = \[([^\]]*)\]/.exec(infra)?.[1] ?? "";
+    const deployed = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const served = pitchesRoutes.map((r) => `${r.method} ${r.path.replace(/:(\w+)/g, "{$1}")}`).filter((key) => key !== "GET /health");
+    assert.deepEqual(deployed.sort(), served.sort());
   });
 
   it("forwards the thumbnail job", async () => {

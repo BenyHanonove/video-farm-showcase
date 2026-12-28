@@ -12,8 +12,8 @@ export function pitchesJobs(invoker: Invoker): LayerRegistry {
     "pitches.job.generate": (payload, ctx) =>
       runGeneratePitchesJob(invoker, payload as { channelId: string; pitchIds: string[]; count: number; hint?: string }, ctx),
     "pitches.job.revise": (payload, ctx) =>
-      runRevisePitchJob(invoker, payload as { id: string; channelId: string; text: string }, ctx),
+      runRevisePitchJob(invoker, payload as { id: string; channelId: string; timestamp: number; text: string }, ctx),
     "pitches.job.thumbnail": (payload, ctx) =>
-      runThumbnailPitchJob(invoker, payload as { id: string; channelId: string; note?: string }, ctx),
+      runThumbnailPitchJob(invoker, payload as { id: string; channelId: string; timestamp: number; note?: string }, ctx),
   };
 }

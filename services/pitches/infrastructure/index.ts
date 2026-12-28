@@ -111,16 +111,16 @@ export const handler = createLayerHandler({
   "pitchRepo.setRevising": (payload, ctx) =>
     setPitchRevising(writeClient, readClient, pitchTable, payload as { id: string; timestamp: number }, ctx),
   "pitchRepo.revertRevising": (payload, ctx) =>
-    revertRevising(writeClient, readClient, pitchTable, payload as { id: string; channelId?: string }, ctx),
+    revertRevising(writeClient, readClient, pitchTable, payload as { id: string; channelId?: string; timestamp: number }, ctx),
   "pitchRepo.saveRevision": (payload) =>
     savePitchRevision(
       writeClient,
       readClient,
       pitchTable,
-      payload as { channelId: string; id: string; revision: number; title: string; brief: PitchBrief; conceptThumbKey: string; comment: string } & PitchTexts,
+      payload as { channelId: string; id: string; revision: number; title: string; brief: PitchBrief; conceptThumbKey: string; comment: string; timestamp: number } & PitchTexts,
     ),
   "pitchRepo.saveThumbnail": (payload) =>
-    savePitchThumbnail(writeClient, readClient, pitchTable, payload as { channelId: string; id: string; conceptThumbKey: string }),
+    savePitchThumbnail(writeClient, readClient, pitchTable, payload as { channelId: string; id: string; conceptThumbKey: string; timestamp: number }),
   "pitchRepo.create": (payload, ctx) =>
     createOwnerPitch(writeClient, pitchTable, payload as CreatePitchRequest & { channelId: string }, ctx),
   "pitchRepo.update": (payload, ctx) =>

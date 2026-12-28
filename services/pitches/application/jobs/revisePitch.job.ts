@@ -10,7 +10,7 @@ import type { UpstreamChannel } from "@vf/pitches/application/types/pitches.type
 // Background job: revise pitch title/brief/thumbnail and return to pending_review (revert revising on failure)
 export async function runRevisePitchJob(
   invoker: Invoker,
-  input: { id: string; channelId: string; text: string },
+  input: { id: string; channelId: string; timestamp: number; text: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
   const fail = async <T>(res: LayerResponse<T>): Promise<LayerResponse<PitchDto>> => {
@@ -18,6 +18,7 @@ export async function runRevisePitchJob(
       await invoker.call("infrastructure", "pitchRepo.revertRevising", {
         id: input.id,
         channelId: input.channelId,
+        timestamp: input.timestamp,
       }, ctx);
       return res;
     }
@@ -26,8 +27,8 @@ export async function runRevisePitchJob(
 
   const pitch = await invoker.call<PitchDto>("infrastructure", "pitchRepo.getById", { id: input.id }, ctx);
   if (!pitch.ok) return fail(pitch);
-  // Idempotent replay: pitch already left revising state
-  if (pitch.data.status !== "revising") return ok(pitch.data);
+  // Idempotent replay: pitch already left revising state, or a newer request holds it
+  if (pitch.data.status !== "revising" || pitch.data.timestamp !== input.timestamp) return ok(pitch.data);
 
   const setting = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "revision" }, ctx);
   if (!setting.ok) return fail(setting);
@@ -69,6 +70,7 @@ export async function runRevisePitchJob(
     title: revised.data.title,
     brief: revised.data.brief,
     conceptThumbKey: thumb.data.key,
+    timestamp: input.timestamp,
     summary: revised.data.summary,
     productionPrompt: revised.data.productionPrompt,
     thumbText: revised.data.thumbText,

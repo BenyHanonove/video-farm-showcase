@@ -459,14 +459,14 @@ describe("pitches application commands and queries", () => {
       async call(_target, op) {
         revCalls.push(op);
         if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible: {} }) as never;
-        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "revising", revision: 1, title: "T", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }) as never;
+        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "revising", timestamp: 5, revision: 1, title: "T", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }) as never;
         if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
         if (op === "ai.revisePitch") return err("Upstream", "LLM failed");
         if (op === "pitchRepo.revertRevising") return ok({ id: "p1", status: "pending_review" }) as never;
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const revFail = await runRevisePitchJob(revFailInvoker, { id: "p1", channelId: "c1", text: "fix" }, ctx);
+    const revFail = await runRevisePitchJob(revFailInvoker, { id: "p1", channelId: "c1", text: "fix", timestamp: 5 }, ctx);
     assert.equal(revFail.ok, false);
     assert.ok(revCalls.includes("pitchRepo.revertRevising"));
   });
@@ -476,7 +476,7 @@ describe("pitches application commands and queries", () => {
     let sent: object | undefined;
     const invoker: Invoker = {
       async call(_target, op, payload) {
-        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "revising", revision: 1, title: "T" }) as never;
+        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "revising", timestamp: 5, revision: 1, title: "T" }) as never;
         if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
         if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible }) as never;
         if (op === "ai.revisePitch") {
@@ -487,7 +487,7 @@ describe("pitches application commands and queries", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    await runRevisePitchJob(invoker, { id: "p1", channelId: "c1", text: "fix" }, ctx);
+    await runRevisePitchJob(invoker, { id: "p1", channelId: "c1", text: "fix", timestamp: 5 }, ctx);
     assert.deepEqual(sent, bible);
   });
 
@@ -584,7 +584,7 @@ describe("pitches application commands and queries", () => {
         return err("Validation", `unexpected ${op}`);
       },
     };
-    const revReplay = await runRevisePitchJob(revReplayInvoker, { id: "p1", channelId: "c1", text: "fix" }, ctx);
+    const revReplay = await runRevisePitchJob(revReplayInvoker, { id: "p1", channelId: "c1", text: "fix", timestamp: 5 }, ctx);
     assert.equal(revReplay.ok, true);
     assert.deepEqual(revCalls, ["pitchRepo.getById"]);
   });
@@ -605,13 +605,14 @@ describe("pitch thumbnail regeneration and owner pitches", () => {
     return { invoker, ops: () => calls.map((c) => c.op), payload: (op: string) => calls.find((c) => c.op === op)?.payload };
   }
   const active = ok({ id: "c1", status: "active", bibleStatus: "approved", bible: { artStyle: { basePrompt: "oil" } } });
-  const pitch = ok({ id: "p1", channelId: "c1", status: "revising", revision: 1, title: "Title", thumbText: "11 DAYS" });
+  const pitch = ok({ id: "p1", channelId: "c1", status: "revising", timestamp: 5, revision: 1, title: "Title", thumbText: "11 DAYS" });
   const regenerate = (invoker: Invoker) => regenerateThumbnailPitchCommand(invoker, { id: "p1", note: "bluer", timestamp: 100 }, ctx);
 
   it("dispatches one thumbnail job and refuses a second one while it runs", async () => {
     const w = world({ "pitchRepo.getById": pitch, "channelRead.get": active, "pitchRepo.setRevising": pitch, "jobs.dispatch": ok({}) });
     assert.equal((await regenerate(w.invoker)).ok, true);
-    assert.deepEqual((w.payload("jobs.dispatch") as { op: string; payload: object }).payload, { id: "p1", channelId: "c1", note: "bluer" });
+    assert.deepEqual((w.payload("jobs.dispatch") as { op: string; payload: object }).payload, { id: "p1", channelId: "c1", timestamp: 5, note: "bluer" });
+    assert.deepEqual(w.payload("pitchRepo.setRevising"), { id: "p1", timestamp: 100 });
 
     const busy = world({ "pitchRepo.getById": pitch, "channelRead.get": active, "pitchRepo.setRevising": err("Conflict", "busy") });
     const second = await regenerate(busy.invoker);
@@ -633,11 +634,11 @@ describe("pitch thumbnail regeneration and owner pitches", () => {
       "pitchRepo.getById": pitch, "channelRead.get": active, "modelRead.resolveStep": ok(model),
       "ai.generateConceptThumb": ok({ key: "new" }), "pitchRepo.saveThumbnail": pitch,
     });
-    assert.equal((await runThumbnailPitchJob(w.invoker, { id: "p1", channelId: "c1", note: "bluer" }, ctx)).ok, true);
+    assert.equal((await runThumbnailPitchJob(w.invoker, { id: "p1", channelId: "c1", note: "bluer", timestamp: 5 }, ctx)).ok, true);
     assert.deepEqual(w.payload("ai.generateConceptThumb"), {
       channelId: "c1", pitchId: "p1", basePrompt: "oil", hook: "Title", words: "11 DAYS", note: "bluer", setting: model,
     });
-    assert.deepEqual(w.payload("pitchRepo.saveThumbnail"), { channelId: "c1", id: "p1", conceptThumbKey: "new" });
+    assert.deepEqual(w.payload("pitchRepo.saveThumbnail"), { channelId: "c1", id: "p1", conceptThumbKey: "new", timestamp: 5 });
   });
 
   it("a failed thumbnail returns the pitch to review, and a replay pays nothing", async () => {
@@ -645,12 +646,31 @@ describe("pitch thumbnail regeneration and owner pitches", () => {
       "pitchRepo.getById": pitch, "channelRead.get": active, "modelRead.resolveStep": ok(model),
       "ai.generateConceptThumb": err("Upstream", "down"), "pitchRepo.revertRevising": pitch,
     });
-    assert.equal((await runThumbnailPitchJob(failing.invoker, { id: "p1", channelId: "c1" }, ctx)).ok, false);
+    assert.equal((await runThumbnailPitchJob(failing.invoker, { id: "p1", channelId: "c1", timestamp: 5 }, ctx)).ok, false);
     assert.equal(failing.ops().at(-1), "pitchRepo.revertRevising");
+    assert.deepEqual(failing.payload("pitchRepo.revertRevising"), { id: "p1", channelId: "c1", timestamp: 5 });
 
     const replay = world({ "pitchRepo.getById": ok({ id: "p1", status: "pending_review" }) });
-    assert.equal((await runThumbnailPitchJob(replay.invoker, { id: "p1", channelId: "c1" }, ctx)).ok, true);
+    assert.equal((await runThumbnailPitchJob(replay.invoker, { id: "p1", channelId: "c1", timestamp: 5 }, ctx)).ok, true);
     assert.deepEqual(replay.ops(), ["pitchRepo.getById"]);
+  });
+
+  it("a retried job of an older request leaves the newer one alone", async () => {
+    const stale = { id: "p1", channelId: "c1", timestamp: 4 };
+    for (const run of [
+      (invoker: Invoker) => runThumbnailPitchJob(invoker, stale, ctx),
+      (invoker: Invoker) => runRevisePitchJob(invoker, { ...stale, text: "fix" }, ctx),
+    ]) {
+      const w = world({ "pitchRepo.getById": pitch });
+      assert.equal((await run(w.invoker)).ok, true);
+      assert.deepEqual(w.ops(), ["pitchRepo.getById"]);
+    }
+  });
+
+  it("a failed dispatch reverts only its own request", async () => {
+    const w = world({ "pitchRepo.getById": pitch, "channelRead.get": active, "pitchRepo.setRevising": pitch, "jobs.dispatch": err("Upstream", "down"), "pitchRepo.revertRevising": pitch });
+    assert.equal((await regenerate(w.invoker)).ok, false);
+    assert.deepEqual(w.payload("pitchRepo.revertRevising"), { id: "p1", channelId: "c1", timestamp: 5 });
   });
 
   it("stores every regenerated picture under a new key", async () => {
@@ -685,10 +705,11 @@ describe("pitch thumbnail regeneration and owner pitches", () => {
       "ai.revisePitch": ok({ title: "T", brief: { hook: "h", story: "s", angle: "a", ending: "e" }, ...text }),
       "ai.generateConceptThumb": ok({ key: "k" }), "pitchRepo.saveRevision": pitch,
     });
-    await runRevisePitchJob(w.invoker, { id: "p1", channelId: "c1", text: "fix" }, ctx);
+    await runRevisePitchJob(w.invoker, { id: "p1", channelId: "c1", text: "fix", timestamp: 5 }, ctx);
     const sent = w.payload("ai.revisePitch") as { summary?: string; productionPrompt?: string };
     assert.deepEqual([sent.summary, sent.productionPrompt], ["old summary", "old prompt"]);
-    const saved = w.payload("pitchRepo.saveRevision") as { summary?: string; productionPrompt?: string };
+    const saved = w.payload("pitchRepo.saveRevision") as { summary?: string; productionPrompt?: string; timestamp?: number };
+    assert.equal(saved.timestamp, 5);
     assert.deepEqual([saved.summary, saved.productionPrompt], ["new summary", "new prompt"]);
   });
 });

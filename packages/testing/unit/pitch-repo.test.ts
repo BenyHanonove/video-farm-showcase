@@ -23,8 +23,10 @@ import {
   createOwnerPitch,
   deletePitch,
   saveGeneratedPitch,
+  revertRevising,
   savePitchRevision,
   savePitchThumbnail,
+  setPitchRevising,
   transitionPitch,
   updatePitch,
 } from "@vf/pitches/infrastructure/pitch/write.repository";
@@ -127,6 +129,7 @@ describe("pitch write repository conditional transitions", () => {
       brief: { hook: "h", story: "s", angle: "a", ending: "e" },
       conceptThumbKey: "pitches/c/p/concept-r2.png",
       comment: "sharper",
+      timestamp: 1000,
     });
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.type, "Conflict");
@@ -277,9 +280,10 @@ describe("owner pitches", () => {
     };
   }
 
-  // One stored row; updates are recorded, and refused when the row is not in the asked status
+  // One stored row; updates are recorded, and refused when the row is in none of the asked statuses or has another timestamp
   function table(row: Partial<ReturnType<typeof samplePitchRecord>>) {
     const sent: Sent[] = [];
+    const accepted: Array<Array<string | number | object>> = [];
     const read: DynamoReadClient = { async send() { return { Items: [row], Item: row }; } };
     const write: DynamoWriteClient = {
       async send(cmd) {
@@ -287,13 +291,16 @@ describe("owner pitches", () => {
         sent.push({ input });
         const values = input.ExpressionAttributeValues;
         const { status, timestamp } = row;
-        if (values && (values[":f0"] !== status || (values[":ets"] ?? timestamp) !== timestamp)) {
+        const from = Object.entries(values ?? {}).filter(([token]) => /^:f\d+$/.test(token)).map(([, value]) => value);
+        // Every status the write accepts counts, so a test sees one that should not be there
+        if (values) accepted.push(from);
+        if (values && (!from.includes(status!) || (values[":ets"] ?? timestamp) !== timestamp)) {
           throw Object.assign(new Error("conditional failed"), { name: "ConditionalCheckFailedException" });
         }
         return { Attributes: row };
       },
     };
-    return { sent, read, write };
+    return { sent, accepted, read, write };
   }
   // Attributes one update sets, by name
   const setOf = ({ input }: Sent): Record<string, string | number | object | undefined> =>
@@ -356,7 +363,7 @@ describe("owner pitches", () => {
 
   it("a new thumbnail returns the pitch to review; a revision without thumbnail words forgets the old ones", async () => {
     const t = table(samplePitchRecord("revising"));
-    const key = { channelId: VALID_CHANNEL_ID, id: VALID_PITCH_ID, conceptThumbKey: "k" };
+    const key = { channelId: VALID_CHANNEL_ID, id: VALID_PITCH_ID, conceptThumbKey: "k", timestamp: 1000 };
     assert.equal((await savePitchThumbnail(t.write, t.read, "VF-Pitch", key)).ok, true);
     assert.deepEqual(setOf(t.sent[0]!), { statusCreatedAt: "pending_review#1000", conceptThumbKey: "k", lastEditor: "workflow" });
 
@@ -365,5 +372,34 @@ describe("owner pitches", () => {
     assert.equal(setOf(t.sent[1]!).summary, "new");
     assert.equal(setOf(t.sent[1]!).productionPrompt, "pp");
     assert.equal(t.sent[1]!.input.ExpressionAttributeNames!["#r0"], "thumbText");
+  });
+
+  it("starts, edits and deletes only from review, and only once per timestamp", async () => {
+    const id = VALID_PITCH_ID;
+    const writes = {
+      start: (t: ReturnType<typeof table>, timestamp: number) => setPitchRevising(t.write, t.read, "VF-Pitch", { id, timestamp }, ctx),
+      update: (t: ReturnType<typeof table>, timestamp: number) => updatePitch(t.write, t.read, "VF-Pitch", { id, summary: "s", timestamp }, ctx),
+      delete: (t: ReturnType<typeof table>, timestamp: number) => deletePitch(t.write, t.read, "VF-Pitch", { id, timestamp }, ctx),
+    };
+    for (const [name, write] of Object.entries(writes)) {
+      const review = table(samplePitchRecord("pending_review"));
+      assert.equal(typeOf(await write(review, 1000)), "ok", name);
+      assert.deepEqual(review.accepted, [["pending_review"]], name);
+      assert.equal(typeOf(await write(review, 999)), "Conflict", name);
+      for (const status of ["revising", "approved", "deleted"]) {
+        assert.equal(typeOf(await write(table(samplePitchRecord(status)), 1000)), "Conflict", `${name} ${status}`);
+      }
+    }
+  });
+
+  it("a job of an older request can neither save nor revert a newer one", async () => {
+    const t = table(samplePitchRecord("revising"));
+    const key = { channelId: VALID_CHANNEL_ID, id: VALID_PITCH_ID, conceptThumbKey: "k" };
+    const revision = { ...key, revision: 2, title: "t", brief: { hook: "h", story: "s", angle: "a", ending: "e" }, comment: "c" };
+    for (const [timestamp, expected] of [[999, "Conflict"], [1000, "ok"]] as const) {
+      assert.equal(typeOf(await savePitchThumbnail(t.write, t.read, "VF-Pitch", { ...key, timestamp })), expected);
+      assert.equal(typeOf(await savePitchRevision(t.write, t.read, "VF-Pitch", { ...revision, timestamp })), expected);
+      assert.equal(typeOf(await revertRevising(t.write, t.read, "VF-Pitch", { ...key, timestamp }, ctx)), expected);
+    }
   });
 });

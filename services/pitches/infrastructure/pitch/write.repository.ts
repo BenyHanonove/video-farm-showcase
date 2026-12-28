@@ -299,7 +299,7 @@ export async function setPitchRevising(
   return ok(toPitchDto(res.data));
 }
 
-// Save revised pitch and transition revising -> pending_review atomically
+// Save revised pitch and transition revising -> pending_review atomically; `timestamp` ties the job to its own request
 export async function savePitchRevision(
   writeClient: DynamoWriteClient,
   readClient: DynamoReadClient,
@@ -312,6 +312,7 @@ export async function savePitchRevision(
     brief: PitchBrief;
     conceptThumbKey: string;
     comment: string;
+    timestamp: number;
   } & PitchTexts,
 ): Promise<LayerResponse<PitchDto>> {
   const current = await getPitchRecordByKey(readClient, tableName, input.channelId, input.id);
@@ -335,6 +336,7 @@ export async function savePitchRevision(
     {
       from: ["revising"],
       to: "pending_review",
+      expectedTimestamp: input.timestamp,
       set: {
         statusCreatedAt: `pending_review#${rec.createdAt}`,
         revision: input.revision,
@@ -359,7 +361,7 @@ export async function savePitchThumbnail(
   writeClient: DynamoWriteClient,
   readClient: DynamoReadClient,
   tableName: string,
-  input: { channelId: string; id: string; conceptThumbKey: string },
+  input: { channelId: string; id: string; conceptThumbKey: string; timestamp: number },
 ): Promise<LayerResponse<PitchDto>> {
   const current = await getPitchRecordByKey(readClient, tableName, input.channelId, input.id);
   if (!current.ok) return current;
@@ -370,6 +372,7 @@ export async function savePitchThumbnail(
     {
       from: ["revising"],
       to: "pending_review",
+      expectedTimestamp: input.timestamp,
       set: {
         statusCreatedAt: `pending_review#${current.data.createdAt}`,
         conceptThumbKey: input.conceptThumbKey,
@@ -526,7 +529,7 @@ export async function revertRevising(
   writeClient: DynamoWriteClient,
   readClient: DynamoReadClient,
   tableName: string,
-  input: { id: string; channelId?: string },
+  input: { id: string; channelId?: string; timestamp: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchDto>> {
   let existing: PitchRecordContract | null;
@@ -548,6 +551,7 @@ export async function revertRevising(
     {
       from: ["revising"],
       to: "pending_review",
+      expectedTimestamp: input.timestamp,
       set: {
         statusCreatedAt: `pending_review#${existing.createdAt}`,
         lastEditor: "workflow",

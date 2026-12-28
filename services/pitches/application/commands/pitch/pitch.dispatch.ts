@@ -25,10 +25,11 @@ export async function dispatchPitchJob(
   const updated = await invoker.call<PitchDto>("infrastructure", "pitchRepo.setRevising", { id: input.id, timestamp: input.timestamp }, ctx);
   if (!updated.ok) return updated;
 
-  const { channelId } = updated.data;
-  const dispatched = await dispatchAsyncJob(invoker, op, { id: input.id, channelId, ...payload }, ctx);
+  // The timestamp of this start ties the job to it: a late retry must not act on a newer request
+  const { channelId, timestamp } = updated.data;
+  const dispatched = await dispatchAsyncJob(invoker, op, { id: input.id, channelId, timestamp, ...payload }, ctx);
   if (!dispatched.ok) {
-    await invoker.call("infrastructure", "pitchRepo.revertRevising", { id: input.id, channelId }, ctx);
+    await invoker.call("infrastructure", "pitchRepo.revertRevising", { id: input.id, channelId, timestamp }, ctx);
     return dispatched;
   }
   return updated;
