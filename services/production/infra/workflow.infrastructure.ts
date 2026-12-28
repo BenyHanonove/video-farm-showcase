@@ -213,7 +213,17 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
       },
       LoadContext: makeTask("LoadContext", "loadContext", "production.step.loadContext", "Research"),
       Research: makeTask("Research", "research", "production.step.research", "Script"),
-      Script: makeTask("Script", "script", "production.step.script", "PlanScenes"),
+      // The script is written one model call per invocation, so Script repeats until nothing is left
+      Script: {
+        ...makeTask("Script", "script", "production.step.script", "ScriptMore"),
+        ResultSelector: { "pending.$": "$.data.pending" },
+        ResultPath: "$.script",
+      },
+      ScriptMore: {
+        Type: "Choice",
+        Choices: [{ Variable: "$.script.pending", BooleanEquals: true, Next: "Script" }],
+        Default: "PlanScenes",
+      },
       PlanScenes: makeTask("PlanScenes", "planScenes", "production.step.planScenes", "ListScenes"),
       ListScenes: {
         ...makeTask("ListScenes", "assets", "production.step.listScenes", "AssetsMap"),

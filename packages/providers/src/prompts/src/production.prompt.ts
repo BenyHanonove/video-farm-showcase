@@ -29,18 +29,6 @@ Rules:
 - Spread the facts over different aspects (people, decisions, how things worked, the sequence of events, what went wrong, aftermath, open questions), so that each part of the video has its own material and none is told twice.
 - If you cannot be confident of as many facts as asked, give fewer. A short true list is better than an invented one.`;
 
-// Direction for the narration script
-const SCRIPT_SYSTEM = `You write narration for a YouTube documentary. It is heard, not read.
-Return JSON { "hook": string (20+ chars), "body": string (plain narration text, including the ending; it is narrated right after the hook, so it must not repeat the hook) } at ~150 words per minute. Write for the given audience in the given tone.
-Hook: the first two sentences put the viewer inside one concrete moment or open a question they need answered. No greetings, no "in this video".
-Body:
-- Tell it as a story: setup, rising questions, a turn, an answer (or an honest "we still do not know").
-- Every 30-45 seconds give a new fact, question or reveal.
-- Short spoken sentences. One idea per sentence. Vary their length. Put a short sentence before a reveal.
-- Concrete names, dates, numbers and images instead of adjectives.
-- Use only facts from the research. Say clearly when something is a theory.
-- End by answering the hook, then leave one thought behind. No "like and subscribe".`;
-
 // Direction for the scene breakdown
 const SCENES_SYSTEM = `You are the director and illustrator of a documentary. Split the script into ordered 6-14s scenes.
 Return JSON { "scenes": [{ "speech": string (the words spoken in this scene), "visual": "image" | "video", "visualPrompt": string (what is on screen), "overlayText": string, "estSeconds": number (6-14) }] }
@@ -73,29 +61,6 @@ export function buildResearchPrompt(input: {
     {
       role: "user",
       content: `Research video:\n${wrapUntrusted(input.title)}\nTone:\n${wrapUntrusted(input.tone)}\nBrief:\n${wrapUntrusted(input.briefJson)}`,
-    },
-  ];
-}
-
-// Build narration script prompt honoring target length and banned topics
-export function buildScriptPrompt(input: {
-  title: string;
-  researchJson: string;
-  minMinutes: number;
-  maxMinutes: number;
-  bannedTopics: string[];
-  tone?: string;
-  audience?: string;
-}): ChatMessage[] {
-  const banned = input.bannedTopics.length > 0 ? input.bannedTopics.join(", ") : "none";
-  return [
-    {
-      role: "system",
-      content: `${SCRIPT_SYSTEM}\n${UNTRUSTED_DATA_INSTRUCTION}`,
-    },
-    {
-      role: "user",
-      content: `Write script for:\n${wrapUntrusted(input.title)}\nLength: ${input.minMinutes}-${input.maxMinutes} minutes.${voiceLines(input)}\nBanned topics:\n${wrapUntrusted(banned)}\nResearch:\n${wrapUntrusted(input.researchJson)}`,
     },
   ];
 }

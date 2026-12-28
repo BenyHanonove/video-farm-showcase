@@ -1,0 +1,350 @@
+// Shared helpers, model types and prompt templates
+import {
+  err,
+  logger,
+  ok,
+  parseModelJson,
+  type JsonValue,
+  type LayerResponse,
+  type ModelStep,
+  type ModelStepConfig,
+  type RequestContext,
+} from "@vf/shared";
+import { DynamoReadModel, DynamoWriteModel } from "@vf/runtime";
+import {
+  buildChapterPrompt,
+  buildOutlinePrompt,
+  buildReviewPrompt,
+  TRUNCATED_REPLY_MESSAGE,
+  type ChatMessage,
+  type ProviderBundle,
+  type ProviderResult,
+} from "@vf/providers";
+
+// Domain rules, record schema and keys
+import { draftKey, workKey } from "@vf/production/domain/keys.domain";
+import { chapterPlan, splitHook } from "@vf/production/domain/narration.domain";
+import { VideoTableSchema } from "@vf/production/domain/production.contract";
+import { usageUsd } from "@vf/production/domain/video.domain";
+
+// Shared build-step helpers
+import {
+  assertWithinCap,
+  getJson,
+  loadChannelAndPitch,
+  prepareStep,
+  putJson,
+  readResearchNotes,
+  recordStepCost,
+  rejectReply,
+  s3ObjectExists,
+  type BuildDeps,
+} from "@vf/production/infrastructure/build/build.ops";
+
+// Words of the previous chapter the next one continues from
+const PREVIOUS_END_WORDS = 60;
+// A chapter shorter than this share of its target is unusable
+const MIN_CHAPTER_SHARE = 0.5;
+
+type Outline = { promise: string; chapters: Array<{ title: string } & Record<string, JsonValue>> };
+type Chapter = { text: string };
+type Weak = { chapter: number; notes: string };
+type Review = { weak: Weak[]; skipped?: string };
+type Model = { setting: ModelStepConfig; providers: ProviderBundle };
+type Video = { channelId: string; videoId: string };
+type ScriptResult =
+  | { pending: true }
+  | { pending: false; hook: string; body: string; bannedTopics: string[]; minWords: number; maxWords: number };
+
+// One writing run of one video: the parts of a revision live under the same prefix
+interface Run {
+  deps: BuildDeps;
+  video: Video;
+  revision: number;
+}
+
+const PENDING = ok<ScriptResult>({ pending: true });
+
+const partKey = (run: Run, name: string) => draftKey(run.video.channelId, run.video.videoId, run.revision, name);
+const hasPart = (run: Run, name: string) => s3ObjectExists(run.deps.s3, run.deps.assetsBucket, partKey(run, name));
+const readPart = <T>(run: Run, name: string) => getJson<T>(run.deps.s3, run.deps.assetsBucket, partKey(run, name));
+const writePart = (run: Run, name: string, data: object) => putJson(run.deps.s3, run.deps.assetsBucket, partKey(run, name), data);
+
+// Reply parsed into a JSON object, or null
+function parseObject(raw: string): { [key: string]: JsonValue } | null {
+  let parsed: JsonValue;
+  try {
+    parsed = parseModelJson(raw);
+  } catch {
+    return null;
+  }
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as { [key: string]: JsonValue }) : null;
+}
+
+const unusable = (what: string) => err("Upstream", `Malformed ${what} response from model`);
+
+// The outline must name its chapters; a real model may miss the planned count by one
+function parseOutline(raw: string, planned: number, mock: boolean): LayerResponse<Outline> {
+  const record = parseObject(raw);
+  const chapters = record?.chapters;
+  if (!record || !Array.isArray(chapters) || chapters.length < 2) return unusable("outline");
+  if (!mock && Math.abs(chapters.length - planned) > 1) return unusable("outline");
+  const titled = chapters.every(
+    (c) => !!c && typeof c === "object" && !Array.isArray(c) && typeof c.title === "string" && c.title.trim() !== "",
+  );
+  if (!titled) return unusable("outline");
+  return ok({ promise: typeof record.promise === "string" ? record.promise : "", chapters: chapters as Outline["chapters"] });
+}
+
+// Narration of one chapter, long enough to be worth keeping
+function parseChapter(raw: string, minWords: number): LayerResponse<Chapter> {
+  const value = parseObject(raw)?.text;
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text || text.split(/\s+/).length < minWords) return unusable("chapter");
+  return ok({ text });
+}
+
+// Weak chapters the editor named, without repeats or numbers that do not exist
+function parseReview(raw: string, count: number): LayerResponse<Review> {
+  const items = parseObject(raw)?.weak;
+  if (!Array.isArray(items)) return unusable("review");
+  const weak = new Map<number, string>();
+  for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const { chapter, notes } = item;
+    if (typeof chapter !== "number" || !Number.isInteger(chapter) || chapter < 1 || chapter > count) continue;
+    if (typeof notes === "string" && notes.trim() !== "") weak.set(chapter, notes.trim());
+  }
+  return ok({ weak: [...weak].map(([chapter, notes]) => ({ chapter, notes })).sort((a, b) => a.chapter - b.chapter) });
+}
+
+// One model call; an unusable reply is billed here, a usable one by savePart
+async function askModel<T>(
+  run: Run,
+  model: Model,
+  task: "outline" | "chapter" | "review",
+  messages: ChatMessage[],
+  parse: (raw: string) => LayerResponse<T>,
+): Promise<LayerResponse<{ value: T; reply: ProviderResult<string> }>> {
+  const reply = await model.providers.chat.complete({
+    model: model.setting.model,
+    fallbackModel: model.setting.fallbackModel,
+    task,
+    messages,
+    json: true,
+    params: model.setting.params,
+  });
+  const parsed = reply.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parse(reply.data);
+  if (!parsed.ok) return rejectReply(run.deps, run.video, "script", model.setting, reply, parsed);
+  return ok({ value: parsed.data, reply });
+}
+
+// Save one part, then book its cost
+async function savePart(
+  run: Run,
+  name: string,
+  value: object,
+  setting: ModelStepConfig,
+  reply: ProviderResult<string>,
+): Promise<void> {
+  await writePart(run, name, value);
+  await recordStepCost(run.deps, {
+    ...run.video,
+    step: "script",
+    key: `script-r${run.revision}-${name}`,
+    provider: setting.provider,
+    model: setting.model,
+    ...usageUsd(reply.usage, "chat"),
+    units: (reply.usage.inputTokens ?? 0) + (reply.usage.outputTokens ?? 0),
+  });
+}
+
+// The editor model; any reason it cannot be had is a reason to skip the editor, never to fail the build
+async function prepareEditor(run: Run, step: ModelStep): Promise<LayerResponse<Model>> {
+  return prepareStep(run.deps, run.video.channelId, step).catch((error: Error) => {
+    if (error.name !== "ParameterNotFound") throw error;
+    return err("Upstream", `No model is set for step "${step}"`);
+  });
+}
+
+// Editor work is optional: a failed call keeps the draft, saved under the part so it is not paid for again
+async function askOptional<T>(
+  run: Run,
+  model: Model,
+  task: "chapter" | "review",
+  messages: ChatMessage[],
+  parse: (raw: string) => LayerResponse<T>,
+): Promise<LayerResponse<{ value: T; reply: ProviderResult<string> }>> {
+  return askModel(run, model, task, messages, parse).catch((error: Error) => err("Upstream", error.message));
+}
+
+async function skipPart(run: Run, name: string, value: object, reason: string): Promise<void> {
+  logger.warn("Script editor skipped; the draft is kept", { videoId: run.video.videoId, part: name, reason });
+  await writePart(run, name, { ...value, skipped: reason });
+}
+
+function lastWords(text: string): string {
+  return text.split(/\s+/).slice(-PREVIOUS_END_WORDS).join(" ");
+}
+
+// Join the final chapters into script.json and point the video at it
+async function assemble(run: Run, chapters: Array<{ title: string; text: string }>): Promise<{ hook: string; body: string }> {
+  const { hook, body } = splitHook(chapters.map((c) => c.text).join(" "));
+  const { channelId, videoId } = run.video;
+  const key = workKey(channelId, videoId, "script.json");
+  await putJson(run.deps.s3, run.deps.assetsBucket, key, { hook, body, chapters });
+  const now = Date.now();
+  const videoWrite = new DynamoWriteModel(run.deps.doc, run.deps.videoTable, VideoTableSchema);
+  // A skipped editor reply leaves the step marked failed, so it is closed here
+  const updated = await videoWrite.update(
+    { channelId, id: videoId },
+    {
+      UpdateExpression: "SET scriptKey = :sk, #steps.#s = :state, #ts = :now",
+      ExpressionAttributeNames: { "#steps": "steps", "#s": "script", "#ts": "timestamp" },
+      ExpressionAttributeValues: {
+        ":sk": key,
+        ":state": { status: "done", startedAt: now, finishedAt: now, attempts: 1, costUsd: 0 },
+        ":now": now,
+      },
+    },
+  );
+  if (!updated.ok) throw new Error(updated.error.message);
+  return { hook, body };
+}
+
+// Step 3: write the script one model call at a time; every finished part is saved, so a retry never pays twice
+export async function buildScript(
+  deps: BuildDeps,
+  input: Video,
+  ctx: RequestContext,
+): Promise<LayerResponse<ScriptResult>> {
+  const prep = await prepareStep(deps, input.channelId, "script");
+  if (!prep.ok) return prep;
+  const writer = prep.data;
+  const loaded = await loadChannelAndPitch(deps, input, ctx);
+  if (!loaded.ok) return loaded;
+  const { channel, pitch } = loaded.data;
+  const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
+  const video = await videoRead.get({ channelId: input.channelId, id: input.videoId });
+  if (!video.ok) return video;
+  // A rebuild comment starts a new revision; a retry stays on the same one and reuses its parts
+  const feedback = (video.data?.reviewComments ?? []).filter((c) => c.scope === "rebuild").map((c) => c.text);
+  const run: Run = { deps, video: { channelId: input.channelId, videoId: input.videoId }, revision: feedback.length };
+  const capCheck = () => assertWithinCap(deps, input.channelId, input.videoId);
+
+  const title = pitch.title ?? "Untitled";
+  const bannedTopics = channel.bible?.bannedTopics ?? [];
+  const voice = { tone: channel.bible?.tone, audience: channel.bible?.audience };
+  const minMinutes = channel.bible?.length?.minMinutes ?? 8;
+  const maxMinutes = channel.bible?.length?.maxMinutes ?? 12;
+  const plan = chapterPlan(minMinutes, maxMinutes);
+  // The mock provider returns short placeholders, so its lengths are not judged
+  const mock = writer.setting.provider === "mock";
+
+  // 1. Outline
+  if (!(await hasPart(run, "outline"))) {
+    const cap = await capCheck();
+    if (!cap.ok) return cap;
+    const messages = buildOutlinePrompt({
+      title,
+      researchJson: await readResearchNotes(deps, input),
+      chapters: plan.chapters,
+      bannedTopics,
+      feedback,
+      ...voice,
+    });
+    const res = await askModel(run, writer, "outline", messages, (raw) => parseOutline(raw, plan.chapters, mock));
+    if (!res.ok) return res;
+    await savePart(run, "outline", res.data.value, writer.setting, res.data.reply);
+    return PENDING;
+  }
+  const outline = await readPart<Outline>(run, "outline");
+  const outlineJson = JSON.stringify(outline);
+  const count = outline.chapters.length;
+  const minChapterWords = mock ? 0 : Math.round(plan.wordsPerChapter * MIN_CHAPTER_SHARE);
+  const chapterMessages = async (index: number, previous: string, extra: { editorNotes?: string; draft?: string } = {}) =>
+    buildChapterPrompt({
+      outlineJson,
+      index,
+      words: plan.wordsPerChapter,
+      previousEnd: lastWords(previous),
+      researchJson: await readResearchNotes(deps, input),
+      bannedTopics,
+      feedback,
+      ...voice,
+      ...extra,
+    });
+
+  // 2. Chapters, in order
+  const drafts: string[] = [];
+  for (let no = 1; no <= count; no++) {
+    const name = `chapter-${no}`;
+    if (await hasPart(run, name)) {
+      drafts.push((await readPart<Chapter>(run, name)).text);
+      continue;
+    }
+    const cap = await capCheck();
+    if (!cap.ok) return cap;
+    const messages = await chapterMessages(no, drafts[no - 2] ?? "");
+    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, minChapterWords));
+    if (!res.ok) return res;
+    await savePart(run, name, res.data.value, writer.setting, res.data.reply);
+    return PENDING;
+  }
+
+  // 3. One editor pass, by the revision model
+  if (!(await hasPart(run, "review"))) {
+    const editor = await prepareEditor(run, "revision");
+    if (!editor.ok) {
+      await skipPart(run, "review", { weak: [] }, editor.error.message);
+      return PENDING;
+    }
+    const cap = await capCheck();
+    if (!cap.ok) return cap;
+    const messages = buildReviewPrompt({
+      title,
+      outlineJson,
+      chapters: drafts,
+      researchJson: await readResearchNotes(deps, input),
+      bannedTopics,
+    });
+    const res = await askOptional(run, editor.data, "review", messages, (raw) => parseReview(raw, count));
+    if (res.ok) await savePart(run, "review", res.data.value, editor.data.setting, res.data.reply);
+    else await skipPart(run, "review", { weak: [] }, res.error.message);
+    return PENDING;
+  }
+
+  // 4. Rewrite each weak chapter once
+  const { weak } = await readPart<Review>(run, "review");
+  const texts = [...drafts];
+  for (const { chapter, notes } of weak) {
+    const name = `rewrite-${chapter}`;
+    const draft = drafts[chapter - 1] ?? "";
+    if (await hasPart(run, name)) {
+      texts[chapter - 1] = (await readPart<Chapter>(run, name)).text;
+      continue;
+    }
+    const cap = await capCheck();
+    if (!cap.ok) return cap;
+    const messages = await chapterMessages(chapter, texts[chapter - 2] ?? "", { editorNotes: notes, draft });
+    const res = await askOptional(run, writer, "chapter", messages, (raw) => parseChapter(raw, minChapterWords));
+    if (res.ok) await savePart(run, name, res.data.value, writer.setting, res.data.reply);
+    else await skipPart(run, name, { text: draft }, res.error.message);
+    return PENDING;
+  }
+
+  // 5. Everything is written
+  const { hook, body } = await assemble(
+    run,
+    texts.map((text, i) => ({ title: outline.chapters[i]?.title ?? "", text })),
+  );
+  // About 150 spoken words per minute; the mock provider keeps a lenient range
+  return ok<ScriptResult>({
+    pending: false,
+    hook,
+    body,
+    bannedTopics,
+    minWords: mock ? 10 : Math.round(minMinutes * 150 * 0.6),
+    maxWords: mock ? 5000 : Math.round(maxMinutes * 150 * 1.4),
+  });
+}

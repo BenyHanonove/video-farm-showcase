@@ -9,18 +9,23 @@ import {
   buildSceneAssets,
   buildPlanScenesDraft,
   buildResearch,
-  buildScript,
   MAX_RESEARCH_PROMPT_CHARS,
   resetCostCapCache,
 } from "@vf/production/infrastructure/build/build.ops";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { stepScript } from "@vf/production/application/steps/script.step";
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
-import { CHANNEL, makeBuildWorld, promptText, VIDEO } from "@vf/testing/unit/support/buildWorld.helper";
+import { CHANNEL, makeBuildWorld, promptText, VIDEO, writeScript } from "@vf/testing/unit/support/buildWorld.helper";
 
 const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" };
 const input = { channelId: CHANNEL, videoId: VIDEO };
 const SCRIPT = JSON.stringify({ hook: "At dawn the probe fell silent and nobody knew why.", body: "The unique sentence about telemetry loss." });
+// Model replies for the chaptered writer
+const writerReplies = (task: string): string => {
+  if (task === "outline") return JSON.stringify({ chapters: [{ title: "a" }, { title: "b" }] });
+  if (task === "review") return JSON.stringify({ weak: [] });
+  return JSON.stringify({ text: "At dawn the probe fell silent. Nobody knew why. The telemetry was lost." });
+};
 const SCENES = JSON.stringify([
   { no: 1, speech: "Scene one narration.", overlayText: "LOST SIGNAL", visualPrompt: "probe", estSeconds: 8 },
 ]);
@@ -29,32 +34,35 @@ describe("generation steps are wired together (H5 T6)", () => {
   beforeEach(() => resetCostCapCache());
 
   for (const title of ["Why Apollo's \"Silent\" Probe Failed", "למה הגשושית השתתקה"]) {
-    it(`script prompt carries the pitch title, research, banned topics and length (${title.slice(0, 12)})`, async () => {
+    it(`script prompts carry the pitch title, research, banned topics and length (${title.slice(0, 12)})`, async () => {
       const world = makeBuildWorld({
         title,
-        chat: () => SCRIPT,
+        chat: writerReplies,
         s3: { [`work/${CHANNEL}/${VIDEO}/research.json`]: JSON.stringify({ title, notes: { facts: ["f1 unique-research-fact"] } }) },
       });
-      const res = await buildScript(world.deps, input, ctx);
+      const res = await writeScript(world.deps, ctx);
       assert.equal(res.ok, true);
-      const text = promptText(world, "script");
-      assert.ok(text.includes(title));
-      assert.equal(text.includes(VIDEO), false);
-      assert.ok(text.includes("unique-research-fact"));
-      assert.ok(text.includes("politics") && text.includes("gore"));
-      assert.ok(text.includes("8-12 minutes"));
+      const outline = promptText(world, "outline");
+      for (const text of [outline, promptText(world, "chapter")]) {
+        assert.equal(text.includes(VIDEO), false);
+        assert.ok(text.includes("unique-research-fact"));
+        assert.ok(text.includes("politics") && text.includes("gore"));
+      }
+      assert.ok(outline.includes(title));
+      assert.ok(outline.includes("Plan exactly 6 chapters"));
+      assert.ok(promptText(world, "chapter").includes("about 250 words"));
     });
   }
 
   it("oversized research is truncated to the prompt budget, not dropped", async () => {
     const world = makeBuildWorld({
-      chat: () => SCRIPT,
+      chat: writerReplies,
       s3: { [`work/${CHANNEL}/${VIDEO}/research.json`]: JSON.stringify({ title: "t", notes: "x".repeat(50_000) }) },
     });
-    await buildScript(world.deps, input, ctx);
-    const text = promptText(world, "script");
-    assert.ok(text.includes("xxxxx"));
-    assert.ok(text.length < MAX_RESEARCH_PROMPT_CHARS + 2_000);
+    await writeScript(world.deps, ctx);
+    const user = world.prompts[0]!.messages[1]!.content;
+    assert.ok(user.includes("x".repeat(MAX_RESEARCH_PROMPT_CHARS)));
+    assert.equal(user.includes("x".repeat(MAX_RESEARCH_PROMPT_CHARS + 1)), false);
   });
 
   it("research stores title plus parsed notes and uses the pitch brief and channel tone", async () => {
@@ -91,21 +99,21 @@ describe("generation steps are wired together (H5 T6)", () => {
     assert.equal(world.speech[0]?.voice, "nova");
   });
 
-  it("rebuild review comments reach the script prompt", async () => {
+  it("rebuild review comments reach the writing prompts", async () => {
     const world = makeBuildWorld({
-      chat: () => SCRIPT,
+      chat: writerReplies,
       reviewComments: [{ at: 1, text: "make the hook shorter please", scope: "rebuild" }],
       s3: { [`work/${CHANNEL}/${VIDEO}/research.json`]: JSON.stringify({ title: "t", notes: "n" }) },
     });
-    await buildScript(world.deps, input, ctx);
-    assert.ok(promptText(world, "script").includes("make the hook shorter please"));
+    await writeScript(world.deps, ctx);
+    for (const task of ["outline", "chapter"]) assert.ok(promptText(world, task).includes("make the hook shorter please"));
   });
 
   it("a pitch of another channel reads as NotFound", async () => {
-    const world = makeBuildWorld({ chat: () => SCRIPT });
+    const world = makeBuildWorld({ chat: writerReplies });
     const originalSend = world.deps.doc.send.bind(world.deps.doc);
     world.deps.doc = { send: async (cmd: object) => ((cmd as { input?: { TableName?: string } }).input?.TableName === "pitches" ? {} : originalSend(cmd as never)) } as never;
-    const res = await buildScript(world.deps, input, ctx);
+    const res = await writeScript(world.deps, ctx);
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.type, "NotFound");
   });

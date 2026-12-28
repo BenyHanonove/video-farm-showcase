@@ -35,7 +35,6 @@ import {
   buildMetadataPrompt,
   buildResearchPrompt,
   buildScenesPrompt,
-  buildScriptPrompt,
   createProviders,
   imageContentType,
   TRUNCATED_REPLY_MESSAGE,
@@ -57,6 +56,7 @@ import {
 } from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
 import { finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
+import { chapterPlan } from "@vf/production/domain/narration.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
 
@@ -248,7 +248,7 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep |
 }
 
 // Resolve a step's model config and provider bundle; configuration problems become Upstream errors without leaking parameter names
-async function prepareStep(
+export async function prepareStep(
   deps: BuildDeps,
   channelId: string,
   step: ModelStep | "video",
@@ -320,7 +320,7 @@ export async function recordStepCost(
 }
 
 // A paid reply that cannot be used is still booked, under its own key so a retry does not overwrite it
-async function rejectReply(
+export async function rejectReply(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
   step: string,
@@ -397,7 +397,7 @@ export async function assertWithinCap(
 }
 
 // Put a JSON object into S3
-async function putJson(s3: S3Client, bucket: string, key: string, data: JsonValue | object): Promise<void> {
+export async function putJson(s3: S3Client, bucket: string, key: string, data: JsonValue | object): Promise<void> {
   await s3.send(
     new PutObjectCommand({
       Bucket: bucket,
@@ -409,7 +409,7 @@ async function putJson(s3: S3Client, bucket: string, key: string, data: JsonValu
 }
 
 // Read a JSON object from S3
-async function getJson<T>(s3: S3Client, bucket: string, key: string): Promise<T> {
+export async function getJson<T>(s3: S3Client, bucket: string, key: string): Promise<T> {
   const res = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   const text = await res.Body!.transformToString();
   return JSON.parse(text) as T;
@@ -466,12 +466,12 @@ export async function buildLoadContext(
 }
 
 // Largest research notes text forwarded into later prompts
-export const MAX_RESEARCH_PROMPT_CHARS = 12_000;
+export const MAX_RESEARCH_PROMPT_CHARS = 30_000;
 const MAX_THUMB_PROMPT_CHARS = 400;
 const SCRIPT_SUMMARY_CHARS = 600;
 
 // Research notes of a build, cut to the prompt limit
-async function readResearchNotes(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<string> {
+export async function readResearchNotes(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<string> {
   const research = await getJson<{ notes?: JsonValue }>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "research.json"));
   const text = typeof research.notes === "string" ? research.notes : JSON.stringify(research.notes ?? {});
   return text.slice(0, MAX_RESEARCH_PROMPT_CHARS);
@@ -481,7 +481,7 @@ type ChannelRecord = z.output<typeof ChannelReadTableSchema.recordSchema>;
 type PitchRecord = z.output<typeof PitchReadTableSchema.recordSchema>;
 
 // Load the owner's channel and the pitch of that channel; a mismatched channel reads as NotFound
-async function loadChannelAndPitch(
+export async function loadChannelAndPitch(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
   ctx: RequestContext,
@@ -545,6 +545,7 @@ export async function buildResearch(
       title,
       briefJson: JSON.stringify(pitch.brief ?? {}),
       tone: channel.bible?.tone ?? "calm",
+      chapters: chapterPlan(channel.bible?.length?.minMinutes ?? 8, channel.bible?.length?.maxMinutes ?? 12).chapters,
     }),
     json: true,
     params: setting.params,
@@ -569,26 +570,6 @@ export async function buildResearch(
     units: (res.usage.inputTokens ?? 0) + (res.usage.outputTokens ?? 0),
   });
   return ok({ researchKey: key });
-}
-
-// Parse and validate script JSON returned by the chat model
-export function parseScriptResponse(raw: string): LayerResponse<{ hook: string; body: string }> {
-  let parsed: JsonValue;
-  try {
-    parsed = parseModelJson(raw);
-  } catch {
-    return err("Upstream", "Malformed script response from model: invalid JSON");
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return err("Upstream", "Malformed script response from model: expected JSON object");
-  }
-  const record = parsed;
-  const hook = typeof record.hook === "string" ? record.hook.trim() : "";
-  const body = typeof record.body === "string" ? record.body.trim() : "";
-  if (!hook || !body) {
-    return err("Upstream", "Malformed script response from model: expected non-empty hook and body");
-  }
-  return ok({ hook, body });
 }
 
 // Parse and validate scene breakdown JSON returned by the chat model
@@ -656,69 +637,6 @@ export function parseFinalizeResponse(
     tags = record.tags;
   }
   return ok({ title, description, tags, thumbText });
-}
-
-// Step 3: script generation -> S3
-export async function buildScript(
-  deps: BuildDeps,
-  input: { channelId: string; videoId: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<{ hook: string; body: string; bannedTopics: string[]; minWords: number; maxWords: number }>> {
-  const prep = await prepareStep(deps, input.channelId, "script");
-  if (!prep.ok) return prep;
-  const { setting, providers } = prep.data;
-  const cap = await assertWithinCap(deps, input.channelId, input.videoId);
-  if (!cap.ok) return cap;
-  const loaded = await loadChannelAndPitch(deps, input, ctx);
-  if (!loaded.ok) return loaded;
-  const { channel, pitch } = loaded.data;
-  const notesText = await readResearchNotes(deps, input);
-  const feedback = await loadReviewFeedback(deps, input, ["rebuild"]);
-  const researchJson = feedback.length > 0 ? JSON.stringify({ notes: notesText, ownerFeedback: feedback }) : notesText;
-  const bannedTopics = channel.bible?.bannedTopics ?? [];
-  const minMinutes = channel.bible?.length?.minMinutes ?? 8;
-  const maxMinutes = channel.bible?.length?.maxMinutes ?? 12;
-  const res = await providers.chat.complete({
-    model: setting.model,
-    fallbackModel: setting.fallbackModel,
-    task: "script",
-    messages: buildScriptPrompt({
-      title: pitch.title ?? "Untitled",
-      researchJson,
-      minMinutes,
-      maxMinutes,
-      bannedTopics,
-      tone: channel.bible?.tone,
-      audience: channel.bible?.audience,
-    }),
-    json: true,
-    params: setting.params,
-  });
-  const parsed = res.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseScriptResponse(res.data);
-  if (!parsed.ok) return rejectReply(deps, input, "script", setting, res, parsed);
-  const { hook, body } = parsed.data;
-  const key = workKey(input.channelId, input.videoId, "script.json");
-  await putJson(deps.s3, deps.assetsBucket, key, { hook, body });
-  await recordStepCost(deps, {
-    channelId: input.channelId,
-    videoId: input.videoId,
-    step: "script",
-    key: "script",
-    provider: setting.provider,
-    model: setting.model,
-    ...usageUsd(res.usage, "chat"),
-    units: (res.usage.inputTokens ?? 0) + (res.usage.outputTokens ?? 0),
-    extraSet: { expr: "scriptKey = :sk", values: { ":sk": key } },
-  });
-  // About 150 spoken words per minute; the mock provider returns short placeholders so it keeps a lenient range
-  const mock = setting.provider === "mock";
-  return ok({
-    hook,
-    body,
-    bannedTopics,
-    minWords: mock ? 10 : Math.round(minMinutes * 150 * 0.6),
-    maxWords: mock ? 5000 : Math.round(maxMinutes * 150 * 1.4),
-  });
 }
 
 // Step 4: draft scenes for domain prompt assembly

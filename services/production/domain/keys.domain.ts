@@ -19,6 +19,11 @@ export function workKey(channelId: string, videoId: string, file: WorkFile): str
   return `${workPrefix(channelId, videoId)}/${file}`;
 }
 
+// Key of one saved part of a script revision
+export function draftKey(channelId: string, videoId: string, revision: number, name: string): string {
+  return `${workPrefix(channelId, videoId)}/draft-r${revision}/${name}.json`;
+}
+
 // Kept thumbnail key
 export function thumbKey(channelId: string, videoId: string): string {
   return `videos/${channelId}/${videoId}/thumb.png`;

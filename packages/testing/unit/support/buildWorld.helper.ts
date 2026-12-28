@@ -5,8 +5,9 @@ import { GetParameterCommand } from "@aws-sdk/client-ssm";
 
 // Production build dependencies and shared types
 import type { BuildDeps } from "@vf/production/infrastructure/build/build.ops";
+import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import type { ChatMessage, VideoProvider } from "@vf/providers";
-import type { JsonObject } from "@vf/shared";
+import type { JsonObject, RequestContext } from "@vf/shared";
 
 export const CHANNEL = "01HZX3K5N8Q2R4T6V8W0Y1Z3A5";
 export const VIDEO = "01HZX3K5N8Q2R4T6V8W0Y1Z3B6";
@@ -159,4 +160,13 @@ export function promptText(world: { prompts: Array<{ task: string; messages: Cha
     .filter((p) => p.task === task)
     .flatMap((p) => p.messages.map((m) => m.content))
     .join("\n");
+}
+
+// Call the script step until it stops asking to run again, as the workflow does
+export async function writeScript(deps: BuildDeps, ctx: RequestContext) {
+  for (let call = 0; call < 40; call++) {
+    const res = await buildScript(deps, { channelId: CHANNEL, videoId: VIDEO }, ctx);
+    if (!res.ok || !res.data.pending) return res;
+  }
+  throw new Error("script step never finished");
 }

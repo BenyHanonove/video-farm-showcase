@@ -17,7 +17,6 @@ import {
   buildMetadataPrompt,
   buildResearchPrompt,
   buildScenesPrompt,
-  buildScriptPrompt,
 } from "@vf/providers/prompts/src/production.prompt";
 
 export {
@@ -32,5 +31,4 @@ export {
   buildReviewPrompt,
   buildSceneVisualsPrompt,
   buildScenesPrompt,
-  buildScriptPrompt,
 };
