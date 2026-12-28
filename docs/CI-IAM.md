@@ -58,6 +58,7 @@ Execute these steps in order using your own local admin AWS profile (never from 
    - `AWS_ROLE_DEV` = printed `gha-vf-dev` role ARN
    - `AWS_ROLE_LIVE` = printed `gha-vf-live` role ARN
    - `ALERT_EMAIL` = owner alert email address (required by `vf-core` live alarms and budget)
+   - `WEB_ORIGINS` = optional, origins allowed to call the APIs from a browser (see the README; unset = no CORS)
    - Remove legacy `E2E_EMAIL` / `E2E_PASSWORD` repository secrets if previously created; scope any future dev-only secrets strictly to the `dev` GitHub environment.
 3. **Configure GitHub environments and branch protection:**
    - Environment `dev`: Deployment branches = **Selected branches -> `main` only**; no required reviewers.

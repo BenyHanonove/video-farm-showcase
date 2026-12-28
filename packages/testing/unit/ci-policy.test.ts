@@ -356,6 +356,14 @@ describe("CI deploy policy and permissions boundary", () => {
     }
   });
 
+  it("deploy roles may change and remove the CORS block of an existing API", () => {
+    for (const stage of ["dev", "live"] as const) {
+      const api = buildDeployStatements(ACCOUNT_ID, REGION, stage).find((s) => s.Sid === "ScopedApiGatewayV2");
+      for (const action of ["apigateway:PATCH", "apigateway:DELETE"]) assert.ok(toList(api?.Action).includes(action));
+      assert.deepEqual(toList(api?.Resource), [`arn:aws:apigateway:${REGION}::/*`]);
+    }
+  });
+
   it("dev statements never reference live names", () => {
     const devText = JSON.stringify(buildDeployStatements(ACCOUNT_ID, REGION, "dev"));
     assert.equal(devText.includes("vf-live"), false, "dev policy must not reference vf-live");
