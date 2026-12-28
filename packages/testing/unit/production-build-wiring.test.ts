@@ -6,12 +6,16 @@ import assert from "node:assert/strict";
 import {
   buildCheckArtifacts,
   buildFinalize,
+  buildLoadManifestInputs,
+  buildSaveManifest,
+  buildSaveScenes,
   buildSceneAssets,
   buildResearch,
   MAX_RESEARCH_PROMPT_CHARS,
   resetCostCapCache,
 } from "@vf/production/infrastructure/build/build.ops";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
+import { buildManifest, planScenes } from "@vf/production/domain/video.domain";
 import { stepScript } from "@vf/production/application/steps/script.step";
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import { CHANNEL, makeBuildWorld,
@@ -216,5 +220,54 @@ describe("artifact checks for resume (H5 T8)", () => {
   it("does not resume from scenes or a manifest of an older text", async () => {
     assert.deepEqual(await resumable({ revision: 0, rebuilds: 0, speech: "Older words." }), ["script", "planScenes"]);
     assert.deepEqual(await resumable({ revision: 0, rebuilds: 0, manifestSpeech: "Older words." }), ALL_STEPS.slice(0, -1));
+  });
+});
+
+describe("the scene plan chooses the motion", () => {
+  beforeEach(() => resetCostCapCache());
+
+  // Plan, save and build the manifest with the model answering these motions in turn
+  async function build(motions: Array<string | undefined>) {
+    const world = makeBuildWorld({
+      chat: (_task, messages) => {
+        const reply = JSON.parse(picturesFor(messages)) as { scenes: object[] };
+        return JSON.stringify({ scenes: reply.scenes.map((scene, i) => ({ ...scene, motion: motions[i % motions.length] })) });
+      },
+      s3: { [`work/${CHANNEL}/${VIDEO}/script.json`]: SCRIPT },
+    });
+    const planned = await planAllScenes(world.deps, ctx);
+    assert.ok(planned.ok && !planned.data.pending);
+    const scenes = planScenes(planned.data);
+    assert.ok(scenes.ok);
+    assert.equal((await buildSaveScenes(world.deps, { ...input, scenes: scenes.data })).ok, true);
+    const loaded = await buildLoadManifestInputs(world.deps, input);
+    assert.ok(loaded.ok);
+    const manifest = buildManifest({ ...input, scenes: loaded.data.scenes });
+    assert.equal((await buildSaveManifest(world.deps, { ...input, manifest })).ok, true);
+    const saved = (file: string) => JSON.parse(String(world.s3Objects.get(`work/${CHANNEL}/${VIDEO}/${file}`)));
+    return {
+      scenes: saved("scenes.json") as Array<{ motion?: string }>,
+      manifest: (saved("manifest.json") as { scenes: Array<{ motion?: string; audioKey: string; imageKey: string }> }).scenes,
+    };
+  }
+
+  it("a valid motion reaches scenes.json and manifest.json", async () => {
+    const { scenes, manifest } = await build(["pan_left"]);
+    assert.equal(scenes[0]!.motion, "pan_left");
+    assert.equal(manifest[0]!.motion, "pan_left");
+  });
+
+  it("an unknown or missing motion is dropped and the build succeeds", async () => {
+    for (const motion of ["spin", undefined]) {
+      const { scenes, manifest } = await build([motion]);
+      assert.equal("motion" in scenes[0]!, false);
+      assert.equal("motion" in manifest[0]!, false);
+    }
+  });
+
+  it("the motion alone changes no asset key, so nothing is paid again", async () => {
+    const keys = async (motion: string) =>
+      (await build([motion])).manifest.map((scene) => [scene.imageKey, scene.audioKey]);
+    assert.deepEqual(await keys("zoom_out"), await keys("pan_right"));
   });
 });

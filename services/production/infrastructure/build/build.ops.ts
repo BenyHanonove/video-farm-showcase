@@ -1085,6 +1085,7 @@ export async function buildLoadManifestInputs(
         audioKey,
         durationSec,
         overlayText: s.overlayText,
+        ...(s.motion ? { motion: s.motion } : {}),
       };
     }),
   );
