@@ -3,6 +3,7 @@ import { z } from "zod";
 
 // Shared DTO primitives and DynamoDB table schema helper
 import {
+  ChatMessageRecordSchema,
   defineDynamoTable,
   LastEditorSchema,
   TimestampSchema,
@@ -168,9 +169,27 @@ export const PitchTableSchema = defineDynamoTable({
   }),
 });
 
+// Chat thread of one pitch, one row per message (ULID ids sort by time)
+export const PitchChatRecordSchema = ChatMessageRecordSchema.extend({
+  pitchId: UlidSchema,
+  id: UlidSchema,
+}).strict();
+
+export const PitchChatTableSchema = defineDynamoTable({
+  logicalName: "PitchChat",
+  hashKey: "pitchId",
+  rangeKey: "id",
+  recordSchema: PitchChatRecordSchema,
+  buildKey: (key: { pitchId: string; id: string }) => ({
+    pitchId: key.pitchId,
+    id: key.id,
+  }),
+});
+
 export type GeneratePitchesRequest = z.infer<typeof GeneratePitchesRequestSchema>;
 export type CommentPitchRequest = z.infer<typeof CommentPitchRequestSchema>;
 export type ApproveRejectPitchRequest = z.infer<typeof ApproveRejectPitchRequestSchema>;
 export type BatchPitchesRequest = z.infer<typeof BatchPitchesRequestSchema>;
 export type PitchDtoContract = z.infer<typeof PitchDtoSchema>;
 export type PitchRecordContract = z.infer<typeof PitchRecordSchema>;
+export type PitchChatRecordContract = z.infer<typeof PitchChatRecordSchema>;

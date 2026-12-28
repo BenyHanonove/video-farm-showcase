@@ -481,3 +481,25 @@ describe("single render machine wiring", () => {
     assert.match(workflow, /Resource: \[apiArn, machineArn\]/);
   });
 });
+
+describe("data model tables", () => {
+  const read = (svc: string) => readFileSync(join(REPO_ROOT, "services", svc, "infra", "tables.infrastructure.ts"), "utf8");
+  it("new tables are stage-named and protected on live", () => {
+    for (const [svc, name] of [["channels", "ArtStyle"], ["channels", "Prompt"], ["pitches", "PitchChat"], ["production", "VideoChat"]] as const) {
+      const src = read(svc);
+      assert.match(src, new RegExp(`isLive \\? "VF-${name}" : "VF-Dev-${name}"`));
+      const block = src.slice(src.indexOf(`"${name}Table"`)).split("});")[0] ?? "";
+      assert.match(block, /billingMode: "PAY_PER_REQUEST"/, name);
+      assert.match(block, /deletionProtectionEnabled: isLive/, name);
+      assert.match(block, /pointInTimeRecovery: \{ enabled: isLive \}/, name);
+    }
+  });
+
+  it("channels publishes the art style and prompt table identifiers to SSM", () => {
+    for (const table of ["art-style", "prompt"]) {
+      for (const attr of ["name", "arn"]) {
+        assert.ok(read("channels").includes(`/vf/\${stage}/channels/tables/${table}/${attr}\``), `${table}/${attr}`);
+      }
+    }
+  });
+});
