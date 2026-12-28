@@ -1,5 +1,6 @@
-// External Pulumi AWS provider
+// External Pulumi AWS provider and output combinators
 import * as aws from "@pulumi/aws";
+import { all, output } from "@pulumi/pulumi";
 
 // Shared stage and JSON types
 import type { JsonObject, Stage } from "@vf/shared";
@@ -119,6 +120,8 @@ export interface StepArns {
   apiArn: string;
   renderMachineArn: string;
   renderQueueUrl: string;
+  // Topic of the "script ready" email
+  alertsTopicArn?: string;
   stage: Stage;
   lambdaTimeoutSeconds?: number;
   workflowTimeoutSeconds?: number;
@@ -147,6 +150,15 @@ export const SQS_RETRY: RetryRule = {
   ],
   IntervalSeconds: 2,
   MaxAttempts: 4,
+  BackoffRate: 2,
+  JitterStrategy: "FULL",
+};
+
+// Standard retry block for transient SNS publish errors
+export const SNS_RETRY: RetryRule = {
+  ErrorEquals: ["SNS.AmazonSNSException", "SNS.SdkClientException"],
+  IntervalSeconds: 2,
+  MaxAttempts: 2,
   BackoffRate: 2,
   JitterStrategy: "FULL",
 };
@@ -228,14 +240,35 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
       // Pictures are described one chapter per invocation, so PlanScenes repeats until nothing is left
       PlanScenes: {
         ...makeTask("PlanScenes", "planScenes", "production.step.planScenes", "ScenesMore"),
-        ResultSelector: { "pending.$": "$.data.pending" },
+        ResultSelector: { "pending.$": "$.data.pending", "stop.$": "$.data.stop" },
         ResultPath: "$.plan",
       },
       ScenesMore: {
         Type: "Choice",
-        Choices: [{ Variable: "$.plan.pending", BooleanEquals: true, Next: "PlanScenes" }],
+        Choices: [
+          { Variable: "$.plan.pending", BooleanEquals: true, Next: "PlanScenes" },
+          { Variable: "$.plan.stop", BooleanEquals: true, Next: "AwaitScript" },
+        ],
         Default: "ListScenes",
       },
+      // The build ends here; approving the script starts a new execution at ListScenes. A failure is retried from the scene plan
+      AwaitScript: makeTask("AwaitScript", "planScenes", "production.step.awaitScript", "NotifyScript"),
+      // The script already waits in the dashboard, so a lost email fails nothing
+      NotifyScript: {
+        Type: "Task",
+        Resource: "arn:aws:states:::sns:publish",
+        TimeoutSeconds: 60,
+        Parameters: {
+          TopicArn: arns.alertsTopicArn ?? "",
+          Subject: "Video Farm: a script is ready for approval",
+          "Message.$": "States.Format('The script of video {} is ready. Review it in the dashboard; nothing more is paid for until you approve it.', $.videoId)",
+        },
+        ResultPath: null,
+        Retry: [SNS_RETRY],
+        Catch: [{ ErrorEquals: ["States.ALL"], ResultPath: null, Next: "ScriptWaiting" }],
+        Next: "ScriptWaiting",
+      },
+      ScriptWaiting: { Type: "Succeed" },
       ListScenes: {
         ...makeTask("ListScenes", "assets", "production.step.listScenes", "AssetsMap"),
         ResultSelector: { "scenes.$": "$.data.scenes", "concurrency.$": "$.data.concurrency" },
@@ -531,17 +564,34 @@ export function createBuildWorkflow(
       })
     : undefined;
 
-  const build = (arns: { apiArn: string; machineArn: string }, renderQueueUrl: string) =>
-    JSON.stringify(
-      buildStateMachineDefinition({ apiArn: arns.apiArn, renderMachineArn: arns.machineArn, renderQueueUrl, stage }),
-    );
-  const definition = renderQueue
-    ? lambdaArns.apply((arns) => renderQueue.url.apply((url) => build(arns, url)))
-    : lambdaArns.apply((arns) => build(arns, ""));
+  // Lets the workflow send the "script ready" email
+  const notifyPolicy = alertsTopicArn
+    ? new aws.iam.RolePolicy("BuildWorkflowNotify", {
+        role: role.id,
+        policy: output(alertsTopicArn).apply((topicArn) =>
+          JSON.stringify({
+            Version: "2012-10-17",
+            Statement: [{ Effect: "Allow", Action: ["sns:Publish"], Resource: topicArn }],
+          }),
+        ),
+      })
+    : undefined;
 
-  const dependsOn = sqsPolicy
-    ? [invokePolicy, loggingPolicy, sqsPolicy]
-    : [invokePolicy, loggingPolicy];
+  const build = (arns: { apiArn: string; machineArn: string }, renderQueueUrl: string, topicArn: string) =>
+    JSON.stringify(
+      buildStateMachineDefinition({
+        apiArn: arns.apiArn,
+        renderMachineArn: arns.machineArn,
+        renderQueueUrl,
+        alertsTopicArn: topicArn,
+        stage,
+      }),
+    );
+  const definition = all([lambdaArns, renderQueue?.url ?? "", alertsTopicArn ?? ""]).apply(([arns, url, topicArn]) =>
+    build(arns, url, topicArn),
+  );
+
+  const dependsOn = [invokePolicy, loggingPolicy, ...(sqsPolicy ? [sqsPolicy] : []), ...(notifyPolicy ? [notifyPolicy] : [])];
 
   const stateMachine = new aws.sfn.StateMachine("BuildVideoStateMachine", {
     name: stage === "live" ? "vf-build-video" : "vf-dev-build-video",
@@ -561,6 +611,13 @@ export function createBuildWorkflow(
     value: stateMachine.arn,
     overwrite: true,
   });
+
+  // Whether builds stop for script approval. Off on dev, whose end-to-end tests run without an owner; the owner may change it
+  new aws.ssm.Parameter(
+    "SsmScriptApproval",
+    { name: `/vf/${stage}/production/script-approval`, type: "String", value: stage === "live" ? "on" : "off", overwrite: true },
+    { ignoreChanges: ["value"] },
+  );
 
   // CloudWatch alarms for failed and timed-out workflow executions
   const alarmActions = alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {};

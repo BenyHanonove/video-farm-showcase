@@ -3,6 +3,9 @@ import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse, ICursorPage } from '@shared/types/IApiResponse.types'
 import type {
   ChangeScope,
+  IBuildStarted,
+  ISceneEdit,
+  IScript,
   ICostsSummary,
   IRenderFleetStatus,
   IVideo,
@@ -62,6 +65,22 @@ class ProductionRepository extends BaseRepository {
 
   archiveVideo(id: string): Promise<IApiResponse<Record<string, unknown>>> {
     return this.post<Record<string, unknown>>(`/videos/${id}/archive`, {}, {})
+  }
+
+  getScript(id: string): Promise<IApiResponse<IScript | null>> {
+    return this.get<IScript | null>(`/videos/${id}/script`, null)
+  }
+
+  saveScript(id: string, scenes: ISceneEdit[], timestamp: number): Promise<IApiResponse<IScript | null>> {
+    return this.put<IScript | null>(`/videos/${id}/script`, { scenes, timestamp }, null)
+  }
+
+  approveScript(id: string, timestamp: number): Promise<IApiResponse<IBuildStarted | null>> {
+    return this.post<IBuildStarted | null>(`/videos/${id}/script/approve`, { timestamp }, null)
+  }
+
+  rewriteScript(id: string, comment: string, timestamp: number): Promise<IApiResponse<IBuildStarted | null>> {
+    return this.post<IBuildStarted | null>(`/videos/${id}/script/rewrite`, { comment, timestamp }, null)
   }
 
   getCosts(params?: { channelId?: string; from?: number; to?: number }): Promise<IApiResponse<ICostsSummary>> {

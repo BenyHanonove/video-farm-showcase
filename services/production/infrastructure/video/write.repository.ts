@@ -183,25 +183,46 @@ export async function updateVideoStatus(
   return ok({ ok: true });
 }
 
-// Hand a failed or change-requested video to a new attempt before its execution starts, fenced by the previous attempt.
+// Hand a failed, change-requested or script-approved video to a new attempt before its execution starts, fenced by the previous attempt.
 // A resumed run skips LoadContext, so "preparing" is set here; the ARN is known in advance, so the reconciler can check it.
 export async function setPreparingForRetry(
   writeClient: DynamoWriteClient,
   tableName: string,
   stateMachineArn: string,
-  input: { channelId: string; id: string; attempt: number; expectedAttempt: number },
+  input: { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number },
 ): Promise<LayerResponse<{ ok: boolean }>> {
   const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
     to: "preparing",
-    from: ["failed", "changes_requested"],
+    from: ["failed", "changes_requested", "awaiting_script_approval"],
     expectedAttempt: input.expectedAttempt,
+    ...(input.expectedTimestamp !== undefined ? { expectedTimestamp: input.expectedTimestamp } : {}),
     lastEditor: "api",
-    set: ["executionArn = :arn", "attempt = :attempt"],
+    set: ["executionArn = :arn", "attempt = :attempt", ...(input.approvedRevision !== undefined ? ["approvedRevision = :rev"] : [])],
     remove: ["failure"],
-    values: { ":arn": executionArnOf(stateMachineArn, input.id, input.attempt), ":attempt": input.attempt },
+    values: {
+      ":arn": executionArnOf(stateMachineArn, input.id, input.attempt),
+      ":attempt": input.attempt,
+      ...(input.approvedRevision !== undefined ? { ":rev": input.approvedRevision } : {}),
+    },
   });
   if (!res.ok) return res;
   return ok({ ok: true });
+}
+
+// Record that a build which needs no approval may use paid assets for its script revision
+export async function approveScriptRevision(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  input: { channelId: string; id: string; revision: number; expectedAttempt?: number },
+): Promise<LayerResponse<{ ok: boolean }>> {
+  const fenced = input.expectedAttempt !== undefined;
+  const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
+  const res = await model.update({ channelId: input.channelId, id: input.id }, {
+    ConditionExpression: fenced ? "attempt = :att" : "attribute_exists(id)",
+    UpdateExpression: "SET approvedRevision = :rev",
+    ExpressionAttributeValues: { ":rev": input.revision, ...(fenced ? { ":att": input.expectedAttempt } : {}) },
+  });
+  return res.ok ? ok({ ok: true }) : res;
 }
 
 // Transition queued -> failed conditional on status still being queued (start rollback / reconciler)
@@ -286,9 +307,12 @@ export async function addReviewComment(
 ): Promise<LayerResponse<VideoDto>> {
   const found = await loadFenced(readClient, tableName, input, ctx);
   if (!found.ok) return found;
+  // Such a change ends in awaiting_approval, where an unrendered video must never get
+  if (input.scope !== "rebuild" && !found.data.package?.videoKey) return err("Conflict", "Video has no rendered file yet");
   const res = await transitionVideo(writeClient, tableName, { channelId: found.data.channelId, id: found.data.id }, {
     to: "changes_requested",
-    from: ["awaiting_approval", "changes_requested"],
+    // A script that waits for approval has no metadata or thumbnail yet
+    from: ["awaiting_approval", "changes_requested", ...(input.scope === "rebuild" ? (["awaiting_script_approval"] as const) : [])],
     expectedTimestamp: input.timestamp,
     lastEditor: "api",
     set: ["reviewComments = list_append(if_not_exists(reviewComments, :empty), :c)"],
@@ -310,7 +334,7 @@ export async function rejectVideo(
   if (!found.ok) return found;
   const res = await transitionVideo(writeClient, tableName, { channelId: found.data.channelId, id: found.data.id }, {
     to: "rejected",
-    from: ["awaiting_approval", "changes_requested"],
+    from: ["awaiting_approval", "changes_requested", "awaiting_script_approval"],
     expectedTimestamp: input.timestamp,
     lastEditor: "api",
   });

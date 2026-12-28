@@ -8,7 +8,7 @@ import type { BuildInput } from "@vf/production/application/types/production.typ
 export async function stepScript(invoker: Invoker, input: BuildInput, ctx: RequestContext) {
   const res = await invoker.call<
     | { pending: true }
-    | { pending: false; hook: string; body: string; bannedTopics: string[]; minWords?: number; maxWords?: number }
+    | { pending: false; hook: string; body: string; bannedTopics: string[]; minWords?: number; maxWords?: number; edited?: true }
   >(
     "infrastructure",
     "build.script",
@@ -17,6 +17,7 @@ export async function stepScript(invoker: Invoker, input: BuildInput, ctx: Reque
   );
   if (!res.ok) return res;
   if (res.data.pending) return ok({ pending: true });
+  if (res.data.edited) return ok({ pending: false });
   const checked = await invoker.call<{ valid: boolean; errors: string[] }>("domain", "video.validateScript", {
     hook: res.data.hook,
     body: res.data.body,

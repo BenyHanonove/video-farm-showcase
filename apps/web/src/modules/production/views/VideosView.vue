@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { ProductionStore } from '@production/composables/production.store'
 import {
@@ -13,6 +14,7 @@ import VideoReviewDialog from '@production/components/VideoReviewDialog.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
 import { formatDateTime, formatDuration, formatUsd } from '@shared/utils/formatters.util'
 
+const router = useRouter()
 const channelsStore = ChannelsStore()
 const productionStore = ProductionStore()
 
@@ -190,6 +192,16 @@ onMounted(() => {
           <template #append>
             <div class="d-flex align-center ga-3">
               <StatusChip :status="video.status" />
+              <v-btn
+                v-if="video.status === 'awaiting_script_approval'"
+                size="small"
+                variant="tonal"
+                color="warning"
+                prepend-icon="mdi-script-text-outline"
+                @click.stop="router.push({ name: 'video-script', params: { id: video.id } })"
+              >
+                Review script
+              </v-btn>
               <VideoArchiveButton :video="video" />
               <v-btn size="small" variant="text" color="primary" append-icon="mdi-arrow-right" @click.stop="openReview(video)">
                 Inspect

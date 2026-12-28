@@ -6,6 +6,7 @@ import type { BuildInput } from "@vf/production/application/types/production.typ
 
 // Step handlers
 import { stepArchive } from "@vf/production/application/steps/archive.step";
+import { stepAwaitScript } from "@vf/production/application/steps/awaitScript.step";
 import { stepBuildManifest } from "@vf/production/application/steps/buildManifest.step";
 import { stepEnqueueRender } from "@vf/production/application/steps/enqueueRender.step";
 import { stepFinalize } from "@vf/production/application/steps/finalize.step";
@@ -25,6 +26,7 @@ export function productionSteps(invoker: Invoker): LayerRegistry {
     "production.step.research": (payload, ctx) => stepResearch(invoker, payload as BuildInput, ctx),
     "production.step.script": (payload, ctx) => stepScript(invoker, payload as BuildInput, ctx),
     "production.step.planScenes": (payload, ctx) => stepPlanScenes(invoker, payload as BuildInput, ctx),
+    "production.step.awaitScript": (payload, ctx) => stepAwaitScript(invoker, payload as BuildInput, ctx),
     "production.step.listScenes": (payload, ctx) => stepListScenes(invoker, payload as BuildInput, ctx),
     "production.step.sceneAssets": (payload, ctx) =>
       stepSceneAssets(invoker, payload as BuildInput & { no: number }, ctx),

@@ -15,6 +15,7 @@ import {
 export const VideoStatusSchema = z.enum([
   "queued",
   "preparing",
+  "awaiting_script_approval",
   "rendering",
   "archiving",
   "awaiting_approval",
@@ -145,6 +146,63 @@ export const MarkPublishedRequestSchema = z
   })
   .strict();
 
+// One scene of an edited script: `no` names the saved scene it changes, a new scene has none; absent fields stay as saved
+export const SceneEditSchema = z
+  .object({
+    no: z.number().int().positive().optional(),
+    speech: z.string().trim().min(1, "Narration is required").max(2000),
+    picture: z.string().trim().min(1).max(4000).optional(),
+    overlayText: z.string().trim().max(500).optional(),
+    pause: z.boolean().optional(),
+  })
+  .strict();
+
+// The whole scene list in order; a saved scene that is missing from it is deleted
+export const SaveScriptRequestSchema = z
+  .object({
+    scenes: z.array(SceneEditSchema).min(1, "A script needs at least one scene").max(120),
+    timestamp: TimestampSchema,
+  })
+  .strict();
+
+export const ApproveScriptRequestSchema = z.object({ timestamp: TimestampSchema }).strict();
+
+export const RewriteScriptRequestSchema = z
+  .object({
+    comment: z.string().trim().min(1, "A comment is required").max(2000),
+    timestamp: TimestampSchema,
+  })
+  .strict();
+
+// Outbound script; `picture` is the editable text inside `visualPrompt` and is absent on older builds
+export const ScriptDtoSchema = z
+  .object({
+    videoId: UlidSchema,
+    status: VideoStatusSchema,
+    timestamp: TimestampSchema,
+    editable: z.boolean(),
+    chapters: z.array(z.object({ title: z.string() }).strict()),
+    scenes: z.array(
+      z
+        .object({
+          no: z.number().int().positive(),
+          chapter: z.number().int().positive().optional(),
+          speech: z.string(),
+          overlayText: z.string(),
+          visual: z.enum(["image", "video"]),
+          picture: z.string().optional(),
+          visualPrompt: z.string(),
+          pause: z.boolean(),
+          estSeconds: z.number().finite().nonnegative(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+// Outbound reply to a script approval or rewrite (the build runs in the workflow)
+export const BuildStartedDtoSchema = z.object({ started: z.literal(true) }).strict();
+
 // Outbound public Video DTO schema (strict; strips owner, lastEditor, executionArn, and raw costs map)
 export const VideoDtoSchema = z
   .object({
@@ -196,6 +254,8 @@ export const VideoRecordSchema = z
     package: VideoPackageSchema.optional(),
     drive: DriveArchiveSchema.optional(),
     driveUpload: DriveUploadSchema.optional(),
+    // Script revision that may use paid assets: the owner approved it, or its build needed no approval
+    approvedRevision: z.number().int().nonnegative().optional(),
     // Epoch milliseconds until which one archive run owns the upload
     driveLeaseUntil: z.number().int().positive().optional(),
     reviewComments: z.array(ReviewCommentSchema).default([]),
@@ -291,6 +351,9 @@ export type RetryVideoRequest = z.infer<typeof RetryVideoRequestSchema>;
 export type ChangesRequest = z.infer<typeof ChangesRequestSchema>;
 export type ApproveRejectVideoRequest = z.infer<typeof ApproveRejectVideoRequestSchema>;
 export type MarkPublishedRequest = z.infer<typeof MarkPublishedRequestSchema>;
+export type SceneEdit = z.infer<typeof SceneEditSchema>;
+export type SaveScriptRequest = z.infer<typeof SaveScriptRequestSchema>;
+export type ScriptDto = z.infer<typeof ScriptDtoSchema>;
 export type DriveArchiveContract = z.infer<typeof DriveArchiveSchema>;
 export type DriveUpload = z.infer<typeof DriveUploadSchema>;
 export type VideoDtoContract = z.infer<typeof VideoDtoSchema>;

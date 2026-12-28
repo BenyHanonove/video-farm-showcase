@@ -47,8 +47,19 @@ export async function retryVideoCommand(
   const nextAttempt = (video.data.attempt ?? 1) + 1;
   const requested = input.resumeFrom && RESUMABLE_STEPS.has(input.resumeFrom) ? input.resumeFrom : undefined;
   // The reconciler names no step (e.g. workflow timeout): try the paid scene assets, falling back if absent
-  const failedStep = video.data.failure?.step === "reconciler" ? "assets" : video.data.failure?.step;
-  const wanted = requested ?? (failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined);
+  // and a render that failed its check is rendered again
+  const recorded = video.data.failure?.step;
+  const failedStep = recorded === "reconciler" ? "assets" : recorded === "markReady" ? "render" : recorded;
+  let wanted = requested ?? (failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined);
+  // Paid assets need an approved script; the scene plan stops for the approval again
+  if (STEP_ORDER.findIndex((step) => step === wanted) >= STEP_ORDER.indexOf("assets")) {
+    const approval = await invoker.call<{ required: boolean; approved: boolean }>("infrastructure", "build.scriptApproval", {
+      channelId: video.data.channelId,
+      videoId: video.data.id,
+    }, ctx);
+    if (!approval.ok) return approval;
+    if (approval.data.required && !approval.data.approved) wanted = "planScenes";
+  }
   const resumeFrom = wanted ? await nearestResumableStep(invoker, video.data.channelId, video.data.id, wanted, ctx) : undefined;
 
   // The new attempt is written first, so its execution never runs under a status the render worker refuses.

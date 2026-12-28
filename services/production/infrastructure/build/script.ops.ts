@@ -24,6 +24,7 @@ import {
 import { draftKey, workKey } from "@vf/production/domain/keys.domain";
 import { chapterPlan, splitHook } from "@vf/production/domain/narration.domain";
 import { VideoTableSchema } from "@vf/production/domain/production.contract";
+import type { SavedScript } from "@vf/production/domain/scriptEdit.domain";
 import { countWords, mentionedTopics, MIN_HOOK_CHARS, usageUsd } from "@vf/production/domain/video.domain";
 
 // Shared build-step helpers
@@ -66,7 +67,8 @@ type Video = { channelId: string; videoId: string };
 type ChapterRules = { minWords: number; maxWords: number; bannedTopics: string[]; opensVideo: boolean };
 type ScriptResult =
   | { pending: true }
-  | { pending: false; hook: string; body: string; bannedTopics: string[]; minWords: number; maxWords: number };
+  // An `edited` script is the owner's own and is not judged again
+  | { pending: false; hook: string; body: string; bannedTopics: string[]; minWords: number; maxWords: number; edited?: true };
 
 // One writing run of one video: the parts of a revision live under the same prefix
 interface Run {
@@ -287,6 +289,14 @@ export async function buildScript(
   if (!rebuild.ok) return rebuild;
   const feedback = rebuild.data;
   const run: Run = { deps, video: { channelId: input.channelId, videoId: input.videoId }, revision: feedback.length, attempt: input.attempt };
+  const scriptKey = workKey(input.channelId, input.videoId, "script.json");
+  if (await s3ObjectExists(deps.s3, deps.assetsBucket, scriptKey)) {
+    const own = await getJson<SavedScript>(deps.s3, deps.assetsBucket, scriptKey);
+    // Joining the parts again would undo the owner's edits
+    if (own.edited && own.revision === run.revision) {
+      return ok<ScriptResult>({ pending: false, hook: own.hook, body: own.body, bannedTopics: [], minWords: 0, maxWords: 0, edited: true });
+    }
+  }
   const capCheck = () => assertWithinCap(deps, input.channelId, input.videoId);
 
   const title = pitch.title ?? "Untitled";

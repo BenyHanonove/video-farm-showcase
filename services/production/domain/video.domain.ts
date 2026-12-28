@@ -11,6 +11,7 @@ import { err, ok, type LastEditor, type LayerResponse, type Visuals } from "@vf/
 export type VideoStatus =
   | "queued"
   | "preparing"
+  | "awaiting_script_approval"
   | "rendering"
   | "archiving"
   | "awaiting_approval"
@@ -108,7 +109,8 @@ export interface VideoDto {
 // Pure Video status transition table
 const ALLOWED_TRANSITIONS: Record<VideoStatus, readonly VideoStatus[]> = {
   queued: ["preparing", "failed"],
-  preparing: ["rendering", "awaiting_approval", "failed"],
+  preparing: ["awaiting_script_approval", "rendering", "awaiting_approval", "failed"],
+  awaiting_script_approval: ["preparing", "changes_requested", "rejected"],
   rendering: ["archiving", "awaiting_approval", "failed"],
   archiving: ["awaiting_approval", "failed"],
   awaiting_approval: ["approved", "changes_requested", "rejected"],
@@ -132,6 +134,11 @@ export function transitionSources(to: VideoStatus): VideoStatus[] {
 
 export function canTransitionVideo(from: VideoStatus, to: VideoStatus): boolean {
   return ALLOWED_TRANSITIONS[from].includes(to);
+}
+
+// Script revision of a video: every rebuild comment asks for a new one
+export function scriptRevision(comments: ReadonlyArray<{ scope: string }>): number {
+  return comments.filter((comment) => comment.scope === "rebuild").length;
 }
 
 // Shortest hook a script may open with
@@ -184,6 +191,8 @@ export interface RawScene {
   overlayText: string;
   visual: SceneVisual;
   visualPrompt: string;
+  // The picture's own text inside the assembled visualPrompt (absent on older builds)
+  picture?: string;
   // Camera move the scene plan suggested for a still picture
   motion?: Motion;
   // Short silence before the narration, ahead of a reveal
@@ -244,6 +253,7 @@ export function planScenes(input: {
         visual,
         startSec,
         endSec: startSec + estSeconds + (scene.pause ? PAUSE_SEC : 0),
+        picture: scene.visualPrompt,
         visualPrompt: [
           input.basePrompt,
           scene.visualPrompt,

@@ -15,6 +15,10 @@ const PROTECTED_ROUTES = [
   "POST /videos/{id}/retry",
   "POST /videos/{id}/mark-published",
   "POST /videos/{id}/archive",
+  "GET /videos/{id}/script",
+  "PUT /videos/{id}/script",
+  "POST /videos/{id}/script/approve",
+  "POST /videos/{id}/script/rewrite",
   "GET /costs",
   "GET /render/fleet",
 ] as const;

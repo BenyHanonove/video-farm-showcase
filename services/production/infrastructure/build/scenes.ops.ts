@@ -5,7 +5,8 @@ import { buildSceneVisualsPrompt, TRUNCATED_REPLY_MESSAGE, type ProviderResult }
 // Domain rules and keys
 import { draftKey, workKey } from "@vf/production/domain/keys.domain";
 import { parseMotion } from "@vf/production/domain/motion.domain";
-import { sameWords, splitNarration } from "@vf/production/domain/narration.domain";
+import { sameWords, splitNarration, WORDS_PER_SECOND } from "@vf/production/domain/narration.domain";
+import { spokenText, type SavedScript } from "@vf/production/domain/scriptEdit.domain";
 import { limitPauses } from "@vf/production/domain/sound.domain";
 import { countWords, usageUsd, type RawScene, type SceneVisual } from "@vf/production/domain/video.domain";
 
@@ -28,15 +29,13 @@ import {
   type BuildDeps,
 } from "@vf/production/infrastructure/build/build.ops";
 
-// Narration speed used to estimate a scene's length before its audio exists
-const WORDS_PER_SECOND = 2.5;
-
 // A scene of one chapter; numbers are given when all chapters are joined
 type ChapterScene = Omit<RawScene, "no" | "chapter" | "revision">;
 type Video = { channelId: string; videoId: string };
 type PlanResult =
   | { pending: true }
-  | { pending: false; rawScenes: RawScene[]; basePrompt: string; negativePrompt: string; maxSecondsPerImage?: number };
+  // `kept` scenes are already saved with the owner's edits and must stay as they are
+  | { pending: false; rawScenes: RawScene[]; basePrompt: string; negativePrompt: string; maxSecondsPerImage?: number; kept?: true };
 
 // Match the pictures to the segments by their number; a segment without a picture makes the reply unusable
 function parseVisuals(raw: string, segments: string[]): LayerResponse<ChapterScene[]> {
@@ -108,13 +107,22 @@ export async function buildPlanScenesDraft(
   if (!feedback.ok) return feedback;
   const revision = feedback.data.length;
 
-  const script = await getJson<{ hook: string; body: string; chapters?: Array<{ text: string }> }>(
+  const script = await getJson<SavedScript>(
     deps.s3,
     deps.assetsBucket,
     workKey(input.channelId, input.videoId, "script.json"),
   );
   const whole = `${script.hook} ${script.body}`;
   const chapters = script.chapters?.length ? script.chapters.map((c) => c.text) : [whole];
+  if (script.edited && script.revision === revision) {
+    const scenesKey = workKey(input.channelId, input.videoId, "scenes.json");
+    const kept = (await s3ObjectExists(deps.s3, deps.assetsBucket, scenesKey))
+      ? await getJson<RawScene[]>(deps.s3, deps.assetsBucket, scenesKey)
+      : [];
+    if (sameWords(spokenText(kept), whole)) {
+      return ok<PlanResult>({ pending: false, rawScenes: kept, basePrompt: "", negativePrompt: "", kept: true });
+    }
+  }
   // The scene budget belongs to the whole script as written, not as planned
   const totalWords = countWords(whole);
 

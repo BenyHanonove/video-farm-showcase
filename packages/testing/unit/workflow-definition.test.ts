@@ -331,6 +331,36 @@ describe("Drive archive after MarkReady", () => {
   });
 });
 
+describe("stop for script approval", () => {
+  const TOPIC = "arn:aws:sns:eu-west-1:123456789012:vf-dev-alerts";
+  const def = buildStateMachineDefinition({
+    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
+    renderMachineArn: MACHINE_ARN,
+    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    alertsTopicArn: TOPIC,
+    stage: "dev",
+  });
+
+  it("AwaitScript sets the status, sends the email and ends the execution successfully", () => {
+    const wait = def.States.AwaitScript as TaskStateDefinition;
+    assert.equal(wait.Parameters.op, "production.step.awaitScript");
+    assert.equal(wait.ResultPath, null);
+    assert.equal(wait.Next, "NotifyScript");
+    const notify = def.States.NotifyScript as TaskStateDefinition;
+    assert.equal(notify.Resource, "arn:aws:states:::sns:publish");
+    assert.equal(notify.Parameters.TopicArn, TOPIC);
+    assert.equal(notify.Next, "ScriptWaiting");
+    assert.deepEqual(def.States.ScriptWaiting, { Type: "Succeed" });
+  });
+
+  it("a failed email never fails the build, and a failed stop is retried from the scene plan", () => {
+    const notify = def.States.NotifyScript as TaskStateDefinition;
+    assert.deepEqual(notify.Catch, [{ ErrorEquals: ["States.ALL"], ResultPath: null, Next: "ScriptWaiting" }]);
+    const failed = def.States[(def.States.AwaitScript as TaskStateDefinition).Catch![0]!.Next];
+    assert.equal(failed?.Type === "Pass" && failed.Result, "planScenes");
+  });
+});
+
 describe("sanitizeFailureMessage (H5 T8)", () => {
   it("handles Error-only, Cause JSON, Cause text and plain text", () => {
     assert.equal(sanitizeFailureMessage(JSON.stringify({ Error: "States.Timeout" })), "States.Timeout");
@@ -369,6 +399,12 @@ describe("resume from the nearest present artifacts (H5 T8)", () => {
     const { invoker, started } = invokerFor({ assets: false, planScenes: false, script: true }, "assets");
     await retryVideoCommand(invoker, { id: "V" }, ctx);
     assert.equal(started[0]?.resumeFrom, "script");
+  });
+
+  it("a finished render that failed its check is rendered again, not written again", async () => {
+    const { invoker, started } = invokerFor({ render: true }, "markReady");
+    await retryVideoCommand(invoker, { id: "V" }, ctx);
+    assert.equal(started[0]?.resumeFrom, "render");
   });
 
   it("a failure before any artifact restarts from LoadContext", async () => {
