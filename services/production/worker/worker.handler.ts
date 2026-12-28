@@ -1,6 +1,6 @@
 // Node built-ins for FFmpeg execution and temporary files
 import { spawn } from "node:child_process";
-import { createReadStream, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -487,12 +487,6 @@ function startWorker(): void {
         throw new Error("Validation: manifest videoId/channelId does not match render job row");
       }
 
-      const fontFile = process.env[EnvKey.FontFile] ?? "/opt/vf-worker/fonts/DejaVuSans.ttf";
-      const usableFont = existsSync(fontFile) ? fontFile : undefined;
-      if (!usableFont) {
-        logger.warn("Overlay font file missing; rendering without overlay text", { fontFile });
-      }
-
       // Render each scene without text; its inputs are deleted at once so clips do not pile up on disk
       const segments: Array<{ path: string; frames: number; overlayText: string; textFilePath: string }> = [];
       for (const scene of manifest.scenes) {
@@ -545,7 +539,7 @@ function startWorker(): void {
       const concatPath = join(workDir, "concat.txt");
       writeFileSync(concatPath, segments.map((s) => `file '${escapeConcatPath(s.path)}'`).join("\n"), "utf8");
       const finalPath = join(workDir, "final.mp4");
-      const joinPlan = buildJoinArgs({ concatPath, outputPath: finalPath, fontFile: usableFont, scenes: segments });
+      const joinPlan = buildJoinArgs({ concatPath, outputPath: finalPath, scenes: segments });
       for (const file of joinPlan.textFiles) {
         writeFileSync(file.path, file.contents, "utf8");
       }

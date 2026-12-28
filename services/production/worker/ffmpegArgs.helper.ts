@@ -104,11 +104,12 @@ export function buildSegmentArgs(input: {
   };
 }
 
-// Join the segments and, in the same pass, draw each scene's text only during that scene
+// Join the segments. Captions are off by the owner's choice; when asked for, each scene's text is drawn only during that scene
 export function buildJoinArgs(input: {
   concatPath: string;
   outputPath: string;
   fontFile?: string;
+  captions?: boolean;
   scenes: Array<{ frames: number; overlayText: string; textFilePath: string }>;
 }): { args: string[]; textFiles: Array<{ path: string; contents: string }> } {
   const textFiles: Array<{ path: string; contents: string }> = [];
@@ -117,7 +118,7 @@ export function buildJoinArgs(input: {
   for (const scene of input.scenes) {
     const endFrame = startFrame + scene.frames;
     const contents = sanitizeOverlayText(scene.overlayText);
-    if (contents && input.fontFile) {
+    if (input.captions && contents && input.fontFile) {
       const path = assertSafePath(scene.textFilePath);
       textFiles.push({ path, contents });
       // Half a frame early on both ends, so rounded timestamps fall in the right scene
