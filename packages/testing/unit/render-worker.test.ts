@@ -88,6 +88,7 @@ describe("real ffmpeg join and overlay", () => {
         concatPath,
         outputPath: out,
         fontFile,
+        captions: true,
         scenes: [
           { frames: segments[0]!.frames, overlayText: "", textFilePath: join(dir, "1.txt") },
           {

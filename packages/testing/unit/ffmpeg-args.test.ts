@@ -32,11 +32,23 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
   });
 
   const FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+  it("draws no captions unless asked to", () => {
+    const plan = buildJoinArgs({
+      concatPath: "/tmp/vf/concat.txt",
+      outputPath: "/tmp/vf/final.mp4",
+      fontFile: FONT,
+      scenes: [{ frames: 90, overlayText: "1999", textFilePath: "/tmp/vf/1.txt" }],
+    });
+    assert.deepEqual(plan.textFiles, []);
+    assert.ok(!plan.args.includes("-vf"));
+  });
+
   const join = (overlayText: string, fontFile: string | undefined = FONT) =>
     buildJoinArgs({
       concatPath: "/tmp/vf/concat.txt",
       outputPath: "/tmp/vf/final.mp4",
       fontFile,
+      captions: true,
       scenes: [{ frames: 90, overlayText, textFilePath: "/tmp/vf/1.txt" }],
     });
   const filterOf = (args: string[]) => (args.includes("-vf") ? (args[args.indexOf("-vf") + 1] ?? "") : "");
@@ -74,6 +86,7 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
       concatPath: "/tmp/vf/concat.txt",
       outputPath: "/tmp/vf/final.mp4",
       fontFile: FONT,
+      captions: true,
       scenes: [
         { frames: 100, overlayText: "", textFilePath: "/tmp/vf/1.txt" },
         { frames: 45, overlayText: "TWO", textFilePath: "/tmp/vf/2.txt" },
