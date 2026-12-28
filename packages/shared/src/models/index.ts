@@ -32,6 +32,8 @@ import {
   MODEL_CAPABILITIES,
   ModelCapability,
 } from "@vf/shared/models/src/consts/modelCapability.consts";
+import { MAX_PROMPT_CHARS, PROMPT_KEYS } from "@vf/shared/models/src/consts/promptKeys.consts";
+import type { PromptKey } from "@vf/shared/models/src/consts/promptKeys.consts";
 import {
   ModelCapabilitySchema,
   ModelCatalogRecordSchema,
@@ -58,8 +60,10 @@ export {
   isChatTurnRunning,
   MAX_CHAT_CHARS,
   MAX_CHAT_TURNS,
+  MAX_PROMPT_CHARS,
   parseChatTurn,
   planChatChange,
+  PROMPT_KEYS,
   ResearchFactSchema,
   ResearchSchema,
   MODEL_CAPABILITIES,
@@ -79,6 +83,7 @@ export type {
   ChatTurn,
   ChatTurnLock,
   ModelCatalogRecord,
+  PromptKey,
   Research,
   ResearchFact,
   UserSettingsRecord,

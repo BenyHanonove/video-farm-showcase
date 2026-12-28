@@ -4,6 +4,7 @@ import {
   buildBibleRevisionPrompt,
 } from "@vf/providers/prompts/src/bible.prompt";
 import { buildChatPrompt } from "@vf/providers/prompts/src/chat.prompt";
+import { DEFAULT_PROMPTS } from "@vf/providers/prompts/src/consts/defaultPrompts.consts";
 import {
   buildChapterPrompt,
   buildOutlinePrompt,
@@ -33,4 +34,5 @@ export {
   buildReviewPrompt,
   buildSceneVisualsPrompt,
   buildThumbnailPrompt,
+  DEFAULT_PROMPTS,
 };
