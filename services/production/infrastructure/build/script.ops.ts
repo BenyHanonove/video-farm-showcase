@@ -38,7 +38,9 @@ import {
   readResearchNotes,
   recordStepCost,
   rejectReply,
+  requestedLength,
   s3ObjectExists,
+  toNumber,
   type BuildDeps,
 } from "@vf/production/infrastructure/build/build.ops";
 
@@ -125,8 +127,9 @@ function parseReview(raw: string, count: number): LayerResponse<Review> {
   const weak = new Map<number, string>();
   for (const item of items) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const { chapter, notes } = item;
-    if (typeof chapter !== "number" || !Number.isInteger(chapter) || chapter < 1 || chapter > count) continue;
+    const { notes } = item;
+    const chapter = toNumber(item.chapter);
+    if (!Number.isInteger(chapter) || chapter < 1 || chapter > count) continue;
     if (typeof notes === "string" && notes.trim() !== "") weak.set(chapter, notes.trim());
   }
   // The editor's first picks are kept, then put in chapter order so each rewrite can follow the one before
@@ -252,8 +255,9 @@ export async function buildScript(
   const title = pitch.title ?? "Untitled";
   const bannedTopics = channel.bible?.bannedTopics ?? [];
   const voice = { tone: channel.bible?.tone, audience: channel.bible?.audience };
-  const minMinutes = channel.bible?.length?.minMinutes ?? 8;
-  const maxMinutes = channel.bible?.length?.maxMinutes ?? 12;
+  const length = requestedLength(channel);
+  if (!length.ok) return length;
+  const { minMinutes, maxMinutes } = length.data;
   const plan = chapterPlan(minMinutes, maxMinutes);
   // The mock provider returns short placeholders, so its lengths are not judged
   const mock = writer.setting.provider === "mock";

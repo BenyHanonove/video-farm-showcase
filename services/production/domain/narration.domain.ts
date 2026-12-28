@@ -13,6 +13,8 @@ const MIN_CLAUSE_WORDS = 8;
 // Chapter length and narration speed
 const CHAPTER_MINUTES = 1.75;
 const WORDS_PER_MINUTE = 150;
+// Longest video whose scenes stay a watchable length under the scene limit
+export const MAX_VIDEO_MINUTES = 30;
 
 // Whitespace after the end of a sentence, unless the period belongs to a common abbreviation
 const SENTENCE_BREAK = /(?<=[.!?]["'”’)\]]*)(?<!\b(?:Dr|Mr|Mrs|St|e\.g|i\.e|U\.S)\.)\s+/;

@@ -55,7 +55,7 @@ import {
 } from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
 import { executionArnOf, finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
-import { chapterPlan, chapterStamps, cutText } from "@vf/production/domain/narration.domain";
+import { chapterPlan, chapterStamps, cutText, MAX_VIDEO_MINUTES } from "@vf/production/domain/narration.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
 
@@ -427,6 +427,11 @@ export function parseObject(raw: string): { [key: string]: JsonValue } | null {
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as { [key: string]: JsonValue }) : null;
 }
 
+// A number a model may have written as a string; anything else is NaN
+export function toNumber(value: JsonValue | undefined): number {
+  return typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
+}
+
 // Start the build Step Functions execution with a deterministic name (${videoId}-${attempt})
 // Every start and retry passes here, so a missing video model stops the video before any paid call
 export async function startWorkflow(
@@ -513,6 +518,17 @@ export async function loadChannelAndPitch(
   return ok({ channel: chRes.data, pitch: pitchRes.data });
 }
 
+export type VideoLength = { minMinutes: number; maxMinutes: number };
+
+// Requested video length of the channel; a length the scene limit cannot hold is refused before anything is paid
+export function requestedLength(channel: ChannelRecord): LayerResponse<VideoLength> {
+  const { minMinutes = 8, maxMinutes = 12 } = channel.bible?.length ?? {};
+  if (maxMinutes > MAX_VIDEO_MINUTES) {
+    return err("Validation", `The channel asks for videos of up to ${maxMinutes} minutes; the longest supported is ${MAX_VIDEO_MINUTES}. Shorten the length in the channel bible`);
+  }
+  return ok({ minMinutes, maxMinutes });
+}
+
 // Confirm the pitch exists and is approved before any build starts (the event itself is not trusted)
 export async function verifyPitchApproved(
   deps: Pick<BuildDeps, "doc" | "pitchTable">,
@@ -563,6 +579,8 @@ export async function buildResearch(
   const loaded = await loadChannelAndPitch(deps, input, ctx);
   if (!loaded.ok) return loaded;
   const { channel, pitch } = loaded.data;
+  const length = requestedLength(channel);
+  if (!length.ok) return length;
   const title = pitch.title ?? "Untitled";
   const res = await providers.chat.complete({
     model: setting.model,
@@ -572,7 +590,7 @@ export async function buildResearch(
       title,
       briefJson: JSON.stringify(pitch.brief ?? {}),
       tone: channel.bible?.tone ?? "calm",
-      chapters: chapterPlan(channel.bible?.length?.minMinutes ?? 8, channel.bible?.length?.maxMinutes ?? 12).chapters,
+      chapters: chapterPlan(length.data.minMinutes, length.data.maxMinutes).chapters,
     }),
     json: true,
     params: setting.params,

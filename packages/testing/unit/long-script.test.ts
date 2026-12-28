@@ -3,7 +3,7 @@ import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Code under test
-import { buildFinalize, resetCostCapCache } from "@vf/production/infrastructure/build/build.ops";
+import { buildFinalize, buildResearch, resetCostCapCache, type BuildDeps } from "@vf/production/infrastructure/build/build.ops";
 import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { buildStateMachineDefinition } from "@vf/production/infra/workflow.infrastructure";
@@ -125,6 +125,24 @@ describe("script written in chapters", () => {
       assert.equal(w.prompts.length, 4);
     });
   }
+
+  it("accepts a chapter number the editor sent as a string", async () => {
+    const w = world({ chat: replies(JSON.stringify({ weak: [{ chapter: "2", notes: "flat" }] })) });
+    assert.ok((await writeScript(w.deps, ctx)).ok);
+    assert.equal(script(w).chapters[1].text, REWRITE);
+  });
+
+  it("refuses a length the scene limit cannot hold before any paid call", async () => {
+    const at = (maxMinutes: number) => world({ bible: { ...bible, length: { minMinutes: 10, maxMinutes } } });
+    for (const step of [buildScript, (deps: BuildDeps) => buildResearch(deps, { ...input, pitchId: VIDEO }, ctx)] as const) {
+      const w = at(31);
+      const res = await step(w.deps, input, ctx);
+      assert.ok(!res.ok && res.error.type === "Validation");
+      assert.match(res.error.message, /31 minutes.*30/);
+      assert.equal(w.prompts.length, 0);
+      assert.equal((await step(at(30).deps, input, ctx)).ok, true);
+    }
+  });
 
   it("keeps the draft when the editor provider fails", async () => {
     const reply = replies();
@@ -516,6 +534,11 @@ describe("pictures per chapter", () => {
       assert.equal(costKeys(w).filter((k) => k.startsWith("scenes-failed-")).length, 1);
     });
   }
+
+  it("accepts segment numbers sent as strings", async () => {
+    const w = scenesWorld(longScript(1, 100), { chat: (_task, messages) => picturesFor(messages).replace(/"no":(\d+)/g, '"no":"$1"') });
+    assert.ok((await plannedScenes(w)).length > 1);
+  });
 
   it("saved chapters are not requested again", async () => {
     const part = { scenes: [{ speech: "kept words", overlayText: "", visual: "image", visualPrompt: "kept", estSeconds: 1 }] };

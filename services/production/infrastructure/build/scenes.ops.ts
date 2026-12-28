@@ -20,6 +20,7 @@ import {
   recordStepCost,
   rejectReply,
   s3ObjectExists,
+  toNumber,
   type BuildDeps,
 } from "@vf/production/infrastructure/build/build.ops";
 
@@ -41,7 +42,7 @@ function parseVisuals(raw: string, segments: string[]): LayerResponse<ChapterSce
   const scenes: ChapterScene[] = [];
   for (const [index, speech] of segments.entries()) {
     const no = index + 1;
-    const item = items.find((i) => !!i && typeof i === "object" && !Array.isArray(i) && i.no === no);
+    const item = items.find((i) => !!i && typeof i === "object" && !Array.isArray(i) && toNumber(i.no) === no);
     if (!item || typeof item !== "object" || Array.isArray(item)) return unusable(`segment ${no} has no picture`);
     const visualPrompt = typeof item.visualPrompt === "string" ? item.visualPrompt.trim() : "";
     if (!visualPrompt) return unusable(`segment ${no} has no visualPrompt`);
