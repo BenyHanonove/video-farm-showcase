@@ -2,6 +2,7 @@
 import {
   dispatchAsyncJob,
   err,
+  newId,
   ok,
   planChatChange,
   type ChatMessageDto,
@@ -31,9 +32,10 @@ type ChangeResult = LayerResponse<VideoChatChangeDto>;
 // Draw the new thumbnail in a job; the video is busy until it is done, so a second click gets Conflict
 async function startThumbnail(invoker: Invoker, video: VideoDto, message: ChatMessageDto, note: string, ctx: RequestContext): Promise<ChangeResult> {
   const { channelId, id } = video;
-  const busy = await invoker.call("infrastructure", "videoRepo.updateStatus", { channelId, id, status: "changes_requested", from: ["awaiting_approval"] }, ctx);
+  const runId = newId();
+  const busy = await invoker.call("infrastructure", "videoRepo.startThumbnail", { channelId, id, timestamp: video.timestamp, runId }, ctx);
   if (!busy.ok) return busy;
-  const job = { channelId, videoId: id, messageId: message.id, note };
+  const job = { channelId, videoId: id, messageId: message.id, note, runId };
   const dispatched = await dispatchAsyncJob(invoker, "production.job.chatThumbnail", job, ctx);
   if (dispatched.ok) return ok({ message, pending: true });
   await invoker.call("infrastructure", "videoRepo.updateStatus", { channelId, id, status: "awaiting_approval", from: ["changes_requested"] }, ctx);

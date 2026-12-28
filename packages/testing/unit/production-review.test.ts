@@ -132,6 +132,7 @@ describe("production review loop commands", () => {
       id: "v1",
       attempt: 3,
       expectedAttempt: 2,
+      beforeAssets: true,
     });
   });
 

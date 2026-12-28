@@ -121,6 +121,7 @@ interface TransitionInput {
   from?: readonly VideoStatus[];
   expectedTimestamp?: number;
   expectedAttempt?: number;
+  condition?: string;
   lastEditor: LastEditor;
   set?: readonly string[];
   remove?: readonly string[];
@@ -150,6 +151,7 @@ export async function transitionVideo(
     condition += " AND attempt = :att";
     values[":att"] = input.expectedAttempt;
   }
+  if (input.condition) condition += ` AND ${input.condition}`;
   const sets = ["#st = :to", "#ts = :now", "lastEditor = :ed", ...(input.set ?? [])];
   const removeExpr = input.remove && input.remove.length > 0 ? ` REMOVE ${input.remove.join(", ")}` : "";
   const model = new DynamoWriteModel(writeClient, tableName, VideoTableSchema);
@@ -189,7 +191,7 @@ export async function setPreparingForRetry(
   writeClient: DynamoWriteClient,
   tableName: string,
   stateMachineArn: string,
-  input: { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number; rerender?: boolean },
+  input: { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number; rerender?: boolean; beforeAssets?: boolean },
 ): Promise<LayerResponse<{ ok: boolean }>> {
   const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
     to: "preparing",
@@ -197,8 +199,9 @@ export async function setPreparingForRetry(
     expectedAttempt: input.expectedAttempt,
     ...(input.expectedTimestamp !== undefined ? { expectedTimestamp: input.expectedTimestamp } : {}),
     lastEditor: "api",
-    set: ["executionArn = :arn", "attempt = :attempt", ...(input.approvedRevision !== undefined ? ["approvedRevision = :rev"] : []), ...(input.rerender ? ["rerenderRevision = :rev"] : [])],
-    remove: ["failure"],
+    set: ["executionArn = :arn", "attempt = :attempt", ...(input.approvedRevision !== undefined ? ["approvedRevision = :rev"] : []), ...(input.rerender ? ["rerenderRevision = :rev", "rerenderAttempt = :attempt"] : [])],
+    // A build that may write a new script also needs a new package
+    remove: ["failure", ...(input.beforeAssets ? ["rerenderRevision"] : [])],
     values: {
       ":arn": executionArnOf(stateMachineArn, input.id, input.attempt),
       ":attempt": input.attempt,
@@ -243,19 +246,37 @@ export async function markQueuedFailed(
   return res;
 }
 
+// Steps of a rerender that leave the old render and its manifest as they were
+const STEPS_BEFORE_RENDER: readonly string[] = ["assets", "finalize"];
+
 // Mark an active video failed; fenced by the attempt that failed so an old execution cannot fail a rebuilt video
 export async function markVideoFailed(
   writeClient: DynamoWriteClient,
   tableName: string,
   input: { channelId: string; id: string; step: string; message: string; attempt?: number },
 ): Promise<LayerResponse<{ failed: boolean }>> {
-  const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
+  const key = { channelId: input.channelId, id: input.id };
+  const failure = {
+    lastEditor: "workflow" as const,
+    set: ["failure = :fail"],
+    values: { ":fail": { step: input.step, message: input.message } },
+  };
+  // A rerender that never reached its render goes back to review: the old video is intact and the change can be undone
+  if (input.attempt !== undefined && STEPS_BEFORE_RENDER.includes(input.step)) {
+    const back = await transitionVideo(writeClient, tableName, key, {
+      ...failure,
+      to: "awaiting_approval",
+      from: ["preparing"],
+      expectedAttempt: input.attempt,
+      condition: "rerenderAttempt = :att",
+    });
+    if (back.ok || back.error.type !== "Conflict") return back.ok ? ok({ failed: true }) : back;
+  }
+  const res = await transitionVideo(writeClient, tableName, key, {
+    ...failure,
     to: "failed",
     from: ["queued", "preparing", "rendering", "archiving", "changes_requested"],
     ...(input.attempt !== undefined ? { expectedAttempt: input.attempt } : {}),
-    lastEditor: "workflow",
-    set: ["failure = :fail"],
-    values: { ":fail": { step: input.step, message: input.message } },
   });
   if (!res.ok) return res;
   return ok({ failed: true });
@@ -384,6 +405,38 @@ export async function updateVideoPackage(
     values: Object.fromEntries(changes.map(({ name, value }) => [`:${name}`, value])),
   });
   return res.ok ? ok({ timestamp: res.data.timestamp }) : res;
+}
+
+// Keep a video busy while a job draws its new thumbnail; the run id lets exactly one job do it
+export async function startThumbnail(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  input: { channelId: string; id: string; timestamp: number; runId: string },
+): Promise<LayerResponse<{ ok: boolean }>> {
+  const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
+    to: "changes_requested",
+    from: ["awaiting_approval"],
+    expectedTimestamp: input.timestamp,
+    lastEditor: "api",
+    set: ["thumbRun = :run"],
+    values: { ":run": input.runId },
+  });
+  return res.ok ? ok({ ok: true }) : res;
+}
+
+// Take a thumbnail run before paying; Conflict for a repeated or outdated job
+export async function claimThumbnail(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  input: { channelId: string; id: string; runId: string },
+): Promise<LayerResponse<{ ok: boolean }>> {
+  const res = await new DynamoWriteModel(writeClient, tableName, VideoTableSchema).update({ channelId: input.channelId, id: input.id }, {
+    ConditionExpression: "thumbRun = :run AND #st = :busy",
+    UpdateExpression: "REMOVE thumbRun",
+    ExpressionAttributeNames: { "#st": "status" },
+    ExpressionAttributeValues: { ":run": input.runId, ":busy": "changes_requested" },
+  });
+  return res.ok ? ok({ ok: true }) : res;
 }
 
 // Put back the picture the last chat thumbnail replaced

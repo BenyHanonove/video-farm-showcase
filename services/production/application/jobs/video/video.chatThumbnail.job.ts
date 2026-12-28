@@ -1,20 +1,16 @@
 // Shared invoker port and response types
 import { newId, ok, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
-// Domain types
-import type { VideoDto } from "@vf/production/domain/video.domain";
-
 // Background job: draw the thumbnail an applied proposal asks for, then put the video back in review
 export async function runChatThumbnailJob(
   invoker: Invoker,
-  input: { channelId: string; videoId: string; messageId: string; note: string },
+  input: { channelId: string; videoId: string; messageId: string; note: string; runId: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ drawn: boolean }>> {
-  const { channelId, videoId, messageId, note } = input;
-  const video = await invoker.call<VideoDto>("infrastructure", "videoRepo.getById", { id: videoId }, ctx);
-  if (!video.ok) return video;
-  // A duplicate delivery finds the video already back in review
-  if (video.data.status !== "changes_requested") return ok({ drawn: false });
+  const { channelId, videoId, messageId, note, runId } = input;
+  // Conflict: this run was already taken or replaced, so nothing may be paid
+  const claimed = await invoker.call("infrastructure", "videoRepo.claimThumbnail", { channelId, id: videoId, runId }, ctx);
+  if (!claimed.ok) return claimed.error.type === "Conflict" ? ok({ drawn: false }) : claimed;
 
   const drawn = await invoker.call("infrastructure", "build.chatThumbnail", { channelId, videoId, note }, ctx);
   if (drawn.ok) {
@@ -26,6 +22,6 @@ export async function runChatThumbnailJob(
     await invoker.call("infrastructure", "videoChat.add", { videoId, id: newId(), role: "ai", target: "thumbnail", text, failed: true }, ctx);
   }
   const restored = await invoker.call("infrastructure", "videoRepo.updateStatus", { channelId, id: videoId, status: "awaiting_approval", from: ["changes_requested"] }, ctx);
-  if (!drawn.ok) return drawn;
-  return restored.ok ? ok({ drawn: true }) : restored;
+  // A failure is already in the chat; the owner decides whether to try again
+  return restored.ok ? ok({ drawn: drawn.ok }) : restored;
 }

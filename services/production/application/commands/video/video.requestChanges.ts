@@ -51,6 +51,7 @@ export async function requestChangesCommand(
       id: updated.data.id,
       attempt: nextAttempt,
       expectedAttempt: updated.data.attempt ?? 1,
+      beforeAssets: true,
     }, ctx);
     if (!prepared.ok) {
       if (scriptStage) await failRewrite(invoker, updated.data, updated.data.attempt ?? 1, prepared.error.message, ctx);

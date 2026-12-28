@@ -20,6 +20,6 @@ export function productionJobs(invoker: Invoker): LayerRegistry {
     "production.job.chat": (payload, ctx) =>
       runChatVideoJob(invoker, payload as { id: string; channelId: string; turnId: string; target: VideoChatTarget }, ctx),
     "production.job.chatThumbnail": (payload, ctx) =>
-      runChatThumbnailJob(invoker, payload as { channelId: string; videoId: string; messageId: string; note: string }, ctx),
+      runChatThumbnailJob(invoker, payload as { channelId: string; videoId: string; messageId: string; note: string; runId: string }, ctx),
   };
 }

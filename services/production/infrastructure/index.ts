@@ -28,6 +28,7 @@ import {
   addReviewComment,
   approveScriptRevision,
   approveVideo,
+  claimThumbnail,
   createQueuedVideo,
   markQueuedFailed,
   markVideoFailed,
@@ -37,10 +38,12 @@ import {
   setPackageVideo,
   restoreThumbnail,
   setPreparingForRetry,
+  startThumbnail,
   updateVideoPackage,
   updateVideoStatus,
 } from "@vf/production/infrastructure/video/write.repository";
 import {
+  assertWithinCap,
   buildCheckArtifacts,
   verifyPitchApproved,
   buildEnqueueRender,
@@ -138,7 +141,7 @@ export const handler = createLayerHandler({
       deps.doc,
       deps.videoTable,
       deps.stateMachineArn,
-      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number; rerender?: boolean },
+      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number; rerender?: boolean; beforeAssets?: boolean },
     ),
   "videoRepo.markQueuedFailed": (payload) =>
     markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),
@@ -185,6 +188,10 @@ export const handler = createLayerHandler({
     verifyPitchApproved(deps, payload as { channelId: string; pitchId: string }),
   "build.checkArtifacts": (payload) =>
     buildCheckArtifacts(deps, payload as { channelId: string; videoId: string; step: string }),
+  "build.checkCap": (payload, ctx) => {
+    const { channelId, videoId } = payload as { channelId: string; videoId: string };
+    return assertWithinCap(depsFor(ctx), channelId, videoId);
+  },
   "build.verifyRender": (payload) => buildVerifyRender(deps, payload as { channelId: string; videoId: string }),
   "videoRepo.setPackageVideo": (payload) =>
     setPackageVideo(deps.doc, deps.videoTable, payload as { channelId: string; id: string; videoKey: string }),
@@ -204,6 +211,10 @@ export const handler = createLayerHandler({
     markVideoPublished(deps.doc, deps.doc, deps.videoTable, payload as { id: string; youtubeVideoId: string; timestamp: number }, ctx),
   "videoRepo.updatePackage": (payload) =>
     updateVideoPackage(deps.doc, deps.videoTable, payload as Parameters<typeof updateVideoPackage>[2]),
+  "videoRepo.startThumbnail": (payload) =>
+    startThumbnail(deps.doc, deps.videoTable, payload as { channelId: string; id: string; timestamp: number; runId: string }),
+  "videoRepo.claimThumbnail": (payload) =>
+    claimThumbnail(deps.doc, deps.videoTable, payload as { channelId: string; id: string; runId: string }),
   "videoRepo.restoreThumbnail": (payload) =>
     restoreThumbnail(deps.doc, deps.doc, deps.videoTable, payload as { channelId: string; id: string; timestamp: number }),
   "videoChat.get": (payload, ctx) => getVideoChat(deps.doc, deps.videoTable, videoChatTable, (payload as { id: string }).id, ctx),

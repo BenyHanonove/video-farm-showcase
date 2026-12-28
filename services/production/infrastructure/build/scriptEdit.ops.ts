@@ -125,6 +125,8 @@ export async function saveScript(
     expectedTimestamp: input.timestamp,
     lastEditor: "api",
     set: ["sceneCount = :sc", ...(rendered ? ["needsRender = :nr"] : [])],
+    // The reason a rerender failed no longer describes the changed script
+    ...(rendered ? { remove: ["failure"] } : {}),
     values: {
       ":sc": edited.data.scenes.length,
       ...(rendered ? { ":nr": await differsFromRender(deps, video.data, edited.data.scenes) } : {}),

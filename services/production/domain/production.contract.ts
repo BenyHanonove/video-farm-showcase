@@ -276,6 +276,10 @@ export const VideoRecordSchema = z
     needsRender: z.boolean().optional(),
     // Script revision of the last rerender: its builds keep the existing package
     rerenderRevision: z.number().int().nonnegative().optional(),
+    // Build attempt of the last rerender
+    rerenderAttempt: z.number().int().positive().optional(),
+    // Chat thumbnail run that no job has claimed yet
+    thumbRun: z.string().optional(),
     // Pictures replaced from the chat, newest last, for undo
     thumbHistory: z.array(z.object({ thumbKey: z.string(), thumbNote: z.string().optional() }).strict()).optional(),
     chatTurn: ChatTurnLockSchema.optional(),

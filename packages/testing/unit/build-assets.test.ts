@@ -9,6 +9,7 @@ import { GetParameterCommand } from "@aws-sdk/client-ssm";
 
 // Production infrastructure under test
 import {
+  assertWithinCap,
   buildEnqueueRender,
   buildListScenes,
   buildLoadManifestInputs,
@@ -347,6 +348,24 @@ describe("R6 idempotent asset generation and cost upsert", () => {
     assert.equal(imageCalls, 0);
     assert.equal(speechCalls, 0);
     assert.equal(store.costEntries.length, 6);
+  });
+
+  it("assets bought again after they expired add to the total and count against the cap", async () => {
+    const store: FakeStore = { s3Objects: new Map(), costEntries: [], steps: {} };
+    let usd = 3;
+    const deps = makeFakeDeps(store, { imageGenerate: async () => ({ data: Buffer.from("png"), usage: { usd } }) });
+    const video = { channelId: "ch-1", videoId: "vid-1" };
+    const file = "work/ch-1/vid-1/scenes.json";
+    const scenes = JSON.stringify([{ no: 1, speech: "One.", overlayText: "", visual: "image", visualPrompt: "p", estSeconds: 8 }]);
+    for (let round = 0; round < 2; round += 1) {
+      store.s3Objects = new Map([[file, scenes]]);
+      assert.deepEqual(await buildSceneAssets(deps, { ...video, no: 1 }), { ok: true, data: { no: 1, pending: false } });
+      usd = 4.97;
+    }
+    const total = store.costEntries.reduce((sum, entry) => sum + entry.usd, 0);
+    assert.deepEqual([store.costEntries.length, Number(total.toFixed(2))], [4, 8.01]);
+    const capped = await assertWithinCap(deps, video.channelId, video.videoId);
+    assert.equal(capped.ok ? "ok" : capped.error.type, "Policy");
   });
 
   it("a failure on scene 3 leaves scenes 1-2 costs recorded and a retry only generates scene 3+", async () => {

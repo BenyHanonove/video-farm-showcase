@@ -334,6 +334,22 @@ export async function recordStepCost(
   }
 }
 
+// Key for a new purchase: an entry of an earlier one, whose file expired or was replaced, must stay in the total
+async function newCostKey(deps: BuildDeps, input: { channelId: string; videoId: string }, key: string): Promise<string> {
+  const res = await deps.doc.send(
+    new GetCommand({
+      TableName: deps.videoTable,
+      Key: { channelId: input.channelId, id: input.videoId },
+      ProjectionExpression: "#c",
+      ExpressionAttributeNames: { "#c": "costs" },
+      ConsistentRead: true,
+    }),
+  );
+  // Numbered, not timed: a repeated submit of the same purchase must get the same key
+  const booked = Object.keys((res.Item?.costs ?? {}) as object).filter((name) => name.startsWith(key));
+  return booked.includes(key) ? `${key}-${booked.length}` : key;
+}
+
 // A paid reply that cannot be used is still booked, under its own key so a retry does not overwrite it
 export async function rejectReply(
   deps: BuildDeps,
@@ -781,6 +797,8 @@ interface ClipJob {
   jobId?: string;
   submittedAt: number;
   failures: number;
+  // Cost entry of this job (absent on older jobs: the clip key)
+  costKey?: string;
   // Attempt that is waiting for the job, and since when (absent: since the submit)
   attempt?: number;
   waitFrom?: number;
@@ -807,13 +825,15 @@ async function ensureClip(
     if (!cap.ok) return cap;
     const audioKey = sceneAssetKey(input.channelId, input.videoId, scene, "tts");
     const audio = await deps.s3.send(new GetObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
+    const costKey = await newCostKey(deps, input, clipKey);
     const { jobId } = await provider.submit({
       model: setting.model,
       prompt: scene.visualPrompt,
       minSeconds: mp3DurationSec(await audio.Body!.transformToByteArray()) ?? scene.estSeconds,
-      requestKey: `${clipKey}#${job.failures}`,
+      // The provider answers a known key with its old job, so a second purchase needs a new one
+      requestKey: `${costKey}#${job.failures}`,
     });
-    await putJson(deps.s3, deps.assetsBucket, jobKey, { failures: job.failures, jobId, submittedAt: Date.now(), attempt: input.attempt });
+    await putJson(deps.s3, deps.assetsBucket, jobKey, { failures: job.failures, jobId, costKey, submittedAt: Date.now(), attempt: input.attempt });
     return ok({ pending: true });
   }
 
@@ -842,7 +862,7 @@ async function ensureClip(
       channelId: input.channelId,
       videoId: input.videoId,
       step: "clip",
-      key: failed ? `${clipKey}-failed-${job.failures}` : clipKey,
+      key: failed ? `${clipKey}-failed-${job.submittedAt}` : job.costKey ?? clipKey,
       failed,
       provider: setting.provider,
       model: setting.model,
@@ -902,7 +922,7 @@ export async function buildSceneAssets(
       channelId: input.channelId,
       videoId: input.videoId,
       step: "image",
-      key: imgKey,
+      key: await newCostKey(deps, input, imgKey),
       provider: visualSetting.provider,
       model: visualSetting.model,
       ...usageUsd(img.usage, "image"),
@@ -925,7 +945,7 @@ export async function buildSceneAssets(
       channelId: input.channelId,
       videoId: input.videoId,
       step: "voice",
-      key: audioKey,
+      key: await newCostKey(deps, input, audioKey),
       provider: voiceSetting.provider,
       model: voiceSetting.model,
       ...usageUsd(audio.usage, "speech"),
@@ -1138,7 +1158,7 @@ export async function buildFinalize(
     channelId: input.channelId,
     videoId: input.videoId,
     step: "finalize",
-    key: "finalize",
+    key: await newCostKey(deps, input, "finalize"),
     provider: metaSetting.provider,
     model: metaSetting.model,
     usd: metaUsage.usd + thumbUsage.usd,

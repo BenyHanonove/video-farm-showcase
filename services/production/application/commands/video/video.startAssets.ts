@@ -26,6 +26,12 @@ export async function startAssets(
     return err("Conflict", "The script files have expired or do not match; save the script again or ask for a rewrite");
   }
 
+  // A rerender over the cap would fail, so the finished video stays in review
+  if (input.rerender) {
+    const cap = await invoker.call("infrastructure", "build.checkCap", { channelId: video.channelId, videoId: video.id }, ctx);
+    if (!cap.ok) return cap;
+  }
+
   // Conditional on the status, timestamp and attempt, so two clicks start one execution
   const attempt = (video.attempt ?? 1) + 1;
   const prepared = await invoker.call("infrastructure", "videoRepo.setPreparingForRetry", {

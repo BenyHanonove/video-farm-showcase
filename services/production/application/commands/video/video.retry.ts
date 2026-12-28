@@ -69,6 +69,7 @@ export async function retryVideoCommand(
     id: video.data.id,
     attempt: nextAttempt,
     expectedAttempt: video.data.attempt ?? 1,
+    ...(STEP_ORDER.findIndex((step) => step === resumeFrom) < STEP_ORDER.indexOf("assets") ? { beforeAssets: true } : {}),
   }, ctx);
   if (!prepared.ok) return prepared;
 
