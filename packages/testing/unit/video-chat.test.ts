@@ -17,7 +17,7 @@ import {
   type LayerResponse,
   type RequestContext,
 } from "@vf/shared";
-import type { DynamoWriteClient } from "@vf/runtime";
+import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 
 // Chat commands, jobs, domain and repositories under test
 import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
@@ -28,13 +28,14 @@ import { runChatVideoJob } from "@vf/production/application/jobs/video/video.cha
 import { runChatThumbnailJob } from "@vf/production/application/jobs/video/video.chatThumbnail.job";
 import type { ScriptDto } from "@vf/production/domain/production.contract";
 import type { RawScene, VideoDto } from "@vf/production/domain/video.domain";
-import { chatFieldList, videoChatFields } from "@vf/production/domain/videoChat.domain";
+import { chatFieldList, videoChatFields, videoChatState } from "@vf/production/domain/videoChat.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { buildCheckArtifacts, buildFinalize, buildLoadManifestInputs, resetCostCapCache } from "@vf/production/infrastructure/build/build.ops";
 import { answerVideoChat, buildChatThumbnail } from "@vf/production/infrastructure/build/chat.ops";
 import { saveScript } from "@vf/production/infrastructure/build/scriptEdit.ops";
 import { restoreThumbnail, setPackageVideo, setPreparingForRetry, updateVideoPackage } from "@vf/production/infrastructure/video/write.repository";
-import { addChatMessage } from "@vf/production/infrastructure/videoChat/write.repository";
+import { getChatMessage } from "@vf/production/infrastructure/videoChat/read.repository";
+import { addChatMessage, claimChatTurn, saveChatReply, startChatTurn } from "@vf/production/infrastructure/videoChat/write.repository";
 import { CHANNEL, makeBuildWorld, VIDEO, type BuildWorldOptions } from "@vf/testing/unit/support/buildWorld.helper";
 
 const TURN = "01J00000000000000000000003";
@@ -74,7 +75,7 @@ const active = ok({ status: "active", bibleStatus: "approved" });
 
 describe("video chat fields", () => {
   it("offer the plan's fields per target, and only scenes that exist", () => {
-    const scenes = ["narration:1", "picture:1", "overlayText:1", "narration:2", "picture:2", "overlayText:2"];
+    const scenes = ["narration:1", "picture:1", "narration:2", "picture:2"];
     assert.deepEqual(Object.keys(videoChatFields(video(), script(), "script")), scenes);
     assert.deepEqual(Object.keys(videoChatFields(video(), script(), "video")), ["title", "description", "tags", ...scenes]);
     assert.deepEqual(Object.keys(videoChatFields(video(), null, "video")), ["title", "description", "tags"]);
@@ -83,14 +84,17 @@ describe("video chat fields", () => {
   });
 
   it("describe scene fields once, not once per scene", () => {
-    assert.deepEqual(chatFieldList(videoChatFields(video(), script(), "script")).map((f) => f.name), ["narration:1", "picture:1", "overlayText:1"]);
+    assert.deepEqual(chatFieldList(videoChatFields(video(), script(), "script")).map((f) => f.name), ["narration:1", "picture:1"]);
+  });
+
+  it("never mention captions, which are not drawn", () => {
+    assert.ok(!videoChatState(video(), script(), "script").includes("overlayText"));
   });
 
   it("check values as the owner's own edits are checked", () => {
     const fields = videoChatFields(video(), script(), "video");
     assert.equal(fields["narration:1"]!.parse("word ".repeat(61)), null);
     assert.equal(fields["narration:1"]!.parse(" "), null);
-    assert.equal(fields["overlayText:1"]!.parse(""), "");
     assert.equal(fields.title!.parse("x".repeat(101)), null);
     assert.equal(fields.title!.parse("a <b>"), null);
     assert.equal(fields.tags!.current, "one, two");
@@ -162,6 +166,15 @@ describe("runChatVideoJob", () => {
     const { res, sent } = await run({ "script.get": err("Conflict", "expired") });
     assert.equal(res.ok, true);
     assert.equal(sent("videoChat.reply")!.proposal, undefined);
+  });
+
+  it("does not pay when its message is not the last one", async () => {
+    for (const items of [[], [message(), message({ id: REPLY })]]) {
+      const { res, ops, sent } = await run({ "videoChat.get": ok({ items, pending: true }) });
+      assert.equal(res.ok, false);
+      assert.ok(!ops().includes("build.answerChat"));
+      assert.equal(sent("videoChat.reply")!.failed, true);
+    }
   });
 
   it("a retried or outdated job stops before paying", async () => {
@@ -376,6 +389,41 @@ describe("video chat repositories", () => {
     for (const refused of [await restore([]), await restore([{ thumbKey: "a" }], 999)]) {
       assert.deepEqual([errorType(refused.res), refused.input], ["Conflict", undefined]);
     }
+  });
+
+  it("one turn runs at a time, is claimed once, and only the current one saves a reply", async () => {
+    const key = { channelId: CHANNEL, id: VIDEO, turnId: TURN };
+    const { client, sent } = writer();
+    await startChatTurn(client, "T", key);
+    assert.match(sent[0]!.ConditionExpression!, /attribute_not_exists\(chatTurn\) OR chatTurn\.startedAt < :expired/);
+
+    await claimChatTurn(client, "T", key);
+    assert.match(sent[1]!.ConditionExpression!, /chatTurn\.id = :turn AND attribute_not_exists\(chatTurn\.claimed\) AND chatTurn\.startedAt >= :expired/);
+    assert.match(sent[1]!.UpdateExpression!, /chatTurn\.startedAt = :now/);
+    assert.ok(Math.abs(Date.now() - Number(sent[1]!.ExpressionAttributeValues![":now"])) < 5000);
+
+    assert.equal((await saveChatReply(client, "T", "C", { ...key, target: "video", text: "Hi" })).ok, true);
+    assert.equal(sent.length, 5);
+    for (const write of [sent[2]!, sent[4]!]) {
+      assert.match(write.ConditionExpression!, /chatTurn\.id = :turn/);
+      assert.equal(write.ExpressionAttributeValues![":turn"], TURN);
+    }
+    assert.match(sent[4]!.UpdateExpression!, /REMOVE chatTurn/);
+
+    let writes = 0;
+    const outdated = { async send() { writes += 1; throw Object.assign(new Error("lost"), { name: "ConditionalCheckFailedException" }); } };
+    const res = await saveChatReply(outdated as object as DynamoWriteClient, "T", "C", { ...key, target: "video", text: "Hi" });
+    assert.deepEqual([errorType(res), writes], ["Conflict", 1]);
+  });
+
+  it("reads one message consistently, so a second click sees the first", async () => {
+    const reader: DynamoReadClient = {
+      async send(cmd) {
+        assert.equal((cmd.input as { ConsistentRead?: boolean }).ConsistentRead, true);
+        return { Item: { ...message(), videoId: VIDEO } } as never;
+      },
+    };
+    assert.deepEqual(await getChatMessage(reader, "C", { id: VIDEO, messageId: TURN }), ok(message()));
   });
 
   it("stores the target of a message", async () => {

@@ -17,7 +17,7 @@ const MAX_DESCRIPTION_CHARS = 5000;
 const MAX_TAGS_CHARS = 500;
 const MAX_NOTE_CHARS = 500;
 
-const { speech, picture, overlayText } = SceneEditSchema.shape;
+const { speech, picture } = SceneEditSchema.shape;
 
 // Scene fields by chat name; the description names scene 1 and stands for every scene
 const SCENE_FIELDS = {
@@ -28,10 +28,6 @@ const SCENE_FIELDS = {
   picture: {
     description: 'what the picture of scene 1 shows, in English, without its art style; for another scene use its number, such as "picture:4"',
     parse: (value: string) => picture.safeParse(value).data ?? null,
-  },
-  overlayText: {
-    description: 'the short text shown over scene 1, or "" for none; for another scene use its number, such as "overlayText:4"',
-    parse: (value: string) => overlayText.safeParse(value).data ?? null,
   },
 };
 
@@ -76,7 +72,6 @@ function sceneFields(script: ScriptDto): ChatFields {
     script.scenes.flatMap((scene) => [
       [`narration:${scene.no}`, { ...SCENE_FIELDS.narration, current: scene.speech }],
       [`picture:${scene.no}`, { ...SCENE_FIELDS.picture, current: scene.picture ?? "" }],
-      [`overlayText:${scene.no}`, { ...SCENE_FIELDS.overlayText, current: scene.overlayText }],
     ]),
   );
 }
@@ -121,7 +116,6 @@ export function videoChatState(video: VideoDto, script: ScriptDto | null, target
       chapter: scene.chapter,
       narration: scene.speech,
       picture: scene.picture ?? scene.visualPrompt,
-      overlayText: scene.overlayText,
     })),
   });
 }
@@ -135,7 +129,6 @@ export function sceneEditsOf(values: Record<string, string>, script: ScriptDto):
     no,
     speech: values[`narration:${no}`] ?? said,
     ...(values[`picture:${no}`] !== undefined ? { picture: values[`picture:${no}`] } : {}),
-    ...(values[`overlayText:${no}`] !== undefined ? { overlayText: values[`overlayText:${no}`] } : {}),
   }));
 }
 

@@ -27,7 +27,7 @@ import { runChatPitchJob } from "@vf/pitches/application/jobs/pitch/pitch.chat.j
 import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
 import { pitchChangesOf, pitchChatFields } from "@vf/pitches/domain/pitchChat.domain";
 import { aiChatPitch } from "@vf/pitches/infrastructure/ai/ai.ops";
-import { getPitchChat } from "@vf/pitches/infrastructure/pitchChat/read.repository";
+import { getChatMessage, getPitchChat } from "@vf/pitches/infrastructure/pitchChat/read.repository";
 import {
   claimChatTurn,
   endChatTurn,
@@ -73,6 +73,10 @@ describe("chat turn contract", () => {
     assert.deepEqual(parseChatTurn('{"reply":"Hi"}'), ok({ reply: "Hi", changes: {} }));
     assert.deepEqual(parseChatTurn('{"reply":"Hi","changes":null}'), ok({ reply: "Hi", changes: {} }));
     assert.deepEqual(parseChatTurn('{"reply":"Hi","changes":{"tags":["a"]}}'), ok({ reply: "Hi", changes: { tags: null } }));
+    // The reply is already paid for, so a malformed `changes` must not lose it
+    for (const changes of ['["title"]', '"New title"']) {
+      assert.deepEqual(parseChatTurn(`{"reply":"Hi","changes":${changes}}`), ok({ reply: "Hi", changes: {} }));
+    }
     for (const bad of ["not json", "[]", '{"changes":{}}', '{"reply":"  "}']) {
       const res = parseChatTurn(bad);
       assert.equal(res.ok ? "" : res.error.type, "Upstream", bad);
@@ -282,6 +286,16 @@ describe("runChatPitchJob", () => {
     }
   });
 
+  it("does not pay when its message is not the last one", async () => {
+    const newer = message({ id: REPLY });
+    for (const items of [[], [message(), newer]]) {
+      const { res, ops, sent } = await run({ "pitchChat.get": ok({ items, pending: true }) });
+      assert.equal(res.ok, false);
+      assert.ok(!ops().includes("ai.chatPitch"));
+      assert.equal(sent("pitchChat.reply")!.failed, true);
+    }
+  });
+
   it("drops the answer when a newer turn took over", async () => {
     assert.equal((await run({ "pitchChat.reply": err("Conflict", "newer") })).res.ok, true);
   });
@@ -360,6 +374,9 @@ describe("pitch chat repositories", () => {
     const { client, sent } = fakeWriter();
     await claimChatTurn(client, "P", key);
     assert.match(sent[0]!.input.ConditionExpression!, /chatTurn\.id = :turn AND attribute_not_exists\(chatTurn\.claimed\) AND chatTurn\.startedAt >= :expired/);
+    // The 5 minutes count again from the claim
+    assert.match(sent[0]!.input.UpdateExpression!, /chatTurn\.startedAt = :now/);
+    assert.ok(Math.abs(Date.now() - (sent[0]!.input.ExpressionAttributeValues![":now"] as number)) < 5000);
   });
 
   it("saves a reply only while its turn is current, then ends the turn", async () => {
@@ -367,6 +384,8 @@ describe("pitch chat repositories", () => {
     const good = fakeWriter();
     assert.equal((await saveChatReply(good.client, "P", "C", reply)).ok, true);
     assert.deepEqual(good.sent.map((s) => s.name), ["UpdateCommand", "PutCommand", "UpdateCommand"]);
+    assert.match(good.sent[0]!.input.ConditionExpression!, /chatTurn\.id = :turn/);
+    assert.equal(good.sent[0]!.input.ExpressionAttributeValues![":turn"], TURN);
     assert.match(good.sent[2]!.input.UpdateExpression!, /REMOVE chatTurn/);
     assert.match(good.sent[2]!.input.ConditionExpression!, /chatTurn\.id = :turn/);
 
@@ -385,6 +404,16 @@ describe("pitch chat repositories", () => {
     assert.equal(sent[0]!.input.ConditionExpression, "attribute_exists(id) AND attribute_not_exists(appliedAt)");
     await markChatMessage(client, "C", { id: PITCH, messageId: REPLY, mark: "revertedAt" });
     assert.equal(sent[1]!.input.ConditionExpression, "attribute_exists(appliedAt) AND attribute_not_exists(revertedAt)");
+  });
+
+  it("reads one message consistently, so a second click sees the first", async () => {
+    const reader: DynamoReadClient = {
+      async send(cmd) {
+        assert.equal((cmd.input as { ConsistentRead?: boolean }).ConsistentRead, true);
+        return { Item: { ...message(), pitchId: PITCH } } as never;
+      },
+    };
+    assert.deepEqual(await getChatMessage(reader, "C", { id: PITCH, messageId: TURN }), ok(message()));
   });
 
   it("lists every page of the thread, for its owner only, and expires a stuck turn", async () => {

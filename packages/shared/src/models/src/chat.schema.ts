@@ -39,12 +39,14 @@ export const ChatMessageDtoSchema = ChatMessageRecordSchema.extend({ id: UlidSch
 export const ChatThreadDtoSchema = z.object({ items: z.array(ChatMessageDtoSchema), pending: z.boolean() }).strict();
 export const ChatRequestSchema = z.object({ text: z.string().trim().min(1).max(MAX_CHAT_CHARS) }).strict();
 
-// What the model returns; a value that is not text or a number becomes null and is dropped later
+// What the model returns; a value that is not text or a number becomes null and is dropped later,
+// and `changes` that is not an object counts as no changes, so that the paid reply is kept
 export const ChatTurnSchema = z.object({
   reply: z.string().trim().min(1),
   changes: z
     .record(z.string(), z.union([z.string(), z.number().transform(String), z.null()]).catch(null))
     .nullish()
+    .catch({})
     .transform((changes) => changes ?? {}),
 });
 

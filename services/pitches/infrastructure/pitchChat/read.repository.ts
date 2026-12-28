@@ -70,7 +70,10 @@ export async function getChatMessage(
   chatTable: string,
   input: { id: string; messageId: string },
 ): Promise<LayerResponse<ChatMessageDto>> {
-  const res = await new DynamoReadModel(client, chatTable, PitchChatTableSchema).get({ pitchId: input.id, id: input.messageId });
+  const res = await new DynamoReadModel(client, chatTable, PitchChatTableSchema).get(
+    { pitchId: input.id, id: input.messageId },
+    { consistent: true },
+  );
   if (!res.ok) return res;
   if (!res.data) return err("NotFound", `Message "${input.messageId}" not found`);
   return ok(toChatMessageDto(res.data));
