@@ -204,7 +204,7 @@ onMounted(() => {
 
           <template #append>
             <div class="d-flex align-center ga-3">
-              <v-chip v-if="video.needsRender" size="small" color="warning" variant="tonal">Needs rerender</v-chip>
+              <v-chip v-if="video.needsRender && video.status === 'awaiting_approval'" size="small" color="warning" variant="tonal">Needs rerender</v-chip>
               <StatusChip :status="video.status" />
               <v-btn
                 v-if="video.status === 'awaiting_script_approval'"

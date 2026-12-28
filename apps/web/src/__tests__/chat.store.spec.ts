@@ -112,6 +112,23 @@ describe('ChatStore', () => {
     expect(store.messages).toEqual([])
   })
 
+  it('reads the thread again after a failed send, and follows a turn that is running', async () => {
+    const read = get()
+      .mockResolvedValueOnce(ok(thread([])))
+      .mockResolvedValueOnce(ok(thread([message('a')], true)))
+      .mockResolvedValue(ok(thread([message('a'), message('b', { role: 'ai' })])))
+    vi.spyOn(chatProvider, 'send').mockResolvedValue(fail(500))
+    const store = ChatStore()
+    await store.open(subject())
+
+    expect(await store.send({ text: 'a' })).toBe(false)
+    expect(store.messages.map((m) => m.id)).toEqual(['a'])
+    expect([store.pending, store.busy, store.error]).toEqual([true, false, 'Refused'])
+    await tick()
+    expect(store.messages).toHaveLength(2)
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
   it('marks an applied change and hands it to the host', async () => {
     get().mockResolvedValue(ok(thread([message('a', { role: 'ai' })])))
     const change = { message: message('a', { role: 'ai', appliedAt: 2 }), pending: false }

@@ -109,16 +109,19 @@ export const ChatStore = defineStore('chat', () => {
     error.value = null
     const res = await chatProvider.send(current.api, current.path, request)
     if (mine !== session) return res.success
-    busy.value = false
-    if (!res.success || !res.data) {
-      error.value = res.message
-      return false
-    }
     version += 1
-    messages.value = [...messages.value, res.data]
-    pending.value = true
+    if (res.success && res.data) {
+      messages.value = [...messages.value, res.data]
+      pending.value = true
+    } else {
+      // The message may be stored or a turn may be running, so the thread is read again
+      await load()
+      if (mine !== session) return false
+      error.value = res.message
+    }
+    busy.value = false
     schedule()
-    return true
+    return res.success
   }
 
   const change = async (action: 'apply' | 'undo', messageId: string) => {

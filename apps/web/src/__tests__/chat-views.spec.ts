@@ -8,6 +8,8 @@ import VideoChatDialog from '@production/components/VideoChatDialog.vue'
 import RerenderAlert from '@production/components/RerenderAlert.vue'
 import PitchEditorDialog from '@pitches/components/PitchEditorDialog.vue'
 import SceneEditorRow from '@production/components/SceneEditorRow.vue'
+import VideosView from '@production/views/VideosView.vue'
+import { ProductionStore } from '@production/composables/production.store'
 import { chatProvider } from '@shared/providers/chat.provider'
 import { productionProvider } from '@production/providers/production.provider'
 import { PitchesStore } from '@pitches/composables/pitches.store'
@@ -107,6 +109,16 @@ describe('ChatPanel', () => {
     expect(button('Apply')).toBeUndefined()
   })
 
+  it('applies a thumbnail proposal only where the drawing can be followed', async () => {
+    threadOf({ ...proposal, target: 'thumbnail' })
+    const wrapper = panel({ target: 'script' })
+    await flushPromises()
+    expect(button('Apply')).toBeUndefined()
+    expect(wrapper.text()).toContain('from the video chat')
+    await wrapper.setProps({ drawing: async () => false })
+    expect(button('Apply')).toBeDefined()
+  })
+
   it('sends the typed text with its target and keeps it when refused', async () => {
     threadOf()
     const send = vi
@@ -175,6 +187,22 @@ describe('VideoChatDialog', () => {
     expect(send).toHaveBeenCalledWith('production', '/videos/v1', { text: 'Brighter', target: 'thumbnail' })
   })
 
+  it('stops following a rerender that failed and shows why', async () => {
+    vi.useFakeTimers()
+    threadOf()
+    const wrapper = await open(video({ needsRender: true }))
+    const get = vi
+      .spyOn(productionProvider, 'getVideo')
+      .mockResolvedValue(ok(video({ status: 'failed', failure: { step: 'render', message: 'Machine lost' } })))
+    wrapper.findComponent(RerenderAlert).vm.$emit('started')
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(wrapper.text()).toContain('Machine lost')
+    get.mockClear()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(get).not.toHaveBeenCalled()
+    vi.useRealTimers()
+  })
+
   it('shows replies on a published video but no apply', async () => {
     threadOf(proposal)
     const wrapper = await open(video({ status: 'published' }))
@@ -207,6 +235,27 @@ describe('PitchEditorDialog chat', () => {
     await flushPromises()
     await click('Apply')
     expect(store.selectedPitch?.title).toBe('New title')
+  })
+})
+
+describe('VideosView', () => {
+  it('asks for a rerender only on a video in review', () => {
+    const store = ProductionStore()
+    store.videos = [video({ needsRender: true }), video({ id: 'v2', status: 'failed', needsRender: true })]
+    const wrapper = mount(VideosView, {
+      global: {
+        plugins: [createVuetify(), createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: {} }] })],
+        stubs: {
+          PageHeader: true,
+          StatusChip: true,
+          EmptyState: true,
+          MetricCard: true,
+          VideoReviewDialog: true,
+          VideoChatDialog: true,
+        },
+      },
+    })
+    expect(wrapper.text().split('Needs rerender')).toHaveLength(2)
   })
 })
 

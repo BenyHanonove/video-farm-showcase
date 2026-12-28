@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import RerenderAlert from '@production/components/RerenderAlert.vue'
 import { ProductionStore } from '@production/composables/production.store'
-import { CHANGEABLE_VIDEO_STATUSES, type IVideo } from '@production/types/IProduction.types'
+import { ACTIVE_VIDEO_STATUSES, CHANGEABLE_VIDEO_STATUSES, type IVideo } from '@production/types/IProduction.types'
 import ChatPanel from '@shared/components/chat/ChatPanel.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
 
@@ -24,11 +24,11 @@ const current = computed(() =>
 )
 const canApply = computed(() => CHANGEABLE_VIDEO_STATUSES.has(current.value?.status ?? 'queued'))
 
-// Follows a rerender until the video waits for the owner again
+// Follows a rerender until the build ends, in review or failed
 const poller = usePolling(async () => {
   if (!model.value || !id.value) return false
   const next = await productionStore.refreshVideo(id.value)
-  return !next || next.status !== 'awaiting_approval'
+  return !next || ACTIVE_VIDEO_STATUSES.has(next.status)
 }, 6000)
 
 watch(
@@ -72,6 +72,10 @@ const openScript = () => {
         <div v-if="current.package?.thumbNote" class="text-caption text-medium-emphasis mb-3">
           Picture drawn from the note: {{ current.package.thumbNote }}
         </div>
+
+        <v-alert v-if="current.status === 'failed' && current.failure" type="error" variant="tonal" class="mb-4">
+          Failed at {{ current.failure.step }}: {{ current.failure.message }}
+        </v-alert>
 
         <RerenderAlert :video="current" @started="poller.start()" />
 

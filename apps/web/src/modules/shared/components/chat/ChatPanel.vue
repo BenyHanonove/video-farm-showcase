@@ -59,7 +59,8 @@ const send = async () => {
 
 const action = (message: IChatMessage) => {
   if (!message.proposal || !props.canApply) return null
-  if (!message.appliedAt) return 'apply'
+  // A new thumbnail is drawn in a job, which only a host with `drawing` can follow
+  if (!message.appliedAt) return message.target === 'thumbnail' && !props.drawing ? 'elsewhere' : 'apply'
   return message.revertedAt ? null : 'undo'
 }
 </script>
@@ -93,6 +94,9 @@ const action = (message: IChatMessage) => {
         <span v-if="message.revertedAt" class="text-caption">Undone</span>
         <span v-else-if="message.appliedAt" class="text-caption text-success">Applied</span>
         <v-spacer />
+        <span v-if="action(message) === 'elsewhere'" class="text-caption text-medium-emphasis">
+          Apply it from the video chat on the Videos page.
+        </span>
         <v-btn
           v-if="action(message) === 'apply'"
           size="small"
