@@ -43,6 +43,7 @@ import {
   s3ObjectExists,
   toNumber,
   type BuildDeps,
+  type VideoLength,
 } from "@vf/production/infrastructure/build/build.ops";
 
 // Words of the previous chapter the next one continues from
@@ -53,8 +54,10 @@ const MAX_CHAPTER_SHARE = 1.4;
 // The asked length stays this far inside the accepted range, because a model only comes near it
 const ASK_MARGIN = 0.1;
 
-type Outline = { promise: string; chapters: Array<{ title: string } & Record<string, JsonValue>> };
-type Chapter = { text: string };
+// `length` is the video length the draft was planned for
+type Outline = { promise: string; chapters: Array<{ title: string } & Record<string, JsonValue>>; length?: VideoLength };
+// `skipped` says why the editor's rewrite was given up and the draft kept
+type Chapter = { text: string; skipped?: string };
 type Weak = { chapter: number; notes: string };
 type Review = { weak: Weak[]; skipped?: string };
 type Model = { setting: ModelStepConfig; providers: ProviderBundle };
@@ -104,11 +107,31 @@ function parseOutline(raw: string, planned: number, mock: boolean, bannedTopics:
   return ok({ promise: typeof record.promise === "string" ? record.promise : "", chapters: chapters as Outline["chapters"] });
 }
 
-// Narration of one chapter; no rules means the mock provider, whose placeholders are not judged
+// Take topics banned after the outline was saved out of it, so that no chapter is asked to tell them
+function withoutTopics(outline: Outline, topics: string[]): Outline {
+  const clean = (text: string) => (mentionedTopics(text, topics).length ? "" : text);
+  const cleanValue = (value: JsonValue): JsonValue => {
+    if (typeof value === "string") return clean(value);
+    return Array.isArray(value) ? value.filter((v) => typeof v !== "string" || clean(v)) : value;
+  };
+  return {
+    promise: clean(outline.promise),
+    chapters: outline.chapters.map((c) => ({
+      ...Object.fromEntries(Object.entries(c).map(([key, value]) => [key, cleanValue(value)])),
+      title: clean(c.title),
+    })),
+  };
+}
+
+// Narration of one chapter
 function parseChapter(raw: string, rules: ChapterRules | null): LayerResponse<Chapter> {
   const value = parseObject(raw)?.text;
   const text = typeof value === "string" ? value.trim() : "";
-  if (!text) return unusable("chapter");
+  return text ? checkChapter(text, rules) : unusable("chapter");
+}
+
+// Judge a new or saved chapter; no rules means the mock provider, whose placeholders are not judged
+function checkChapter(text: string, rules: ChapterRules | null): LayerResponse<Chapter> {
   if (!rules) return ok({ text });
   const words = countWords(text);
   if (words < rules.minWords || words > rules.maxWords) {
@@ -172,7 +195,14 @@ async function askModel<T>(
   return ok({ value: parsed.data, reply });
 }
 
-// Save one part, then book its cost
+// Text of a saved part, unless the rules changed since and it no longer passes
+async function savedText(run: Run, name: string, rules: ChapterRules | null): Promise<string | undefined> {
+  if (!(await hasPart(run, name))) return undefined;
+  const { text } = await readPart<Chapter>(run, name);
+  return checkChapter(text, rules).ok ? text : undefined;
+}
+
+// Save one part, then book its cost; a part written again keeps the cost of its first version
 async function savePart(
   run: Run,
   name: string,
@@ -180,11 +210,12 @@ async function savePart(
   setting: ModelStepConfig,
   reply: ProviderResult<string>,
 ): Promise<void> {
+  const again = await hasPart(run, name);
   await writePart(run, name, value);
   await recordStepCost(run.deps, {
     ...run.video,
     step: "script",
-    key: `script-r${run.revision}-${name}`,
+    key: `script-r${run.revision}-${name}${again ? `-${Date.now()}` : ""}`,
     provider: setting.provider,
     model: setting.model,
     ...usageUsd(reply.usage, "chat"),
@@ -261,7 +292,9 @@ export async function buildScript(
   const title = pitch.title ?? "Untitled";
   const bannedTopics = channel.bible?.bannedTopics ?? [];
   const voice = { tone: channel.bible?.tone, audience: channel.bible?.audience };
-  const length = requestedLength(channel);
+  // A started draft keeps its own length, so a later change of the channel cannot invalidate paid chapters
+  const saved = (await hasPart(run, "outline")) ? await readPart<Outline>(run, "outline") : null;
+  const length = saved?.length ? ok(saved.length) : requestedLength(channel);
   if (!length.ok) return length;
   const { minMinutes, maxMinutes } = length.data;
   const plan = chapterPlan(minMinutes, maxMinutes);
@@ -269,7 +302,7 @@ export async function buildScript(
   const mock = writer.setting.provider === "mock";
 
   // 1. Outline
-  if (!(await hasPart(run, "outline"))) {
+  if (!saved) {
     const cap = await capCheck();
     if (!cap.ok) return cap;
     const messages = buildOutlinePrompt({
@@ -282,10 +315,10 @@ export async function buildScript(
     });
     const res = await askModel(run, writer, "outline", messages, (raw) => parseOutline(raw, plan.chapters, mock, bannedTopics));
     if (!res.ok) return askAgain(run, "outline", res);
-    await savePart(run, "outline", res.data.value, writer.setting, res.data.reply);
+    await savePart(run, "outline", { ...res.data.value, length: length.data }, writer.setting, res.data.reply);
     return PENDING;
   }
-  const outline = await readPart<Outline>(run, "outline");
+  const outline = withoutTopics(saved, mock ? [] : bannedTopics);
   const outlineJson = JSON.stringify(outline);
   const count = outline.chapters.length;
   // About 150 spoken words per minute; the mock provider keeps a lenient range
@@ -322,18 +355,20 @@ export async function buildScript(
       ...extra,
     });
 
-  // 2. Chapters, in order
+  // 2. Chapters, in order; one that breaks a changed rule is written again, unless its rewrite is fine
   const drafts: string[] = [];
   for (let no = 1; no <= count; no++) {
     const name = `chapter-${no}`;
-    if (await hasPart(run, name)) {
-      drafts.push((await readPart<Chapter>(run, name)).text);
+    const rules = chapterRules(no);
+    const kept = (await savedText(run, name, rules)) ?? (await savedText(run, `rewrite-${no}`, rules));
+    if (kept !== undefined) {
+      drafts.push(kept);
       continue;
     }
     const cap = await capCheck();
     if (!cap.ok) return cap;
     const messages = await chapterMessages(no, drafts[no - 2] ?? "");
-    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, chapterRules(no)));
+    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, rules));
     if (!res.ok) return askAgain(run, name, res);
     await savePart(run, name, res.data.value, writer.setting, res.data.reply);
     return PENDING;
@@ -368,14 +403,17 @@ export async function buildScript(
   for (const { chapter, notes } of weak) {
     const name = `rewrite-${chapter}`;
     const draft = drafts[chapter - 1] ?? "";
-    if (await hasPart(run, name)) {
-      texts[chapter - 1] = (await readPart<Chapter>(run, name)).text;
+    const rules = chapterRules(chapter);
+    const part = (await hasPart(run, name)) ? await readPart<Chapter>(run, name) : null;
+    if (part?.skipped) continue;
+    if (part && checkChapter(part.text, rules).ok) {
+      texts[chapter - 1] = part.text;
       continue;
     }
     const cap = await capCheck();
     if (!cap.ok) return cap;
     const messages = await chapterMessages(chapter, texts[chapter - 2] ?? "", { editorNotes: notes, draft });
-    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, chapterRules(chapter)), true);
+    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, rules), true);
     if (res.ok) await savePart(run, name, res.data.value, writer.setting, res.data.reply);
     else await skipPart(run, name, { text: draft }, res.error.message);
     return PENDING;

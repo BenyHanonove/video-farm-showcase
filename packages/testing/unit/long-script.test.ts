@@ -11,7 +11,7 @@ import { stepPlanScenes } from "@vf/production/application/steps/planScenes.step
 import { stepScript } from "@vf/production/application/steps/script.step";
 import { mentionedTopics, validateScript } from "@vf/production/domain/video.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
-import { ok, type Invoker, type RequestContext } from "@vf/shared";
+import { ok, type Invoker, type JsonObject, type RequestContext } from "@vf/shared";
 
 // Shared fixtures
 import {
@@ -406,6 +406,62 @@ describe("asked length, editor failures and banned words", () => {
       assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 2);
     });
   }
+});
+
+describe("channel settings changed after a failure", () => {
+  beforeEach(() => resetCostCapCache());
+
+  // Retry the finished draft of `before` under a changed bible; `rewrite` is the text of anything written again
+  async function retried(before: ReturnType<typeof realWorld>, changed: JsonObject, rewrite = words(100)) {
+    assertPasses(await writeScript(before.deps, ctx));
+    const after = realWorld(() => rewrite, { bible: { ...bible, ...changed }, s3: Object.fromEntries(before.s3Objects) as Record<string, string> });
+    assertPasses(await writeScript(after.deps, ctx));
+    return after;
+  }
+  const lead = (word: string) => words(100, `At dawn the ${word} fell silent. Nobody knew why.`);
+
+  it("keeps the length the draft was planned for", async () => {
+    for (const length of [{ minMinutes: 20, maxMinutes: 25 }, { minMinutes: 40, maxMinutes: 60 }]) {
+      assert.equal((await retried(realWorld(() => words(100)), { length })).prompts.length, 0);
+    }
+  });
+
+  it("writes again only the chapter that a newly banned topic rules out, and bills it as well", async () => {
+    const w = await retried(realWorld((no) => lead(no === 1 ? "probe" : "dragon")), { bannedTopics: ["dragon"] });
+    assert.deepEqual(tasks(w), ["chapter"]);
+    assert.ok(w.prompts[0]!.messages[1]!.content.includes("Write chapter 2 "));
+    assert.equal(script(w).chapters[0].text, lead("probe"));
+    assert.match(costKeys(w)[0]!, /^script-r0-chapter-2-\d+$/);
+  });
+
+  const review = JSON.stringify({ weak: [{ chapter: 2, notes: "flat" }] });
+
+  it("writes a rewrite again when only the rewrite is ruled out", async () => {
+    const w = await retried(realWorld((_no, rewrite) => lead(rewrite ? "dragon" : "probe"), { review }), { bannedTopics: ["dragon"] });
+    assert.deepEqual(tasks(w), ["chapter"]);
+    assert.ok(w.prompts[0]!.messages[1]!.content.includes("Draft to rewrite"));
+  });
+
+  it("writes nothing again when the rewrite already replaced the text that is ruled out", async () => {
+    const w = await retried(realWorld((no, rewrite) => lead(no === 2 && !rewrite ? "dragon" : "probe"), { review }), { bannedTopics: ["dragon"] });
+    assert.equal(w.prompts.length, 0);
+    assert.equal(script(w).chapters[1].text, lead("probe"));
+  });
+
+  it("does not ask for a given-up rewrite again when its draft is ruled out", async () => {
+    const w = await retried(realWorld((_no, rewrite) => (rewrite ? words(5) : lead("dragon")), { review }), { bannedTopics: ["dragon"] });
+    assert.equal(w.prompts.length, 2);
+    assert.ok(w.prompts.every((p) => !p.messages[1]!.content.includes("Draft to rewrite")));
+  });
+
+  it("takes newly banned topics out of the saved outline", async () => {
+    const outline = { promise: "p", chapters: [{ title: "The dragon", facts: ["A dragon came.", "It rained."] }, { title: "Two" }] };
+    const w = realWorld(() => words(100), { bible: { ...bible, bannedTopics: ["dragon"] }, s3: { [`${WORK}/draft-r0/outline.json`]: JSON.stringify(outline) } });
+    assertPasses(await writeScript(w.deps, ctx));
+    const user = w.prompts[0]!.messages[1]!.content;
+    assert.ok(user.includes("It rained.") && !user.includes("A dragon came."));
+    assert.equal(script(w).chapters[0].title, "");
+  });
 });
 
 describe("one more try after an unusable reply", () => {
