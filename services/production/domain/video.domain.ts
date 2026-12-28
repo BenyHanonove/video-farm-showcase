@@ -165,7 +165,8 @@ export interface Scene extends RawScene {
 
 export type SceneVisual = "image" | "video";
 
-export const MAX_SCENES = 110;
+// Equal to the render worker's manifest limit
+export const MAX_SCENES = 120;
 // Video clips cost far more than images, so only this share of the scenes may use one
 export const MAX_VIDEO_SHARE = 0.2;
 
