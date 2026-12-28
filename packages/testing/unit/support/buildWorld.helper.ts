@@ -16,6 +16,8 @@ export const VIDEO = "01HZX3K5N8Q2R4T6V8W0Y1Z3B6";
 export interface BuildWorldOptions {
   title?: string;
   brief?: JsonObject;
+  // Other fields of the approved pitch
+  pitch?: JsonObject;
   bible?: JsonObject;
   // The channel's default art style and the stored style it points to
   defaultArtStyleId?: string;
@@ -58,7 +60,7 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
           return { Item: { status: "active", bibleStatus: "approved", bible, ...(options.defaultArtStyleId ? { defaultArtStyleId: options.defaultArtStyleId } : {}) } };
         }
         if (table === "artStyles") return { Item: options.style };
-        if (table === "pitches") return { Item: { title: options.title ?? "Why Apollo's \"Silent\" Probe Failed", brief: options.brief ?? { angle: "a" } } };
+        if (table === "pitches") return { Item: { title: options.title ?? "Why Apollo's \"Silent\" Probe Failed", brief: options.brief ?? { angle: "a" }, ...options.pitch } };
         if (table === "videos") {
           return {
             Item: {

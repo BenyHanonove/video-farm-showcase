@@ -36,7 +36,7 @@ type ChapterScene = Omit<RawScene, "no" | "chapter" | "revision">;
 type Video = { channelId: string; videoId: string };
 type PlanResult =
   | { pending: true }
-  | { pending: false; rawScenes: RawScene[]; basePrompt: string; negativePrompt: string };
+  | { pending: false; rawScenes: RawScene[]; basePrompt: string; negativePrompt: string; maxSecondsPerImage?: number };
 
 // Match the pictures to the segments by their number; a segment without a picture makes the reply unusable
 function parseVisuals(raw: string, segments: string[]): LayerResponse<ChapterScene[]> {
@@ -101,6 +101,8 @@ export async function buildPlanScenesDraft(
   const loaded = await loadChannelAndPitch(deps, input, ctx);
   if (!loaded.ok) return loaded;
   const bible = loaded.data.channel.bible;
+  const { maxSecondsPerImage } = loaded.data.pitch;
+  const maxWords = maxSecondsPerImage && Math.floor(maxSecondsPerImage * WORDS_PER_SECOND);
   // A rebuild comment rewrites the script, so its pictures are planned again
   const feedback = await loadRebuildFeedback(deps, input);
   if (!feedback.ok) return feedback;
@@ -133,7 +135,7 @@ export async function buildPlanScenesDraft(
     }
     const cap = await assertWithinCap(deps, input.channelId, input.videoId);
     if (!cap.ok) return cap;
-    const segments = splitNarration(text, totalWords);
+    const segments = splitNarration(text, totalWords, maxWords);
     // Research gives the illustrator the real look of things; a build without it still plans its scenes
     const researchNotes = await readResearchNotes(deps, input).catch(() => "");
     const reply = await providers.chat.complete({
@@ -170,5 +172,6 @@ export async function buildPlanScenesDraft(
     rawScenes: limitPauses(scenes),
     basePrompt,
     negativePrompt,
+    ...(maxSecondsPerImage ? { maxSecondsPerImage } : {}),
   });
 }

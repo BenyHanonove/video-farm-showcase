@@ -155,6 +155,19 @@ describe("AI ops OpenRouter key resolution", () => {
     assert.match(user, /P_TITLERULE/);
   });
 
+  it("aiRevisePitch asks again when the summary or production prompt is missing", async () => {
+    const pitch = { title: "The Last Signal From Mars Polar Lander", brief: { hook: "h", story: "s", angle: "a", ending: "e" } };
+    const full = { ...pitch, summary: "s", productionPrompt: "p" };
+    const replies = [JSON.stringify(pitch), JSON.stringify(full)];
+    const res = await aiRevisePitch(
+      { ...pitch, comment: "sharper", setting: { provider: "mock", model: "mock", params: {} } },
+      async () => undefined,
+      () => ({ ...createProviders("mock"), chat: { complete: async () => ({ data: replies.shift()!, usage: {} }) } }),
+    );
+    assert.deepEqual(res.ok && res.data, full);
+    assert.equal(replies.length, 0);
+  });
+
   it("aiGenerateBible parses markdown-fenced model JSON via parseModelJson and re-asks once on invalid bible", async () => {
     const validBible = {
       niche: "Space history",

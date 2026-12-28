@@ -368,6 +368,11 @@ describe("production S3 wiring (H5 T1)", () => {
     assert.ok(src.includes("s3:ListBucket"));
     assert.ok(src.includes("/work/*"));
   });
+  it("production may read, not write, the pitch pictures", () => {
+    const src = read("services/production/infra/layers.infrastructure.ts");
+    assert.match(src, /actions: \["s3:GetObject"\],\s*resources: \[`arn:aws:s3:::\$\{upstream\.assetsBucket\}\/pitches\/\*`\]/);
+  });
+
   it("render role may read work/*", () => {
     assert.ok(read("services/production/infra/render.infrastructure.ts").includes("/work/*"));
   });

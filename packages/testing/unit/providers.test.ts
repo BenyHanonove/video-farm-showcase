@@ -618,6 +618,24 @@ describe("long-form writing prompts", () => {
     assert.ok(!msgs[0]!.content.includes("topic"));
   });
 
+  it("pitch prompts ask for a summary and a production prompt that fits the reply", () => {
+    const system = (count: number) => buildPitchPrompt({ bibleSummary: "b", existingTopics: [], count })[0]!.content;
+    assertIncludes(system(2), ['"summary": at most 500 chars', '"productionPrompt": at most 1500 chars']);
+    // Twenty candidates share one reply
+    assertIncludes(system(20), ['"productionPrompt": at most 600 chars']);
+
+    const msgs = buildPitchRevisionPrompt({ title: "t", briefJson: "{}", comment: "c", summary: "P_SUMMARY", productionPrompt: "P_PROMPT" });
+    assertOnlyWrapped(msgs, ["P_SUMMARY", "P_PROMPT"]);
+    assertIncludes(msgs[0]!.content, ['"summary"', '"productionPrompt": at most 8000 chars']);
+  });
+
+  it("mock pitches carry a summary and a production prompt", async () => {
+    for (const task of ["pitch", "pitch-revision"] as const) {
+      const reply = JSON.parse((await new MockChatProvider().complete({ model: "mock", task, messages: [] })).data);
+      for (const pitch of reply.candidates ?? [reply]) assert.ok(pitch.summary && pitch.productionPrompt, task);
+    }
+  });
+
   it("mock replies match the new reply shapes", async () => {
     const chat = new MockChatProvider();
     const reply = async (task: "outline" | "chapter" | "review" | "scenes", messages: ChatMessage[]) =>

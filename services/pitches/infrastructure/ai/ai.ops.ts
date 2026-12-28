@@ -5,7 +5,7 @@ import { PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared helpers, provider factory, stage policy, and prompt templates
-import { ConfigError, DomainException, err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import { ConfigError, DomainException, err, newId, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
 import {
   assertProviderAllowed,
   buildPitchPrompt,
@@ -27,6 +27,7 @@ import {
   validatePitchRevision,
   type PitchBrief,
   type PitchCandidate,
+  type PitchTexts,
 } from "@vf/pitches/domain/pitch.domain";
 
 export type ProviderKeyResolver = (provider: ProviderName) => Promise<string | undefined>;
@@ -227,17 +228,21 @@ export async function aiRevisePitch(
     brief: PitchBrief;
     comment: string;
     bible?: JsonValue | object;
+    summary?: string;
+    productionPrompt?: string;
     setting: ModelStepConfig;
   },
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory = createProviders,
-): Promise<LayerResponse<{ title: string; brief: PitchBrief; thumbText?: string }>> {
+): Promise<LayerResponse<{ title: string; brief: PitchBrief } & PitchTexts>> {
   const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
   if (!loaded.ok) return loaded;
   const messages = buildPitchRevisionPrompt({
     title: input.title,
     briefJson: JSON.stringify(input.brief),
     comment: input.comment,
+    summary: input.summary,
+    productionPrompt: input.productionPrompt,
     bibleSummary: input.bible ? JSON.stringify(input.bible) : undefined,
   });
   return completeValidated(
@@ -245,16 +250,23 @@ export async function aiRevisePitch(
     input.setting,
     "pitch-revision",
     messages,
-    (raw) => validatePitchRevision(raw),
+    (raw) => {
+      const revised = validatePitchRevision(raw);
+      // Texts left out would keep describing the pitch as it was before the comment
+      if (revised.ok && (!revised.data.summary || !revised.data.productionPrompt)) {
+        return err("Validation", "summary and productionPrompt are required");
+      }
+      return revised;
+    },
     "revised pitch",
   );
 }
 
-// Render concept thumbnail and store it under pitches/<channelId>/<pitchId>/concept-r<n>.png
+// Render a concept thumbnail under pitches/<channelId>/<pitchId>/: concept-r<n>.png for a revision, else a new key each time
 export async function aiGenerateConceptThumb(
   s3: S3Client,
   bucket: string,
-  input: { channelId: string; pitchId: string; revision: number; basePrompt?: string; hook: string; words?: string; setting: ModelStepConfig },
+  input: { channelId: string; pitchId: string; revision?: number; basePrompt?: string; hook: string; words?: string; note?: string; setting: ModelStepConfig },
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory = createProviders,
 ): Promise<LayerResponse<{ key: string }>> {
@@ -264,11 +276,11 @@ export async function aiGenerateConceptThumb(
   const img = await providers.image.generate({
     model: input.setting.model,
     fallbackModel: input.setting.fallbackModel,
-    prompt: buildThumbnailPrompt({ basePrompt: input.basePrompt, hook: input.hook, words: input.words }),
+    prompt: buildThumbnailPrompt({ basePrompt: input.basePrompt, hook: input.hook, words: input.words, note: input.note }),
     size: "1024x576",
     params: input.setting.params,
   });
-  const key = `pitches/${input.channelId}/${input.pitchId}/concept-r${input.revision}.png`;
+  const key = `pitches/${input.channelId}/${input.pitchId}/concept-${input.revision === undefined ? newId() : `r${input.revision}`}.png`;
   await s3.send(
     new PutObjectCommand({
       Bucket: bucket,

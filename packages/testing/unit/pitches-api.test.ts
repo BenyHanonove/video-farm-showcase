@@ -1,6 +1,7 @@
 // Node built-in test runner and assertions
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 // External AWS Lambda event types
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
@@ -15,6 +16,8 @@ const { createPitchesApiHandler } = await import("@vf/pitches/api/index").finall
   if (prevStage === undefined) delete process.env[EnvKey.Stage];
   else process.env[EnvKey.Stage] = prevStage;
 });
+
+const { pitchesRoutes } = await import("@vf/pitches/api/routes/routes");
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";
@@ -303,5 +306,78 @@ describe("pitches API layer", () => {
     assert.equal((await handler(big)).statusCode, 400);
 
     assert.equal(called, false);
+  });
+});
+
+describe("pitch create, edit, delete and thumbnail routes", () => {
+  const send = async (method: string, path: string, opts: { body?: object; query?: Record<string, string> }, reply: ReturnType<typeof ok> | ReturnType<typeof err> = ok(validPitchDto)) => {
+    const calls: Array<{ op: string; payload: object }> = [];
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        calls.push({ op, payload: payload as object });
+        return reply as never;
+      },
+    };
+    const res = await createPitchesApiHandler(invoker, "dev")(makeEvent(method, path, { claims: adminClaims, ...opts }));
+    return { status: res.statusCode, calls };
+  };
+  const pitchPath = `/pitches/${VALID_PITCH_ID}`;
+
+  it("forwards valid requests to their commands", async () => {
+    const id = VALID_PITCH_ID;
+    const channelId = VALID_CHANNEL_ID;
+    assert.deepEqual(await send("POST", `/channels/${channelId}/pitches`, { body: { title: "Mine" } }), {
+      status: 201,
+      calls: [{ op: "pitches.command.create", payload: { title: "Mine", channelId } }],
+    });
+    assert.deepEqual(await send("PATCH", pitchPath, { body: { summary: "s", research: null, timestamp: 1 } }), {
+      status: 200,
+      calls: [{ op: "pitches.command.update", payload: { summary: "s", research: null, timestamp: 1, id } }],
+    });
+    assert.deepEqual(await send("DELETE", pitchPath, { query: { timestamp: "1" } }), {
+      status: 200,
+      calls: [{ op: "pitches.command.delete", payload: { id, timestamp: 1 } }],
+    });
+    assert.deepEqual(await send("POST", `${pitchPath}/thumbnail`, { body: { note: "bluer", timestamp: 1 } }), {
+      status: 202,
+      calls: [{ op: "pitches.command.regenerateThumbnail", payload: { note: "bluer", timestamp: 1, id } }],
+    });
+  });
+
+  it("requires a timestamp and rejects unknown fields", async () => {
+    const bad = [
+      await send("POST", `/channels/${VALID_CHANNEL_ID}/pitches`, { body: { title: "Mine", status: "approved" } }),
+      await send("PATCH", pitchPath, { body: { summary: "s" } }),
+      await send("PATCH", pitchPath, { body: { conceptThumbKey: "k", timestamp: 1 } }),
+      await send("DELETE", pitchPath, {}),
+      await send("POST", `${pitchPath}/thumbnail`, { body: { note: "bluer" } }),
+    ];
+    for (const res of bad) assert.deepEqual(res, { status: 400, calls: [] });
+  });
+
+  it("answers 409 when the pitch left review", async () => {
+    const conflict = err("Conflict", "Pitch is no longer in the expected state");
+    assert.equal((await send("PATCH", pitchPath, { body: { summary: "s", timestamp: 1 } }, conflict)).status, 409);
+    assert.equal((await send("DELETE", pitchPath, { query: { timestamp: "1" } }, conflict)).status, 409);
+    assert.equal((await send("POST", `${pitchPath}/thumbnail`, { body: { timestamp: 1 } }, conflict)).status, 409);
+  });
+
+  it("API Gateway protects exactly the routes the service answers", () => {
+    const infra = readFileSync(new URL("../../../services/pitches/infra/api.infrastructure.ts", import.meta.url), "utf8");
+    const list = /PROTECTED_ROUTES = \[([^\]]*)\]/.exec(infra)?.[1] ?? "";
+    const deployed = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const served = pitchesRoutes.map((r) => `${r.method} ${r.path.replace(/:(\w+)/g, "{$1}")}`).filter((key) => key !== "GET /health");
+    assert.deepEqual(deployed.sort(), served.sort());
+  });
+
+  it("forwards the thumbnail job", async () => {
+    const ops: string[] = [];
+    const invoker: Invoker = { async call(_target, op) { ops.push(op); return ok({}) as never; } };
+    await createPitchesApiHandler(invoker, "dev")({
+      source: "vf.pitches",
+      "detail-type": "pitches.job.requested",
+      detail: { op: "pitches.job.thumbnail", payload: { id: VALID_PITCH_ID }, ctx: { requestId: "r1", ownerId: "o1", stage: "dev" } },
+    });
+    assert.deepEqual(ops, ["pitches.job.thumbnail"]);
   });
 });

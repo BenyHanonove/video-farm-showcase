@@ -6,10 +6,15 @@ import {
   ChatMessageRecordSchema,
   defineDynamoTable,
   LastEditorSchema,
+  ResearchFactSchema,
+  ResearchSchema,
   TimestampSchema,
   UlidSchema,
   VisualsSchema,
 } from "@vf/shared";
+
+// Text limits
+import { MAX_PRODUCTION_PROMPT_CHARS, MAX_SUMMARY_CHARS } from "@vf/pitches/domain/pitch.domain";
 
 // Allowed pitch lifecycle statuses
 export const PitchStatusSchema = z.enum([
@@ -19,6 +24,7 @@ export const PitchStatusSchema = z.enum([
   "approved",
   "rejected",
   "failed",
+  "deleted",
 ]);
 
 // Structured pitch brief schema
@@ -45,6 +51,17 @@ export const PitchFailureSchema = z.object({
   message: z.string(),
 });
 
+// Optional pitch content, all absent on older pitches
+const PitchContentSchema = z.object({
+  summary: z.string().max(MAX_SUMMARY_CHARS).optional(),
+  productionPrompt: z.string().max(MAX_PRODUCTION_PROMPT_CHARS).optional(),
+  thumbText: z.string().max(60).optional(),
+  source: z.enum(["ai", "owner"]).optional(),
+  targetMinutes: z.number().int().min(1).max(30).optional(),
+  maxSecondsPerImage: z.number().int().min(3).max(30).optional(),
+  research: ResearchSchema.optional(),
+});
+
 // Inbound request DTO schemas (strict to reject unexpected fields)
 export const GeneratePitchesRequestSchema = z
   .object({
@@ -68,6 +85,49 @@ export const ApproveRejectPitchRequestSchema = z
   .strict();
 
 export const ApprovePitchRequestSchema = ApproveRejectPitchRequestSchema.extend({ visuals: VisualsSchema.optional() }).strict();
+
+// Fields an owner may write
+const BriefTextSchema = z.string().trim().min(1).max(600);
+const OwnerPitchFields = {
+  title: z.string().trim().min(3).max(100),
+  brief: z.object({ hook: BriefTextSchema, story: BriefTextSchema, angle: BriefTextSchema, ending: BriefTextSchema }).strict(),
+  summary: z.string().trim().min(1).max(MAX_SUMMARY_CHARS),
+  productionPrompt: z.string().trim().min(1).max(MAX_PRODUCTION_PROMPT_CHARS),
+  targetMinutes: z.number().int().min(1).max(30),
+  maxSecondsPerImage: z.number().int().min(3).max(30),
+  // Written notes are required, because they replace the paid research
+  research: z
+    .object({
+      origin: z.literal("owner"),
+      notes: z.string().trim().min(1).max(20000),
+      facts: z.array(ResearchFactSchema.extend({ claim: z.string().trim().min(1).max(1000) })).max(100).default([]),
+    })
+    .strict(),
+};
+
+export const CreatePitchRequestSchema = z.object(OwnerPitchFields).partial().required({ title: true }).strict();
+
+// Partial update; null clears an optional field
+export const UpdatePitchRequestSchema = z
+  .object({
+    title: OwnerPitchFields.title.optional(),
+    brief: OwnerPitchFields.brief.optional(),
+    summary: OwnerPitchFields.summary.nullable().optional(),
+    productionPrompt: OwnerPitchFields.productionPrompt.nullable().optional(),
+    targetMinutes: OwnerPitchFields.targetMinutes.nullable().optional(),
+    maxSecondsPerImage: OwnerPitchFields.maxSecondsPerImage.nullable().optional(),
+    research: OwnerPitchFields.research.nullable().optional(),
+    timestamp: TimestampSchema,
+  })
+  .strict()
+  .refine((v) => Object.entries(v).some(([key, value]) => key !== "timestamp" && value !== undefined), "Nothing to update");
+
+export const PitchThumbnailRequestSchema = z
+  .object({
+    note: z.string().trim().min(1).max(500, "note must be at most 500 characters").optional(),
+    timestamp: TimestampSchema,
+  })
+  .strict();
 
 export const BatchPitchesRequestSchema = z
   .object({
@@ -140,6 +200,7 @@ export const PitchDtoSchema = z
     failure: PitchFailureSchema.optional(),
     createdAt: TimestampSchema,
     timestamp: TimestampSchema,
+    ...PitchContentSchema.shape,
   })
   .strict();
 
@@ -188,6 +249,8 @@ export const PitchChatTableSchema = defineDynamoTable({
 
 export type GeneratePitchesRequest = z.infer<typeof GeneratePitchesRequestSchema>;
 export type CommentPitchRequest = z.infer<typeof CommentPitchRequestSchema>;
+export type CreatePitchRequest = z.infer<typeof CreatePitchRequestSchema>;
+export type UpdatePitchRequest = z.infer<typeof UpdatePitchRequestSchema>;
 export type ApproveRejectPitchRequest = z.infer<typeof ApproveRejectPitchRequestSchema>;
 export type BatchPitchesRequest = z.infer<typeof BatchPitchesRequestSchema>;
 export type PitchDtoContract = z.infer<typeof PitchDtoSchema>;

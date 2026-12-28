@@ -95,6 +95,31 @@ describe("splitNarration", () => {
     assert.deepEqual(splitNarration(`${words(30, "a")}, end.`).map(countWords), [16, 15]);
   });
 
+  it("the owner's scene length splits sooner, or allows longer scenes", () => {
+    const text = sentences(40, 10);
+    const short = splitNarration(text, undefined, 7);
+    assert.ok(short.every((s) => countWords(s) <= 7));
+    assert.ok(short.length > splitNarration(text).length);
+    assert.equal(short.join(" "), text);
+
+    const long = splitNarration(text, undefined, 75);
+    assert.ok(long.every((s) => countWords(s) <= 75 && s.endsWith(".")));
+    assert.ok(long.length < splitNarration(text).length);
+    assert.deepEqual(splitNarration(" ", undefined, 7), []);
+  });
+
+  it("the scene budget of the whole script wins over the owner's scene length", () => {
+    for (const [chapters, size] of [[17, 265], [2, 75], [9, 250]] as const) {
+      for (const max of [7, 25, 75]) {
+        const parts = Array.from({ length: chapters }, () => sentences(Math.ceil(size / 13), 13));
+        const total = countWords(parts.join(" "));
+        const segments = parts.flatMap((part) => splitNarration(part, total, max));
+        assert.ok(segments.length <= 110, `${segments.length} scenes for ${chapters} chapters, max ${max}`);
+        assert.equal(segments.join(" "), parts.join(" "));
+      }
+    }
+  });
+
   it("returns nothing for blank text", () => {
     assert.deepEqual(splitNarration("  \n "), []);
   });

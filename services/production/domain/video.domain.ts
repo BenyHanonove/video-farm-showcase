@@ -222,6 +222,8 @@ export function planScenes(input: {
   visuals?: Visuals;
   basePrompt: string;
   negativePrompt: string;
+  // The owner's own pacing; scenes then keep their estimate as it is
+  maxSecondsPerImage?: number;
 }): LayerResponse<Scene[]> {
   if (input.rawScenes.length > MAX_SCENES) {
     return err("Validation", `Script produced ${input.rawScenes.length} scenes; maximum is ${MAX_SCENES}`);
@@ -231,7 +233,8 @@ export function planScenes(input: {
   let startSec = 0;
   return ok(
     input.rawScenes.map((scene, idx) => {
-      const estSeconds = Math.max(6, Math.min(14, Math.round(scene.estSeconds)));
+      const rounded = Math.round(scene.estSeconds);
+      const estSeconds = input.maxSecondsPerImage ? Math.max(1, rounded) : Math.max(6, Math.min(14, rounded));
       const visual: SceneVisual = visuals === "clips" || (scene.visual === "video" && videoLeft > 0) ? "video" : "image";
       if (visual === "video") videoLeft -= 1;
       const planned: Scene = {

@@ -292,9 +292,10 @@ export async function buildScript(
   const title = pitch.title ?? "Untitled";
   const bannedTopics = channel.bible?.bannedTopics ?? [];
   const voice = { tone: channel.bible?.tone, audience: channel.bible?.audience };
+  const direction = { summary: pitch.summary, productionPrompt: pitch.productionPrompt };
   // A started draft keeps its own length, so a later change of the channel cannot invalidate paid chapters
   const saved = (await hasPart(run, "outline")) ? await readPart<Outline>(run, "outline") : null;
-  const length = saved?.length ? ok(saved.length) : requestedLength(channel);
+  const length = saved?.length ? ok(saved.length) : requestedLength(channel, pitch);
   if (!length.ok) return length;
   const { minMinutes, maxMinutes } = length.data;
   const plan = chapterPlan(minMinutes, maxMinutes);
@@ -312,6 +313,7 @@ export async function buildScript(
       bannedTopics,
       feedback,
       ...voice,
+      ...direction,
     });
     const res = await askModel(run, writer, "outline", messages, (raw) => parseOutline(raw, plan.chapters, mock, bannedTopics));
     if (!res.ok) return askAgain(run, "outline", res);
@@ -352,6 +354,7 @@ export async function buildScript(
       bannedTopics,
       feedback,
       ...voice,
+      ...direction,
       ...extra,
     });
 
