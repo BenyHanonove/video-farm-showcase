@@ -57,6 +57,7 @@ systemctl daemon-reload
 /usr/local/bin/ffprobe -version
 /usr/local/bin/ffmpeg -hide_banner -encoders | grep libx264 > /dev/null
 /usr/local/bin/ffmpeg -hide_banner -filters | grep drawtext > /dev/null
+/usr/local/bin/ffmpeg -hide_banner -filters | grep loudnorm > /dev/null
 command -v aws
 
 rm -rf /opt/vf-setup

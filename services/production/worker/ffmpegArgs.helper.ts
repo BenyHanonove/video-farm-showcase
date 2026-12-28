@@ -1,4 +1,5 @@
-// Motion names
+// Audio mix and loudness filters, and motion names
+import { audioInputs, outputAudioGraph, type Loudness } from "@vf/production/worker/audioMix.helper";
 import type { Motion } from "@vf/production/domain/motion.domain";
 
 // Maximum length for rendered overlay captions (in Unicode code points)
@@ -153,12 +154,15 @@ export function buildLastFrameArgs(segmentPath: string, outputPath: string): str
   return [...BASE_ARGS, ...LOCAL_ONLY, "-f", "mov", "-sseof", "-0.5", "-i", segmentPath, "-map", "0:v:0", "-update", "1", outputPath];
 }
 
-// Join the segments. Captions are off by the owner's choice; when asked for, each scene's text is drawn only during that scene
+// Join the segments, mix in the music and normalize loudness. Captions are off by the owner's choice; when asked for, each scene's text is drawn only during that scene
 export function buildJoinArgs(input: {
   concatPath: string;
   outputPath: string;
   fontFile?: string;
   captions?: boolean;
+  totalSec: number;
+  musicPath?: string;
+  loudness?: Loudness;
   scenes: Array<{ frames: number; overlayText: string; textFilePath: string }>;
 }): { args: string[]; textFiles: Array<{ path: string; contents: string }> } {
   const textFiles: Array<{ path: string; contents: string }> = [];
@@ -184,13 +188,13 @@ export function buildJoinArgs(input: {
     textFiles,
     args: [
       ...BASE_ARGS,
-      ...LOCAL_ONLY,
-      "-f",
-      "concat",
-      "-safe",
-      "0",
-      "-i",
-      input.concatPath,
+      ...audioInputs(input.concatPath, input.musicPath),
+      "-filter_complex",
+      outputAudioGraph(input),
+      "-map",
+      "0:v:0",
+      "-map",
+      "[a]",
       ...(filters.length > 0 ? ["-vf", filters.join(",")] : []),
       "-c:v",
       "libx264",
@@ -202,6 +206,8 @@ export function buildJoinArgs(input: {
       "aac",
       "-b:a",
       "192k",
+      "-ar",
+      "48000",
       input.outputPath,
     ],
   };

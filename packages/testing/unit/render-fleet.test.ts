@@ -35,7 +35,7 @@ describe("render worker FFmpeg args", () => {
       durationSec: 8.5,
     });
     assert.ok(segment.args.some((a) => a.includes("s=1920x1080")));
-    const { args } = buildJoinArgs({ concatPath: "/tmp/concat.txt", outputPath: "/tmp/final.mp4", scenes: [] });
+    const { args } = buildJoinArgs({ concatPath: "/tmp/concat.txt", outputPath: "/tmp/final.mp4", totalSec: 1, scenes: [] });
     assert.ok(args.includes("libx264"));
     assert.ok(args.includes("aac"));
     assert.equal(args[args.length - 1], "/tmp/final.mp4");
@@ -750,12 +750,14 @@ describe("render hard deadline", () => {
 });
 
 describe("render worker IAM policy", () => {
-  it("reads work/ and the worker bundle, writes only render output", () => {
+  it("reads work/, music/ and the worker bundle, writes only render output", () => {
     // Read as source: importing the infra file would pull SST globals into type-check
     const source = readFileSync("services/production/infra/render.infrastructure.ts", "utf8");
     const policy = source.slice(source.indexOf("function buildWorkerPolicy"), source.indexOf("function createRenderFleetInfrastructure"));
     const s3Resources = [...policy.matchAll(/arn:aws:s3:::\$\{bucket\}\/([^`]*)`/g)].map((m) => m[1]);
-    assert.deepEqual(s3Resources, ["work/*", "worker/*", "videos/*/*/render/*"]);
-    assert.deepEqual(policy.match(/s3:\w+/g), ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"]);
+    assert.deepEqual(s3Resources, ["work/*", "worker/*", "music/*", "videos/*/*/render/*"]);
+    assert.deepEqual(policy.match(/s3:[A-Z]\w+/g), ["s3:GetObject", "s3:ListBucket", "s3:PutObject", "s3:AbortMultipartUpload"]);
+    // Listing is limited to the music folder
+    assert.match(policy, /Condition: \{ StringEquals: \{ "s3:prefix": "music\/" \} \}/);
   });
 });

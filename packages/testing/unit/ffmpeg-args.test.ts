@@ -40,6 +40,7 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
     const plan = buildJoinArgs({
       concatPath: "/tmp/vf/concat.txt",
       outputPath: "/tmp/vf/final.mp4",
+      totalSec: 3,
       fontFile: FONT,
       scenes: [{ frames: 90, overlayText: "1999", textFilePath: "/tmp/vf/1.txt" }],
     });
@@ -51,6 +52,7 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
     buildJoinArgs({
       concatPath: "/tmp/vf/concat.txt",
       outputPath: "/tmp/vf/final.mp4",
+      totalSec: 3,
       fontFile,
       captions: true,
       scenes: [{ frames: 90, overlayText, textFilePath: "/tmp/vf/1.txt" }],
@@ -89,6 +91,7 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
     const plan = buildJoinArgs({
       concatPath: "/tmp/vf/concat.txt",
       outputPath: "/tmp/vf/final.mp4",
+      totalSec: 3,
       fontFile: FONT,
       captions: true,
       scenes: [

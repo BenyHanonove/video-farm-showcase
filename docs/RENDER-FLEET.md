@@ -42,8 +42,19 @@ aws ec2 start-instances --region eu-west-1 --instance-ids <instance id>
 ## S3 Layout Used by the Worker
 
 - **Read-only inputs:** `work/<channelId>/<videoId>/...` (`s3:GetObject` only).
+- **Background music:** `music/*.mp3` (`s3:GetObject`, and `s3:ListBucket` for the `music/` prefix only).
 - **Write-only outputs:** `videos/<channelId>/<videoId>/render/final.mp4` (`s3:PutObject` and `s3:AbortMultipartUpload` only).
 - The worker has no `dynamodb:PutItem` permission and cannot read `videos/*` or write to `work/*`.
+
+## Background Music
+
+Videos render without music until you add MP3 files (at most 25 MB each) directly under `music/` in the stage's assets bucket, with the AWS console or:
+
+```bash
+aws s3 cp track.mp3 s3://<assets bucket>/music/ --region eu-west-1
+```
+
+One track is picked per video from its id (retries pick the same one), looped to the video length, mixed quietly under the narration and faded out. Use only music you are licensed to publish. A file that cannot be read is skipped and the video renders without music. The final sound is normalized to -14 LUFS with or without music.
 
 ## Alarms
 
