@@ -1,4 +1,8 @@
-// Models subject: capability enum, step mapping, and user model table schemas
+// Models subject: capability enum, step mapping, user model table schemas, research and chat records
+import { ChatMessageRecordSchema } from "@vf/shared/models/src/chat.schema";
+import type { ChatMessageRecord } from "@vf/shared/models/src/chat.schema";
+import { ResearchFactSchema, ResearchSchema } from "@vf/shared/models/src/research.schema";
+import type { Research, ResearchFact } from "@vf/shared/models/src/research.schema";
 import {
   capabilityForStep,
   MODEL_CAPABILITIES,
@@ -18,6 +22,9 @@ import type {
 
 export {
   capabilityForStep,
+  ChatMessageRecordSchema,
+  ResearchFactSchema,
+  ResearchSchema,
   MODEL_CAPABILITIES,
   ModelCapability,
   ModelCapabilitySchema,
@@ -26,4 +33,4 @@ export {
   UserSettingsRecordSchema,
   UserSettingsTableSchema,
 };
-export type { ModelCatalogRecord, UserSettingsRecord };
+export type { ChatMessageRecord, ModelCatalogRecord, Research, ResearchFact, UserSettingsRecord };

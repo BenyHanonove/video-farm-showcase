@@ -4,7 +4,7 @@ import * as aws from "@pulumi/aws";
 // Shared stage type
 import type { Stage } from "@vf/shared";
 
-// Provision Channel, ModelSetting, ModelCatalog, and UserSettings DynamoDB tables and publish identifiers to SSM
+// Provision Channel, ModelSetting, ModelCatalog, UserSettings, ArtStyle, and Prompt DynamoDB tables and publish identifiers to SSM
 export function createChannelsTables(stage: Stage, isLive: boolean) {
   const channelTableName = isLive ? "VF-Channel" : "VF-Dev-Channel";
   const modelTableName = isLive ? "VF-ModelSetting" : "VF-Dev-ModelSetting";
@@ -63,6 +63,34 @@ export function createChannelsTables(stage: Stage, isLive: boolean) {
     pointInTimeRecovery: { enabled: isLive },
   });
 
+  // Per-user art styles (PK owner, SK id)
+  const artStyleTable = new aws.dynamodb.Table("ArtStyleTable", {
+    name: isLive ? "VF-ArtStyle" : "VF-Dev-ArtStyle",
+    billingMode: "PAY_PER_REQUEST",
+    hashKey: "owner",
+    rangeKey: "id",
+    attributes: [
+      { name: "owner", type: "S" },
+      { name: "id", type: "S" },
+    ],
+    deletionProtectionEnabled: isLive,
+    pointInTimeRecovery: { enabled: isLive },
+  });
+
+  // Per-user prompt overrides (PK owner, SK promptKey)
+  const promptTable = new aws.dynamodb.Table("PromptTable", {
+    name: isLive ? "VF-Prompt" : "VF-Dev-Prompt",
+    billingMode: "PAY_PER_REQUEST",
+    hashKey: "owner",
+    rangeKey: "promptKey",
+    attributes: [
+      { name: "owner", type: "S" },
+      { name: "promptKey", type: "S" },
+    ],
+    deletionProtectionEnabled: isLive,
+    pointInTimeRecovery: { enabled: isLive },
+  });
+
   // Publish table identifiers to SSM for downstream read-only consumers
   new aws.ssm.Parameter("SsmChannelTableName", {
     name: `/vf/${stage}/channels/tables/channel/name`,
@@ -114,5 +142,30 @@ export function createChannelsTables(stage: Stage, isLive: boolean) {
     overwrite: true,
   });
 
-  return { channelTable, modelSettingTable, modelCatalogTable, userSettingsTable };
+  new aws.ssm.Parameter("SsmArtStyleTableName", {
+    name: `/vf/${stage}/channels/tables/art-style/name`,
+    type: "String",
+    value: artStyleTable.name,
+    overwrite: true,
+  });
+  new aws.ssm.Parameter("SsmArtStyleTableArn", {
+    name: `/vf/${stage}/channels/tables/art-style/arn`,
+    type: "String",
+    value: artStyleTable.arn,
+    overwrite: true,
+  });
+  new aws.ssm.Parameter("SsmPromptTableName", {
+    name: `/vf/${stage}/channels/tables/prompt/name`,
+    type: "String",
+    value: promptTable.name,
+    overwrite: true,
+  });
+  new aws.ssm.Parameter("SsmPromptTableArn", {
+    name: `/vf/${stage}/channels/tables/prompt/arn`,
+    type: "String",
+    value: promptTable.arn,
+    overwrite: true,
+  });
+
+  return { channelTable, modelSettingTable, modelCatalogTable, userSettingsTable, artStyleTable, promptTable };
 }

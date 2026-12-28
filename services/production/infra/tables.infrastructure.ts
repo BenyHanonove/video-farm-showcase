@@ -22,6 +22,20 @@ export function createProductionTables(stage: Stage, isLive: boolean) {
     pointInTimeRecovery: { enabled: isLive },
   });
 
+  // Chat messages per video (PK videoId, SK id)
+  const videoChatTable = new aws.dynamodb.Table("VideoChatTable", {
+    name: isLive ? "VF-VideoChat" : "VF-Dev-VideoChat",
+    billingMode: "PAY_PER_REQUEST",
+    hashKey: "videoId",
+    rangeKey: "id",
+    attributes: [
+      { name: "videoId", type: "S" },
+      { name: "id", type: "S" },
+    ],
+    deletionProtectionEnabled: isLive,
+    pointInTimeRecovery: { enabled: isLive },
+  });
+
   new aws.ssm.Parameter("SsmVideoTableName", {
     name: `/vf/${stage}/production/tables/video/name`,
     type: "String",
@@ -35,5 +49,5 @@ export function createProductionTables(stage: Stage, isLive: boolean) {
     overwrite: true,
   });
 
-  return { videoTable };
+  return { videoTable, videoChatTable };
 }

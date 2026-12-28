@@ -3,6 +3,7 @@ import { z } from "zod";
 
 // Shared DTO primitives and DynamoDB table schema helper
 import {
+  ChatMessageRecordSchema,
   defineDynamoTable,
   LastEditorSchema,
   TimestampSchema,
@@ -254,6 +255,23 @@ export const RenderJobTableSchema = defineDynamoTable({
   buildKey: (key: { id: string }) => ({ id: key.id }),
 });
 
+// Chat thread of one video, one row per message (ULID ids sort by time)
+export const VideoChatRecordSchema = ChatMessageRecordSchema.extend({
+  videoId: UlidSchema,
+  id: UlidSchema,
+}).strict();
+
+export const VideoChatTableSchema = defineDynamoTable({
+  logicalName: "VideoChat",
+  hashKey: "videoId",
+  rangeKey: "id",
+  recordSchema: VideoChatRecordSchema,
+  buildKey: (key: { videoId: string; id: string }) => ({
+    videoId: key.videoId,
+    id: key.id,
+  }),
+});
+
 export type RetryVideoRequest = z.infer<typeof RetryVideoRequestSchema>;
 export type ChangesRequest = z.infer<typeof ChangesRequestSchema>;
 export type ApproveRejectVideoRequest = z.infer<typeof ApproveRejectVideoRequestSchema>;
@@ -262,3 +280,4 @@ export type VideoDtoContract = z.infer<typeof VideoDtoSchema>;
 export type VideoRecordContract = z.infer<typeof VideoRecordSchema>;
 export type RenderJobDtoContract = z.infer<typeof RenderJobDtoSchema>;
 export type RenderJobRecordContract = z.infer<typeof RenderJobRecordSchema>;
+export type VideoChatRecordContract = z.infer<typeof VideoChatRecordSchema>;

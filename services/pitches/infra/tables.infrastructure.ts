@@ -36,6 +36,20 @@ export function createPitchesTables(stage: Stage, isLive: boolean) {
     pointInTimeRecovery: { enabled: isLive },
   });
 
+  // Chat messages per pitch (PK pitchId, SK id)
+  const pitchChatTable = new aws.dynamodb.Table("PitchChatTable", {
+    name: isLive ? "VF-PitchChat" : "VF-Dev-PitchChat",
+    billingMode: "PAY_PER_REQUEST",
+    hashKey: "pitchId",
+    rangeKey: "id",
+    attributes: [
+      { name: "pitchId", type: "S" },
+      { name: "id", type: "S" },
+    ],
+    deletionProtectionEnabled: isLive,
+    pointInTimeRecovery: { enabled: isLive },
+  });
+
   // Publish identifiers to SSM for downstream production read-only access
   new aws.ssm.Parameter("SsmPitchTableName", {
     name: `/vf/${stage}/pitches/tables/pitch/name`,
@@ -50,5 +64,5 @@ export function createPitchesTables(stage: Stage, isLive: boolean) {
     overwrite: true,
   });
 
-  return { pitchTable };
+  return { pitchTable, pitchChatTable };
 }
