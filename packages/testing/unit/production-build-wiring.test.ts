@@ -108,7 +108,18 @@ describe("generation steps are wired together (H5 T6)", () => {
       s3: { [`work/${CHANNEL}/${VIDEO}/research.json`]: JSON.stringify({ title: "t", notes: "n" }) },
     });
     await writeScript(world.deps, ctx);
-    for (const task of ["outline", "chapter"]) assert.ok(promptText(world, task).includes("make the hook shorter please"));
+    for (const task of ["outline", "chapter", "review"]) assert.ok(promptText(world, task).includes("make the hook shorter please"), task);
+  });
+
+  it("rebuild review comments and banned topics reach the picture prompt", async () => {
+    const world = makeBuildWorld({
+      chat: (_task, messages) => picturesFor(messages),
+      reviewComments: [{ at: 1, text: "show more of the crew", scope: "rebuild" }],
+      s3: { [`work/${CHANNEL}/${VIDEO}/script.json`]: SCRIPT },
+    });
+    await planAllScenes(world.deps, ctx);
+    const text = promptText(world, "scenes");
+    for (const part of ["show more of the crew", "politics, gore"]) assert.ok(text.includes(part), part);
   });
 
   it("a pitch of another channel reads as NotFound", async () => {

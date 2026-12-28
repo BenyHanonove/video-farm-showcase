@@ -411,7 +411,7 @@ describe("binary format checks and prompt delimiters (F45)", () => {
       buildPitchPrompt({ bibleSummary: probe, existingTopics: ["t1"], count: 3, hint: "h" }),
       buildPitchRevisionPrompt({ title: probe, briefJson: "{}", comment: "c" }),
       buildResearchPrompt({ title: probe, briefJson: "{}", tone: "calm" }),
-      buildSceneVisualsPrompt({ segments: [probe], basePrompt: "oil" }),
+      buildSceneVisualsPrompt({ segments: [probe], basePrompt: "oil", bannedTopics: [], feedback: [] }),
       buildMetadataPrompt({ title: probe, scriptSummary: "sum", chapters: ["00:00 Intro"] }),
     ];
 
@@ -451,7 +451,7 @@ describe("prompt templates", () => {
     assert.match(revPitchMsgs[1]!.content, /shorter title/);
 
     assert.match(buildResearchPrompt({ title: "Mars Polar Lander", briefJson: "{}", tone: "calm" })[1]!.content, /Mars Polar Lander/);
-    assert.match(buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil painting" })[1]!.content, /oil painting/);
+    assert.match(buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil painting", bannedTopics: [], feedback: [] })[1]!.content, /oil painting/);
     assert.match(buildMetadataPrompt({ title: "Mars", scriptSummary: "summary text", chapters: ["00:00 Intro"] })[1]!.content, /00:00 Intro/);
   });
 });
@@ -463,7 +463,7 @@ describe("prompts carry the direction for varied, accurate visuals", () => {
   });
 
   it("scene pictures take motifs as optional ideas with research, tone and audience", () => {
-    const [system, user] = buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil", motifs: ["tiny astronaut"], researchNotes: "a 1977 printout", tone: "eerie", audience: "night owls" });
+    const [system, user] = buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil", motifs: ["tiny astronaut"], researchNotes: "a 1977 printout", tone: "eerie", audience: "night owls", bannedTopics: [], feedback: [] });
     assert.ok(system!.content.includes("at most one scene"));
     assert.ok(system!.content.includes("Neighbouring scenes must differ"));
     for (const part of ["tiny astronaut", "a 1977 printout", "eerie", "night owls"]) assert.ok(user!.content.includes(part), part);
@@ -528,20 +528,21 @@ describe("long-form writing prompts", () => {
   });
 
   it("review names its reply keys and wraps every text input", () => {
-    const msgs = buildReviewPrompt({ title: "P_TITLE", outlineJson: "P_OUTLINE", chapters: ["P_FIRST", "P_SECOND"], researchJson: "P_RESEARCH", bannedTopics: ["P_BANNED"] });
+    const msgs = buildReviewPrompt({ title: "P_TITLE", outlineJson: "P_OUTLINE", chapters: ["P_FIRST", "P_SECOND"], researchJson: "P_RESEARCH", bannedTopics: ["P_BANNED"], feedback: ["P_FEEDBACK"] });
     assertIncludes(msgs[0]!.content, ['"weak"', '"chapter"', '"notes"', '"weak": []']);
     assert.match(msgs[1]!.content, /Chapter 2:\n<<<UNTRUSTED\nP_SECOND/);
-    assertOnlyWrapped(msgs, ["P_TITLE", "P_OUTLINE", "P_FIRST", "P_SECOND", "P_RESEARCH", "P_BANNED"]);
-    assertIncludes(msgs[0]!.content, ["mentions a banned topic"]);
+    assertOnlyWrapped(msgs, ["P_TITLE", "P_OUTLINE", "P_FIRST", "P_SECOND", "P_RESEARCH", "P_BANNED", "P_FEEDBACK"]);
+    assertIncludes(msgs[0]!.content, ["mentions a banned topic", "what the owner asked for"]);
   });
 
   it("scene pictures number the segments, name the reply keys and wrap every text input", () => {
-    const msgs = buildSceneVisualsPrompt({ segments: ["P_ONE", "P_TWO"], basePrompt: "P_BASE", motifs: ["P_MOTIF"], researchNotes: "P_RESEARCH", previousVisual: "P_PREVIOUS", ...voice });
+    const msgs = buildSceneVisualsPrompt({ segments: ["P_ONE", "P_TWO"], basePrompt: "P_BASE", motifs: ["P_MOTIF"], researchNotes: "P_RESEARCH", previousVisual: "P_PREVIOUS", ...voice, bannedTopics: ["P_BANNED"], feedback: ["P_FEEDBACK"] });
     assertIncludes(msgs[0]!.content, ['"scenes"', '"no"', '"visual"', '"visualPrompt"', '"overlayText"', 'Every scene is an "image".', "at most one scene"]);
     assert.ok(!msgs[0]!.content.includes('"estSeconds"'));
     assert.ok(msgs[1]!.content.includes('"no":2'));
-    assertOnlyWrapped(msgs, ["P_ONE", "P_TWO", "P_BASE", "P_MOTIF", "P_RESEARCH", "P_PREVIOUS", "P_TONE", "P_AUDIENCE"]);
-    const clips = buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil", visuals: "clips" });
+    assertOnlyWrapped(msgs, ["P_ONE", "P_TWO", "P_BASE", "P_MOTIF", "P_RESEARCH", "P_PREVIOUS", "P_TONE", "P_AUDIENCE", "P_BANNED", "P_FEEDBACK"]);
+    assertIncludes(msgs[0]!.content, ["Never show any of the banned topics"]);
+    const clips = buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil", visuals: "clips", bannedTopics: [], feedback: [] });
     assert.ok(clips[0]!.content.includes('Every scene is a "video"'));
   });
 
@@ -574,6 +575,8 @@ describe("long-form writing prompts", () => {
     const cases: Array<[ChatMessage[], string[]]> = [
       [outlineMsgs(), ["owner feedback"]],
       [chapterMsgs(), ["owner feedback", "editor notes"]],
+      [buildReviewPrompt({ title: "t", outlineJson: "{}", chapters: [], researchJson: "{}", bannedTopics: [], feedback: [] }), ["banned topics", "owner feedback"]],
+      [buildSceneVisualsPrompt({ segments: ["a"], basePrompt: "oil", bannedTopics: [], feedback: [] }), ["banned topics", "owner feedback"]],
       [buildMetadataPrompt({ title: "t", scriptSummary: "s", chapters: [] }), ["owner feedback", "title rules", "thumbnail rules"]],
       [buildPitchPrompt({ bibleSummary: "b", existingTopics: [], count: 1 }), ["titleRules", "hookPatterns"]],
     ];
@@ -598,7 +601,7 @@ describe("long-form writing prompts", () => {
     }
     assertIncludes(outlineMsgs()[0]!.content, ["6-10 facts"]);
     assertIncludes(chapterMsgs()[0]!.content, ["answer the previous chapter's open question", "say honestly that we still do not know", "closing question", "link to the previous ending"]);
-    const review = buildReviewPrompt({ title: "t", outlineJson: "{}", chapters: [], researchJson: "{}", bannedTopics: [] });
+    const review = buildReviewPrompt({ title: "t", outlineJson: "{}", chapters: [], researchJson: "{}", bannedTopics: [], feedback: [] });
     assertIncludes(review[0]!.content, ["The writer cannot see your reasoning or the other chapters."]);
   });
 
@@ -620,7 +623,7 @@ describe("long-form writing prompts", () => {
     assert.ok((await reply("chapter", [])).text.startsWith("Minutes before touchdown"));
     assert.deepEqual(await reply("review", []), { weak: [] });
 
-    const { scenes } = await reply("scenes", buildSceneVisualsPrompt({ segments: ["a", "b", "c"], basePrompt: "oil" }));
+    const { scenes } = await reply("scenes", buildSceneVisualsPrompt({ segments: ["a", "b", "c"], basePrompt: "oil", bannedTopics: [], feedback: [] }));
     assert.deepEqual(scenes.map((s: { no: number }) => s.no), [1, 2, 3]);
     for (const s of scenes) assert.ok(s.visualPrompt && s.visual === "image");
     assert.equal((await reply("scenes", [])).scenes.length, 2);

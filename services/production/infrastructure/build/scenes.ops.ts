@@ -129,6 +129,8 @@ export async function buildPlanScenesDraft(
       messages: buildSceneVisualsPrompt({
         segments,
         basePrompt,
+        bannedTopics: bible?.bannedTopics ?? [],
+        feedback: feedback.data,
         visuals: input.visuals,
         motifs: (bible?.motifs ?? []).map((m) => m.promptSnippet ?? "").filter(Boolean),
         researchNotes,

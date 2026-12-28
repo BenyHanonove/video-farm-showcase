@@ -344,6 +344,7 @@ export async function buildScript(
       chapters: drafts,
       researchJson: await readResearchNotes(deps, input),
       bannedTopics,
+      feedback,
     });
     const res = await askModel(run, editor.data, "review", messages, (raw) => parseReview(raw, count), true);
     if (res.ok) await savePart(run, "review", res.data.value, editor.data.setting, res.data.reply);
