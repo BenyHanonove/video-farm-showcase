@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Worker ffmpeg helpers under test
-import { buildJoinArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
+import { buildJoinArgs, buildLastFrameArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import { probeDurationSec, runFfmpeg } from "@vf/production/worker/worker.handler";
 
 function hasFfmpeg(): boolean {
@@ -115,6 +115,71 @@ describe("real ffmpeg join and overlay", () => {
       assert.equal(hasText(bottomBand(out, total - 1)), true);
       // Still the clip's red on its last held frame
       assert.ok(bottomBand(out, total - 1)[0]! > 200);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Raw RGB pixels of one whole frame
+function frameOf(path: string, frame: number): Buffer {
+  return execFileSync(
+    "ffmpeg",
+    ["-v", "error", "-i", path, "-vf", `select=eq(n\\,${frame}),scale=320:180`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+    { maxBuffer: 16 * 1024 * 1024 },
+  );
+}
+
+// Mean absolute difference between two frames
+const distance = (a: Buffer, b: Buffer) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]!), 0) / a.length;
+
+const countFrames = (path: string) =>
+  execFileSync(
+    "ffprobe",
+    ["-v", "error", "-count_frames", "-select_streams", "v", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", path],
+    { encoding: "utf8" },
+  ).trim();
+
+describe("real ffmpeg motion and cross-fade", () => {
+  it("keeps exact frame counts and fades the second still in from the first", async (t) => {
+    if (!hasFfmpeg()) {
+      t.skip("ffmpeg/ffprobe not available");
+      return;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "vf-motion-test-"));
+    try {
+      const make = (...args: string[]) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args], { stdio: "ignore" });
+      const images = [join(dir, "1.png"), join(dir, "2.png")];
+      const audio = [join(dir, "1.wav"), join(dir, "2.mp3")];
+      make("-f", "lavfi", "-i", "color=c=blue:s=320x180", "-frames:v", "1", images[0]!);
+      make("-f", "lavfi", "-i", "color=c=red:s=320x180", "-frames:v", "1", images[1]!);
+      make("-f", "lavfi", "-i", "sine=frequency=440:duration=1", audio[0]!);
+      make("-f", "lavfi", "-i", "sine=frequency=440:duration=0.9", "-c:a", "libmp3lame", audio[1]!);
+
+      const first = join(dir, "1.mov");
+      const second = join(dir, "2.mov");
+      const lastFrame = join(dir, "1.last.png");
+      const segment = (i: number, outputPath: string, fadeFromPath?: string) =>
+        buildSegmentArgs({
+          visual: "image",
+          mediaPath: images[i]!,
+          audioPath: audio[i]!,
+          outputPath,
+          durationSec: 1,
+          motion: i === 0 ? "pan_left" : "zoom_out",
+          fadeFromPath,
+        }).args;
+      await ffmpeg(segment(0, first), dir);
+      await ffmpeg(buildLastFrameArgs(first, lastFrame), dir);
+      await ffmpeg(segment(1, second, lastFrame), dir);
+
+      assert.equal(countFrames(first), "30");
+      assert.equal(countFrames(second), "30");
+      const previous = frameOf(first, 29);
+      const start = distance(frameOf(second, 0), previous);
+      const end = distance(frameOf(second, 29), previous);
+      assert.ok(start < 10, `first frame is the previous picture: ${start}`);
+      assert.ok(end > 100, `last frame is the new picture: ${end}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

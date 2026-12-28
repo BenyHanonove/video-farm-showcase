@@ -51,6 +51,18 @@ describe("manifest validation and media sniffing (H6 T2)", () => {
     assert.equal(res.value.scenes[0]?.overlayText.length, 80);
   });
 
+  it("keeps a known motion and drops an unknown one without rejecting", () => {
+    const motionOf = (motion: JsonValue | undefined) => {
+      const raw = validManifest() as { scenes: Array<{ motion?: JsonValue }> };
+      if (motion !== undefined) raw.scenes[0]!.motion = motion;
+      const res = validateManifest(raw as JsonValue, { manifestKey: VALID_MANIFEST_KEY });
+      assert.equal(res.ok, true);
+      return res.ok ? res.value.scenes[0]?.motion : undefined;
+    };
+    assert.equal(motionOf("pan_right"), "pan_right");
+    for (const bad of [undefined, "spin", 7, null]) assert.equal(motionOf(bad), undefined);
+  });
+
   it("rejects invalid ids, manifestKey mismatch, bad scenes, bad asset keys, bad durations, and non-string overlay", () => {
     const cases: Array<{ label: string; raw: JsonValue; expectedKey?: string; match: RegExp }> = [
       { label: "traversal channelId", raw: { ...(validManifest() as object), channelId: "../x" } as JsonValue, match: /channelId/i },

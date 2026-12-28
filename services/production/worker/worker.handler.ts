@@ -17,8 +17,9 @@ import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCom
 import { TimeoutError } from "@vf/runtime";
 import { ConfigError, EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
 import { finalVideoKey } from "@vf/production/domain/keys.domain";
+import { resolveMotions } from "@vf/production/domain/motion.domain";
 import { RENDERABLE_STATUSES, type VideoStatus } from "@vf/production/domain/video.domain";
-import { buildJoinArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
+import { buildJoinArgs, buildLastFrameArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import {
   MAX_CLIP_BYTES,
   MAX_MEDIA_BYTES,
@@ -489,7 +490,10 @@ function startWorker(): void {
 
       // Render each scene without text; its inputs are deleted at once so clips do not pile up on disk
       const segments: Array<{ path: string; frames: number; overlayText: string; textFilePath: string }> = [];
-      for (const scene of manifest.scenes) {
+      const motions = resolveMotions(manifest.scenes.map((scene) => scene.motion));
+      // Last picture of the previous image scene, to cross-fade from
+      let fadeFromPath: string | undefined;
+      for (const [index, scene] of manifest.scenes.entries()) {
         const audPath = join(workDir, `${scene.no}.mp3`);
         const segmentPath = join(workDir, `${scene.no}.mov`);
 
@@ -524,10 +528,23 @@ function startWorker(): void {
           audioPath: audPath,
           outputPath: segmentPath,
           durationSec,
+          motion: motions[index],
+          fadeFromPath,
         });
         await runFfmpeg(plan.args, { timeoutMs: FFMPEG_TIMEOUT_MS, signal: effectiveSignal, workDir });
         rmSync(mediaPath);
         rmSync(audPath);
+        if (fadeFromPath) rmSync(fadeFromPath);
+        fadeFromPath = undefined;
+        // Only two image scenes in a row cross-fade
+        if (scene.visual === "image" && manifest.scenes[index + 1]?.visual === "image") {
+          fadeFromPath = join(workDir, `${scene.no}.last.png`);
+          await runFfmpeg(buildLastFrameArgs(segmentPath, fadeFromPath), {
+            timeoutMs: FFMPEG_TIMEOUT_MS,
+            signal: effectiveSignal,
+            workDir,
+          });
+        }
         segments.push({
           path: segmentPath,
           frames: plan.frames,

@@ -34,7 +34,7 @@ describe("render worker FFmpeg args", () => {
       outputPath: "/tmp/1.mov",
       durationSec: 8.5,
     });
-    assert.ok(segment.args.some((a) => a.includes("1920:1080")));
+    assert.ok(segment.args.some((a) => a.includes("s=1920x1080")));
     const { args } = buildJoinArgs({ concatPath: "/tmp/concat.txt", outputPath: "/tmp/final.mp4", scenes: [] });
     assert.ok(args.includes("libx264"));
     assert.ok(args.includes("aac"));

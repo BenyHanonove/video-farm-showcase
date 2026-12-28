@@ -7,9 +7,13 @@ import {
   MAX_OVERLAY_CHARS,
   assertSafePath,
   buildJoinArgs,
+  buildLastFrameArgs,
   buildSegmentArgs,
   sanitizeOverlayText,
 } from "@vf/production/worker/ffmpegArgs.helper";
+
+// Motion names
+import { MOTIONS, type Motion } from "@vf/production/domain/motion.domain";
 
 describe("ffmpegArgs hardening (H6 T1)", () => {
   it("sanitizes control chars, whitespace, length, and emoji surrogate pairs", () => {
@@ -122,5 +126,68 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
     for (const durationSec of [Number.NaN, Number.POSITIVE_INFINITY]) {
       assert.throws(() => segment("image", durationSec), /duration/);
     }
+  });
+});
+
+describe("ffmpegArgs motion and cross-fade", () => {
+  const build = (extra: { visual?: "image" | "video"; motion?: Motion; fadeFromPath?: string; durationSec?: number } = {}) =>
+    buildSegmentArgs({
+      visual: "image",
+      mediaPath: "/tmp/vf/2.png",
+      audioPath: "/tmp/vf/2.mp3",
+      outputPath: "/tmp/vf/2.mov",
+      durationSec: 4,
+      ...extra,
+    });
+  const valueOf = (args: string[], flag: string) => (args.includes(flag) ? (args[args.indexOf(flag) + 1] ?? "") : "");
+  const mapsOf = (args: string[]) => args.filter((_, i) => args[i - 1] === "-map");
+
+  it("gives every motion its own zoompan, never zooming past 1.18", () => {
+    const filters = MOTIONS.map((motion) => valueOf(build({ motion }).args, "-vf"));
+    assert.equal(new Set(filters).size, MOTIONS.length);
+    for (const vf of filters) {
+      const zoom = /zoompan=z='([^']*)'/.exec(vf)?.[1] ?? "";
+      const numbers = zoom.match(/\d+(\.\d+)?/g)?.map(Number) ?? [];
+      assert.ok(numbers.filter((n) => n > 1.18 && n < 2).length === 0, zoom);
+      assert.ok(vf.includes("s=1920x1080:fps=30"), vf);
+      // Upscaled first: zoompan rounds to whole pixels, which jitters at 1080p
+      const upscale = vf.indexOf("scale=3840:2160");
+      assert.ok(upscale >= 0 && upscale < vf.indexOf("zoompan"), vf);
+      assert.ok(vf.includes("crop=3840:2160"), vf);
+    }
+    assert.equal(valueOf(build().args, "-vf"), valueOf(build({ motion: "zoom_in" }).args, "-vf"));
+  });
+
+  it("fades the previous still out with a filter graph", () => {
+    const { args, frames } = build({ fadeFromPath: "/tmp/vf/1.last.png" });
+    const graph = valueOf(args, "-filter_complex");
+    assert.match(graph, /fade=t=out:start_frame=0:nb_frames=8:alpha=1/);
+    assert.match(graph, /overlay=eof_action=pass/);
+    assert.equal(args.includes("-vf"), false);
+    assert.ok(args.includes("/tmp/vf/1.last.png"));
+    assert.equal(args.filter((a) => a === "-protocol_whitelist").length, 3);
+    assert.deepEqual(mapsOf(args), ["[v]", "1:a:0"]);
+    assert.equal(valueOf(args, "-frames:v"), String(frames));
+    // A very short scene gets a shorter fade
+    assert.match(valueOf(build({ fadeFromPath: "/tmp/vf/1.last.png", durationSec: 1 }).args, "-filter_complex"), /nb_frames=7:/);
+  });
+
+  it("adds nothing without a previous still, and a clip ignores motion and fade", () => {
+    const plain = build();
+    assert.equal(plain.args.includes("-filter_complex"), false);
+    assert.deepEqual(mapsOf(plain.args), ["0:v:0", "1:a:0"]);
+    assert.deepEqual(
+      build({ visual: "video", motion: "pan_left", fadeFromPath: "/tmp/vf/1.last.png" }).args,
+      build({ visual: "video" }).args,
+    );
+  });
+
+  it("extracts the last frame of a segment into one picture", () => {
+    const args = buildLastFrameArgs("/tmp/vf/1.mov", "/tmp/vf/1.last.png");
+    assert.ok(args.indexOf("-sseof") < args.indexOf("-i"));
+    assert.equal(valueOf(args, "-i"), "/tmp/vf/1.mov");
+    assert.equal(valueOf(args, "-update"), "1");
+    assert.equal(args.at(-1), "/tmp/vf/1.last.png");
+    assert.ok(args.includes("-protocol_whitelist"));
   });
 });

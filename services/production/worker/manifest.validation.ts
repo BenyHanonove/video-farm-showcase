@@ -1,8 +1,9 @@
 // Shared JSON value type
 import type { JsonValue } from "@vf/shared";
 
-// Domain key rules and overlay text sanitizer
+// Domain key rules, motion names and overlay text sanitizer
 import { isSafeId, workKey } from "@vf/production/domain/keys.domain";
+import { parseMotion, type Motion } from "@vf/production/domain/motion.domain";
 import { sanitizeOverlayText } from "@vf/production/worker/ffmpegArgs.helper";
 
 export const MAX_SCENES = 120;
@@ -15,6 +16,7 @@ export type ValidManifestScene = {
   audioKey: string;
   durationSec: number;
   overlayText: string;
+  motion?: Motion;
 } & ({ visual: "image"; imageKey: string } | { visual: "video"; clipKey: string });
 
 export interface ValidManifest {
@@ -97,12 +99,16 @@ export function validateManifest(
       return { ok: false, reason: `scenes[${i}].overlayText must be a string` };
     }
 
+    // An unknown motion is only a suggestion lost, not a broken manifest
+    const motion = parseMotion(item.motion);
+
     scenes.push({
       no,
       ...(visual === "image" ? { visual, imageKey: mediaKey } : { visual, clipKey: mediaKey }),
       audioKey,
       durationSec,
       overlayText: sanitizeOverlayText(overlayRaw),
+      ...(motion ? { motion } : {}),
     });
   }
 
