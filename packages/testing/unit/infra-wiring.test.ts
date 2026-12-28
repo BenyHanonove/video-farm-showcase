@@ -589,6 +589,12 @@ describe("video chat wiring", () => {
     assert.match(layers, /actions: \["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"\], resources: \[videoChatTable\.arn\]/);
   });
 
+  it("the reconciler may add a note to the chat, and nothing more", () => {
+    const config = readFileSync(join(REPO_ROOT, "services", "production", "sst.config.ts"), "utf8").replace(/\s+/g, " ");
+    assert.match(config, /VIDEO_CHAT_TABLE_NAME: videoChatTable\.name/);
+    assert.match(config, /actions: \["dynamodb:PutItem"\], resources: \[videoChatTable\.arn\]/);
+  });
+
   it("the chat and rerender routes need a login", () => {
     const api = read("api.infrastructure.ts");
     const routes = api.slice(0, api.indexOf("as const"));

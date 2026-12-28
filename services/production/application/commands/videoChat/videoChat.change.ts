@@ -38,7 +38,7 @@ async function startThumbnail(invoker: Invoker, video: VideoDto, message: ChatMe
   const job = { channelId, videoId: id, messageId: message.id, note, runId };
   const dispatched = await dispatchAsyncJob(invoker, "production.job.chatThumbnail", job, ctx);
   if (dispatched.ok) return ok({ message, pending: true });
-  await invoker.call("infrastructure", "videoRepo.updateStatus", { channelId, id, status: "awaiting_approval", from: ["changes_requested"] }, ctx);
+  await invoker.call("infrastructure", "videoRepo.finishThumbnail", { channelId, id, runId }, ctx);
   return dispatched;
 }
 

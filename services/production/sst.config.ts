@@ -116,11 +116,16 @@ export default $config({
       memory: "256 MB",
       environment: {
         VIDEO_TABLE_NAME: videoTable.name,
+        VIDEO_CHAT_TABLE_NAME: videoChatTable.name,
       },
       permissions: [
         {
           actions: ["dynamodb:Scan", "dynamodb:Query", "dynamodb:UpdateItem"],
           resources: [videoTable.arn],
+        },
+        {
+          actions: ["dynamodb:PutItem"],
+          resources: [videoChatTable.arn],
         },
         {
           actions: ["states:DescribeExecution"],

@@ -2,6 +2,7 @@
 import {
   CHAT_TURN_MS,
   err,
+  logger,
   newId,
   ok,
   type ChatMessageDto,
@@ -14,6 +15,7 @@ import { DynamoWriteModel, type DynamoWriteClient } from "@vf/runtime";
 
 // Table schemas and the DTO mapper
 import { VideoChatTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
+import { releaseAbandonedThumbnail } from "@vf/production/infrastructure/video/write.repository";
 import { toChatMessageDto } from "@vf/production/infrastructure/videoChat/read.repository";
 
 export interface TurnKey {
@@ -85,6 +87,23 @@ export async function addChatMessage(
     { conditionExpression: "attribute_not_exists(id)" },
   );
   return res.ok ? ok(toChatMessageDto(res.data)) : res;
+}
+
+// Put a video back in review when its thumbnail job died, and tell the owner; Conflict while the job may still work
+export async function expireThumbnail(
+  client: DynamoWriteClient,
+  videoTable: string,
+  chatTable: string,
+  key: { channelId: string; id: string },
+): Promise<LayerResponse<{ ok: boolean }>> {
+  const released = await releaseAbandonedThumbnail(client, videoTable, key);
+  if (!released.ok) return released;
+  // The run may have died before or after the picture was saved
+  const text = "The new thumbnail stopped before it was finished. If the picture has not changed, please apply the change again.";
+  const noted = await addChatMessage(client, chatTable, { videoId: key.id, id: newId(), role: "ai", target: "thumbnail", text, failed: true });
+  // The video is usable again, so a lost note is only logged
+  if (!noted.ok) logger.warn("Could not note an abandoned thumbnail in the chat", { videoId: key.id });
+  return released;
 }
 
 // Store the AI's answer and end its turn; Conflict when a newer turn took over

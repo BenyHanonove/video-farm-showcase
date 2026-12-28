@@ -29,6 +29,7 @@ import {
   approveScriptRevision,
   approveVideo,
   claimThumbnail,
+  finishThumbnail,
   createQueuedVideo,
   markQueuedFailed,
   markVideoFailed,
@@ -70,6 +71,7 @@ import {
   addChatMessage,
   claimChatTurn,
   endChatTurn,
+  expireThumbnail,
   markChatMessage,
   saveChatReply,
   startChatTurn,
@@ -215,6 +217,10 @@ export const handler = createLayerHandler({
     startThumbnail(deps.doc, deps.videoTable, payload as { channelId: string; id: string; timestamp: number; runId: string }),
   "videoRepo.claimThumbnail": (payload) =>
     claimThumbnail(deps.doc, deps.videoTable, payload as { channelId: string; id: string; runId: string }),
+  "videoRepo.finishThumbnail": (payload) =>
+    finishThumbnail(deps.doc, deps.videoTable, payload as { channelId: string; id: string; runId: string }),
+  "videoChat.expireThumbnail": (payload) =>
+    expireThumbnail(deps.doc, deps.videoTable, videoChatTable, payload as { channelId: string; id: string }),
   "videoRepo.restoreThumbnail": (payload) =>
     restoreThumbnail(deps.doc, deps.doc, deps.videoTable, payload as { channelId: string; id: string; timestamp: number }),
   "videoChat.get": (payload, ctx) => getVideoChat(deps.doc, deps.videoTable, videoChatTable, (payload as { id: string }).id, ctx),
@@ -229,6 +235,6 @@ export const handler = createLayerHandler({
     markChatMessage(deps.doc, videoChatTable, payload as { id: string; messageId: string; mark: "appliedAt" | "revertedAt" }),
   "build.answerChat": (payload, ctx) => answerVideoChat(depsFor(ctx), payload as Parameters<typeof answerVideoChat>[1], ctx),
   "build.chatThumbnail": (payload, ctx) =>
-    buildChatThumbnail(depsFor(ctx), payload as { channelId: string; videoId: string; note: string }, ctx),
+    buildChatThumbnail(depsFor(ctx), payload as { channelId: string; videoId: string; note: string; runId: string }, ctx),
   "drive.archiveVideo": (payload) => archiveVideo(driveDeps, payload as { channelId: string; videoId: string }),
 });

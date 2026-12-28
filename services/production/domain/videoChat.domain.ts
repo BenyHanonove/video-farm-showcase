@@ -17,6 +17,9 @@ const MAX_DESCRIPTION_CHARS = 5000;
 const MAX_TAGS_CHARS = 500;
 const MAX_NOTE_CHARS = 500;
 
+// Longer than the application Lambda may run (840 s), so an older thumbnail run cannot still be working
+export const THUMB_RUN_MS = 15 * 60_000;
+
 const { speech, picture } = SceneEditSchema.shape;
 
 // Scene fields by chat name; the description names scene 1 and stands for every scene

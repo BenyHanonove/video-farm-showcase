@@ -98,10 +98,10 @@ export async function answerVideoChat(
 // Draw a new thumbnail with the owner's note under its own key; the old picture stays for undo
 export async function buildChatThumbnail(
   deps: BuildDeps,
-  input: Video & { note: string },
+  input: Video & { note: string; runId: string },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ thumbKey: string }>> {
-  const { channelId, videoId, note } = input;
+  const { channelId, videoId, note, runId } = input;
   const key = { channelId, id: videoId };
   const video = await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get(key);
   if (!video.ok) return video;
@@ -142,10 +142,12 @@ export async function buildChatThumbnail(
   const thumbKey = chatThumbKey(channelId, videoId, pictureId);
   await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: picture.data, ContentType: imageContentType(picture.data) }));
   const saved = await new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema).update(key, {
-    ConditionExpression: "#pkg.thumbKey = :oldKey",
+    // A run that was given up, or a package made in the meantime, wins
+    ConditionExpression: "thumbRun.id = :run AND #pkg.thumbKey = :oldKey",
     UpdateExpression: "SET #pkg.thumbKey = :key, #pkg.thumbNote = :note, thumbHistory = list_append(if_not_exists(thumbHistory, :none), :old)",
     ExpressionAttributeNames: { "#pkg": "package" },
     ExpressionAttributeValues: {
+      ":run": runId,
       ":oldKey": pkg.thumbKey,
       ":key": thumbKey,
       ":note": note,

@@ -29,22 +29,25 @@ import { runChatVideoJob } from "@vf/production/application/jobs/video/video.cha
 import { runChatThumbnailJob } from "@vf/production/application/jobs/video/video.chatThumbnail.job";
 import type { ScriptDto } from "@vf/production/domain/production.contract";
 import { toVideoDto, type RawScene, type VideoDto, type VideoRecord } from "@vf/production/domain/video.domain";
-import { chatFieldList, videoChatFields, videoChatState } from "@vf/production/domain/videoChat.domain";
+import { chatFieldList, THUMB_RUN_MS, videoChatFields, videoChatState } from "@vf/production/domain/videoChat.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { buildCheckArtifacts, buildFinalize, buildLoadManifestInputs, resetCostCapCache } from "@vf/production/infrastructure/build/build.ops";
 import { answerVideoChat, buildChatThumbnail } from "@vf/production/infrastructure/build/chat.ops";
 import { saveScript } from "@vf/production/infrastructure/build/scriptEdit.ops";
 import {
+  addReviewComment,
   claimThumbnail,
+  finishThumbnail,
   markVideoFailed,
   restoreThumbnail,
   setPackageVideo,
   setPreparingForRetry,
   startThumbnail,
   updateVideoPackage,
+  updateVideoStatus,
 } from "@vf/production/infrastructure/video/write.repository";
 import { getChatMessage } from "@vf/production/infrastructure/videoChat/read.repository";
-import { addChatMessage, claimChatTurn, saveChatReply, startChatTurn } from "@vf/production/infrastructure/videoChat/write.repository";
+import { addChatMessage, claimChatTurn, expireThumbnail, saveChatReply, startChatTurn } from "@vf/production/infrastructure/videoChat/write.repository";
 import { CHANNEL, makeBuildWorld, VIDEO, type BuildWorldOptions } from "@vf/testing/unit/support/buildWorld.helper";
 
 const TURN = "01J00000000000000000000003";
@@ -277,9 +280,10 @@ describe("apply and undo video chat", () => {
   });
 
   it("a thumbnail job that cannot start puts the video back in review", async () => {
-    const { res, ops } = await change("apply", note, { "jobs.dispatch": err("Upstream", "x") });
+    const { res, ops, sent } = await change("apply", note, { "jobs.dispatch": err("Upstream", "x") });
     assert.equal(res.ok, false);
-    assert.equal(ops().at(-1), "videoRepo.updateStatus");
+    assert.equal(ops().at(-1), "videoRepo.finishThumbnail");
+    assert.equal(sent("videoRepo.finishThumbnail")!.runId, sent("videoRepo.startThumbnail")!.runId);
   });
 });
 
@@ -290,40 +294,96 @@ describe("runChatThumbnailJob", () => {
     return { res: await runChatThumbnailJob(fake.invoker, job, ctx), ...fake };
   };
 
-  // A video whose run can be claimed once, as the conditional write does it
-  function claimable(fail: number) {
-    let current: string | undefined;
+  // A video with one lock, changed as the conditional writes do it
+  function claimable(over: { failDraws?: number; failFinishes?: number; dieAfterClaim?: boolean } = {}) {
+    const { failDraws = 0 } = over;
+    let { failFinishes = 0, dieAfterClaim = false } = over;
+    let lock: { id: string; startedAt: number; claimed?: boolean } | undefined;
+    let now = 0;
     let paid = 0;
+    let status = "awaiting_approval";
+    const release = () => { lock = undefined; status = "awaiting_approval"; return ok({}); };
     const invoker: Invoker = {
       async call(_target, op, payload) {
-        if (op === "videoRepo.claimThumbnail") {
-          if ((payload as { runId: string }).runId !== current) return err("Conflict", "taken");
-          current = undefined;
-        }
-        if (op === "build.chatThumbnail" && ++paid <= fail) return err("Upstream", "x");
-        return ok({}) as never;
+        const { runId } = payload as { runId?: string };
+        const answer = () => {
+          if (op === "videoRepo.claimThumbnail") {
+            if (lock?.id !== runId || lock?.claimed || lock!.startedAt < now - THUMB_RUN_MS) return err("Conflict", "taken");
+            lock = { id: runId!, startedAt: now, claimed: true };
+            if (dieAfterClaim) throw new Error("killed");
+          }
+          if (op === "build.chatThumbnail" && ++paid <= failDraws) return err("Upstream", "x");
+          if (op === "videoRepo.finishThumbnail") {
+            if (failFinishes-- > 0) return err("Upstream", "x");
+            return lock?.id === runId ? release() : err("Conflict", "moved on");
+          }
+          if (op === "videoChat.expireThumbnail") return lock && lock.startedAt < now - THUMB_RUN_MS ? release() : err("Conflict", "running");
+          return ok({});
+        };
+        return answer() as never;
       },
     };
-    const deliver = (runId: string) => runChatThumbnailJob(invoker, { ...job, runId }, ctx);
-    return { apply: (runId: string) => { current = runId; }, deliver, paid: () => paid };
+    return {
+      apply: (id: string) => { lock = { id, startedAt: now }; status = "changes_requested"; },
+      deliver: (runId: string) => runChatThumbnailJob(invoker, { ...job, runId }, ctx),
+      wait: (ms: number) => { now += ms; },
+      revive: () => { dieAfterClaim = false; },
+      state: () => [paid, status],
+    };
   }
 
+  it("a claimed run whose restore failed is put back later, never by an early retry and never for a second payment", async () => {
+    const w = claimable({ failFinishes: 1 });
+    w.apply("run-1");
+    assert.equal((await w.deliver("run-1")).ok, false);
+    assert.deepEqual(await w.deliver("run-1"), ok({ drawn: false }));
+    assert.deepEqual(w.state(), [1, "changes_requested"]);
+    w.wait(THUMB_RUN_MS + 1);
+    assert.deepEqual(await w.deliver("run-1"), ok({ drawn: false }));
+    assert.deepEqual(w.state(), [1, "awaiting_approval"]);
+  });
+
+  it("a run that died after its claim is not paid again, and is put back once it is old", async () => {
+    const w = claimable({ dieAfterClaim: true });
+    w.apply("run-1");
+    await assert.rejects(w.deliver("run-1"));
+    w.revive();
+    await w.deliver("run-1");
+    assert.deepEqual(w.state(), [0, "changes_requested"]);
+    w.wait(THUMB_RUN_MS + 1);
+    await w.deliver("run-1");
+    assert.deepEqual(w.state(), [0, "awaiting_approval"]);
+  });
+
+  it("a first delivery that comes too late draws nothing", async () => {
+    const w = claimable();
+    w.apply("run-1");
+    w.wait(THUMB_RUN_MS + 1);
+    assert.deepEqual(await w.deliver("run-1"), ok({ drawn: false }));
+    assert.deepEqual(w.state(), [0, "awaiting_approval"]);
+  });
+
   it("a duplicate delivery pays nothing", async () => {
-    const w = claimable(0);
+    const w = claimable();
     w.apply("run-1");
     assert.deepEqual([await w.deliver("run-1"), await w.deliver("run-1")], [ok({ drawn: true }), ok({ drawn: false })]);
-    assert.equal(w.paid(), 1);
+    assert.equal(w.state()[0], 1);
   });
 
   it("a late retry of a failed run neither pays nor takes the run of a new apply", async () => {
-    const w = claimable(1);
+    const w = claimable({ failDraws: 1 });
     w.apply("run-1");
     assert.deepEqual(await w.deliver("run-1"), ok({ drawn: false }));
     w.apply("run-2");
     assert.deepEqual(await w.deliver("run-1"), ok({ drawn: false }));
-    assert.equal(w.paid(), 1);
+    assert.equal(w.state()[0], 1);
     assert.deepEqual(await w.deliver("run-2"), ok({ drawn: true }));
-    assert.equal(w.paid(), 2);
+    assert.equal(w.state()[0], 2);
+  });
+
+  it("a stale run that could not be put back is retried", async () => {
+    const { res } = await run({ "videoRepo.claimThumbnail": err("Conflict", "x"), "videoChat.expireThumbnail": err("Upstream", "x") });
+    assert.equal(res.ok, false);
   });
 
   it("a claim that could not be written is retried, because nothing was paid", async () => {
@@ -333,7 +393,7 @@ describe("runChatThumbnailJob", () => {
   });
 
   it("marks the message before the video is back in review", async () => {
-    assert.deepEqual((await run()).ops(), ["videoRepo.claimThumbnail", "build.chatThumbnail", "videoChat.mark", "videoRepo.updateStatus"]);
+    assert.deepEqual((await run()).ops(), ["videoRepo.claimThumbnail", "build.chatThumbnail", "videoChat.mark", "videoRepo.finishThumbnail"]);
   });
 
   it("says so in the chat when no picture came", async () => {
@@ -342,7 +402,7 @@ describe("runChatThumbnailJob", () => {
     assert.deepEqual(res, ok({ drawn: false }));
     assert.deepEqual([sent("videoChat.add")!.failed, sent("videoChat.add")!.target], [true, "thumbnail"]);
     assert.ok(!ops().includes("videoChat.mark"));
-    assert.equal(sent("videoRepo.updateStatus")!.status, "awaiting_approval");
+    assert.equal(sent("videoRepo.finishThumbnail")!.runId, "run-1");
   });
 });
 
@@ -452,15 +512,71 @@ describe("video chat repositories", () => {
     assert.match(sent[0]!.UpdateExpression!, /REMOVE needsRender/);
   });
 
-  it("a thumbnail run starts from review and is claimed once, by its own job", async () => {
+  it("a thumbnail run keeps its lock from the start to the end, and is claimed once by its own job", async () => {
     const { client, sent } = writer();
     const key = { channelId: CHANNEL, id: VIDEO, runId: "run-1" };
+    const near = (value: JsonValue | undefined, wanted: number) => assert.ok(Math.abs(Number(value) - wanted) < 5000);
     await startThumbnail(client, "T", { ...key, timestamp: 1000 });
-    assert.match(sent[0]!.UpdateExpression!, /thumbRun = :run/);
-    assert.deepEqual([sent[0]!.ExpressionAttributeValues![":f0"], sent[0]!.ExpressionAttributeValues![":to"]], ["awaiting_approval", "changes_requested"]);
+    const [start] = sent;
+    assert.match(start!.UpdateExpression!, /thumbRun = :run/);
+    assert.deepEqual([start!.ExpressionAttributeValues![":f0"], start!.ExpressionAttributeValues![":to"]], ["awaiting_approval", "changes_requested"]);
+    const lock = start!.ExpressionAttributeValues![":run"] as { id: string; startedAt: number };
+    assert.equal(lock.id, "run-1");
+    near(lock.startedAt, Date.now());
+
     await claimThumbnail(client, "T", key);
-    assert.equal(sent[1]!.ConditionExpression, "thumbRun = :run AND #st = :busy");
-    assert.equal(sent[1]!.UpdateExpression, "REMOVE thumbRun");
+    assert.equal(sent[1]!.ConditionExpression, "#st = :busy AND thumbRun.id = :run AND attribute_not_exists(thumbRun.claimed) AND thumbRun.startedAt >= :expired");
+    assert.equal(sent[1]!.UpdateExpression, "SET thumbRun.claimed = :true, thumbRun.startedAt = :now");
+    near(sent[1]!.ExpressionAttributeValues![":expired"], Date.now() - THUMB_RUN_MS);
+
+    // The status and the lock change in one write
+    await finishThumbnail(client, "T", key);
+    assert.match(sent[2]!.ConditionExpression!, /AND thumbRun\.id = :run$/);
+    assert.match(sent[2]!.UpdateExpression!, /#st = :to.* REMOVE thumbRun$/);
+    assert.deepEqual([sent[2]!.ExpressionAttributeValues![":f0"], sent[2]!.ExpressionAttributeValues![":to"]], ["changes_requested", "awaiting_approval"]);
+  });
+
+  it("a run outlives the longest job", () => {
+    assert.ok(THUMB_RUN_MS > 840_000);
+  });
+
+  it("an old run is put back with a note in the chat; a running one is left alone", async () => {
+    const old = writer();
+    assert.equal((await expireThumbnail(old.client, "T", "C", { channelId: CHANNEL, id: VIDEO })).ok, true);
+    assert.match(old.sent[0]!.ConditionExpression!, /AND thumbRun\.startedAt < :expired$/);
+    assert.match(old.sent[0]!.UpdateExpression!, / REMOVE thumbRun$/);
+    const { Item } = old.sent[1] as object as { Item: JsonObject };
+    assert.deepEqual([Item.videoId, Item.role, Item.target, Item.failed], [VIDEO, "ai", "thumbnail", true]);
+
+    const running = writer(() => true);
+    assert.equal(errorType(await expireThumbnail(running.client, "T", "C", { channelId: CHANNEL, id: VIDEO })), "Conflict");
+    assert.equal(running.sent.length, 1);
+  });
+
+  it("no change request starts while a thumbnail is being drawn, and an abandoned run does not block one", async () => {
+    const ask = async (scope: string, startedAt: number) => {
+      const { client, sent } = writer();
+      const thumbRun = { id: TURN, startedAt, claimed: true };
+      const reader = { async send() { return { Items: [{ ...videoRow(), status: "changes_requested", thumbRun }] }; } };
+      return { res: await addReviewComment(client, reader as never, "T", { id: VIDEO, text: "x", scope, timestamp: 1000 }, ctx), sent };
+    };
+    for (const scope of ["metadata", "thumbnail", "rebuild"]) {
+      const busy = await ask(scope, Date.now());
+      assert.deepEqual([errorType(busy.res), busy.sent.length], ["Conflict", 0], scope);
+      const { res, sent } = await ask(scope, Date.now() - THUMB_RUN_MS - 1000);
+      assert.equal(res.ok, true, scope);
+      // The write checks again, because the row may have changed since it was read
+      assert.match(sent[0]!.ConditionExpression!, /AND \(attribute_not_exists\(thumbRun\) OR thumbRun\.startedAt < :expired\)$/);
+      assert.match(sent[0]!.UpdateExpression!, / REMOVE thumbRun$/);
+    }
+  });
+
+  it("a repeated metadata job cannot reopen a video whose thumbnail is being drawn", async () => {
+    const { client, sent } = writer();
+    await updateVideoStatus(client, "T", { channelId: CHANNEL, id: VIDEO, status: "awaiting_approval", from: ["changes_requested"] });
+    await updateVideoStatus(client, "T", { channelId: CHANNEL, id: VIDEO, status: "awaiting_approval", from: ["rendering"] });
+    assert.match(sent[0]!.ConditionExpression!, /AND attribute_not_exists\(thumbRun\)$/);
+    assert.ok(!/thumbRun/.test(sent[1]!.ConditionExpression!));
   });
 
   it("a rerender that fails before its render returns to review; any other failure is a failed video", async () => {
@@ -683,6 +799,12 @@ describe("finalize on a rerender", () => {
     // The rendered file is still there after a metadata change
     assert.deepEqual([written.title, written.videoKey], ["T", "v.mp4"]);
   });
+
+  it("a repeated metadata job pays nothing while a chat thumbnail is being drawn", async () => {
+    const w = await renderedWorld({ chat, video: { status: "changes_requested", thumbRun: { id: TURN, startedAt: Date.now() } } });
+    assert.equal(errorType(await buildFinalize(w.deps, { ...input, revise: true }, ctx)), "Conflict");
+    assert.deepEqual([w.prompts.length, w.images.length, w.writes.length], [0, 0, 0]);
+  });
 });
 
 describe("paid chat calls of a video", () => {
@@ -705,17 +827,18 @@ describe("paid chat calls of a video", () => {
     const costs = { a: { step: "image", provider: "p", model: "m", usd: 99, units: 1 } };
     const w = await renderedWorld({ video: { costs } });
     assert.equal(errorType(await answerVideoChat(w.deps, turn, ctx)), "Policy");
-    assert.equal(errorType(await buildChatThumbnail(w.deps, { ...input, note: "n" }, ctx)), "Policy");
+    assert.equal(errorType(await buildChatThumbnail(w.deps, { ...input, runId: "run-1", note: "n" }, ctx)), "Policy");
     assert.deepEqual([w.prompts.length, w.images.length], [0, 0]);
   });
 
   it("a new thumbnail gets its own key and keeps the old picture for undo", async () => {
     const w = await renderedWorld({ s3: { [pkg.thumbKey]: "old" } });
-    assert.equal((await buildChatThumbnail(w.deps, { ...input, note: "a red door" }, ctx)).ok, true);
+    assert.equal((await buildChatThumbnail(w.deps, { ...input, runId: "run-1", note: "a red door" }, ctx)).ok, true);
     assert.match(w.images[0]!, /"BIG"[^]*a red door/);
     const write = w.writes.at(-1)!;
-    // A package made in the meantime wins
-    assert.equal(write.ConditionExpression, "#pkg.thumbKey = :oldKey");
+    // A run that was given up, or a package made in the meantime, wins
+    assert.equal(write.ConditionExpression, "thumbRun.id = :run AND #pkg.thumbKey = :oldKey");
+    assert.equal(write.ExpressionAttributeValues![":run"], "run-1");
     assert.equal(write.ExpressionAttributeValues![":oldKey"], pkg.thumbKey);
     const key = String(write.ExpressionAttributeValues![":key"]);
     assert.match(key, new RegExp(`^videos/${CHANNEL}/${VIDEO}/thumb-[0-9A-Z]{26}\\.png$`));
@@ -738,7 +861,7 @@ describe("paid chat calls of a video", () => {
 
   it("a repeated thumbnail job does not pay again", async () => {
     const w = await renderedWorld({ video: { package: { ...pkg, thumbNote: "a red door" } } });
-    assert.equal((await buildChatThumbnail(w.deps, { ...input, note: "a red door" }, ctx)).ok, true);
+    assert.equal((await buildChatThumbnail(w.deps, { ...input, runId: "run-1", note: "a red door" }, ctx)).ok, true);
     assert.equal(w.images.length, 0);
   });
 });

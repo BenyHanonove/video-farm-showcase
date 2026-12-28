@@ -31,9 +31,24 @@ function makeDeps(active: StrandedVideoRef[], states: Record<string, ExecutionSt
       failed.push({ id: input.id, step: input.step, message: input.message });
       return true;
     },
+    async listAbandonedThumbnails() {
+      return [];
+    },
+    async expireThumbnail() {
+      return true;
+    },
   };
   return { deps, failed };
 }
+
+describe("abandoned chat thumbnails", () => {
+  it("are put back in review, except one that moved on meanwhile", async () => {
+    const { deps } = makeDeps([], {});
+    deps.listAbandonedThumbnails = async (nowMs) => (nowMs === NOW ? [{ channelId: "c", id: "a" }, { channelId: "c", id: "b" }] : []);
+    deps.expireThumbnail = async ({ id }) => id === "a";
+    assert.deepEqual(await reconcileStrandedVideos(deps, NOW), { failed: [], released: ["a"], executionsChecked: 0 });
+  });
+});
 
 function video(id: string, ageMs: number, arn?: string): StrandedVideoRef {
   return { channelId: "c", id, status: "preparing", createdAt: NOW - ageMs, timestamp: NOW - ageMs, attempt: 1, ...(arn ? { executionArn: arn } : {}) };

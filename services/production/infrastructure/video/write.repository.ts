@@ -11,6 +11,7 @@ import {
 // Domain video types, DTO projection, keys, and table schema
 import { executionArnOf } from "@vf/production/domain/keys.domain";
 import { ARCHIVABLE_STATUSES, toVideoDto, transitionSources, type VideoDto, type VideoRecord, type VideoStatus } from "@vf/production/domain/video.domain";
+import { THUMB_RUN_MS } from "@vf/production/domain/videoChat.domain";
 import { VideoTableSchema, type DriveArchiveContract, type DriveUpload, type VideoRecordContract } from "@vf/production/domain/production.contract";
 import {
   findVideoRecord,
@@ -175,8 +176,11 @@ export async function updateVideoStatus(
   tableName: string,
   input: { channelId: string; id: string; status: VideoStatus; from?: readonly VideoStatus[]; expectedAttempt?: number },
 ): Promise<LayerResponse<{ ok: boolean }>> {
+  // A video whose chat thumbnail is being drawn is reopened only by that run
+  const reopens = input.status === "awaiting_approval" && input.from?.includes("changes_requested");
   const res = await transitionVideo(writeClient, tableName, { channelId: input.channelId, id: input.id }, {
     to: input.status,
+    ...(reopens ? { condition: "attribute_not_exists(thumbRun)" } : {}),
     ...(input.from ? { from: input.from } : {}),
     ...(input.expectedAttempt !== undefined ? { expectedAttempt: input.expectedAttempt } : {}),
     lastEditor: "workflow",
@@ -330,14 +334,20 @@ export async function addReviewComment(
   if (!found.ok) return found;
   // Such a change ends in awaiting_approval, where an unrendered video must never get
   if (input.scope !== "rebuild" && !found.data.package?.videoKey) return err("Conflict", "Video has no rendered file yet");
+  // Two paid jobs must not work on one package; an abandoned run is dropped instead
+  const expired = Date.now() - THUMB_RUN_MS;
+  const run = found.data.thumbRun;
+  if (run && run.startedAt >= expired) return err("Conflict", "A new thumbnail is still being drawn");
   const res = await transitionVideo(writeClient, tableName, { channelId: found.data.channelId, id: found.data.id }, {
     to: "changes_requested",
     // A script that waits for approval has no metadata or thumbnail yet
     from: ["awaiting_approval", "changes_requested", ...(input.scope === "rebuild" ? (["awaiting_script_approval"] as const) : [])],
     expectedTimestamp: input.timestamp,
     lastEditor: "api",
+    condition: "(attribute_not_exists(thumbRun) OR thumbRun.startedAt < :expired)",
     set: ["reviewComments = list_append(if_not_exists(reviewComments, :empty), :c)"],
-    values: { ":empty": [], ":c": [{ at: Date.now(), text: input.text, scope: input.scope }] },
+    remove: ["thumbRun"],
+    values: { ":expired": expired, ":empty": [], ":c": [{ at: Date.now(), text: input.text, scope: input.scope }] },
   });
   if (!res.ok) return res;
   return ok(toVideoDto(res.data as VideoRecord));
@@ -407,7 +417,7 @@ export async function updateVideoPackage(
   return res.ok ? ok({ timestamp: res.data.timestamp }) : res;
 }
 
-// Keep a video busy while a job draws its new thumbnail; the run id lets exactly one job do it
+// Keep a video busy while a job draws its new thumbnail; the lock lets exactly one job do it
 export async function startThumbnail(
   writeClient: DynamoWriteClient,
   tableName: string,
@@ -419,24 +429,62 @@ export async function startThumbnail(
     expectedTimestamp: input.timestamp,
     lastEditor: "api",
     set: ["thumbRun = :run"],
-    values: { ":run": input.runId },
+    values: { ":run": { id: input.runId, startedAt: Date.now() } },
   });
   return res.ok ? ok({ ok: true }) : res;
 }
 
-// Take a thumbnail run before paying; Conflict for a repeated or outdated job
+// Claim a thumbnail run before paying; Conflict for a repeated, late or outdated job
 export async function claimThumbnail(
   writeClient: DynamoWriteClient,
   tableName: string,
   input: { channelId: string; id: string; runId: string },
 ): Promise<LayerResponse<{ ok: boolean }>> {
+  const now = Date.now();
   const res = await new DynamoWriteModel(writeClient, tableName, VideoTableSchema).update({ channelId: input.channelId, id: input.id }, {
-    ConditionExpression: "thumbRun = :run AND #st = :busy",
-    UpdateExpression: "REMOVE thumbRun",
+    ConditionExpression: "#st = :busy AND thumbRun.id = :run AND attribute_not_exists(thumbRun.claimed) AND thumbRun.startedAt >= :expired",
+    UpdateExpression: "SET thumbRun.claimed = :true, thumbRun.startedAt = :now",
     ExpressionAttributeNames: { "#st": "status" },
-    ExpressionAttributeValues: { ":run": input.runId, ":busy": "changes_requested" },
+    ExpressionAttributeValues: { ":run": input.runId, ":busy": "changes_requested", ":true": true, ":now": now, ":expired": now - THUMB_RUN_MS },
   });
   return res.ok ? ok({ ok: true }) : res;
+}
+
+// Put a video back in review and drop its thumbnail lock in one write
+async function releaseThumbnail(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  key: { channelId: string; id: string },
+  condition: string,
+  values: Record<string, JsonValue>,
+): Promise<LayerResponse<{ ok: boolean }>> {
+  const res = await transitionVideo(writeClient, tableName, key, {
+    to: "awaiting_approval",
+    from: ["changes_requested"],
+    lastEditor: "workflow",
+    condition,
+    remove: ["thumbRun"],
+    values,
+  });
+  return res.ok ? ok({ ok: true }) : res;
+}
+
+// End a thumbnail run, but never a newer one
+export async function finishThumbnail(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  input: { channelId: string; id: string; runId: string },
+): Promise<LayerResponse<{ ok: boolean }>> {
+  return releaseThumbnail(writeClient, tableName, { channelId: input.channelId, id: input.id }, "thumbRun.id = :run", { ":run": input.runId });
+}
+
+// End a thumbnail run whose job cannot still be working; Conflict while it can
+export async function releaseAbandonedThumbnail(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  key: { channelId: string; id: string },
+): Promise<LayerResponse<{ ok: boolean }>> {
+  return releaseThumbnail(writeClient, tableName, key, "thumbRun.startedAt < :expired", { ":expired": Date.now() - THUMB_RUN_MS });
 }
 
 // Put back the picture the last chat thumbnail replaced

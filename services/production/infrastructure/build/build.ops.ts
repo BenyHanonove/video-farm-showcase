@@ -1078,6 +1078,12 @@ export async function buildFinalize(
     if (!kept.ok) return kept;
     if (kept.data) return ok({ thumbKey: kept.data });
   }
+  const current = input.revise
+    ? await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get({ channelId: input.channelId, id: input.videoId })
+    : ok(null);
+  if (!current.ok) return current;
+  // Only a repeated revision job meets a chat thumbnail being drawn; it must not pay
+  if (current.data?.thumbRun) return err("Conflict", "A new thumbnail is still being drawn");
   const metaPrep = await prepareStep(deps, input.channelId, "metadata");
   if (!metaPrep.ok) return metaPrep;
   const { setting: metaSetting, providers: metaProviders } = metaPrep.data;
@@ -1138,10 +1144,6 @@ export async function buildFinalize(
   await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: image, ContentType: imageContentType(image) }));
 
   // A revision changes no frame, so the rendered file stays on the package
-  const current = input.revise
-    ? await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get({ channelId: input.channelId, id: input.videoId })
-    : ok(null);
-  if (!current.ok) return current;
   const videoKey = current.data?.package?.videoKey;
   const pkg: VideoPackage = {
     ...(videoKey ? { videoKey } : {}),

@@ -278,8 +278,8 @@ export const VideoRecordSchema = z
     rerenderRevision: z.number().int().nonnegative().optional(),
     // Build attempt of the last rerender
     rerenderAttempt: z.number().int().positive().optional(),
-    // Chat thumbnail run that no job has claimed yet
-    thumbRun: z.string().optional(),
+    // Lock of the chat thumbnail being drawn, kept until the video is back in review
+    thumbRun: ChatTurnLockSchema.optional(),
     // Pictures replaced from the chat, newest last, for undo
     thumbHistory: z.array(z.object({ thumbKey: z.string(), thumbNote: z.string().optional() }).strict()).optional(),
     chatTurn: ChatTurnLockSchema.optional(),
