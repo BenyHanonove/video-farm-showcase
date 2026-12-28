@@ -21,6 +21,15 @@ export async function requestChangesCommand(
 
   if (input.scope === "rebuild") {
     const nextAttempt = (updated.data.attempt ?? 1) + 1;
+    // The new attempt is written first, so its execution never runs under a status the render worker refuses
+    const prepared = await invoker.call("infrastructure", "videoRepo.setPreparingForRetry", {
+      channelId: updated.data.channelId,
+      id: updated.data.id,
+      attempt: nextAttempt,
+      expectedAttempt: updated.data.attempt ?? 1,
+    }, ctx);
+    if (!prepared.ok) return prepared;
+
     const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
       channelId: updated.data.channelId,
       videoId: updated.data.id,
@@ -30,16 +39,17 @@ export async function requestChangesCommand(
       resumeFrom: "script",
       ...(updated.data.visuals ? { visuals: updated.data.visuals } : {}),
     }, ctx);
-    if (!started.ok) return started;
-
-    const queued = await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
-      channelId: updated.data.channelId,
-      id: updated.data.id,
-      executionArn: started.data.executionArn,
-      attempt: nextAttempt,
-      expectedAttempt: updated.data.attempt ?? 1,
-    }, ctx);
-    if (!queued.ok) return queued;
+    if (!started.ok) {
+      // Nothing was rebuilt, so the finished video goes back to review
+      await invoker.call("infrastructure", "videoRepo.updateStatus", {
+        channelId: updated.data.channelId,
+        id: updated.data.id,
+        status: "awaiting_approval",
+        from: ["preparing"],
+        expectedAttempt: nextAttempt,
+      }, ctx);
+      return started;
+    }
     return updated;
   }
 

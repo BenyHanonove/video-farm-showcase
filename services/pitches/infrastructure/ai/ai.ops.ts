@@ -209,6 +209,7 @@ export async function aiRevisePitch(
     title: string;
     brief: PitchBrief;
     comment: string;
+    bible?: JsonValue | object;
     setting: ModelStepConfig;
   },
   resolveKey: ProviderKeyResolver,
@@ -220,6 +221,7 @@ export async function aiRevisePitch(
     title: input.title,
     briefJson: JSON.stringify(input.brief),
     comment: input.comment,
+    bibleSummary: input.bible ? JSON.stringify(input.bible) : undefined,
   });
   return completeValidated(
     loaded.data,

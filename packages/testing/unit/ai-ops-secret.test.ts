@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 // Shared errors and types
 import { ConfigError, EnvKey, type ProviderName } from "@vf/shared";
-import { MockChatProvider, MockImageProvider, MockSpeechProvider, MockVideoProvider, type ProviderBundle } from "@vf/providers";
+import { createProviders, MockChatProvider, MockImageProvider, MockSpeechProvider, MockVideoProvider, type ProviderBundle } from "@vf/providers";
 
 // Channels and pitches AI ops under test
 import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
@@ -129,6 +129,30 @@ describe("AI ops OpenRouter key resolution", () => {
       assert.equal(revPitch.error.type, "Upstream");
       assert.equal(revPitch.error.message.includes("/vf/"), false);
     }
+  });
+
+  it("aiRevisePitch puts the channel bible into the prompt", async () => {
+    let user = "";
+    await aiRevisePitch(
+      {
+        title: "The Last Signal From Mars Polar Lander",
+        brief: { hook: "h", story: "s", angle: "a", ending: "e" },
+        comment: "sharper",
+        bible: { titleRules: ["P_TITLERULE"] },
+        setting: { provider: "mock", model: "mock", params: {} },
+      },
+      async () => undefined,
+      () => ({
+        ...createProviders("mock"),
+        chat: {
+          async complete(req) {
+            user = req.messages[1]!.content;
+            return { data: "{}", usage: {} };
+          },
+        },
+      }),
+    );
+    assert.match(user, /P_TITLERULE/);
   });
 
   it("aiGenerateBible parses markdown-fenced model JSON via parseModelJson and re-asks once on invalid bible", async () => {

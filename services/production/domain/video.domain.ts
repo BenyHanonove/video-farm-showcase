@@ -110,8 +110,11 @@ const ALLOWED_TRANSITIONS: Record<VideoStatus, readonly VideoStatus[]> = {
   approved: ["published"],
   published: [],
   rejected: [],
-  failed: ["queued"],
+  failed: ["queued", "preparing"],
 };
+
+// Statuses in which the render worker accepts a job of the video
+export const RENDERABLE_STATUSES: readonly VideoStatus[] = ["preparing", "rendering"];
 
 // Every status that may move to `to` (used to build write conditions)
 export function transitionSources(to: VideoStatus): VideoStatus[] {
@@ -120,6 +123,27 @@ export function transitionSources(to: VideoStatus): VideoStatus[] {
 
 export function canTransitionVideo(from: VideoStatus, to: VideoStatus): boolean {
   return ALLOWED_TRANSITIONS[from].includes(to);
+}
+
+// Shortest hook a script may open with
+export const MIN_HOOK_CHARS = 20;
+
+export function countWords(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+// A letter, digit or combining mark of any language: what may not touch a whole word
+const WORD_CHAR = "[\\p{L}\\p{M}\\p{N}_]";
+
+// The topic as whole words, its last one possibly plural
+function topicPattern(topic: string): RegExp {
+  const words = topic.split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
+  return new RegExp(`(?<!${WORD_CHAR})${words.join("\\s+")}(?:s|es)?(?!${WORD_CHAR})`, "iu");
+}
+
+// Banned topics the text mentions as whole words or phrases, ignoring case
+export function mentionedTopics(text: string, bannedTopics: string[]): string[] {
+  return bannedTopics.filter((banned) => banned.trim() && topicPattern(banned.trim()).test(text));
 }
 
 // Validate script hook length, word range, and banned topics
@@ -131,19 +155,16 @@ export function validateScript(input: {
   maxWords: number;
 }): { valid: boolean; errors: string[]; wordCount: number } {
   const errors: string[] = [];
-  if (input.hook.trim().length < 20) {
-    errors.push("Hook is too short (minimum 20 characters).");
+  if (input.hook.trim().length < MIN_HOOK_CHARS) {
+    errors.push(`Hook is too short (minimum ${MIN_HOOK_CHARS} characters).`);
   }
   const combined = `${input.hook} ${input.body}`.trim();
-  const wordCount = combined ? combined.split(/\s+/).length : 0;
+  const wordCount = countWords(combined);
   if (wordCount < input.minWords || wordCount > input.maxWords) {
     errors.push(`Word count ${wordCount} outside target range ${input.minWords}..${input.maxWords}.`);
   }
-  const lower = combined.toLowerCase();
-  for (const banned of input.bannedTopics) {
-    if (banned.trim() && lower.includes(banned.toLowerCase().trim())) {
-      errors.push(`Script mentions banned topic "${banned}".`);
-    }
+  for (const banned of mentionedTopics(combined, input.bannedTopics)) {
+    errors.push(`Script mentions banned topic "${banned}".`);
   }
   return { valid: errors.length === 0, errors, wordCount };
 }
@@ -155,6 +176,10 @@ export interface RawScene {
   visual: SceneVisual;
   visualPrompt: string;
   estSeconds: number;
+  // 1-based script chapter the scene tells
+  chapter?: number;
+  // Script revision the scene was planned for (absent: the first)
+  revision?: number;
 }
 
 // One segment of the script: what is shown, what is said, and when (estimated from the text)
@@ -165,7 +190,8 @@ export interface Scene extends RawScene {
 
 export type SceneVisual = "image" | "video";
 
-export const MAX_SCENES = 110;
+// Equal to the render worker's manifest limit
+export const MAX_SCENES = 120;
 // Video clips cost far more than images, so only this share of the scenes may use one
 export const MAX_VIDEO_SHARE = 0.2;
 
@@ -247,18 +273,24 @@ export function buildManifest(input: {
 }
 
 // Per-video spend cap in USD used when the SSM limit is absent or invalid
-export const DEFAULT_VIDEO_MAX_USD = 10;
+export const DEFAULT_VIDEO_MAX_USD = 8;
 export const DEFAULT_VIDEO_MAX_USD_CLIPS = 20;
 
 // Conservative estimates charged when a provider reports no usable usage
 type UsageKind = "chat" | "image" | "speech" | "video";
 export const ESTIMATED_USD: Record<UsageKind, number> = { chat: 0.05, image: 0.08, speech: 0.03, video: 1 };
+// Voice is priced by text length, so its estimate uses the character count when known
+const SPEECH_USD_PER_MILLION_CHARS = 20;
 
 // Provider-reported spend when finite and non-negative, otherwise the estimate (flagged)
-export function usageUsd(usage: { usd?: number }, kind: UsageKind): { usd: number; estimated: boolean } {
+export function usageUsd(usage: { usd?: number; chars?: number }, kind: UsageKind): { usd: number; estimated: boolean } {
   const reported = usage.usd;
   if (typeof reported === "number" && Number.isFinite(reported) && reported >= 0) {
     return { usd: reported, estimated: false };
+  }
+  const chars = usage.chars;
+  if (kind === "speech" && typeof chars === "number" && Number.isFinite(chars) && chars > 0) {
+    return { usd: (chars * SPEECH_USD_PER_MILLION_CHARS) / 1_000_000, estimated: true };
   }
   return { usd: ESTIMATED_USD[kind], estimated: true };
 }

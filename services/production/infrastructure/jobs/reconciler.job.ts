@@ -121,10 +121,11 @@ function getDefaultDeps(): ReconcilerDeps {
         const res = await doc.send(
           new ScanCommand({
             TableName: config.VIDEO_TABLE_NAME,
-            FilterExpression: "#st IN (:p, :r, :a)",
+            // A queued video with an execution should already have moved on
+            FilterExpression: "#st IN (:p, :r, :a) OR (#st = :q AND attribute_exists(executionArn))",
             ProjectionExpression: "channelId, id, #st, executionArn, attempt, createdAt, #ts",
             ExpressionAttributeNames: { "#st": "status", "#ts": "timestamp" },
-            ExpressionAttributeValues: { ":p": "preparing", ":r": "rendering", ":a": "archiving" },
+            ExpressionAttributeValues: { ":p": "preparing", ":r": "rendering", ":a": "archiving", ":q": "queued" },
             ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
           }),
         );

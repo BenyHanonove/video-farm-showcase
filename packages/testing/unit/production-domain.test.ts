@@ -87,7 +87,7 @@ describe("production domain", () => {
     assert.deepEqual(shown("clips"), ["video", "video"]);
   });
 
-  it("rejects more than 110 scenes instead of silently truncating (H5 T14)", () => {
+  it("rejects more than 120 scenes instead of silently truncating (H5 T14)", () => {
     const make = (n: number) =>
       Array.from({ length: n }, (_, i) => ({
         no: i + 1,
@@ -97,17 +97,17 @@ describe("production domain", () => {
         visualPrompt: "p",
         estSeconds: 8,
       }));
-    const tooMany = planScenes({ rawScenes: make(111), basePrompt: "", negativePrompt: "" });
+    const tooMany = planScenes({ rawScenes: make(121), basePrompt: "", negativePrompt: "" });
     assert.equal(tooMany.ok, false);
     if (!tooMany.ok) {
       assert.equal(tooMany.error.type, "Validation");
-      assert.match(tooMany.error.message, /111/);
+      assert.match(tooMany.error.message, /121/);
     }
-    const exact = planScenes({ rawScenes: make(110), basePrompt: "", negativePrompt: "" });
+    const exact = planScenes({ rawScenes: make(120), basePrompt: "", negativePrompt: "" });
     assert.equal(exact.ok, true);
     if (exact.ok) {
-      assert.equal(exact.data.length, 110);
-      assert.equal(exact.data[109]?.no, 110);
+      assert.equal(exact.data.length, 120);
+      assert.equal(exact.data[119]?.no, 120);
     }
   });
 

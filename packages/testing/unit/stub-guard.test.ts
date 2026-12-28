@@ -9,17 +9,13 @@ import type { JsonObject } from "@vf/shared/json/index";
 // Production use cases and stub guard constant under test
 import { stepMarkReady } from "@vf/production/application/steps/markReady.step";
 import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
-import { CHANNEL, makeBuildWorld, VIDEO } from "@vf/testing/unit/support/buildWorld.helper";
+import { CHANNEL, makeBuildWorld, VIDEO, writeScript } from "@vf/testing/unit/support/buildWorld.helper";
 
 // Production build operations and response validators under test
 import {
   buildFinalize,
   buildVerifyRender,
-  buildPlanScenesDraft,
-  buildScript,
   parseFinalizeResponse,
-  parseScenesResponse,
-  parseScriptResponse,
 } from "@vf/production/infrastructure/build/build.ops";
 
 const ctx: RequestContext = {
@@ -113,33 +109,6 @@ describe("render verification and approval guard (H5 T7)", () => {
     assert.equal(res.ok, false);
   });
 
-  it("parseScriptResponse returns Upstream error on malformed JSON", () => {
-    const badJson = parseScriptResponse("{not valid json");
-    assert.equal(badJson.ok, false);
-    if (!badJson.ok) assert.equal(badJson.error.type, "Upstream");
-
-    const missingFields = parseScriptResponse(JSON.stringify({ hook: "only hook" }));
-    assert.equal(missingFields.ok, false);
-    if (!missingFields.ok) assert.equal(missingFields.error.type, "Upstream");
-
-    const valid = parseScriptResponse(JSON.stringify({ hook: "A compelling opening hook.", body: "Full script body text." }));
-    assert.equal(valid.ok, true);
-    if (valid.ok) {
-      assert.equal(valid.data.hook, "A compelling opening hook.");
-      assert.equal(valid.data.body, "Full script body text.");
-    }
-  });
-
-  it("parseScenesResponse returns Upstream error on malformed output", () => {
-    const badJson = parseScenesResponse("not-json");
-    assert.equal(badJson.ok, false);
-    if (!badJson.ok) assert.equal(badJson.error.type, "Upstream");
-
-    const empty = parseScenesResponse(JSON.stringify({ scenes: [] }));
-    assert.equal(empty.ok, false);
-    if (!empty.ok) assert.equal(empty.error.type, "Upstream");
-  });
-
   it("parseFinalizeResponse returns Upstream error on malformed output", () => {
     const badJson = parseFinalizeResponse("{{{");
     assert.equal(badJson.ok, false);
@@ -152,19 +121,21 @@ describe("render verification and approval guard (H5 T7)", () => {
 
   it("buildScript uses model output instead of hardcoded hook", async () => {
     const world = makeBuildWorld({
-      chat: () =>
-        JSON.stringify({
-          hook: "At dawn, the deep-sea cable suddenly stopped carrying light.",
-          body: "Oceanographers traced the disruption across three submarine trenches.",
-        }),
+      bible: { length: { minMinutes: 1, maxMinutes: 2 } },
+      chat: (task, messages) => {
+        if (task === "outline") return JSON.stringify({ chapters: [{ title: "a" }, { title: "b" }] });
+        if (task === "review") return JSON.stringify({ weak: [] });
+        const text = messages[1]!.content.includes("Write chapter 1 ")
+          ? "At dawn, the deep-sea cable suddenly stopped carrying light. Nobody knew."
+          : "Oceanographers traced the disruption across three submarine trenches.";
+        return JSON.stringify({ text });
+      },
       s3: { [`work/${CHANNEL}/${VIDEO}/research.json`]: JSON.stringify({ title: "t", notes: "n" }) },
     });
-    const res = await buildScript(world.deps, { channelId: CHANNEL, videoId: VIDEO }, ctx);
-    assert.equal(res.ok, true);
-    if (res.ok) {
-      assert.equal(res.data.hook, "At dawn, the deep-sea cable suddenly stopped carrying light.");
-      assert.equal(res.data.body, "Oceanographers traced the disruption across three submarine trenches.");
-    }
+    const res = await writeScript(world.deps, ctx);
+    assert.ok(res.ok && !res.data.pending);
+    assert.equal(res.data.hook, "At dawn, the deep-sea cable suddenly stopped carrying light. Nobody knew.");
+    assert.equal(res.data.body, "Oceanographers traced the disruption across three submarine trenches.");
   });
 
   it("buildFinalize uses model title not hardcoded", async () => {
@@ -191,22 +162,4 @@ describe("render verification and approval guard (H5 T7)", () => {
     assert.deepEqual(savedPkg.tags, ["engineering", "history"]);
   });
 
-  it("buildPlanScenes returns as many scenes as the model produced", async () => {
-    const modelScenes = [
-      { no: 1, speech: "Scene one.", overlayText: "01", visualPrompt: "cargo ship", estSeconds: 7 },
-      { no: 2, speech: "Scene two.", overlayText: "02", visualPrompt: "sonar screen", estSeconds: 9 },
-      { no: 3, speech: "Scene three.", overlayText: "03", visualPrompt: "fiber optic core", estSeconds: 10 },
-      { no: 4, speech: "Scene four.", overlayText: "04", visualPrompt: "control room", estSeconds: 8 },
-    ];
-    const world = makeBuildWorld({
-      chat: () => JSON.stringify({ scenes: modelScenes }),
-      s3: { [`work/${CHANNEL}/${VIDEO}/script.json`]: JSON.stringify({ hook: "h", body: "b" }) },
-    });
-    const res = await buildPlanScenesDraft(world.deps, { channelId: CHANNEL, videoId: VIDEO }, ctx);
-    assert.equal(res.ok, true);
-    if (res.ok) {
-      assert.equal(res.data.rawScenes.length, 4);
-      assert.equal(res.data.rawScenes[3]?.speech, "Scene four.");
-    }
-  });
 });

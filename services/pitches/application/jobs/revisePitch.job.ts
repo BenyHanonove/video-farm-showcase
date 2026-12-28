@@ -4,6 +4,9 @@ import { ok, type Invoker, type LayerResponse, type ModelStepConfig, type Reques
 // Domain pitch types
 import type { PitchBrief, PitchDto } from "@vf/pitches/domain/pitch.domain";
 
+// Internal types
+import type { UpstreamChannel } from "@vf/pitches/application/types/pitches.types";
+
 // Background job: revise pitch title/brief/thumbnail and return to pending_review (revert revising on failure)
 export async function runRevisePitchJob(
   invoker: Invoker,
@@ -29,10 +32,15 @@ export async function runRevisePitchJob(
   const setting = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "revision" }, ctx);
   if (!setting.ok) return fail(setting);
 
+  // The channel bible carries the title and hook rules the revision must keep
+  const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
+  if (!channel.ok) return fail(channel);
+
   const revised = await invoker.call<{ title: string; brief: PitchBrief }>("infrastructure", "ai.revisePitch", {
     title: pitch.data.title ?? "",
     brief: pitch.data.brief ?? { hook: "", story: "", angle: "", ending: "" },
     comment: input.text,
+    bible: channel.data.bible ?? {},
     setting: setting.data,
   }, ctx);
   if (!revised.ok) return fail(revised);

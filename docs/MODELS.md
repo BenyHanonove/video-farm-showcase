@@ -34,6 +34,8 @@ Voice ids belong to their model. Set `speechVoice` when you select the speech mo
 
 **Suggested set ≈ $1.30 per video** (Sonnet 5.6, Seedream flash, Inworld TTS 2).
 
+When the voice cost lookup fails, the ledger records an estimate of $20 per 1M characters, whichever speech model is selected. The per-video spend cap defaults to $8; an SSM `video-max-usd` value overrides it (see the [runbook](RUNBOOK.md#video-spend-cap)).
+
 ## Set them up on `live` (owner, once)
 
 Run from the repo with your AWS profile (`export AWS_PROFILE=benjamin AWS_REGION=eu-west-1`).

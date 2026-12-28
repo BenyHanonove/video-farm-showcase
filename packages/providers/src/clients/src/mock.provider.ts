@@ -122,6 +122,41 @@ const MOCK_PITCH_CANDIDATES: JsonValue = {
   ],
 };
 
+// Deterministic narration shared by the mock script and chapter replies
+const MOCK_HOOK = "Minutes before touchdown, every radio channel went silent.";
+const MOCK_NARRATION = "Mission engineers examined the final telemetry frame. ".repeat(12).trim();
+
+// Deterministic mock chapter outline
+const MOCK_OUTLINE: JsonValue = {
+  promise: "Why the lander went silent minutes before touchdown.",
+  chapters: [
+    {
+      title: "The silence",
+      purpose: "Open on the lost signal.",
+      facts: ["Telemetry stopped minutes before touchdown."],
+      openQuestion: "What did the last frame show?",
+    },
+    {
+      title: "The last frame",
+      purpose: "Trace the silence to its cause.",
+      facts: ["Engineers traced the silence to a software flaw."],
+      openQuestion: "",
+    },
+  ],
+};
+
+// One mock scene per numbered segment in the prompt, never fewer than the two fixtures
+function buildMockScenes(rawPrompt: string): JsonValue {
+  const fixtures = [
+    { overlayText: "1999", visualPrompt: "space probe descending over red planet" },
+    { overlayText: "SILENCE", visualPrompt: "radio telescope dish under starry sky" },
+  ];
+  const count = Math.max(fixtures.length, rawPrompt.match(/"no":\d/g)?.length ?? 0);
+  return {
+    scenes: Array.from({ length: count }, (_, i) => ({ no: i + 1, visual: "image", ...fixtures[i % fixtures.length]! })),
+  };
+}
+
 // Build a deterministic revised pitch payload from user prompt text
 function buildMockPitchRevision(rawPrompt: string): JsonValue {
   const titleMatch = rawPrompt.match(/Title:\s*(?:<<<UNTRUSTED\n)?([^\n]+)/);
@@ -173,17 +208,15 @@ export class MockChatProvider implements ChatProvider {
     } else if (req.task === "pitch-revision") {
       payload = buildMockPitchRevision(rawPrompt);
     } else if (req.task === "scenes") {
-      payload = {
-        scenes: [
-          { no: 1, speech: "Minutes before touchdown, contact vanished.", overlayText: "1999", visualPrompt: "space probe descending over red planet", estSeconds: 8 },
-          { no: 2, speech: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", visualPrompt: "radio telescope dish under starry sky", estSeconds: 10 },
-        ],
-      };
+      payload = buildMockScenes(rawPrompt);
     } else if (req.task === "script") {
-      payload = {
-        hook: "Minutes before touchdown, every radio channel went silent.",
-        body: "Mission engineers examined the final telemetry frame. ".repeat(12).trim(),
-      };
+      payload = { hook: MOCK_HOOK, body: MOCK_NARRATION };
+    } else if (req.task === "outline") {
+      payload = MOCK_OUTLINE;
+    } else if (req.task === "chapter") {
+      payload = { text: `${MOCK_HOOK} ${MOCK_NARRATION}` };
+    } else if (req.task === "review") {
+      payload = { weak: [] };
     } else if (req.task === "metadata") {
       payload = {
         title: "The Last Signal From Mars Polar Lander",
@@ -202,17 +235,9 @@ export class MockChatProvider implements ChatProvider {
     } else if (prompt.includes("pitch")) {
       payload = MOCK_PITCH_CANDIDATES;
     } else if (prompt.includes("scenes") && prompt.includes("visualprompt")) {
-      payload = {
-        scenes: [
-          { no: 1, speech: "Minutes before touchdown, contact vanished.", overlayText: "1999", visualPrompt: "space probe descending over red planet", estSeconds: 8 },
-          { no: 2, speech: "Teams searched for the faintest carrier wave.", overlayText: "SILENCE", visualPrompt: "radio telescope dish under starry sky", estSeconds: 10 },
-        ],
-      };
+      payload = buildMockScenes(rawPrompt);
     } else if (prompt.includes("write script")) {
-      payload = {
-        hook: "Minutes before touchdown, every radio channel went silent.",
-        body: "Mission engineers examined the final telemetry frame. ".repeat(12).trim(),
-      };
+      payload = { hook: MOCK_HOOK, body: MOCK_NARRATION };
     } else if (prompt.includes("thumbtext") && prompt.includes("ai-assisted disclosure")) {
       payload = {
         title: "The Last Signal From Mars Polar Lander",

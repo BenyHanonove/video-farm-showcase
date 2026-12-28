@@ -181,7 +181,7 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
           const p = payload as { videoId: string; attempt?: number } & JsonObject;
           return startWorkflow(deps, p, p.attempt ?? 1) as never;
         }
-        if (op === "videoRepo.setQueuedForRetry") {
+        if (op === "videoRepo.setPreparingForRetry") {
           capturedRetryPayload = payload;
           return ok({ ok: true }) as never;
         }

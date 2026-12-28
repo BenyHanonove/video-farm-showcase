@@ -213,8 +213,28 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
       },
       LoadContext: makeTask("LoadContext", "loadContext", "production.step.loadContext", "Research"),
       Research: makeTask("Research", "research", "production.step.research", "Script"),
-      Script: makeTask("Script", "script", "production.step.script", "PlanScenes"),
-      PlanScenes: makeTask("PlanScenes", "planScenes", "production.step.planScenes", "ListScenes"),
+      // The script is written one model call per invocation, so Script repeats until nothing is left
+      Script: {
+        ...makeTask("Script", "script", "production.step.script", "ScriptMore"),
+        ResultSelector: { "pending.$": "$.data.pending" },
+        ResultPath: "$.script",
+      },
+      ScriptMore: {
+        Type: "Choice",
+        Choices: [{ Variable: "$.script.pending", BooleanEquals: true, Next: "Script" }],
+        Default: "PlanScenes",
+      },
+      // Pictures are described one chapter per invocation, so PlanScenes repeats until nothing is left
+      PlanScenes: {
+        ...makeTask("PlanScenes", "planScenes", "production.step.planScenes", "ScenesMore"),
+        ResultSelector: { "pending.$": "$.data.pending" },
+        ResultPath: "$.plan",
+      },
+      ScenesMore: {
+        Type: "Choice",
+        Choices: [{ Variable: "$.plan.pending", BooleanEquals: true, Next: "PlanScenes" }],
+        Default: "ListScenes",
+      },
       ListScenes: {
         ...makeTask("ListScenes", "assets", "production.step.listScenes", "AssetsMap"),
         ResultSelector: { "scenes.$": "$.data.scenes", "concurrency.$": "$.data.concurrency" },

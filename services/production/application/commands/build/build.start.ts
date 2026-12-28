@@ -37,6 +37,7 @@ export async function startBuildCommand(
     channelId: input.channelId,
     id: input.pitchId,
     executionArn: started.data.executionArn,
+    attempt,
   }, ctx);
 
   return ok({ started: true, videoId: input.pitchId });

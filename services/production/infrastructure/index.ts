@@ -32,7 +32,7 @@ import {
   rejectVideo,
   setExecutionArn,
   setPackageVideo,
-  setQueuedForRetry,
+  setPreparingForRetry,
   updateVideoStatus,
 } from "@vf/production/infrastructure/video/write.repository";
 import {
@@ -43,17 +43,17 @@ import {
   buildLoadContext,
   buildListScenes,
   buildLoadManifestInputs,
-  buildPlanScenesDraft,
   buildResearch,
   buildSaveManifest,
   buildSaveScenes,
   buildSceneAssets,
-  buildScript,
   buildVerifyRender,
   publishProductionEvent,
   startWorkflow,
   type BuildDeps,
 } from "@vf/production/infrastructure/build/build.ops";
+import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
+import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { getFleetStatus } from "@vf/production/infrastructure/fleet/fleet.ops";
 import { uploadFromS3Fixture } from "@vf/production/infrastructure/drive/drive.ops";
 
@@ -99,14 +99,15 @@ export const handler = createLayerHandler({
   "videoRepo.createQueued": (payload, ctx) =>
     createQueuedVideo(deps.doc, deps.doc, deps.videoTable, payload as { channelId: string; pitchId: string; visuals?: Visuals }, ctx),
   "videoRepo.setExecutionArn": (payload) =>
-    setExecutionArn(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string }),
+    setExecutionArn(deps.doc, deps.videoTable, payload as { channelId: string; id: string; executionArn: string; attempt?: number }),
   "videoRepo.updateStatus": (payload) =>
     updateVideoStatus(deps.doc, deps.videoTable, payload as { channelId: string; id: string; status: VideoStatus; from?: VideoStatus[]; expectedAttempt?: number }),
-  "videoRepo.setQueuedForRetry": (payload) =>
-    setQueuedForRetry(
+  "videoRepo.setPreparingForRetry": (payload) =>
+    setPreparingForRetry(
       deps.doc,
       deps.videoTable,
-      payload as { channelId: string; id: string; executionArn: string; attempt?: number; expectedAttempt?: number },
+      deps.stateMachineArn,
+      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number },
     ),
   "videoRepo.markQueuedFailed": (payload) =>
     markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),
@@ -130,9 +131,9 @@ export const handler = createLayerHandler({
   "build.loadContext": (payload, ctx) => buildLoadContext(depsFor(ctx), payload as { channelId: string }, ctx),
   "build.research": (payload, ctx) =>
     buildResearch(depsFor(ctx), payload as { channelId: string; videoId: string; pitchId: string }, ctx),
-  "build.script": (payload, ctx) => buildScript(depsFor(ctx), payload as { channelId: string; videoId: string }, ctx),
+  "build.script": (payload, ctx) => buildScript(depsFor(ctx), payload as { channelId: string; videoId: string; attempt?: number }, ctx),
   "build.planScenesDraft": (payload, ctx) =>
-    buildPlanScenesDraft(depsFor(ctx), payload as { channelId: string; videoId: string; visuals?: Visuals }, ctx),
+    buildPlanScenesDraft(depsFor(ctx), payload as { channelId: string; videoId: string; visuals?: Visuals; attempt?: number }, ctx),
   "build.saveScenes": (payload, ctx) =>
     buildSaveScenes(depsFor(ctx), payload as { channelId: string; videoId: string; scenes: RawScene[] }),
   "build.listScenes": (payload) => buildListScenes(deps, payload as { channelId: string; videoId: string }),

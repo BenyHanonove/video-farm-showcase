@@ -46,6 +46,17 @@ export async function retryVideoCommand(
   const failedStep = video.data.failure?.step === "reconciler" ? "assets" : video.data.failure?.step;
   const wanted = requested ?? (failedStep && RESUMABLE_STEPS.has(failedStep) ? failedStep : undefined);
   const resumeFrom = wanted ? await nearestResumableStep(invoker, video.data.channelId, video.data.id, wanted, ctx) : undefined;
+
+  // The new attempt is written first, so its execution never runs under a status the render worker refuses.
+  // Fenced by the old attempt: a losing concurrent retry gets Conflict and starts nothing.
+  const prepared = await invoker.call("infrastructure", "videoRepo.setPreparingForRetry", {
+    channelId: video.data.channelId,
+    id: video.data.id,
+    attempt: nextAttempt,
+    expectedAttempt: video.data.attempt ?? 1,
+  }, ctx);
+  if (!prepared.ok) return prepared;
+
   const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
     channelId: video.data.channelId,
     videoId: video.data.id,
@@ -55,17 +66,16 @@ export async function retryVideoCommand(
     ...(video.data.visuals ? { visuals: video.data.visuals } : {}),
     ...(resumeFrom ? { resumeFrom } : {}),
   }, ctx);
-  if (!started.ok) return started;
-
-  // Fenced by the old attempt: a losing concurrent retry gets Conflict (its duplicate execution name is harmless)
-  const queued = await invoker.call("infrastructure", "videoRepo.setQueuedForRetry", {
-    channelId: video.data.channelId,
-    id: video.data.id,
-    executionArn: started.data.executionArn,
-    attempt: nextAttempt,
-    expectedAttempt: video.data.attempt ?? 1,
-  }, ctx);
-  if (!queued.ok) return queued;
-
+  if (!started.ok) {
+    // Failed again at the same step, so the next retry still resumes from it
+    await invoker.call("infrastructure", "videoRepo.markFailed", {
+      channelId: video.data.channelId,
+      id: video.data.id,
+      step: video.data.failure?.step ?? "start",
+      message: started.error.message,
+      attempt: nextAttempt,
+    }, ctx);
+    return started;
+  }
   return ok({ restarted: true });
 }

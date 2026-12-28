@@ -10,7 +10,8 @@ import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import { GetParameterCommand } from "@aws-sdk/client-ssm";
 
 // Code under test
-import { buildScript, parseStepConfig, type BuildDeps } from "@vf/production/infrastructure/build/build.ops";
+import { parseStepConfig, type BuildDeps } from "@vf/production/infrastructure/build/build.ops";
+import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { ConfigError } from "@vf/shared";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");

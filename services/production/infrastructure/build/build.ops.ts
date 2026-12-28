@@ -34,8 +34,6 @@ import { DynamoReadModel, DynamoWriteModel, resolveUserModel, type UserModelTabl
 import {
   buildMetadataPrompt,
   buildResearchPrompt,
-  buildScenesPrompt,
-  buildScriptPrompt,
   createProviders,
   imageContentType,
   TRUNCATED_REPLY_MESSAGE,
@@ -56,7 +54,8 @@ import {
   type VideoPackage,
 } from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
-import { finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
+import { executionArnOf, finalVideoKey, thumbKey as thumbObjectKey, workKey, type WorkFile } from "@vf/production/domain/keys.domain";
+import { chapterPlan, chapterStamps, cutText, MAX_VIDEO_MINUTES, sameWords } from "@vf/production/domain/narration.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
 
@@ -74,6 +73,8 @@ const ChannelReadTableSchema = defineDynamoTable({
           tone: z.string().optional(),
           audience: z.string().optional(),
           bannedTopics: z.array(z.string()).optional(),
+          titleRules: z.array(z.string()).optional(),
+          thumbnailRules: z.array(z.string()).optional(),
           length: z.object({ minMinutes: z.number().optional(), maxMinutes: z.number().optional() }).passthrough().optional(),
           narrator: z.object({ voiceId: z.string().optional() }).passthrough().optional(),
           artStyle: z
@@ -248,7 +249,7 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep |
 }
 
 // Resolve a step's model config and provider bundle; configuration problems become Upstream errors without leaking parameter names
-async function prepareStep(
+export async function prepareStep(
   deps: BuildDeps,
   channelId: string,
   step: ModelStep | "video",
@@ -320,7 +321,7 @@ export async function recordStepCost(
 }
 
 // A paid reply that cannot be used is still booked, under its own key so a retry does not overwrite it
-async function rejectReply(
+export async function rejectReply(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
   step: string,
@@ -340,6 +341,22 @@ async function rejectReply(
     units: (reply.usage.inputTokens ?? 0) + (reply.usage.outputTokens ?? 0),
   });
   return failure;
+}
+
+// Ask for a part once more after its first unusable reply of a build attempt; the second one fails the step
+export async function askAgainOnce(
+  deps: Pick<BuildDeps, "s3" | "assetsBucket">,
+  input: { partKey: string; attempt?: number },
+  failure: LayerResponse<never>,
+): Promise<LayerResponse<{ pending: true }>> {
+  const markerKey = input.partKey.replace(/\.json$/, "-unusable.json");
+  const attempt = input.attempt ?? 1;
+  const asked = (await s3ObjectExists(deps.s3, deps.assetsBucket, markerKey))
+    ? await getJson<{ attempt: number }>(deps.s3, deps.assetsBucket, markerKey)
+    : null;
+  if (asked?.attempt === attempt) return failure;
+  await putJson(deps.s3, deps.assetsBucket, markerKey, { attempt });
+  return ok({ pending: true });
 }
 
 // Cap lookup cached for five minutes per stage
@@ -397,7 +414,7 @@ export async function assertWithinCap(
 }
 
 // Put a JSON object into S3
-async function putJson(s3: S3Client, bucket: string, key: string, data: JsonValue | object): Promise<void> {
+export async function putJson(s3: S3Client, bucket: string, key: string, data: JsonValue | object): Promise<void> {
   await s3.send(
     new PutObjectCommand({
       Bucket: bucket,
@@ -409,10 +426,26 @@ async function putJson(s3: S3Client, bucket: string, key: string, data: JsonValu
 }
 
 // Read a JSON object from S3
-async function getJson<T>(s3: S3Client, bucket: string, key: string): Promise<T> {
+export async function getJson<T>(s3: S3Client, bucket: string, key: string): Promise<T> {
   const res = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   const text = await res.Body!.transformToString();
   return JSON.parse(text) as T;
+}
+
+// Reply parsed into a JSON object, or null
+export function parseObject(raw: string): { [key: string]: JsonValue } | null {
+  let parsed: JsonValue;
+  try {
+    parsed = parseModelJson(raw);
+  } catch {
+    return null;
+  }
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as { [key: string]: JsonValue }) : null;
+}
+
+// A number a model may have written as a string; anything else is NaN
+export function toNumber(value: JsonValue | undefined): number {
+  return typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
 }
 
 // Start the build Step Functions execution with a deterministic name (${videoId}-${attempt})
@@ -445,8 +478,7 @@ export async function startWorkflow(
     return ok({ executionArn: res.executionArn ?? "" });
   } catch (error) {
     if (error instanceof Error && error.name === "ExecutionAlreadyExists") {
-      const executionArn = `${deps.stateMachineArn.replace(":stateMachine:", ":execution:")}:${name}`;
-      return ok({ executionArn });
+      return ok({ executionArn: executionArnOf(deps.stateMachineArn, videoId, attempt) });
     }
     throw error;
   }
@@ -466,12 +498,17 @@ export async function buildLoadContext(
 }
 
 // Largest research notes text forwarded into later prompts
-export const MAX_RESEARCH_PROMPT_CHARS = 12_000;
+export const MAX_RESEARCH_PROMPT_CHARS = 30_000;
 const MAX_THUMB_PROMPT_CHARS = 400;
 const SCRIPT_SUMMARY_CHARS = 600;
+// YouTube's limit
+const MAX_DESCRIPTION_CHARS = 5_000;
+const MAX_CHAPTER_TITLE_CHARS = 100;
+// Frame rate of the render worker
+const RENDER_FPS = 30;
 
 // Research notes of a build, cut to the prompt limit
-async function readResearchNotes(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<string> {
+export async function readResearchNotes(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<string> {
   const research = await getJson<{ notes?: JsonValue }>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "research.json"));
   const text = typeof research.notes === "string" ? research.notes : JSON.stringify(research.notes ?? {});
   return text.slice(0, MAX_RESEARCH_PROMPT_CHARS);
@@ -481,7 +518,7 @@ type ChannelRecord = z.output<typeof ChannelReadTableSchema.recordSchema>;
 type PitchRecord = z.output<typeof PitchReadTableSchema.recordSchema>;
 
 // Load the owner's channel and the pitch of that channel; a mismatched channel reads as NotFound
-async function loadChannelAndPitch(
+export async function loadChannelAndPitch(
   deps: BuildDeps,
   input: { channelId: string; videoId: string },
   ctx: RequestContext,
@@ -495,6 +532,17 @@ async function loadChannelAndPitch(
   if (!pitchRes.ok) return pitchRes;
   if (!pitchRes.data) return err("NotFound", `Pitch "${input.videoId}" not found`);
   return ok({ channel: chRes.data, pitch: pitchRes.data });
+}
+
+export type VideoLength = { minMinutes: number; maxMinutes: number };
+
+// Requested video length of the channel; a length the scene limit cannot hold is refused before anything is paid
+export function requestedLength(channel: ChannelRecord): LayerResponse<VideoLength> {
+  const { minMinutes = 8, maxMinutes = 12 } = channel.bible?.length ?? {};
+  if (maxMinutes > MAX_VIDEO_MINUTES) {
+    return err("Validation", `The channel asks for videos of up to ${maxMinutes} minutes; the longest supported is ${MAX_VIDEO_MINUTES}. Shorten the length in the channel bible`);
+  }
+  return ok({ minMinutes, maxMinutes });
 }
 
 // Confirm the pitch exists and is approved before any build starts (the event itself is not trusted)
@@ -522,6 +570,17 @@ async function loadReviewFeedback(
   return res.data.reviewComments.filter((c) => scopes.includes(c.scope)).map((c) => c.text);
 }
 
+// Owner comments that asked for a rebuild; their number is the script revision, so a failed read must not pass as none
+export async function loadRebuildFeedback(
+  deps: Pick<BuildDeps, "doc" | "videoTable">,
+  input: { channelId: string; videoId: string },
+): Promise<LayerResponse<string[]>> {
+  const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
+  const res = await videoRead.get({ channelId: input.channelId, id: input.videoId });
+  if (!res.ok) return res;
+  return ok((res.data?.reviewComments ?? []).filter((c) => c.scope === "rebuild").map((c) => c.text));
+}
+
 // Step 2: research notes -> S3
 export async function buildResearch(
   deps: BuildDeps,
@@ -536,6 +595,8 @@ export async function buildResearch(
   const loaded = await loadChannelAndPitch(deps, input, ctx);
   if (!loaded.ok) return loaded;
   const { channel, pitch } = loaded.data;
+  const length = requestedLength(channel);
+  if (!length.ok) return length;
   const title = pitch.title ?? "Untitled";
   const res = await providers.chat.complete({
     model: setting.model,
@@ -545,6 +606,7 @@ export async function buildResearch(
       title,
       briefJson: JSON.stringify(pitch.brief ?? {}),
       tone: channel.bible?.tone ?? "calm",
+      chapters: chapterPlan(length.data.minMinutes, length.data.maxMinutes).chapters,
     }),
     json: true,
     params: setting.params,
@@ -569,63 +631,6 @@ export async function buildResearch(
     units: (res.usage.inputTokens ?? 0) + (res.usage.outputTokens ?? 0),
   });
   return ok({ researchKey: key });
-}
-
-// Parse and validate script JSON returned by the chat model
-export function parseScriptResponse(raw: string): LayerResponse<{ hook: string; body: string }> {
-  let parsed: JsonValue;
-  try {
-    parsed = parseModelJson(raw);
-  } catch {
-    return err("Upstream", "Malformed script response from model: invalid JSON");
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return err("Upstream", "Malformed script response from model: expected JSON object");
-  }
-  const record = parsed;
-  const hook = typeof record.hook === "string" ? record.hook.trim() : "";
-  const body = typeof record.body === "string" ? record.body.trim() : "";
-  if (!hook || !body) {
-    return err("Upstream", "Malformed script response from model: expected non-empty hook and body");
-  }
-  return ok({ hook, body });
-}
-
-// Parse and validate scene breakdown JSON returned by the chat model
-export function parseScenesResponse(raw: string): LayerResponse<RawScene[]> {
-  let parsed: JsonValue;
-  try {
-    parsed = parseModelJson(raw);
-  } catch {
-    return err("Upstream", "Malformed scenes response from model: invalid JSON");
-  }
-  const items = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === "object" && Array.isArray(parsed.scenes)
-      ? parsed.scenes
-      : null;
-  if (!items || items.length === 0) {
-    return err("Upstream", "Malformed scenes response from model: expected non-empty scenes array");
-  }
-  const scenes: RawScene[] = [];
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      return err("Upstream", `Malformed scenes response from model: scene ${i + 1} must be an object`);
-    }
-    const r = item;
-    const speech = typeof r.speech === "string" ? r.speech.trim() : "";
-    const visualPrompt = typeof r.visualPrompt === "string" ? r.visualPrompt.trim() : "";
-    const overlayText = typeof r.overlayText === "string" ? r.overlayText : "";
-    const estSeconds = typeof r.estSeconds === "number" && Number.isFinite(r.estSeconds) && r.estSeconds > 0 ? r.estSeconds : NaN;
-    const no = typeof r.no === "number" && Number.isFinite(r.no) && r.no > 0 ? r.no : i + 1;
-    if (!speech || !visualPrompt || Number.isNaN(estSeconds)) {
-      return err("Upstream", `Malformed scenes response from model: scene ${i + 1} is missing required fields`);
-    }
-    const visual = r.visual === "video" ? "video" : "image";
-    scenes.push({ no, speech, overlayText, visual, visualPrompt, estSeconds });
-  }
-  return ok(scenes);
 }
 
 // Parse and validate finalize metadata JSON returned by the chat model
@@ -656,129 +661,6 @@ export function parseFinalizeResponse(
     tags = record.tags;
   }
   return ok({ title, description, tags, thumbText });
-}
-
-// Step 3: script generation -> S3
-export async function buildScript(
-  deps: BuildDeps,
-  input: { channelId: string; videoId: string },
-  ctx: RequestContext,
-): Promise<LayerResponse<{ hook: string; body: string; bannedTopics: string[]; minWords: number; maxWords: number }>> {
-  const prep = await prepareStep(deps, input.channelId, "script");
-  if (!prep.ok) return prep;
-  const { setting, providers } = prep.data;
-  const cap = await assertWithinCap(deps, input.channelId, input.videoId);
-  if (!cap.ok) return cap;
-  const loaded = await loadChannelAndPitch(deps, input, ctx);
-  if (!loaded.ok) return loaded;
-  const { channel, pitch } = loaded.data;
-  const notesText = await readResearchNotes(deps, input);
-  const feedback = await loadReviewFeedback(deps, input, ["rebuild"]);
-  const researchJson = feedback.length > 0 ? JSON.stringify({ notes: notesText, ownerFeedback: feedback }) : notesText;
-  const bannedTopics = channel.bible?.bannedTopics ?? [];
-  const minMinutes = channel.bible?.length?.minMinutes ?? 8;
-  const maxMinutes = channel.bible?.length?.maxMinutes ?? 12;
-  const res = await providers.chat.complete({
-    model: setting.model,
-    fallbackModel: setting.fallbackModel,
-    task: "script",
-    messages: buildScriptPrompt({
-      title: pitch.title ?? "Untitled",
-      researchJson,
-      minMinutes,
-      maxMinutes,
-      bannedTopics,
-      tone: channel.bible?.tone,
-      audience: channel.bible?.audience,
-    }),
-    json: true,
-    params: setting.params,
-  });
-  const parsed = res.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseScriptResponse(res.data);
-  if (!parsed.ok) return rejectReply(deps, input, "script", setting, res, parsed);
-  const { hook, body } = parsed.data;
-  const key = workKey(input.channelId, input.videoId, "script.json");
-  await putJson(deps.s3, deps.assetsBucket, key, { hook, body });
-  await recordStepCost(deps, {
-    channelId: input.channelId,
-    videoId: input.videoId,
-    step: "script",
-    key: "script",
-    provider: setting.provider,
-    model: setting.model,
-    ...usageUsd(res.usage, "chat"),
-    units: (res.usage.inputTokens ?? 0) + (res.usage.outputTokens ?? 0),
-    extraSet: { expr: "scriptKey = :sk", values: { ":sk": key } },
-  });
-  // About 150 spoken words per minute; the mock provider returns short placeholders so it keeps a lenient range
-  const mock = setting.provider === "mock";
-  return ok({
-    hook,
-    body,
-    bannedTopics,
-    minWords: mock ? 10 : Math.round(minMinutes * 150 * 0.6),
-    maxWords: mock ? 5000 : Math.round(maxMinutes * 150 * 1.4),
-  });
-}
-
-// Step 4: draft scenes for domain prompt assembly
-export async function buildPlanScenesDraft(
-  deps: BuildDeps,
-  input: { channelId: string; videoId: string; visuals?: Visuals },
-  ctx: RequestContext,
-): Promise<LayerResponse<{ rawScenes: RawScene[]; basePrompt: string; negativePrompt: string }>> {
-  const prep = await prepareStep(deps, input.channelId, "scenes");
-  if (!prep.ok) return prep;
-  const { setting, providers } = prep.data;
-  const cap = await assertWithinCap(deps, input.channelId, input.videoId);
-  if (!cap.ok) return cap;
-  const channelRead = new DynamoReadModel(deps.doc, deps.channelTable, ChannelReadTableSchema);
-  const chRes = await channelRead.get({ owner: ctx.ownerId, id: input.channelId });
-  if (!chRes.ok) return chRes;
-  if (!chRes.data) return err("NotFound", `Channel "${input.channelId}" not found`);
-  const ch = chRes.data;
-  const script = await getJson<{ hook: string; body: string }>(
-    deps.s3,
-    deps.assetsBucket,
-    workKey(input.channelId, input.videoId, "script.json"),
-  );
-  // Research gives the illustrator the real look of things; a build without it still plans its scenes
-  const researchNotes = await readResearchNotes(deps, input).catch(() => "");
-  const res = await providers.chat.complete({
-    model: setting.model,
-    fallbackModel: setting.fallbackModel,
-    task: "scenes",
-    messages: buildScenesPrompt({
-      scriptJson: JSON.stringify(script),
-      basePrompt: ch.bible?.artStyle?.basePrompt ?? "",
-      visuals: input.visuals,
-      motifs: (ch.bible?.motifs ?? []).map((m) => m.promptSnippet ?? "").filter(Boolean),
-      researchNotes,
-      tone: ch.bible?.tone,
-      audience: ch.bible?.audience,
-    }),
-    json: true,
-    params: setting.params,
-  });
-  const parsed = res.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseScenesResponse(res.data);
-  if (!parsed.ok) return rejectReply(deps, input, "scenes", setting, res, parsed);
-  const rawScenes = parsed.data;
-  await recordStepCost(deps, {
-    channelId: input.channelId,
-    videoId: input.videoId,
-    step: "scenes",
-    key: "scenes",
-    provider: setting.provider,
-    model: setting.model,
-    ...usageUsd(res.usage, "chat"),
-    units: rawScenes.length,
-  });
-
-  return ok({
-    rawScenes,
-    basePrompt: ch.bible?.artStyle?.basePrompt ?? "",
-    negativePrompt: ch.bible?.artStyle?.negativePrompt ?? "",
-  });
 }
 
 // Persist planned scenes.json to S3
@@ -979,6 +861,55 @@ export async function buildSceneAssets(
   return ok({ no: input.no, pending: clip.data.pending });
 }
 
+// YouTube refuses angle brackets
+const stripAngles = (text: string) => text.replace(/[<>]/g, "");
+
+// Seconds a narration stays on screen: its MP3 length in whole frames, as rendered; undefined when it cannot be read
+async function renderedSceneSec(deps: Pick<BuildDeps, "s3" | "assetsBucket">, audioKey: string): Promise<number | undefined> {
+  try {
+    const audio = await deps.s3.send(new GetObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
+    const seconds = mp3DurationSec(await audio.Body!.transformToByteArray());
+    return seconds === undefined ? undefined : Math.ceil(Math.max(1, seconds) * RENDER_FPS) / RENDER_FPS;
+  } catch (error) {
+    const e = error as Error | object | null | undefined;
+    if (!isS3NotFound(e) && !isS3Forbidden(e)) throw error;
+    return undefined;
+  }
+}
+
+// Chapter list of the description; empty when any narration length is unknown, so no time is invented
+async function chapterBlock(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+  titles: string[],
+  scenes: RawScene[],
+): Promise<string> {
+  const names = titles.map((t) => cutText(stripAngles(t).replace(/\s+/g, " ").trim(), MAX_CHAPTER_TITLE_CHARS));
+  if (names.length < 3 || names.some((name) => !name)) return "";
+  const lengths = await Promise.all(
+    scenes.map((s) => renderedSceneSec(deps, sceneAssetKey(input.channelId, input.videoId, s, "tts"))),
+  );
+  if (lengths.includes(undefined)) return "";
+  const chapters = names.map((title, index) => ({
+    title,
+    durationSec: scenes.reduce((sum, s, i) => (s.chapter === index + 1 ? sum + lengths[i]! : sum), 0),
+  }));
+  const stamps = chapterStamps(chapters);
+  return stamps ? `\n\nChapters:\n${stamps}` : "";
+}
+
+// Add the chapter times, cutting the model's text so that the whole fits YouTube's limit
+async function withChapterTimes(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+  description: string,
+  titles: string[],
+  scenes: RawScene[],
+): Promise<string> {
+  const block = await chapterBlock(deps, input, titles, scenes);
+  return `${cutText(stripAngles(description), MAX_DESCRIPTION_CHARS - block.length)}${block}`;
+}
+
 // Step 6: generate YouTube metadata and thumbnail image
 export async function buildFinalize(
   deps: BuildDeps,
@@ -997,12 +928,13 @@ export async function buildFinalize(
   const loaded = await loadChannelAndPitch(deps, input, ctx);
   if (!loaded.ok) return loaded;
   const { channel, pitch } = loaded.data;
-  const script = await getJson<{ hook: string; body: string }>(
+  const script = await getJson<{ hook: string; body: string; chapters?: Array<{ title: string }> }>(
     deps.s3,
     deps.assetsBucket,
     workKey(input.channelId, input.videoId, "script.json"),
   );
   const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, "scenes.json"));
+  const chapterTitles = script.chapters?.map((c) => c.title) ?? [];
   const feedback = await loadReviewFeedback(deps, input, ["metadata", "thumbnail"]);
   const metaRes = await metaProviders.chat.complete({
     model: metaSetting.model,
@@ -1010,10 +942,11 @@ export async function buildFinalize(
     task: "metadata",
     messages: buildMetadataPrompt({
       title: pitch.title ?? "Untitled",
-      scriptSummary: `${`${script.hook} ${script.body}`.slice(0, SCRIPT_SUMMARY_CHARS)}${
-        feedback.length > 0 ? `\nOwner feedback: ${feedback.join(" | ")}` : ""
-      }`,
-      chapters: scenes.map((sc) => sc.overlayText).filter(Boolean),
+      scriptSummary: `${script.hook} ${script.body}`.slice(0, SCRIPT_SUMMARY_CHARS),
+      chapters: chapterTitles,
+      titleRules: channel.bible?.titleRules,
+      thumbnailRules: channel.bible?.thumbnailRules,
+      ownerFeedback: feedback,
     }),
     json: true,
   });
@@ -1034,7 +967,7 @@ export async function buildFinalize(
 
   const pkg: VideoPackage = {
     title: parsed.data.title,
-    description: parsed.data.description,
+    description: await withChapterTimes(deps, input, parsed.data.description, chapterTitles, scenes),
     tags: parsed.data.tags,
     thumbKey,
     thumbText: parsed.data.thumbText,
@@ -1067,42 +1000,52 @@ export async function buildFinalize(
   return ok({ thumbKey });
 }
 
-// Artifacts a resumable step needs before it can run again (scene asset keys derive from scenes.json)
+// Artifacts a resumable step needs before it can run again; those of an older script revision do not count
 export async function buildCheckArtifacts(
-  deps: Pick<BuildDeps, "s3" | "assetsBucket">,
+  deps: Pick<BuildDeps, "s3" | "assetsBucket" | "doc" | "videoTable">,
   input: { channelId: string; videoId: string; step: string },
 ): Promise<LayerResponse<{ present: boolean }>> {
-  const { channelId, videoId } = input;
+  const { channelId, videoId, step } = input;
   const exists = (key: string) => s3ObjectExists(deps.s3, deps.assetsBucket, key);
+  if (step === "research") return ok({ present: true });
+  if (step === "script") return ok({ present: await exists(workKey(channelId, videoId, "research.json")) });
+
+  const read = async <T>(file: WorkFile): Promise<T | null> => {
+    const key = workKey(channelId, videoId, file);
+    return (await exists(key)) ? getJson<T>(deps.s3, deps.assetsBucket, key) : null;
+  };
   const allExist = async (keys: string[]) => {
     for (const key of keys) if (!(await exists(key))) return false;
     return true;
   };
-  const sceneAssetKeys = async (): Promise<string[] | null> => {
-    const scenesKey = workKey(channelId, videoId, "scenes.json");
-    if (!(await exists(scenesKey))) return null;
-    const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, scenesKey);
-    return [scenesKey, ...scenes.flatMap((sc) => [sceneAssetKey(channelId, videoId, sc, sc.visual === "video" ? "video" : "image"), sceneAssetKey(channelId, videoId, sc, "tts")])];
-  };
-  switch (input.step) {
-    case "research":
-      return ok({ present: true });
-    case "script":
-      return ok({ present: await exists(workKey(channelId, videoId, "research.json")) });
-    case "planScenes":
-      return ok({ present: await exists(workKey(channelId, videoId, "script.json")) });
-    case "assets":
-      return ok({ present: await exists(workKey(channelId, videoId, "scenes.json")) });
-    case "finalize": {
-      const keys = await sceneAssetKeys();
-      return ok({ present: keys !== null && (await allExist(keys)) });
+  const rebuilds = await loadRebuildFeedback(deps, input);
+  if (!rebuilds.ok) return rebuilds;
+  const isCurrent = (part: { revision?: number }) => (part.revision ?? 0) === rebuilds.data.length;
+
+  const script = await read<{ hook: string; body: string; revision?: number }>("script.json");
+  if (!script || !isCurrent(script)) return ok({ present: false });
+  if (step === "planScenes") return ok({ present: true });
+
+  const scenes = await read<RawScene[]>("scenes.json");
+  if (!scenes || !scenes.every(isCurrent)) return ok({ present: false });
+  // Scripts saved without a revision come from builds whose scenes could reword the narration
+  const told = scenes.map((sc) => sc.speech).join(" ");
+  if (script.revision !== undefined && !sameWords(told, `${script.hook} ${script.body}`)) return ok({ present: false });
+  if (step === "assets") return ok({ present: true });
+
+  const visualKey = (sc: RawScene) => sceneAssetKey(channelId, videoId, sc, sc.visual === "video" ? "video" : "image");
+  const audioKey = (sc: RawScene) => sceneAssetKey(channelId, videoId, sc, "tts");
+  const assetKeys = scenes.flatMap((sc) => [visualKey(sc), audioKey(sc)]);
+  switch (step) {
+    case "finalize":
+      return ok({ present: await allExist(assetKeys) });
+    case "manifest":
+      return ok({ present: await allExist([...assetKeys, thumbObjectKey(channelId, videoId)]) });
+    case "render": {
+      const manifest = await read<{ scenes: ManifestSceneInput[] }>("manifest.json");
+      const used = manifest?.scenes.flatMap((sc) => [sc.visual === "video" ? sc.clipKey : sc.imageKey, sc.audioKey]);
+      return ok({ present: used?.join() === assetKeys.join() });
     }
-    case "manifest": {
-      const keys = await sceneAssetKeys();
-      return ok({ present: keys !== null && (await allExist([...keys, thumbObjectKey(channelId, videoId)])) });
-    }
-    case "render":
-      return ok({ present: await exists(workKey(channelId, videoId, "manifest.json")) });
     default:
       return ok({ present: false });
   }
@@ -1111,6 +1054,21 @@ export async function buildCheckArtifacts(
 // Assumed OpenRouter speech MP3 bitrate used to estimate clip duration from object size (verified in H6)
 export const MP3_BITRATE_BPS = 128_000;
 const RENDER_JOB_TTL_SECONDS = 24 * 60 * 60;
+
+// Narration length estimated from the MP3 object size; the fallback when the object is absent or empty
+async function narrationDurationSec(deps: Pick<BuildDeps, "s3" | "assetsBucket">, audioKey: string, fallback: number): Promise<number> {
+  try {
+    const head = await deps.s3.send(new HeadObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
+    const bytes = head.ContentLength;
+    if (typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0) {
+      return Math.max(1, Number(((bytes * 8) / MP3_BITRATE_BPS).toFixed(3)));
+    }
+  } catch (error) {
+    const e = error as Error | object | null | undefined;
+    if (!isS3NotFound(e) && !isS3Forbidden(e)) throw error;
+  }
+  return fallback;
+}
 
 // Step 7: load manifest inputs from scenes.json with duration derived from narration MP3 size
 export async function buildLoadManifestInputs(
@@ -1121,17 +1079,7 @@ export async function buildLoadManifestInputs(
   const resolved = await Promise.all(
     scenes.map(async (s): Promise<ManifestSceneInput> => {
       const audioKey = sceneAssetKey(input.channelId, input.videoId, s, "tts");
-      let durationSec = s.estSeconds;
-      try {
-        const head = await deps.s3.send(new HeadObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
-        const bytes = head.ContentLength;
-        if (typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0) {
-          durationSec = Math.max(1, Number(((bytes * 8) / MP3_BITRATE_BPS).toFixed(3)));
-        }
-      } catch (error) {
-        const e = error as Error | object | null | undefined;
-        if (!isS3NotFound(e) && !isS3Forbidden(e)) throw error;
-      }
+      const durationSec = await narrationDurationSec(deps, audioKey, s.estSeconds);
       return {
         no: s.no,
         ...(s.visual === "video"

@@ -12,7 +12,7 @@ import {
   approveVideo,
   markVideoFailed,
   rejectVideo,
-  setQueuedForRetry,
+  setPreparingForRetry,
   addReviewComment,
   markVideoPublished,
 } from "@vf/production/infrastructure/video/write.repository";
@@ -95,9 +95,9 @@ describe("fenced Video transitions (H5 T4)", () => {
     assert.equal(w.sent[0]!.input.ExpressionAttributeValues?.[":to"], "changes_requested");
   });
 
-  it("setQueuedForRetry fences on the old attempt and only from failed or changes_requested", async () => {
-    const w = writer({ status: "queued" });
-    await setQueuedForRetry(w.client, "T", { channelId: "CH", id: "V", executionArn: "a", attempt: 3, expectedAttempt: 2 });
+  it("setPreparingForRetry fences on the old attempt and only from failed or changes_requested", async () => {
+    const w = writer({ status: "preparing" });
+    await setPreparingForRetry(w.client, "T", "arn:stateMachine:b", { channelId: "CH", id: "V", attempt: 3, expectedAttempt: 2 });
     const v = w.sent[0]!.input.ExpressionAttributeValues ?? {};
     assert.equal(v[":att"], 2);
     assert.deepEqual([v[":f0"], v[":f1"]], ["failed", "changes_requested"]);
@@ -116,7 +116,7 @@ describe("fenced Video transitions (H5 T4)", () => {
     assert.deepEqual(calls, ["videoRepo.markFailed"]);
   });
 
-  it("a losing concurrent retry gets Conflict from setQueuedForRetry", async () => {
+  it("a losing concurrent retry gets Conflict from setPreparingForRetry", async () => {
     const invoker: Invoker = {
       async call(_t, op) {
         if (op === "videoRepo.getById") return ok({ id: "V", channelId: "CH", pitchId: "V", status: "failed", attempt: 1 }) as never;

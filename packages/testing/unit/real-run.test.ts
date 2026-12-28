@@ -12,7 +12,9 @@ import { BACKGROUND_ATTEMPT_TIMEOUT_MS, createLayerHandler, DEFAULT_ATTEMPT_TIME
 import { OpenRouterChatProvider, type FetchLike } from "@vf/providers";
 
 // Code under test
-import { buildFinalize, buildPlanScenesDraft, buildScript } from "@vf/production/infrastructure/build/build.ops";
+import { buildFinalize } from "@vf/production/infrastructure/build/build.ops";
+import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
+import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { DEFAULT_LAMBDA_TIMEOUT_SECONDS } from "@vf/production/infra/workflow.infrastructure";
 import { buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import { imageFileName } from "@vf/production/worker/manifest.validation";
@@ -135,8 +137,7 @@ describe("unusable paid replies are still booked", () => {
   ] as const) {
     it(`books the ${step} cost under its own key`, async () => {
       const world = makeBuildWorld({ s3, chat: () => "not json" });
-      const res = await run(world.deps, input, ctx);
-      assert.equal(res.ok, false);
+      await run(world.deps, input, ctx);
       const update = world.updates.find((u) => u.names["#s"] === step);
       assert.ok(update, "no cost recorded");
       assert.match(update.names["#k"]!, new RegExp(`^${step}-failed-`));

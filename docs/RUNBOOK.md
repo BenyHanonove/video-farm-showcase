@@ -17,6 +17,12 @@
    - Any missing or unrecognized `resumeFrom` is routed by `ResumeRouter` to `LoadContext`.
    - `buildGenerateAssets` checks S3 with `HeadObject` before generating each scene image/TTS and skips objects that already exist, recording costs per asset with an idempotent upsert keyed by asset key so retries do not double-charge.
 
+## Video Spend Cap
+
+A build stops with a `Policy` error when the video's recorded spend reaches the cap: $8, or $20 for clips and mixed. An SSM value in `/vf/<stage>/limits/video-max-usd` (or `video-max-usd-clips`) overrides the default, so an older value stays in effect until you change or delete it. The cap counts the video's whole history.
+
+Costs marked `estimated` were not reported by the provider. Voice is estimated at $20 per 1M characters; the warning `OpenRouter speech cost unknown` in the production logs says why the lookup failed.
+
 ## Stuck Render Machine or Queue Backlog
 
 See [docs/RENDER-FLEET.md](RENDER-FLEET.md) for how the single render machine starts and stops, the lease/attempt model, S3 layout, alarms, settings, the kill switch, AMI build steps, and IAM verification (`npm run verify:fleet-iam -- --stage dev`).
