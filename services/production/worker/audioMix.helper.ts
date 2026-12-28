@@ -2,7 +2,8 @@
 import { logger } from "@vf/shared";
 
 // Loudness target, and the level of the music before it is mixed (about 13 LU under the narration)
-const TARGET = "I=-14:TP=-1.5:LRA=11";
+// TP is set 1 dB under the -1.5 dBTP limit, because the resample and AAC encode that follow add peaks
+const TARGET = "I=-14:TP=-2.5:LRA=11";
 const MUSIC_TARGET = "I=-34:TP=-2:LRA=11";
 const MUSIC_FADE_SEC = 3;
 const LOCAL_ONLY = ["-protocol_whitelist", "file"];

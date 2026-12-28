@@ -85,7 +85,7 @@ describe("buildJoinArgs audio", () => {
   it("normalizes in one pass without a measurement and always returns to 48 kHz", () => {
     const { args } = buildJoinArgs(base);
     assert.deepEqual(inputsOf(args), ["/tmp/vf/concat.txt"]);
-    assert.equal(valueOf(args, "-filter_complex"), "[0:a]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]");
+    assert.equal(valueOf(args, "-filter_complex"), "[0:a]loudnorm=I=-14:TP=-2.5:LRA=11,aresample=48000[a]");
     assert.deepEqual(args.filter((_, i) => args[i - 1] === "-map"), ["0:v:0", "[a]"]);
     assert.equal(valueOf(args, "-ar"), "48000");
     assert.equal(valueOf(args, "-b:a"), "192k");
