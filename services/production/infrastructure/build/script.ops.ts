@@ -46,6 +46,8 @@ const PREVIOUS_END_WORDS = 60;
 // A chapter outside these shares of its target length is unusable
 const MIN_CHAPTER_SHARE = 0.6;
 const MAX_CHAPTER_SHARE = 1.4;
+// The asked length stays this far inside the accepted range, because a model only comes near it
+const ASK_MARGIN = 0.1;
 
 type Outline = { promise: string; chapters: Array<{ title: string } & Record<string, JsonValue>> };
 type Chapter = { text: string };
@@ -86,8 +88,14 @@ function parseObject(raw: string): { [key: string]: JsonValue } | null {
 
 const unusable = (what: string) => err("Upstream", `Malformed ${what} response from model`);
 
-// The outline must name its chapters; a real model may miss the planned count by one
-function parseOutline(raw: string, planned: number, mock: boolean): LayerResponse<Outline> {
+// Every text value inside a parsed reply
+function textsOf(value: JsonValue | undefined): string[] {
+  if (typeof value === "string") return [value];
+  return value && typeof value === "object" ? Object.values(value).flatMap(textsOf) : [];
+}
+
+// The outline must name its chapters; a real model may miss the planned count by one and must keep off banned topics
+function parseOutline(raw: string, planned: number, mock: boolean, bannedTopics: string[]): LayerResponse<Outline> {
   const record = parseObject(raw);
   const chapters = record?.chapters;
   if (!record || !Array.isArray(chapters) || chapters.length < 2) return unusable("outline");
@@ -96,6 +104,9 @@ function parseOutline(raw: string, planned: number, mock: boolean): LayerRespons
     (c) => !!c && typeof c === "object" && !Array.isArray(c) && typeof c.title === "string" && c.title.trim() !== "",
   );
   if (!titled) return unusable("outline");
+  // The separator stops a phrase from matching across two values
+  const banned = mock ? undefined : mentionedTopics(textsOf(record).join(" | "), bannedTopics)[0];
+  if (banned) return err("Upstream", `Outline mentions a banned topic "${banned}"`);
   return ok({ promise: typeof record.promise === "string" ? record.promise : "", chapters: chapters as Outline["chapters"] });
 }
 
@@ -133,22 +144,34 @@ function parseReview(raw: string, count: number): LayerResponse<Review> {
   return ok({ weak: kept.sort((a, b) => a.chapter - b.chapter) });
 }
 
-// One model call; an unusable reply is billed here, a usable one by savePart
+// One model call; an unusable reply is billed here, a usable one by savePart.
+// An optional call (editor work) turns a provider failure into an error result instead of failing the build.
 async function askModel<T>(
   run: Run,
   model: Model,
   task: "outline" | "chapter" | "review",
   messages: ChatMessage[],
   parse: (raw: string) => LayerResponse<T>,
+  optional = false,
 ): Promise<LayerResponse<{ value: T; reply: ProviderResult<string> }>> {
-  const reply = await model.providers.chat.complete({
-    model: model.setting.model,
-    fallbackModel: model.setting.fallbackModel,
-    task,
-    messages,
-    json: true,
-    params: model.setting.params,
-  });
+  const sent = await model.providers.chat
+    .complete({
+      model: model.setting.model,
+      fallbackModel: model.setting.fallbackModel,
+      task,
+      messages,
+      json: true,
+      params: model.setting.params,
+    })
+    .then(
+      (reply) => ok(reply),
+      (error: Error) => {
+        if (!optional) throw error;
+        return err("Upstream", error.message);
+      },
+    );
+  if (!sent.ok) return sent;
+  const reply = sent.data;
   const parsed = reply.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parse(reply.data);
   if (!parsed.ok) return rejectReply(run.deps, run.video, "script", model.setting, reply, parsed);
   return ok({ value: parsed.data, reply });
@@ -182,17 +205,7 @@ async function prepareEditor(run: Run, step: ModelStep): Promise<LayerResponse<M
   });
 }
 
-// Editor work is optional: a failed call keeps the draft, saved under the part so it is not paid for again
-async function askOptional<T>(
-  run: Run,
-  model: Model,
-  task: "chapter" | "review",
-  messages: ChatMessage[],
-  parse: (raw: string) => LayerResponse<T>,
-): Promise<LayerResponse<{ value: T; reply: ProviderResult<string> }>> {
-  return askModel(run, model, task, messages, parse).catch((error: Error) => err("Upstream", error.message));
-}
-
+// Editor work that failed keeps the draft, saved under the part so it is not paid for again
 async function skipPart(run: Run, name: string, value: object, reason: string): Promise<void> {
   logger.warn("Script editor skipped; the draft is kept", { videoId: run.video.videoId, part: name, reason });
   await writePart(run, name, { ...value, skipped: reason });
@@ -268,7 +281,7 @@ export async function buildScript(
       feedback,
       ...voice,
     });
-    const res = await askModel(run, writer, "outline", messages, (raw) => parseOutline(raw, plan.chapters, mock));
+    const res = await askModel(run, writer, "outline", messages, (raw) => parseOutline(raw, plan.chapters, mock, bannedTopics));
     if (!res.ok) return res;
     await savePart(run, "outline", res.data.value, writer.setting, res.data.reply);
     return PENDING;
@@ -289,11 +302,19 @@ export async function buildScript(
           bannedTopics,
           opensVideo: index === 1,
         };
+  // The planned length, pulled inside what the rules accept
+  const askedWords = (index: number): number => {
+    const rules = chapterRules(index);
+    if (!rules) return plan.wordsPerChapter;
+    const low = Math.ceil(rules.minWords * (1 + ASK_MARGIN));
+    const high = Math.floor(rules.maxWords * (1 - ASK_MARGIN));
+    return Math.min(Math.max(plan.wordsPerChapter, low), high);
+  };
   const chapterMessages = async (index: number, previous: string, extra: { editorNotes?: string; draft?: string } = {}) =>
     buildChapterPrompt({
       outlineJson,
       index,
-      words: plan.wordsPerChapter,
+      words: askedWords(index),
       previousEnd: lastWords(previous),
       researchJson: await readResearchNotes(deps, input),
       bannedTopics,
@@ -335,7 +356,7 @@ export async function buildScript(
       researchJson: await readResearchNotes(deps, input),
       bannedTopics,
     });
-    const res = await askOptional(run, editor.data, "review", messages, (raw) => parseReview(raw, count));
+    const res = await askModel(run, editor.data, "review", messages, (raw) => parseReview(raw, count), true);
     if (res.ok) await savePart(run, "review", res.data.value, editor.data.setting, res.data.reply);
     else await skipPart(run, "review", { weak: [] }, res.error.message);
     return PENDING;
@@ -354,7 +375,7 @@ export async function buildScript(
     const cap = await capCheck();
     if (!cap.ok) return cap;
     const messages = await chapterMessages(chapter, texts[chapter - 2] ?? "", { editorNotes: notes, draft });
-    const res = await askOptional(run, writer, "chapter", messages, (raw) => parseChapter(raw, chapterRules(chapter)));
+    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, chapterRules(chapter)), true);
     if (res.ok) await savePart(run, name, res.data.value, writer.setting, res.data.reply);
     else await skipPart(run, name, { text: draft }, res.error.message);
     return PENDING;

@@ -129,10 +129,18 @@ export function countWords(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
-// Banned topics the text mentions, ignoring case
+// A letter, digit or combining mark of any language: what may not touch a whole word
+const WORD_CHAR = "[\\p{L}\\p{M}\\p{N}_]";
+
+// The topic as whole words, its last one possibly plural
+function topicPattern(topic: string): RegExp {
+  const words = topic.split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
+  return new RegExp(`(?<!${WORD_CHAR})${words.join("\\s+")}(?:s|es)?(?!${WORD_CHAR})`, "iu");
+}
+
+// Banned topics the text mentions as whole words or phrases, ignoring case
 export function mentionedTopics(text: string, bannedTopics: string[]): string[] {
-  const lower = text.toLowerCase();
-  return bannedTopics.filter((banned) => banned.trim() && lower.includes(banned.toLowerCase().trim()));
+  return bannedTopics.filter((banned) => banned.trim() && topicPattern(banned.trim()).test(text));
 }
 
 // Validate script hook length, word range, and banned topics

@@ -7,7 +7,7 @@ import { resetCostCapCache } from "@vf/production/infrastructure/build/build.ops
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { buildStateMachineDefinition } from "@vf/production/infra/workflow.infrastructure";
 import { stepScript } from "@vf/production/application/steps/script.step";
-import { validateScript } from "@vf/production/domain/video.domain";
+import { mentionedTopics, validateScript } from "@vf/production/domain/video.domain";
 import { ok, type Invoker, type RequestContext } from "@vf/shared";
 
 // Shared fixtures
@@ -311,6 +311,76 @@ describe("each written piece is checked so the finished script passes validation
         costKeys(w).filter((k) => k.includes("rewrite")),
         rewritten.map((no) => `script-r0-rewrite-${no}`),
       );
+    });
+  }
+});
+
+describe("asked length, editor failures and banned words", () => {
+  beforeEach(() => resetCostCapCache());
+
+  // Fewer minutes than the planned two chapters can hold, but the outline has three
+  for (const minutes of [2, 3]) {
+    it(`asks a length inside the accepted range for ${minutes}-${minutes} minutes and three chapters`, async () => {
+      const length = { minMinutes: minutes, maxMinutes: minutes };
+      // A writer that does exactly as asked
+      const w = world({
+        bible: { ...bible, length },
+        chat: (task, messages) => {
+          if (task === "outline") return JSON.stringify({ chapters: [{ title: "a" }, { title: "b" }, { title: "c" }] });
+          if (task === "review") return JSON.stringify({ weak: [] });
+          return JSON.stringify({ text: words(Number(/about (\d+) words/.exec(messages[1]!.content)?.[1])) });
+        },
+      });
+      useRealSetting(w);
+      assertPasses(await writeScript(w.deps, ctx));
+    });
+  }
+
+  it("does not treat a failure to book an unusable editor reply as an editor failure", async () => {
+    const w = world({ chat: replies("not json") });
+    const send = w.deps.doc.send.bind(w.deps.doc) as (cmd: object) => Promise<object>;
+    w.deps.doc = {
+      send: async (cmd: object) => {
+        const names = (cmd as { input?: { ExpressionAttributeNames?: Record<string, string> } }).input?.ExpressionAttributeNames;
+        if (names?.["#k"]?.includes("failed")) throw new Error("table unavailable");
+        return send(cmd);
+      },
+    } as never;
+    await assert.rejects(writeScript(w.deps, ctx), /table unavailable/);
+    assert.equal(w.s3Objects.has(`${WORK}/draft-r0/review.json`), false);
+  });
+
+  for (const [topic, text, found] of [
+    ["war", "He walked toward the warden.", false],
+    ["war", "The War began.", true],
+    ["war", "Two wars, one cause.", true],
+    ["box", "Three boxes arrived.", true],
+    ["civil war", "A civil\nwar followed.", true],
+    ["civil war", "An uncivil war of words.", false],
+    ["c++", "They wrote it in C++.", true],
+    ["a.i", "The axi was late.", false],
+    ["מלחמה", "פרצה מלחמה.", true],
+    ["מלח", "פרצה מלחמה.", false],
+    ["война", "Началась Война!", true],
+    ["été", "Un étéà part.", false],
+  ] as const) {
+    it(`${found ? "finds" : "does not find"} "${topic}" in "${text}"`, () => {
+      assert.deepEqual(mentionedTopics(text, [topic]), found ? [topic] : []);
+    });
+  }
+
+  for (const [name, outline] of [
+    ["a title", { chapters: [{ title: "Gore" }, { title: "b" }] }],
+    ["a fact", { chapters: [{ title: "a", facts: ["The gore was described."] }, { title: "b" }] }],
+  ] as const) {
+    it(`rejects and bills an outline that mentions a banned topic in ${name}`, async () => {
+      const w = world({ chat: () => JSON.stringify(outline) });
+      useRealSetting(w);
+      const res = await buildScript(w.deps, input, ctx);
+      assert.ok(!res.ok);
+      assert.match(res.error.message, /banned topic "gore"/);
+      assert.equal(w.s3Objects.has(`${WORK}/draft-r0/outline.json`), false);
+      assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 1);
     });
   }
 });
