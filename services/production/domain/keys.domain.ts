@@ -29,6 +29,11 @@ export function thumbKey(channelId: string, videoId: string): string {
   return `videos/${channelId}/${videoId}/thumb.png`;
 }
 
+// Key of a thumbnail drawn from the chat; the one it replaces stays for undo
+export function chatThumbKey(channelId: string, videoId: string, pictureId: string): string {
+  return `videos/${channelId}/${videoId}/thumb-${pictureId}.png`;
+}
+
 // Kept final render key
 export function finalVideoKey(channelId: string, videoId: string): string {
   return `videos/${channelId}/${videoId}/render/final.mp4`;

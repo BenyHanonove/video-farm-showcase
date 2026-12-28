@@ -334,6 +334,22 @@ export async function recordStepCost(
   }
 }
 
+// Key for a new purchase: an entry of an earlier one, whose file expired or was replaced, must stay in the total
+async function newCostKey(deps: BuildDeps, input: { channelId: string; videoId: string }, key: string): Promise<string> {
+  const res = await deps.doc.send(
+    new GetCommand({
+      TableName: deps.videoTable,
+      Key: { channelId: input.channelId, id: input.videoId },
+      ProjectionExpression: "#c",
+      ExpressionAttributeNames: { "#c": "costs" },
+      ConsistentRead: true,
+    }),
+  );
+  // Numbered, not timed: a repeated submit of the same purchase must get the same key
+  const booked = Object.keys((res.Item?.costs ?? {}) as object).filter((name) => name.startsWith(key));
+  return booked.includes(key) ? `${key}-${booked.length}` : key;
+}
+
 // A paid reply that cannot be used is still booked, under its own key so a retry does not overwrite it
 export async function rejectReply(
   deps: BuildDeps,
@@ -781,6 +797,8 @@ interface ClipJob {
   jobId?: string;
   submittedAt: number;
   failures: number;
+  // Cost entry of this job (absent on older jobs: the clip key)
+  costKey?: string;
   // Attempt that is waiting for the job, and since when (absent: since the submit)
   attempt?: number;
   waitFrom?: number;
@@ -807,13 +825,15 @@ async function ensureClip(
     if (!cap.ok) return cap;
     const audioKey = sceneAssetKey(input.channelId, input.videoId, scene, "tts");
     const audio = await deps.s3.send(new GetObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
+    const costKey = await newCostKey(deps, input, clipKey);
     const { jobId } = await provider.submit({
       model: setting.model,
       prompt: scene.visualPrompt,
       minSeconds: mp3DurationSec(await audio.Body!.transformToByteArray()) ?? scene.estSeconds,
-      requestKey: `${clipKey}#${job.failures}`,
+      // The provider answers a known key with its old job, so a second purchase needs a new one
+      requestKey: `${costKey}#${job.failures}`,
     });
-    await putJson(deps.s3, deps.assetsBucket, jobKey, { failures: job.failures, jobId, submittedAt: Date.now(), attempt: input.attempt });
+    await putJson(deps.s3, deps.assetsBucket, jobKey, { failures: job.failures, jobId, costKey, submittedAt: Date.now(), attempt: input.attempt });
     return ok({ pending: true });
   }
 
@@ -842,7 +862,7 @@ async function ensureClip(
       channelId: input.channelId,
       videoId: input.videoId,
       step: "clip",
-      key: failed ? `${clipKey}-failed-${job.failures}` : clipKey,
+      key: failed ? `${clipKey}-failed-${job.submittedAt}` : job.costKey ?? clipKey,
       failed,
       provider: setting.provider,
       model: setting.model,
@@ -902,7 +922,7 @@ export async function buildSceneAssets(
       channelId: input.channelId,
       videoId: input.videoId,
       step: "image",
-      key: imgKey,
+      key: await newCostKey(deps, input, imgKey),
       provider: visualSetting.provider,
       model: visualSetting.model,
       ...usageUsd(img.usage, "image"),
@@ -925,7 +945,7 @@ export async function buildSceneAssets(
       channelId: input.channelId,
       videoId: input.videoId,
       step: "voice",
-      key: audioKey,
+      key: await newCostKey(deps, input, audioKey),
       provider: voiceSetting.provider,
       model: voiceSetting.model,
       ...usageUsd(audio.usage, "speech"),
@@ -1017,12 +1037,53 @@ async function approvedPicture(
   }
 }
 
+// The chapter list as withChapterTimes writes it
+const CHAPTER_BLOCK = /\n\nChapters:\n(\d+:\d{2} [^\n]*(?:\n\d+:\d{2} [^\n]*)*)/;
+
+// A rerender keeps the package the owner reviewed; only the chapter times follow the new narration. Undefined when a new one is due
+async function keepPackage(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<LayerResponse<string | undefined>> {
+  const key = { channelId: input.channelId, id: input.videoId };
+  const video = await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get(key);
+  if (!video.ok) return video;
+  const pkg = video.data?.package;
+  if (!pkg || video.data?.rerenderRevision !== scriptRevision(video.data?.reviewComments ?? [])) return ok(undefined);
+
+  const block = pkg.description.match(CHAPTER_BLOCK);
+  if (!block) return ok(pkg.thumbKey);
+  const read = <T>(file: WorkFile) => getJson<T>(deps.s3, deps.assetsBucket, workKey(input.channelId, input.videoId, file));
+  const script = await read<{ chapters?: Array<{ title: string }> }>("script.json");
+  const titles = script.chapters?.map((c) => c.title) ?? [];
+  // The owner may have renamed the chapters in the description
+  const shown = block[1]!.split("\n").map((line) => line.replace(/^\S+ /, ""));
+  const renewed = await chapterBlock(deps, input, shown.length === titles.length ? shown : titles, await read<RawScene[]>("scenes.json"));
+  const description = pkg.description.replace(CHAPTER_BLOCK, () => renewed).slice(0, MAX_DESCRIPTION_CHARS);
+  if (description === pkg.description) return ok(pkg.thumbKey);
+  const updated = await new DynamoWriteModel(deps.doc, deps.videoTable, VideoTableSchema).update(key, {
+    UpdateExpression: "SET #pkg.description = :d",
+    ExpressionAttributeNames: { "#pkg": "package" },
+    ExpressionAttributeValues: { ":d": description },
+  });
+  return updated.ok ? ok(pkg.thumbKey) : updated;
+}
+
 // Step 6: generate YouTube metadata, and the thumbnail unless the pitch picture is used
 export async function buildFinalize(
   deps: BuildDeps,
-  input: { channelId: string; videoId: string },
+  // `revise`: the owner's comment asks for a new package
+  input: { channelId: string; videoId: string; revise?: boolean },
   ctx: RequestContext,
 ): Promise<LayerResponse<{ thumbKey: string }>> {
+  if (!input.revise) {
+    const kept = await keepPackage(deps, input);
+    if (!kept.ok) return kept;
+    if (kept.data) return ok({ thumbKey: kept.data });
+  }
+  const current = input.revise
+    ? await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get({ channelId: input.channelId, id: input.videoId })
+    : ok(null);
+  if (!current.ok) return current;
+  // Only a repeated revision job meets a chat thumbnail being drawn; it must not pay
+  if (current.data?.thumbRun) return err("Conflict", "A new thumbnail is still being drawn");
   const metaPrep = await prepareStep(deps, input.channelId, "metadata");
   if (!metaPrep.ok) return metaPrep;
   const { setting: metaSetting, providers: metaProviders } = metaPrep.data;
@@ -1082,7 +1143,10 @@ export async function buildFinalize(
   const thumbKey = thumbObjectKey(input.channelId, input.videoId);
   await deps.s3.send(new PutObjectCommand({ Bucket: deps.assetsBucket, Key: thumbKey, Body: image, ContentType: imageContentType(image) }));
 
+  // A revision changes no frame, so the rendered file stays on the package
+  const videoKey = current.data?.package?.videoKey;
   const pkg: VideoPackage = {
+    ...(videoKey ? { videoKey } : {}),
     title: parsed.data.title,
     description: await withChapterTimes(deps, input, parsed.data.description, chapterTitles, scenes),
     tags: parsed.data.tags,
@@ -1096,7 +1160,7 @@ export async function buildFinalize(
     channelId: input.channelId,
     videoId: input.videoId,
     step: "finalize",
-    key: "finalize",
+    key: await newCostKey(deps, input, "finalize"),
     provider: metaSetting.provider,
     model: metaSetting.model,
     usd: metaUsage.usd + thumbUsage.usd,
@@ -1156,8 +1220,12 @@ export async function buildCheckArtifacts(
   switch (step) {
     case "finalize":
       return ok({ present: await allExist(assetKeys) });
-    case "manifest":
-      return ok({ present: await allExist([...assetKeys, thumbObjectKey(channelId, videoId)]) });
+    case "manifest": {
+      const video = await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get({ channelId, id: videoId });
+      if (!video.ok) return video;
+      const thumb = video.data?.package?.thumbKey ?? thumbObjectKey(channelId, videoId);
+      return ok({ present: await allExist([...assetKeys, thumb]) });
+    }
     case "render": {
       const manifest = await read<{ scenes: ManifestSceneInput[] }>("manifest.json");
       const used = manifest?.scenes.flatMap((sc) => [sc.visual === "video" ? sc.clipKey : sc.imageKey, sc.audioKey]);

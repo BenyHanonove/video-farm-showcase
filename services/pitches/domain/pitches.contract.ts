@@ -3,7 +3,9 @@ import { z } from "zod";
 
 // Shared DTO primitives and DynamoDB table schema helper
 import {
+  ChatMessageDtoSchema,
   ChatMessageRecordSchema,
+  ChatTurnLockSchema,
   defineDynamoTable,
   LastEditorSchema,
   ResearchFactSchema,
@@ -210,6 +212,7 @@ export const PitchRecordSchema = PitchDtoSchema.omit({ conceptThumbUrl: true })
     owner: z.string().min(1),
     statusCreatedAt: z.string().min(1),
     rejectReason: z.string().optional(),
+    chatTurn: ChatTurnLockSchema.optional(),
     lastEditor: LastEditorSchema,
   })
   .strict();
@@ -246,6 +249,9 @@ export const PitchChatTableSchema = defineDynamoTable({
     id: key.id,
   }),
 });
+
+// Outbound result of applying or undoing a chat proposal
+export const PitchChatChangeDtoSchema = z.object({ message: ChatMessageDtoSchema, pitch: PitchDtoSchema }).strict();
 
 export type GeneratePitchesRequest = z.infer<typeof GeneratePitchesRequestSchema>;
 export type CommentPitchRequest = z.infer<typeof CommentPitchRequestSchema>;

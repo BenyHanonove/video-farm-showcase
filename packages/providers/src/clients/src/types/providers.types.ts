@@ -54,7 +54,8 @@ export type ChatTask =
   | "chapter"
   | "review"
   | "scenes"
-  | "metadata";
+  | "metadata"
+  | "chat";
 
 // Provider adapter interfaces (no AWS imports anywhere in packages/providers)
 export interface ChatRequest {

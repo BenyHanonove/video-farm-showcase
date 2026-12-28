@@ -3,6 +3,7 @@ import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
 } from "@vf/providers/prompts/src/bible.prompt";
+import { buildChatPrompt } from "@vf/providers/prompts/src/chat.prompt";
 import {
   buildChapterPrompt,
   buildOutlinePrompt,
@@ -23,6 +24,7 @@ export {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
   buildChapterPrompt,
+  buildChatPrompt,
   buildMetadataPrompt,
   buildOutlinePrompt,
   buildPitchPrompt,

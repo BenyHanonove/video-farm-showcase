@@ -3,7 +3,10 @@ import { z } from "zod";
 
 // Shared DTO primitives and DynamoDB table schema helper
 import {
+  ChatMessageDtoSchema,
   ChatMessageRecordSchema,
+  ChatRequestSchema,
+  ChatTurnLockSchema,
   defineDynamoTable,
   LastEditorSchema,
   TimestampSchema,
@@ -72,6 +75,8 @@ export const VideoPackageSchema = z
     tags: z.array(z.string()),
     thumbKey: z.string(),
     thumbText: z.string(),
+    // Owner's note the current picture was drawn from in the chat
+    thumbNote: z.string().optional(),
     videoKey: z.string().optional(),
   })
   .strict();
@@ -174,6 +179,16 @@ export const RewriteScriptRequestSchema = z
   })
   .strict();
 
+// The timestamp of the video the owner saw when confirming a paid rerender
+export const RerenderVideoRequestSchema = z.object({ timestamp: TimestampSchema }).strict();
+
+// A chat message says what it is about
+export const VideoChatTargetSchema = z.enum(["script", "thumbnail", "video"]);
+export const VideoChatRequestSchema = ChatRequestSchema.extend({ target: VideoChatTargetSchema }).strict();
+
+// Outbound result of applying or undoing a chat proposal; `pending` while a new thumbnail is drawn in a job
+export const VideoChatChangeDtoSchema = z.object({ message: ChatMessageDtoSchema, pending: z.boolean() }).strict();
+
 // Outbound script; `picture` is the editable text inside `visualPrompt` and is absent on older builds
 export const ScriptDtoSchema = z
   .object({
@@ -225,6 +240,7 @@ export const VideoDtoSchema = z
     reviewComments: z.array(ReviewCommentSchema),
     youtubeVideoId: z.string().optional(),
     failure: VideoFailureSchema.optional(),
+    needsRender: z.boolean().optional(),
     createdAt: TimestampSchema,
     timestamp: TimestampSchema,
   })
@@ -256,6 +272,17 @@ export const VideoRecordSchema = z
     driveUpload: DriveUploadSchema.optional(),
     // Script revision that may use paid assets: the owner approved it, or its build needed no approval
     approvedRevision: z.number().int().nonnegative().optional(),
+    // The script changed after the last render
+    needsRender: z.boolean().optional(),
+    // Script revision of the last rerender: its builds keep the existing package
+    rerenderRevision: z.number().int().nonnegative().optional(),
+    // Build attempt of the last rerender
+    rerenderAttempt: z.number().int().positive().optional(),
+    // Lock of the chat thumbnail being drawn, kept until the video is back in review
+    thumbRun: ChatTurnLockSchema.optional(),
+    // Pictures replaced from the chat, newest last, for undo
+    thumbHistory: z.array(z.object({ thumbKey: z.string(), thumbNote: z.string().optional() }).strict()).optional(),
+    chatTurn: ChatTurnLockSchema.optional(),
     // Epoch milliseconds until which one archive run owns the upload
     driveLeaseUntil: z.number().int().positive().optional(),
     reviewComments: z.array(ReviewCommentSchema).default([]),
@@ -351,6 +378,9 @@ export type RetryVideoRequest = z.infer<typeof RetryVideoRequestSchema>;
 export type ChangesRequest = z.infer<typeof ChangesRequestSchema>;
 export type ApproveRejectVideoRequest = z.infer<typeof ApproveRejectVideoRequestSchema>;
 export type MarkPublishedRequest = z.infer<typeof MarkPublishedRequestSchema>;
+export type VideoChatTarget = z.infer<typeof VideoChatTargetSchema>;
+export type VideoChatRequest = z.infer<typeof VideoChatRequestSchema>;
+export type VideoChatChangeDto = z.infer<typeof VideoChatChangeDtoSchema>;
 export type SceneEdit = z.infer<typeof SceneEditSchema>;
 export type SaveScriptRequest = z.infer<typeof SaveScriptRequestSchema>;
 export type ScriptDto = z.infer<typeof ScriptDtoSchema>;

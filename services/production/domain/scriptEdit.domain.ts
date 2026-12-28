@@ -5,7 +5,7 @@ import { err, ok, type LayerResponse, type Visuals } from "@vf/shared";
 import type { SceneEdit } from "@vf/production/domain/production.contract";
 import { splitHook, WORDS_PER_SECOND } from "@vf/production/domain/narration.domain";
 import { limitPauses } from "@vf/production/domain/sound.domain";
-import { countWords, planScenes, type RawScene } from "@vf/production/domain/video.domain";
+import { countWords, planScenes, replacePicture, type RawScene } from "@vf/production/domain/video.domain";
 
 // Most narration words the owner may give one scene
 export const MAX_EDITED_WORDS = 60;
@@ -31,6 +31,10 @@ export function applyScriptEdit(input: {
   basePrompt: string;
   negativePrompt: string;
   maxSecondsPerImage?: number;
+  // The pictures are paid for: every scene keeps the art style it was made with
+  rendered?: boolean;
+  // Undo puts back what the planner wrote, which may be longer than an edit may be
+  restoring?: boolean;
 }): LayerResponse<{ script: SavedScript; scenes: RawScene[] }> {
   const { script, edits } = input;
   if (input.scenes.some((scene) => scene.picture === undefined)) {
@@ -55,7 +59,7 @@ export function applyScriptEdit(input: {
     const words = countWords(speech);
     if (!words) return err("Validation", `${at} has no narration`);
     const changed = speech !== known?.speech;
-    if (changed && words > MAX_EDITED_WORDS) return err("Validation", `${at} has ${words} words; the most is ${MAX_EDITED_WORDS}`);
+    if (changed && !input.restoring && words > MAX_EDITED_WORDS) return err("Validation", `${at} has ${words} words; the most is ${MAX_EDITED_WORDS}`);
     const picture = edit.picture?.trim() || known?.picture;
     if (!picture) return err("Validation", `${at} needs a picture description`);
     chapter = known?.chapter ?? chapter;
@@ -82,12 +86,16 @@ export function applyScriptEdit(input: {
     ...(maxSecondsPerImage ? { maxSecondsPerImage } : {}),
   });
   if (!planned.ok) return planned;
+  const scenes = planned.data.map((scene, index) => {
+    const known = saved.get(edits[index]?.no ?? 0);
+    return input.rendered && known ? { ...scene, visualPrompt: replacePicture(known, scene.picture ?? "") } : scene;
+  });
   const chapters = script.chapters && chapterNos.map((no, index) => ({
     title: script.chapters?.[no - 1]?.title ?? "",
-    text: spokenText(planned.data.filter((scene) => scene.chapter === index + 1)),
+    text: spokenText(scenes.filter((scene) => scene.chapter === index + 1)),
   }));
   return ok({
-    script: { ...script, ...splitHook(spokenText(planned.data)), ...(chapters ? { chapters } : {}), edited: true },
-    scenes: planned.data,
+    script: { ...script, ...splitHook(spokenText(scenes)), ...(chapters ? { chapters } : {}), edited: true },
+    scenes,
   });
 }

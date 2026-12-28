@@ -313,6 +313,14 @@ describe("Drive archive contents", () => {
     );
   });
 
+  it("uploads the thumbnail the package points at", async () => {
+    const chatThumb = `videos/${CHANNEL}/${VIDEO}/thumb-01J00000000000000000000009.png`;
+    const w = makeWorld({ objects: { [FINAL_KEY]: "final", [THUMB_KEY]: "old", [chatThumb]: "a new one" } });
+    w.row.package = { title: "t", description: "d", tags: [], thumbKey: chatThumb, thumbText: "" };
+    assert.equal((await w.run()).ok, true);
+    assert.equal(w.files.find((f) => f.name === "thumb.png")?.size, "a new one".length);
+  });
+
   it("archives the kept files when all of work/ has expired", async () => {
     const w = makeWorld({ objects: { [FINAL_KEY]: "final", [THUMB_KEY]: "thumb" } });
     assert.equal((await w.run()).ok, true);

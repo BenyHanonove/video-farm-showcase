@@ -29,6 +29,8 @@ export async function approveVideoCommand(
     return err("Conflict", `Video must be awaiting_approval to approve (status is "${video.status}")`);
   }
 
+  if (video.needsRender) return err("Conflict", "The script changed after the last render; render it again or undo the change");
+
   // A video that was never really rendered can never be approved
   const verified = await invoker.call("infrastructure", "build.verifyRender", {
     channelId: video.channelId,

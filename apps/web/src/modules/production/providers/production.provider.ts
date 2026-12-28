@@ -71,6 +71,10 @@ class ProductionProvider extends BaseProvider {
     return this.safeCall(productionRepository.rewriteScript(id, comment, timestamp), StatusCodes.ACCEPTED)
   }
 
+  rerender(id: string, timestamp: number): Promise<IProviderResult<IBuildStarted | null>> {
+    return this.safeCall(productionRepository.rerender(id, timestamp), StatusCodes.ACCEPTED)
+  }
+
   getCosts(params?: { channelId?: string; from?: number; to?: number }): Promise<IProviderResult<ICostsSummary>> {
     return this.safeCall(productionRepository.getCosts(params), StatusCodes.OK)
   }

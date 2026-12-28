@@ -26,6 +26,7 @@ const ALLOWED_JOB_OPS: ReadonlySet<string> = new Set([
   "pitches.job.generate",
   "pitches.job.revise",
   "pitches.job.thumbnail",
+  "pitches.job.chat",
 ]);
 
 const httpRouter = createHttpRouter({

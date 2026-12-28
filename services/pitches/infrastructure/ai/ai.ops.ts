@@ -5,9 +5,10 @@ import { PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { GetParameterCommand, type SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared helpers, provider factory, stage policy, and prompt templates
-import { ConfigError, DomainException, err, newId, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import { ConfigError, DomainException, err, newId, ok, parseChatTurn, parseModelJson, type ChatMessageDto, type ChatTurn, type JsonValue, type LayerResponse, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
 import {
   assertProviderAllowed,
+  buildChatPrompt,
   buildPitchPrompt,
   buildPitchRevisionPrompt, buildThumbnailPrompt,
   createProviders,
@@ -260,6 +261,32 @@ export async function aiRevisePitch(
     },
     "revised pitch",
   );
+}
+
+// Answer the last chat message about a pitch with one model call
+export async function aiChatPitch(
+  input: {
+    state: string;
+    background?: string;
+    fields: Array<{ name: string; description: string }>;
+    messages: ChatMessageDto[];
+    setting: ModelStepConfig;
+  },
+  resolveKey: ProviderKeyResolver,
+  factory: ProviderFactory = createProviders,
+): Promise<LayerResponse<ChatTurn>> {
+  const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
+  if (!loaded.ok) return loaded;
+  const { state, background, fields, messages, setting } = input;
+  const res = await loaded.data.chat.complete({
+    model: setting.model,
+    fallbackModel: setting.fallbackModel,
+    task: "chat",
+    messages: buildChatPrompt({ subject: "video pitch", state, background, fields, messages }),
+    json: true,
+    params: setting.params,
+  });
+  return res.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseChatTurn(res.data);
 }
 
 // Render a concept thumbnail under pitches/<channelId>/<pitchId>/: concept-r<n>.png for a revision, else a new key each time

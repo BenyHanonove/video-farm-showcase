@@ -7,6 +7,10 @@ import { pitchGetRoute } from "@vf/pitches/api/routes/src/pitch.get";
 import { pitchDeleteRoute } from "@vf/pitches/api/routes/src/pitch.delete";
 import { pitchPatchRoute } from "@vf/pitches/api/routes/src/pitch.patch";
 import { pitchApprovePostRoute } from "@vf/pitches/api/routes/src/pitchApprove.post";
+import { pitchChatGetRoute } from "@vf/pitches/api/routes/src/pitchChat.get";
+import { pitchChatPostRoute } from "@vf/pitches/api/routes/src/pitchChat.post";
+import { pitchChatApplyPostRoute } from "@vf/pitches/api/routes/src/pitchChatApply.post";
+import { pitchChatUndoPostRoute } from "@vf/pitches/api/routes/src/pitchChatUndo.post";
 import { pitchCommentPostRoute } from "@vf/pitches/api/routes/src/pitchComment.post";
 import { pitchesGetRoute } from "@vf/pitches/api/routes/src/pitches.get";
 import { pitchesPostRoute } from "@vf/pitches/api/routes/src/pitches.post";
@@ -22,6 +26,10 @@ export const pitchesRoutes: readonly RouteDefinition[] = [
   pitchesPostRoute,
   pitchesGetRoute,
   pitchesBatchPostRoute,
+  pitchChatGetRoute,
+  pitchChatPostRoute,
+  pitchChatApplyPostRoute,
+  pitchChatUndoPostRoute,
   pitchCommentPostRoute,
   pitchThumbnailPostRoute,
   pitchApprovePostRoute,

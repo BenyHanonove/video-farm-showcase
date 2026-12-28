@@ -5,11 +5,13 @@ import { ChannelsStore } from '@channels/composables/channels.store'
 import { ProductionStore } from '@production/composables/production.store'
 import {
   ACTIVE_VIDEO_STATUSES,
+  ARCHIVABLE_VIDEO_STATUSES,
   VIDEO_STATUSES,
   type IVideo,
   type VideoStatus,
 } from '@production/types/IProduction.types'
 import VideoArchiveButton from '@production/components/VideoArchiveButton.vue'
+import VideoChatDialog from '@production/components/VideoChatDialog.vue'
 import VideoReviewDialog from '@production/components/VideoReviewDialog.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
 import { formatDateTime, formatDuration, formatUsd } from '@shared/utils/formatters.util'
@@ -21,6 +23,17 @@ const productionStore = ProductionStore()
 const selectedChannelId = ref<string | undefined>(undefined)
 const selectedStatus = ref<'all' | VideoStatus>('all')
 const reviewDialog = ref(false)
+
+const chatDialog = ref(false)
+const chatVideo = ref<IVideo | null>(null)
+
+// The API discusses a video once there is a rendered file
+const canChat = (video: IVideo) => Boolean(video.package?.videoKey) && ARCHIVABLE_VIDEO_STATUSES.has(video.status)
+const openChat = (video: IVideo) => {
+  productionStore.selectedVideo = video
+  chatVideo.value = video
+  chatDialog.value = true
+}
 
 const awaitingCount = computed(
   () => productionStore.videos.filter((v) => v.status === 'awaiting_approval').length,
@@ -191,6 +204,7 @@ onMounted(() => {
 
           <template #append>
             <div class="d-flex align-center ga-3">
+              <v-chip v-if="video.needsRender && video.status === 'awaiting_approval'" size="small" color="warning" variant="tonal">Needs rerender</v-chip>
               <StatusChip :status="video.status" />
               <v-btn
                 v-if="video.status === 'awaiting_script_approval'"
@@ -201,6 +215,15 @@ onMounted(() => {
                 @click.stop="router.push({ name: 'video-script', params: { id: video.id } })"
               >
                 Review script
+              </v-btn>
+              <v-btn
+                v-if="canChat(video)"
+                size="small"
+                variant="text"
+                prepend-icon="mdi-chat-outline"
+                @click.stop="openChat(video)"
+              >
+                Chat
               </v-btn>
               <VideoArchiveButton :video="video" />
               <v-btn size="small" variant="text" color="primary" append-icon="mdi-arrow-right" @click.stop="openReview(video)">
@@ -221,4 +244,5 @@ onMounted(() => {
   </v-card>
 
   <VideoReviewDialog v-model="reviewDialog" :video="productionStore.selectedVideo" />
+  <VideoChatDialog v-model="chatDialog" :video="chatVideo" />
 </template>

@@ -72,7 +72,7 @@ export default $config({
     const pitchTableArn = await param(`/vf/${stage}/pitches/tables/pitch/arn`);
     const alertsTopicArn = await param(`/vf/${stage}/alerts/topic-arn`);
 
-    const { videoTable } = createProductionTables(stage, isLive);
+    const { videoTable, videoChatTable } = createProductionTables(stage, isLive);
     const stateMachineArn = buildStateMachineArn(
       region,
       accountId,
@@ -89,6 +89,7 @@ export default $config({
     const { apiFn } = createProductionLayers(
       stage,
       videoTable,
+      videoChatTable,
       {
         channelTableName,
         channelTableArn,
@@ -115,11 +116,16 @@ export default $config({
       memory: "256 MB",
       environment: {
         VIDEO_TABLE_NAME: videoTable.name,
+        VIDEO_CHAT_TABLE_NAME: videoChatTable.name,
       },
       permissions: [
         {
           actions: ["dynamodb:Scan", "dynamodb:Query", "dynamodb:UpdateItem"],
           resources: [videoTable.arn],
+        },
+        {
+          actions: ["dynamodb:PutItem"],
+          resources: [videoChatTable.arn],
         },
         {
           actions: ["states:DescribeExecution"],

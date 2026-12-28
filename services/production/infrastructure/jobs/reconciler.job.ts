@@ -9,8 +9,12 @@ import { loadConfig, logger, type JsonObject } from "@vf/shared";
 // Domain video record type
 import type { VideoRecord } from "@vf/production/domain/video.domain";
 
-// Repository helpers for conditional failed transitions
+// How long a chat thumbnail run may work
+import { THUMB_RUN_MS } from "@vf/production/domain/videoChat.domain";
+
+// Repository helpers for conditional transitions
 import { markQueuedFailed, markVideoFailed } from "@vf/production/infrastructure/video/write.repository";
+import { expireThumbnail } from "@vf/production/infrastructure/videoChat/write.repository";
 
 export const DEFAULT_STRANDED_MS = 10 * 60 * 1000;
 // The workflow times out after 10 h, so an active video older than 11 h is stuck whatever its execution says
@@ -37,14 +41,19 @@ export interface ReconcilerDeps {
   describeExecution(arn: string): Promise<ExecutionState>;
   // Returns false when the video already moved on (Conflict)
   markFailed(input: { channelId: string; id: string; step: string; message: string; attempt?: number }): Promise<boolean>;
+  // Videos whose chat thumbnail job cannot still be working
+  listAbandonedThumbnails(nowMs: number): Promise<Array<{ channelId: string; id: string }>>;
+  // Returns false when the video already moved on (Conflict)
+  expireThumbnail(key: { channelId: string; id: string }): Promise<boolean>;
 }
 
-// Fail queued videos that never got an execution, and active videos whose execution is gone, finished or overdue
+// Fail queued videos that never got an execution, and active videos whose execution is gone, finished or overdue;
+// put videos whose chat thumbnail job died back in review
 export async function reconcileStrandedVideos(
   deps: ReconcilerDeps,
   nowMs: number,
   thresholds: { queuedMs?: number; activeMs?: number } | number = {},
-): Promise<{ failed: string[]; executionsChecked: number }> {
+): Promise<{ failed: string[]; released: string[]; executionsChecked: number }> {
   const limits = typeof thresholds === "number" ? { queuedMs: thresholds } : thresholds;
   const queuedMs = limits.queuedMs ?? DEFAULT_STRANDED_MS;
   const activeMs = limits.activeMs ?? DEFAULT_ACTIVE_MS;
@@ -89,7 +98,12 @@ export async function reconcileStrandedVideos(
     if (marked) failed.push(video.id);
   }
 
-  return { failed, executionsChecked };
+  const released: string[] = [];
+  for (const { channelId, id } of await deps.listAbandonedThumbnails(nowMs)) {
+    if (await deps.expireThumbnail({ channelId, id })) released.push(id);
+  }
+
+  return { failed, released, executionsChecked };
 }
 
 let cachedDeps: ReconcilerDeps | undefined;
@@ -99,6 +113,7 @@ function getDefaultDeps(): ReconcilerDeps {
   const config = loadConfig(process.env, {
     AWS_REGION: { required: false, default: "eu-west-1" },
     VIDEO_TABLE_NAME: { required: true },
+    VIDEO_CHAT_TABLE_NAME: { required: true },
   });
   const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: config.AWS_REGION }));
 
@@ -170,16 +185,44 @@ function getDefaultDeps(): ReconcilerDeps {
     async markQueuedFailed(input) {
       await markQueuedFailed(doc, config.VIDEO_TABLE_NAME, input);
     },
+    async listAbandonedThumbnails(nowMs) {
+      const items: Array<{ channelId: string; id: string }> = [];
+      let lastKey: JsonObject | undefined;
+      do {
+        const res = await doc.send(
+          new ScanCommand({
+            TableName: config.VIDEO_TABLE_NAME,
+            FilterExpression: "#st = :busy AND thumbRun.startedAt < :expired",
+            ProjectionExpression: "channelId, id",
+            ExpressionAttributeNames: { "#st": "status" },
+            ExpressionAttributeValues: { ":busy": "changes_requested", ":expired": nowMs - THUMB_RUN_MS },
+            ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
+          }),
+        );
+        for (const r of (res.Items ?? []) as VideoRecord[]) items.push({ channelId: r.channelId, id: r.id });
+        lastKey = res.LastEvaluatedKey as JsonObject | undefined;
+      } while (lastKey);
+      return items;
+    },
+    async expireThumbnail(key) {
+      const res = await expireThumbnail(doc, config.VIDEO_TABLE_NAME, config.VIDEO_CHAT_TABLE_NAME, key);
+      if (res.ok) return true;
+      if (res.error.type === "Conflict") return false;
+      throw new Error(`${res.error.type}: ${res.error.message}`);
+    },
   };
   return cachedDeps;
 }
 
 // Scheduled Lambda handler invoked by EventBridge every 10 minutes
-export async function handler(): Promise<{ failed: string[]; executionsChecked: number }> {
+export async function handler(): Promise<{ failed: string[]; released: string[]; executionsChecked: number }> {
   const deps = getDefaultDeps();
   const result = await reconcileStrandedVideos(deps, Date.now());
   if (result.failed.length > 0) {
     logger.warn("Reconciled stranded videos", { failed: result.failed, count: result.failed.length });
+  }
+  if (result.released.length > 0) {
+    logger.warn("Put videos with an abandoned thumbnail back in review", { released: result.released });
   }
   return result;
 }

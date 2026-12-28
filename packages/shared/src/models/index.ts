@@ -1,6 +1,30 @@
 // Models subject: capability enum, step mapping, user model table schemas, research and chat records
-import { ChatMessageRecordSchema } from "@vf/shared/models/src/chat.schema";
-import type { ChatMessageRecord } from "@vf/shared/models/src/chat.schema";
+import {
+  chatReply,
+  filterChanges,
+  isChatTurnRunning,
+  parseChatTurn,
+  planChatChange,
+} from "@vf/shared/models/src/chat.helper";
+import type { ChatField, ChatFields } from "@vf/shared/models/src/chat.helper";
+import {
+  CHAT_TURN_MS,
+  ChatMessageDtoSchema,
+  ChatMessageRecordSchema,
+  ChatRequestSchema,
+  ChatThreadDtoSchema,
+  ChatTurnLockSchema,
+  ChatTurnSchema,
+  MAX_CHAT_CHARS,
+  MAX_CHAT_TURNS,
+} from "@vf/shared/models/src/chat.schema";
+import type {
+  ChatMessageDto,
+  ChatMessageRecord,
+  ChatThreadDto,
+  ChatTurn,
+  ChatTurnLock,
+} from "@vf/shared/models/src/chat.schema";
 import { ResearchFactSchema, ResearchSchema } from "@vf/shared/models/src/research.schema";
 import type { Research, ResearchFact } from "@vf/shared/models/src/research.schema";
 import {
@@ -22,7 +46,20 @@ import type {
 
 export {
   capabilityForStep,
+  CHAT_TURN_MS,
+  ChatMessageDtoSchema,
   ChatMessageRecordSchema,
+  chatReply,
+  ChatRequestSchema,
+  ChatThreadDtoSchema,
+  ChatTurnLockSchema,
+  ChatTurnSchema,
+  filterChanges,
+  isChatTurnRunning,
+  MAX_CHAT_CHARS,
+  MAX_CHAT_TURNS,
+  parseChatTurn,
+  planChatChange,
   ResearchFactSchema,
   ResearchSchema,
   MODEL_CAPABILITIES,
@@ -33,4 +70,16 @@ export {
   UserSettingsRecordSchema,
   UserSettingsTableSchema,
 };
-export type { ChatMessageRecord, ModelCatalogRecord, Research, ResearchFact, UserSettingsRecord };
+export type {
+  ChatField,
+  ChatFields,
+  ChatMessageDto,
+  ChatMessageRecord,
+  ChatThreadDto,
+  ChatTurn,
+  ChatTurnLock,
+  ModelCatalogRecord,
+  Research,
+  ResearchFact,
+  UserSettingsRecord,
+};

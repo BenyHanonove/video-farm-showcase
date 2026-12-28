@@ -571,3 +571,35 @@ describe("art style wiring", () => {
     }
   });
 });
+
+describe("pitch chat wiring", () => {
+  it("only the pitches infrastructure Lambda gets the chat table, without delete", () => {
+    const layers = readFileSync(join(REPO_ROOT, "services", "pitches", "infra", "layers.infrastructure.ts"), "utf8").replace(/\s+/g, " ");
+    assert.equal(layers.match(/PITCH_CHAT_TABLE_NAME: pitchChatTable\.name/g)?.length, 1);
+    assert.match(layers, /actions: \["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"\], resources: \[pitchChatTable\.arn\]/);
+  });
+});
+
+describe("video chat wiring", () => {
+  const read = (file: string) => readFileSync(join(REPO_ROOT, "services", "production", "infra", file), "utf8").replace(/\s+/g, " ");
+
+  it("only the production infrastructure Lambda gets the chat table, without delete", () => {
+    const layers = read("layers.infrastructure.ts");
+    assert.equal(layers.match(/VIDEO_CHAT_TABLE_NAME: videoChatTable\.name/g)?.length, 1);
+    assert.match(layers, /actions: \["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"\], resources: \[videoChatTable\.arn\]/);
+  });
+
+  it("the reconciler may add a note to the chat, and nothing more", () => {
+    const config = readFileSync(join(REPO_ROOT, "services", "production", "sst.config.ts"), "utf8").replace(/\s+/g, " ");
+    assert.match(config, /VIDEO_CHAT_TABLE_NAME: videoChatTable\.name/);
+    assert.match(config, /actions: \["dynamodb:PutItem"\], resources: \[videoChatTable\.arn\]/);
+  });
+
+  it("the chat and rerender routes need a login", () => {
+    const api = read("api.infrastructure.ts");
+    const routes = api.slice(0, api.indexOf("as const"));
+    for (const route of ["GET /videos/{id}/chat", "POST /videos/{id}/chat", "POST /videos/{id}/chat/{messageId}/apply", "POST /videos/{id}/chat/{messageId}/undo", "POST /videos/{id}/rerender"]) {
+      assert.ok(routes.includes(`"${route}"`), route);
+    }
+  });
+});

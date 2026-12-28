@@ -381,3 +381,58 @@ describe("pitch create, edit, delete and thumbnail routes", () => {
     assert.deepEqual(ops, ["pitches.job.thumbnail"]);
   });
 });
+
+describe("pitch chat routes", () => {
+  const MESSAGE_ID = "01J00000000000000000000003";
+  const chatPath = `/pitches/${VALID_PITCH_ID}/chat`;
+  const message = { id: MESSAGE_ID, role: "owner", target: "pitch", text: "Hi", createdAt: 1 };
+  const send = async (method: string, path: string, reply: ReturnType<typeof ok> | ReturnType<typeof err>, body?: object) => {
+    const calls: Array<{ op: string; payload: object }> = [];
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        calls.push({ op, payload: payload as object });
+        return reply as never;
+      },
+    };
+    const res = await createPitchesApiHandler(invoker, "dev")(makeEvent(method, path, { claims: adminClaims, body }));
+    return { status: res.statusCode, calls };
+  };
+
+  it("forwards each route to its operation", async () => {
+    const id = VALID_PITCH_ID;
+    assert.deepEqual(await send("GET", chatPath, ok({ items: [message], pending: false })), {
+      status: 200,
+      calls: [{ op: "pitches.query.getChat", payload: { id } }],
+    });
+    assert.deepEqual(await send("POST", chatPath, ok(message), { text: " Hi " }), {
+      status: 202,
+      calls: [{ op: "pitches.command.sendChat", payload: { text: "Hi", id } }],
+    });
+    for (const [action, op] of [["apply", "pitches.command.applyChat"], ["undo", "pitches.command.undoChat"]]) {
+      assert.deepEqual(await send("POST", `${chatPath}/${MESSAGE_ID}/${action}`, ok({ message, pitch: validPitchDto })), {
+        status: 200,
+        calls: [{ op, payload: { id, messageId: MESSAGE_ID } }],
+      });
+    }
+  });
+
+  it("rejects bad messages and ids, and passes conflicts and leaks on as errors", async () => {
+    for (const body of [{}, { text: " " }, { text: "x".repeat(4001) }, { text: "Hi", target: "pitch" }]) {
+      assert.deepEqual(await send("POST", chatPath, ok(message), body), { status: 400, calls: [] });
+    }
+    assert.equal((await send("POST", `${chatPath}/bad/apply`, ok({}))).status, 400);
+    assert.equal((await send("POST", `${chatPath}/${MESSAGE_ID}/apply`, err("Conflict", "changed"))).status, 409);
+    assert.equal((await send("GET", chatPath, ok({ items: [{ ...message, pitchId: VALID_PITCH_ID }], pending: false }))).status, 502);
+  });
+
+  it("forwards the chat job", async () => {
+    const ops: string[] = [];
+    const invoker: Invoker = { async call(_target, op) { ops.push(op); return ok({}) as never; } };
+    await createPitchesApiHandler(invoker, "dev")({
+      source: "vf.pitches",
+      "detail-type": "pitches.job.requested",
+      detail: { op: "pitches.job.chat", payload: { id: VALID_PITCH_ID }, ctx: { requestId: "r1", ownerId: "o1", stage: "dev" } },
+    });
+    assert.deepEqual(ops, ["pitches.job.chat"]);
+  });
+});

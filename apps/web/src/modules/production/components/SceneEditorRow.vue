@@ -63,14 +63,6 @@ const scene = defineModel<ISceneRow>({ required: true })
     />
     <v-textarea v-else :model-value="scene.picture || scene.visualPrompt" label="Picture" rows="2" auto-grow readonly />
     <div class="d-flex flex-wrap align-center ga-3">
-      <v-text-field
-        v-model="scene.overlayText"
-        label="Overlay text"
-        class="flex-grow-1"
-        hide-details
-        :readonly="!editable"
-        :disabled="disabled"
-      />
       <v-switch
         v-model="scene.pause"
         label="Pause after"

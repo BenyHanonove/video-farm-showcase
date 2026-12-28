@@ -203,6 +203,8 @@ describe("R7 deterministic start, rollback, and reconciler", () => {
 
     const result = await reconcileStrandedVideos(
       {
+        async listAbandonedThumbnails() { return []; },
+        async expireThumbnail() { return true; },
         async listQueuedWithoutExecution() {
           return [
             { channelId: "c1", id: "old-stranded", status: "queued", createdAt: nowMs - tenMinMs - 1000 },

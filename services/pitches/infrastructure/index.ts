@@ -6,7 +6,7 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type ChatMessageDto, type ChatMessageRecord, type JsonValue, type ModelStep, type ModelStepConfig, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
@@ -42,7 +42,18 @@ import {
   setPitchRevising,
   updatePitch,
 } from "@vf/pitches/infrastructure/pitch/write.repository";
+import { getChatMessage, getPitchChat } from "@vf/pitches/infrastructure/pitchChat/read.repository";
 import {
+  addChatMessage,
+  claimChatTurn,
+  endChatTurn,
+  markChatMessage,
+  saveChatReply,
+  startChatTurn,
+  type TurnKey,
+} from "@vf/pitches/infrastructure/pitchChat/write.repository";
+import {
+  aiChatPitch,
   aiGenerateConceptThumb,
   aiGeneratePitches,
   aiRevisePitch,
@@ -60,6 +71,7 @@ const ssm = new SSMClient({});
 const events = new EventBridgeClient({});
 
 const pitchTable = process.env[EnvKey.PitchTableName] ?? "";
+const pitchChatTable = process.env[EnvKey.PitchChatTableName] ?? "";
 const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
 const artStyleTable = process.env[EnvKey.ArtStyleTableName] ?? "";
 const modelTable = process.env[EnvKey.ModelTableName] ?? "";
@@ -131,6 +143,24 @@ export const handler = createLayerHandler({
     approvePitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp?: number }, ctx),
   "pitchRepo.reject": (payload, ctx) =>
     rejectPitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp?: number; reason?: string }, ctx),
+  "pitchChat.get": (payload, ctx) =>
+    getPitchChat(readClient, pitchTable, pitchChatTable, (payload as { id: string }).id, ctx),
+  "pitchChat.getMessage": (payload) =>
+    getChatMessage(readClient, pitchChatTable, payload as { id: string; messageId: string }),
+  "pitchChat.start": (payload) => startChatTurn(writeClient, pitchTable, payload as TurnKey),
+  "pitchChat.claim": (payload) => claimChatTurn(writeClient, pitchTable, payload as TurnKey),
+  "pitchChat.end": (payload) => endChatTurn(writeClient, pitchTable, payload as TurnKey),
+  "pitchChat.add": (payload) =>
+    addChatMessage(writeClient, pitchChatTable, payload as { pitchId: string; id: string; role: "owner"; text: string }),
+  "pitchChat.reply": (payload) =>
+    saveChatReply(writeClient, pitchTable, pitchChatTable, payload as TurnKey & Pick<ChatMessageRecord, "text" | "proposal" | "before" | "failed">),
+  "pitchChat.mark": (payload) =>
+    markChatMessage(writeClient, pitchChatTable, payload as { id: string; messageId: string; mark: "appliedAt" | "revertedAt" }),
+  "ai.chatPitch": (payload, ctx) =>
+    aiChatPitch(
+      payload as { state: string; background?: string; fields: Array<{ name: string; description: string }>; messages: ChatMessageDto[]; setting: ModelStepConfig },
+      keyResolverFor(ctx),
+    ),
   "ai.generatePitches": (payload, ctx) =>
     aiGeneratePitches(
       payload as { bible: JsonValue | object; existingTopics: string[]; count: number; hint?: string; setting: ModelStepConfig },

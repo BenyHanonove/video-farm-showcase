@@ -207,6 +207,14 @@ function buildMockPitchRevision(rawPrompt: string): JsonValue {
   };
 }
 
+// Answer a chat question, or propose a change to the first field on offer
+function buildMockChat(messages: ChatRequest["messages"]): JsonValue {
+  const field = messages[0]?.content.match(/^- "([^"]+)":/m)?.[1];
+  const latest = messages.at(-1)?.content.split("Owner's new message:").at(-1) ?? "";
+  if (!field || latest.includes("?")) return { reply: "This is a mock answer.", changes: {} };
+  return { reply: `This is a mock change to ${field}.`, changes: { [field]: `Mock value for ${field}` } };
+}
+
 // Deterministic mock chat provider (zero cost, safe for automated tests)
 export class MockChatProvider implements ChatProvider {
   async complete(req: ChatRequest): Promise<ProviderResult<string>> {
@@ -220,6 +228,8 @@ export class MockChatProvider implements ChatProvider {
       payload = MOCK_PITCH_CANDIDATES;
     } else if (req.task === "pitch-revision") {
       payload = buildMockPitchRevision(rawPrompt);
+    } else if (req.task === "chat") {
+      payload = buildMockChat(req.messages);
     } else if (req.task === "scenes") {
       payload = buildMockScenes(rawPrompt);
     } else if (req.task === "script") {

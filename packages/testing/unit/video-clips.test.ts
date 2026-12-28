@@ -187,6 +187,24 @@ describe("generating one clip", () => {
     assert.deepEqual([cost.step, cost.usd], ["clip", 0.4]);
   });
 
+  it("a clip bought again after it expired adds to the cost, and one job is billed once", async () => {
+    const done = (usd: number) => ({ status: "completed" as const, clip: Buffer.from("mp4"), usage: { usd } });
+    const clips = fakeClips([done(0.4), done(0.4)]);
+    const old = { step: "clip", provider: "p", model: "m", usd: 0.3, units: 1 };
+    const world = makeBuildWorld({ s3: scenesFile, videoProvider: clips.provider, video: { costs: { [clipKey]: old } } });
+    await buildSceneAssets(world.deps, input, ctx);
+    await buildSceneAssets(world.deps, input, ctx);
+    // The clip could not be stored: the same job is read again
+    world.s3Objects.delete(clipKey);
+    await buildSceneAssets(world.deps, input, ctx);
+    const keys = world.updates.filter((u) => (u.values[":entry"] as { step?: string } | undefined)?.step === "clip").map((u) => u.names["#k"]);
+    assert.equal(keys.length, 2);
+    assert.equal(keys[0], keys[1]);
+    assert.notEqual(keys[0], clipKey);
+    // The provider must not take the second purchase for a repeat of the first
+    assert.notEqual(clips.submits[0]!.requestKey, `${clipKey}#0`);
+  });
+
   it("an image scene is never pending", async () => {
     const world = makeBuildWorld({ s3: scenesFile });
     assert.deepEqual(await buildSceneAssets(world.deps, { ...input, no: 2 }, ctx), ok({ no: 2, pending: false }));

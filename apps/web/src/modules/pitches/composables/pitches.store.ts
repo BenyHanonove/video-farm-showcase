@@ -199,6 +199,7 @@ export const PitchesStore = defineStore('pitches', () => {
     approvePitch,
     rejectPitch,
     batchPitches,
+    applyPitch,
     refreshPitch,
     createPitch,
     updatePitch,

@@ -21,11 +21,12 @@ export class DynamoReadModel<
     private readonly schema: DynamoTableSchema<TRecordSchema, TKey>,
   ) {}
 
-  async get(key: TKey): Promise<LayerResponse<z.output<TRecordSchema> | null>> {
+  async get(key: TKey, opts?: { consistent?: boolean }): Promise<LayerResponse<z.output<TRecordSchema> | null>> {
     const res = await this.client.send(
       new GetCommand({
         TableName: this.tableName,
         Key: this.schema.buildKey(key),
+        ...(opts?.consistent ? { ConsistentRead: true } : {}),
       }),
     );
 

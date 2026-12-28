@@ -12,6 +12,8 @@ import { deletePitchCommand } from "@vf/pitches/application/commands/pitch/pitch
 import { regenerateThumbnailPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.regenerateThumbnail";
 import { updatePitchCommand } from "@vf/pitches/application/commands/pitch/pitch.update";
 import { rejectPitchCommand } from "@vf/pitches/application/commands/pitch/pitch.reject";
+import { applyPitchChatCommand, undoPitchChatCommand } from "@vf/pitches/application/commands/pitchChat/pitchChat.change";
+import { sendPitchChatCommand } from "@vf/pitches/application/commands/pitchChat/pitchChat.send";
 import { batchPitchesCommand } from "@vf/pitches/application/commands/pitches/pitches.batch";
 import { generatePitchesCommand } from "@vf/pitches/application/commands/pitches/pitches.generate";
 
@@ -34,6 +36,12 @@ export function pitchesCommands(invoker: Invoker): LayerRegistry {
       approvePitchCommand(invoker, payload as { id: string; timestamp?: number; visuals?: Visuals }, ctx),
     "pitches.command.reject": (payload, ctx) =>
       rejectPitchCommand(invoker, payload as { id: string; timestamp?: number; reason?: string }, ctx),
+    "pitches.command.sendChat": (payload, ctx) =>
+      sendPitchChatCommand(invoker, payload as { id: string; text: string }, ctx),
+    "pitches.command.applyChat": (payload, ctx) =>
+      applyPitchChatCommand(invoker, payload as { id: string; messageId: string }, ctx),
+    "pitches.command.undoChat": (payload, ctx) =>
+      undoPitchChatCommand(invoker, payload as { id: string; messageId: string }, ctx),
     "pitches.command.batch": (payload, ctx) =>
       batchPitchesCommand(
         invoker,

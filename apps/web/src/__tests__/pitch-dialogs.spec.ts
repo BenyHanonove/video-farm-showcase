@@ -5,6 +5,7 @@ import { createVuetify } from 'vuetify'
 import PitchEditorDialog from '@pitches/components/PitchEditorDialog.vue'
 import PitchCreateDialog from '@pitches/components/PitchCreateDialog.vue'
 import { pitchProvider } from '@pitches/providers/pitch.provider'
+import { chatProvider } from '@shared/providers/chat.provider'
 import { PitchesStore } from '@pitches/composables/pitches.store'
 import type { IPitch } from '@pitches/types/IPitch.types'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -62,6 +63,7 @@ describe('PitchEditorDialog', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.restoreAllMocks()
+    vi.spyOn(chatProvider, 'getThread').mockResolvedValue(ok({ items: [], pending: false }))
   })
   afterEach(() => vi.useRealTimers())
 

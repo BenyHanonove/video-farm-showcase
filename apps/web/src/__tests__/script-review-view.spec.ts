@@ -6,6 +6,7 @@ import { createVuetify } from 'vuetify'
 import { h } from 'vue'
 import ScriptReviewView from '@production/views/ScriptReviewView.vue'
 import { productionProvider } from '@production/providers/production.provider'
+import { chatProvider } from '@shared/providers/chat.provider'
 
 // jsdom has no ResizeObserver or visualViewport; Vuetify's fields and overlays need them
 vi.stubGlobal(
@@ -44,6 +45,7 @@ describe('ScriptReviewView', () => {
     setActivePinia(createPinia())
     vi.restoreAllMocks()
     vi.spyOn(productionProvider, 'getVideo').mockResolvedValue({ success: false, message: '', statusCode: 404, data: null })
+    vi.spyOn(chatProvider, 'getThread').mockResolvedValue(ok({ items: [], pending: false }))
     vi.spyOn(productionProvider, 'getScript').mockResolvedValue(
       ok({
         videoId: 'v1',

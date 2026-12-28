@@ -69,6 +69,27 @@ export const ProductionStore = defineStore('production', () => {
     return res.data
   }
 
+  // A background reload of one video: it selects nothing and leaves the error on screen
+  const refreshVideo = async (id: string) => {
+    const res = await productionProvider.getVideo(id)
+    if (!res.success || !res.data) return null
+    if (videos.value.some((v) => v.id === id)) update(res.data)
+    if (selectedVideo.value?.id === id) selectedVideo.value = res.data
+    return res.data
+  }
+
+  const rerenderVideo = async (id: string, timestamp: number) => {
+    setError(null)
+    const res = await productionProvider.rerender(id, timestamp)
+    // A refusal usually means the copy on screen is old
+    await refreshVideo(id)
+    if (!res.success) {
+      setError(res.message)
+      return false
+    }
+    return true
+  }
+
   const approveVideo = async (id: string, timestamp: number, reason?: string) => {
     setError(null)
     const res = await productionProvider.approveVideo(id, timestamp, reason)
@@ -186,6 +207,8 @@ export const ProductionStore = defineStore('production', () => {
     reset,
     fetchVideos,
     fetchVideo,
+    refreshVideo,
+    rerenderVideo,
     approveVideo,
     requestChanges,
     rejectVideo,

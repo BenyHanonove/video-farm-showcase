@@ -144,6 +144,8 @@ describe("the reconciler covers resumed runs", () => {
     const now = 1_000 * MIN;
     const res = await reconcileStrandedVideos(
       {
+        async listAbandonedThumbnails() { return []; },
+        async expireThumbnail() { return true; },
         async listQueuedWithoutExecution() { return []; },
         async markQueuedFailed() {},
         async listActive() {

@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import RerenderAlert from '@production/components/RerenderAlert.vue'
 import { ProductionStore } from '@production/composables/production.store'
 import { MAX_SCENES, ScriptStore } from '@production/composables/script.store'
+import { ARCHIVABLE_VIDEO_STATUSES, CHANGEABLE_VIDEO_STATUSES } from '@production/types/IProduction.types'
+import ChatPanel from '@shared/components/chat/ChatPanel.vue'
 import SceneEditorRow from '@production/components/SceneEditorRow.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -32,6 +35,16 @@ const poller = usePolling(async () => {
 const load = async () => {
   if (isWriting((await scriptStore.refresh(id))?.status)) poller.start()
 }
+
+const canApply = computed(() => CHANGEABLE_VIDEO_STATUSES.has(script.value?.status ?? 'queued'))
+// The script is discussed while it waits for approval and after it was rendered
+const sendBlocked = computed(() => {
+  const status = script.value?.status ?? 'queued'
+  return status === 'awaiting_script_approval' || ARCHIVABLE_VIDEO_STATUSES.has(status)
+    ? ''
+    : 'The script cannot be discussed while the video is being built.'
+})
+const reloadAfterChat = () => scriptStore.refresh(id)
 
 const startsChapter = (index: number) => {
   const chapter = scriptStore.rows[index]?.chapter
@@ -121,6 +134,14 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload))
     Failed at {{ video.failure.step }}: {{ video.failure.message }}
   </v-alert>
 
+  <RerenderAlert
+    v-if="video"
+    :video="video"
+    :disabled="scriptStore.dirty || scriptStore.busy"
+    hide-failure
+    @started="load"
+  />
+
   <template v-if="script">
     <v-alert v-if="scriptStore.outdated" type="warning" variant="tonal" class="mb-4">
       The saved script changed since you started editing. Copy anything you want to keep, then discard your edits to load
@@ -181,6 +202,17 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload))
         <v-btn color="success" :disabled="!scriptStore.canApprove" @click="confirming = 'approve'">Approve</v-btn>
       </div>
     </v-card>
+
+    <ChatPanel
+      class="mt-4"
+      api="production"
+      :path="`/videos/${id}`"
+      target="script"
+      :can-apply="canApply"
+      :apply-blocked="scriptStore.dirty ? 'Save or discard your script edits before applying a change.' : ''"
+      :send-blocked="sendBlocked"
+      :on-changed="reloadAfterChat"
+    />
   </template>
 
   <v-dialog :model-value="dialog !== null" max-width="460" @update:model-value="confirming = null">

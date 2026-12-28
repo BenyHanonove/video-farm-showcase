@@ -45,6 +45,7 @@ export interface VideoPackage {
   tags: string[];
   thumbKey: string;
   thumbText: string;
+  thumbNote?: string;
   videoKey?: string;
 }
 
@@ -76,6 +77,7 @@ export interface VideoRecord {
   reviewComments: Array<{ at: number; text: string; scope: string }>;
   youtubeVideoId?: string;
   failure?: { step: string; message: string };
+  needsRender?: boolean;
   createdAt: number;
   timestamp: number;
   lastEditor: LastEditor;
@@ -102,6 +104,7 @@ export interface VideoDto {
   reviewComments: Array<{ at: number; text: string; scope: string }>;
   youtubeVideoId?: string;
   failure?: { step: string; message: string };
+  needsRender?: boolean;
   createdAt: number;
   timestamp: number;
 }
@@ -113,7 +116,7 @@ const ALLOWED_TRANSITIONS: Record<VideoStatus, readonly VideoStatus[]> = {
   awaiting_script_approval: ["preparing", "changes_requested", "rejected"],
   rendering: ["archiving", "awaiting_approval", "failed"],
   archiving: ["awaiting_approval", "failed"],
-  awaiting_approval: ["approved", "changes_requested", "rejected"],
+  awaiting_approval: ["preparing", "approved", "changes_requested", "rejected"],
   changes_requested: ["preparing", "awaiting_approval", "queued", "failed"],
   approved: ["published"],
   published: [],
@@ -225,6 +228,14 @@ export function sceneConcurrency(scenes: Array<{ visual?: SceneVisual }>): numbe
   return scenes.some((s) => s.visual === "video") ? CLIP_CONCURRENCY : IMAGE_CONCURRENCY;
 }
 
+// Follows the picture's own text in every assembled prompt
+const NO_TEXT = "no text, letters or captions in the picture";
+
+// Swap the picture's text inside an assembled prompt, so the style it was made with stays
+export function replacePicture(scene: { visualPrompt: string; picture?: string }, picture: string): string {
+  return scene.visualPrompt.replace(`${scene.picture}, ${NO_TEXT}`, () => `${picture}, ${NO_TEXT}`);
+}
+
 // Assemble final scene prompts and decide image or video per scene from bible basePrompt and negativePrompt (motifs reach only the scenes prompt)
 export function planScenes(input: {
   rawScenes: RawScene[];
@@ -257,7 +268,7 @@ export function planScenes(input: {
         visualPrompt: [
           input.basePrompt,
           scene.visualPrompt,
-          "no text, letters or captions in the picture",
+          NO_TEXT,
           input.negativePrompt ? `Avoid: ${input.negativePrompt}` : "",
         ]
           .filter(Boolean)
@@ -384,6 +395,7 @@ export function toVideoDto(
     reviewComments: record.reviewComments ?? [],
     ...(record.youtubeVideoId ? { youtubeVideoId: record.youtubeVideoId } : {}),
     ...(record.failure ? { failure: record.failure } : {}),
+    ...(record.needsRender ? { needsRender: true } : {}),
     createdAt: record.createdAt,
     timestamp: record.timestamp,
   };

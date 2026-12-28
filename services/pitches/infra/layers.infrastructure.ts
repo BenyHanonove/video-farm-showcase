@@ -27,6 +27,7 @@ export interface PitchesUpstreamConfig {
 export function createPitchesLayers(
   stage: Stage,
   pitchTable: aws.dynamodb.Table,
+  pitchChatTable: aws.dynamodb.Table,
   upstream: PitchesUpstreamConfig,
   alertsTopicArn?: Output<string> | string,
 ) {
@@ -57,6 +58,7 @@ export function createPitchesLayers(
     memory: "1024 MB",
     environment: {
       PITCH_TABLE_NAME: pitchTable.name,
+      PITCH_CHAT_TABLE_NAME: pitchChatTable.name,
       CHANNEL_TABLE_NAME: upstream.channelTableName,
       ART_STYLE_TABLE_NAME: upstream.artStyleTableName,
       MODEL_TABLE_NAME: upstream.modelTableName,
@@ -75,6 +77,10 @@ export function createPitchesLayers(
           "dynamodb:Query",
         ],
         resources: [pitchTable.arn, $interpolate`${pitchTable.arn}/index/*`],
+      },
+      {
+        actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"],
+        resources: [pitchChatTable.arn],
       },
       {
         actions: ["dynamodb:GetItem", "dynamodb:Query"],

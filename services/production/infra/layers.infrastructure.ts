@@ -31,6 +31,7 @@ export interface ProductionUpstreamConfig {
 export function createProductionLayers(
   stage: Stage,
   videoTable: aws.dynamodb.Table,
+  videoChatTable: aws.dynamodb.Table,
   upstream: ProductionUpstreamConfig,
   renderResources: RenderResources,
   alertsTopicArn?: Output<string> | string,
@@ -82,6 +83,7 @@ export function createProductionLayers(
     memory: "1024 MB",
     environment: {
       VIDEO_TABLE_NAME: videoTable.name,
+      VIDEO_CHAT_TABLE_NAME: videoChatTable.name,
       CHANNEL_TABLE_NAME: upstream.channelTableName,
       ART_STYLE_TABLE_NAME: upstream.artStyleTableName,
       MODEL_TABLE_NAME: upstream.modelTableName,
@@ -99,6 +101,10 @@ export function createProductionLayers(
       {
         actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:Scan"],
         resources: [videoTable.arn, $util.interpolate`${videoTable.arn}/index/*`, renderJobTableArn],
+      },
+      {
+        actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"],
+        resources: [videoChatTable.arn],
       },
       {
         actions: ["sqs:GetQueueAttributes"],
