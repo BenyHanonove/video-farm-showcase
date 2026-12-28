@@ -432,6 +432,7 @@ describe("pitches application commands and queries", () => {
     const revFailInvoker: Invoker = {
       async call(_target, op) {
         revCalls.push(op);
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible: {} }) as never;
         if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "revising", revision: 1, title: "T", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }) as never;
         if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
         if (op === "ai.revisePitch") return err("Upstream", "LLM failed");
@@ -442,6 +443,26 @@ describe("pitches application commands and queries", () => {
     const revFail = await runRevisePitchJob(revFailInvoker, { id: "p1", channelId: "c1", text: "fix" }, ctx);
     assert.equal(revFail.ok, false);
     assert.ok(revCalls.includes("pitchRepo.revertRevising"));
+  });
+
+  it("runRevisePitchJob passes the channel bible to the revision", async () => {
+    const bible = { titleRules: ["short"], hookPatterns: ["What happened to..."] };
+    let sent: object | undefined;
+    const invoker: Invoker = {
+      async call(_target, op, payload) {
+        if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "revising", revision: 1, title: "T" }) as never;
+        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible }) as never;
+        if (op === "ai.revisePitch") {
+          sent = (payload as { bible?: object }).bible;
+          return err("Upstream", "stop here");
+        }
+        if (op === "pitchRepo.revertRevising") return ok({ id: "p1", status: "pending_review" }) as never;
+        return err("Validation", `unexpected ${op}`);
+      },
+    };
+    await runRevisePitchJob(invoker, { id: "p1", channelId: "c1", text: "fix" }, ctx);
+    assert.deepEqual(sent, bible);
   });
 
   it("rejects non-string or over-length text/hint/reason with Validation without throwing", async () => {

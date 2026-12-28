@@ -123,7 +123,7 @@ export const handler = createLayerHandler({
       keyResolverFor(ctx),
     ),
   "ai.revisePitch": (payload, ctx) =>
-    aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; setting: ModelStepConfig }, keyResolverFor(ctx)),
+    aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; bible?: JsonValue | object; setting: ModelStepConfig }, keyResolverFor(ctx)),
   "ai.generateConceptThumb": (payload, ctx) =>
     aiGenerateConceptThumb(
       s3,
