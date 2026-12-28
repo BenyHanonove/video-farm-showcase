@@ -45,7 +45,7 @@ describe("splitNarration", () => {
     for (const text of [words(2520), sentences(252, 10), sentences(180, 14), sentences(168, 15)]) {
       const segments = splitNarration(text);
       assert.ok(segments.length <= 110, `${segments.length} segments`);
-      assert.ok(segments.every((s) => countWords(s) <= 28));
+      assert.ok(segments.every((s) => countWords(s) <= 33));
       assert.equal(segments.join(" "), text);
     }
   });
@@ -62,12 +62,59 @@ describe("splitNarration", () => {
     assert.equal(splitNarration(chapter, 2520).length, 4);
   });
 
+  it("rarely cuts mid-phrase in a long script of mixed sentence lengths", () => {
+    // 9 to 28 words, with a comma only in some of the longer sentences
+    const shapes = [[9], [17], [11, 12], [12], [28], [15], [21], [8, 11]];
+    const text = Array.from({ length: 144 }, (_, i) => {
+      const parts = shapes[i % shapes.length] ?? [];
+      return `${parts.map((n, j) => words(n, `m${i}p${j}x`)).join(", ")}.`;
+    }).join(" ");
+    const segments = splitNarration(text);
+    const unpunctuated = segments.filter((s) => !/[.!?,;:]$/.test(s)).length;
+    const longest = Math.max(...segments.map(countWords));
+    console.log(`words ${countWords(text)}, segments ${segments.length}, longest ${longest}, unpunctuated ${unpunctuated}`);
+    assert.ok(segments.length <= 120, `${segments.length} segments`);
+    assert.ok(longest <= 34, `longest ${longest}`); // target 24 plus 10
+    assert.ok(unpunctuated / segments.length <= 0.05, `${unpunctuated} of ${segments.length} cut mid-phrase`);
+    assert.equal(segments.join(" "), text);
+  });
+
+  it("keeps a sentence slightly over the maximum whole", () => {
+    assert.deepEqual(splitNarration(`${words(28)}.`), [`${words(28)}.`]);
+  });
+
+  it("does not leave a short opening clause on its own", () => {
+    const text = `However, ${words(40)}.`;
+    const segments = splitNarration(text);
+    assert.ok(segments.every((s) => countWords(s) >= 8), JSON.stringify(segments.map(countWords)));
+    assert.equal(segments.join(" "), text);
+  });
+
+  it("splits an over-long sentence evenly, without a tiny tail", () => {
+    assert.deepEqual(splitNarration(words(31)).map(countWords), [16, 15]);
+    assert.deepEqual(splitNarration(`${words(30, "a")}, end.`).map(countWords), [16, 15]);
+  });
+
   it("returns nothing for blank text", () => {
     assert.deepEqual(splitNarration("  \n "), []);
   });
 });
 
 describe("splitHook", () => {
+  it("ends a sentence after a closing quote or bracket", () => {
+    assert.deepEqual(splitHook('He said "run." They ran. (Nobody stayed.) The end.'), {
+      hook: 'He said "run." They ran.',
+      body: "(Nobody stayed.) The end.",
+    });
+  });
+
+  it("does not end a sentence after a common abbreviation", () => {
+    assert.deepEqual(splitHook("Dr. Smith met Mr. and Mrs. Lee at St. Paul, e.g. today, i.e. now. The U.S. Navy left. Done."), {
+      hook: "Dr. Smith met Mr. and Mrs. Lee at St. Paul, e.g. today, i.e. now. The U.S. Navy left.",
+      body: "Done.",
+    });
+  });
+
   it("takes the first two sentences as the hook", () => {
     assert.deepEqual(splitHook("One two three four five. Six seven eight nine ten. Rest here."), {
       hook: "One two three four five. Six seven eight nine ten.",
