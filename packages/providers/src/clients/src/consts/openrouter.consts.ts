@@ -17,7 +17,7 @@ export const VIDEO_DOWNLOAD_TIMEOUT_MS = 180_000;
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 // The generation record appears shortly after the response, so a 404 is retried
 export const COST_LOOKUP_TIMEOUT_MS = 5_000;
-export const COST_LOOKUP_DELAYS_MS = [1_000, 2_000, 4_000] as const;
+export const COST_LOOKUP_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
 
 export const NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
   "ECONNRESET",

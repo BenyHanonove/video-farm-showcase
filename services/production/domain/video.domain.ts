@@ -268,18 +268,24 @@ export function buildManifest(input: {
 }
 
 // Per-video spend cap in USD used when the SSM limit is absent or invalid
-export const DEFAULT_VIDEO_MAX_USD = 10;
+export const DEFAULT_VIDEO_MAX_USD = 8;
 export const DEFAULT_VIDEO_MAX_USD_CLIPS = 20;
 
 // Conservative estimates charged when a provider reports no usable usage
 type UsageKind = "chat" | "image" | "speech" | "video";
 export const ESTIMATED_USD: Record<UsageKind, number> = { chat: 0.05, image: 0.08, speech: 0.03, video: 1 };
+// Voice is priced by text length, so its estimate uses the character count when known
+const SPEECH_USD_PER_MILLION_CHARS = 20;
 
 // Provider-reported spend when finite and non-negative, otherwise the estimate (flagged)
-export function usageUsd(usage: { usd?: number }, kind: UsageKind): { usd: number; estimated: boolean } {
+export function usageUsd(usage: { usd?: number; chars?: number }, kind: UsageKind): { usd: number; estimated: boolean } {
   const reported = usage.usd;
   if (typeof reported === "number" && Number.isFinite(reported) && reported >= 0) {
     return { usd: reported, estimated: false };
+  }
+  const chars = usage.chars;
+  if (kind === "speech" && typeof chars === "number" && Number.isFinite(chars) && chars > 0) {
+    return { usd: (chars * SPEECH_USD_PER_MILLION_CHARS) / 1_000_000, estimated: true };
   }
   return { usd: ESTIMATED_USD[kind], estimated: true };
 }

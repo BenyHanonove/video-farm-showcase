@@ -263,8 +263,9 @@ describe("OpenRouter adapters", () => {
   it("still returns speech, and logs why, when the cost lookup fails", async (t) => {
     const lines: string[] = [];
     t.mock.method(process.stderr, "write", (chunk: string) => lines.push(String(chunk)) > 0);
-    const { res, lookups } = await synthesizeWithLookups(() => new Response("not found", { status: 404 }));
-    assert.equal(lookups, 4);
+    const { res, delays, lookups } = await synthesizeWithLookups(() => new Response("not found", { status: 404 }));
+    assert.equal(lookups, 6);
+    assert.deepEqual(delays, [1_000, 2_000, 4_000, 8_000, 16_000]);
     assert.equal(res.data.length, 2);
     assert.equal(res.usage.usd, undefined);
     assert.ok(lines.some((l) => l.includes("gen-abc") && l.includes("404")));
