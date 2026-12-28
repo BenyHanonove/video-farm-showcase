@@ -55,7 +55,7 @@ import {
 } from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
 import { finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
-import { chapterPlan, chapterStamps } from "@vf/production/domain/narration.domain";
+import { chapterPlan, chapterStamps, cutText } from "@vf/production/domain/narration.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
 
@@ -483,6 +483,9 @@ const MAX_THUMB_PROMPT_CHARS = 400;
 const SCRIPT_SUMMARY_CHARS = 600;
 // YouTube's limit
 const MAX_DESCRIPTION_CHARS = 5_000;
+const MAX_CHAPTER_TITLE_CHARS = 100;
+// Frame rate of the render worker
+const RENDER_FPS = 30;
 
 // Research notes of a build, cut to the prompt limit
 export async function readResearchNotes(deps: BuildDeps, input: { channelId: string; videoId: string }): Promise<string> {
@@ -825,6 +828,43 @@ export async function buildSceneAssets(
   return ok({ no: input.no, pending: clip.data.pending });
 }
 
+// YouTube refuses angle brackets
+const stripAngles = (text: string) => text.replace(/[<>]/g, "");
+
+// Seconds a narration stays on screen: its MP3 length in whole frames, as rendered; undefined when it cannot be read
+async function renderedSceneSec(deps: Pick<BuildDeps, "s3" | "assetsBucket">, audioKey: string): Promise<number | undefined> {
+  try {
+    const audio = await deps.s3.send(new GetObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
+    const seconds = mp3DurationSec(await audio.Body!.transformToByteArray());
+    return seconds === undefined ? undefined : Math.ceil(Math.max(1, seconds) * RENDER_FPS) / RENDER_FPS;
+  } catch (error) {
+    const e = error as Error | object | null | undefined;
+    if (!isS3NotFound(e) && !isS3Forbidden(e)) throw error;
+    return undefined;
+  }
+}
+
+// Chapter list of the description; empty when any narration length is unknown, so no time is invented
+async function chapterBlock(
+  deps: BuildDeps,
+  input: { channelId: string; videoId: string },
+  titles: string[],
+  scenes: RawScene[],
+): Promise<string> {
+  const names = titles.map((t) => cutText(stripAngles(t).replace(/\s+/g, " ").trim(), MAX_CHAPTER_TITLE_CHARS));
+  if (names.length < 3 || names.some((name) => !name)) return "";
+  const lengths = await Promise.all(
+    scenes.map((s) => renderedSceneSec(deps, sceneAssetKey(input.channelId, input.videoId, s, "tts"))),
+  );
+  if (lengths.includes(undefined)) return "";
+  const chapters = names.map((title, index) => ({
+    title,
+    durationSec: scenes.reduce((sum, s, i) => (s.chapter === index + 1 ? sum + lengths[i]! : sum), 0),
+  }));
+  const stamps = chapterStamps(chapters);
+  return stamps ? `\n\nChapters:\n${stamps}` : "";
+}
+
 // Add the chapter times, cutting the model's text so that the whole fits YouTube's limit
 async function withChapterTimes(
   deps: BuildDeps,
@@ -833,19 +873,8 @@ async function withChapterTimes(
   titles: string[],
   scenes: RawScene[],
 ): Promise<string> {
-  const chapters = await Promise.all(
-    titles.map(async (title, index) => {
-      const durations = await Promise.all(
-        scenes
-          .filter((s) => s.chapter === index + 1)
-          .map((s) => narrationDurationSec(deps, sceneAssetKey(input.channelId, input.videoId, s, "tts"), s.estSeconds)),
-      );
-      return { title: title.replace(/\s+/g, " ").trim(), durationSec: durations.reduce((sum, sec) => sum + sec, 0) };
-    }),
-  );
-  const stamps = chapterStamps(chapters);
-  const block = stamps ? `\n\nChapters:\n${stamps}` : "";
-  return `${description.slice(0, Math.max(0, MAX_DESCRIPTION_CHARS - block.length))}${block}`.slice(0, MAX_DESCRIPTION_CHARS);
+  const block = await chapterBlock(deps, input, titles, scenes);
+  return `${cutText(stripAngles(description), MAX_DESCRIPTION_CHARS - block.length)}${block}`;
 }
 
 // Step 6: generate YouTube metadata and thumbnail image

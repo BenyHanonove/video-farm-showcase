@@ -569,13 +569,20 @@ describe("pictures per chapter", () => {
   });
 });
 
-// A finished build whose narration lasts `seconds` per scene, one list per chapter (16000 bytes per second)
-function finalizeWorld(seconds: number[][], options: BuildWorldOptions & { description?: string } = {}) {
+// Real MPEG-1 Layer III frames at 64 kbps and 48 kHz: 192 bytes and 24 ms each, so half the size of 128 kbps
+function mp3(seconds: number): Buffer {
+  const frame = Buffer.alloc(192);
+  frame.set([0xff, 0xfb, 0x54, 0x00]);
+  return Buffer.concat(Array.from({ length: Math.round(seconds / 0.024) }, () => frame));
+}
+
+// A finished build whose narration lasts about `seconds` per scene, one list per chapter
+function finalizeWorld(seconds: number[][], options: BuildWorldOptions & { description?: string; titles?: string[] } = {}) {
   const scenes = seconds
     .flatMap((list, c) => list.map((sec) => ({ chapter: c + 1, sec })))
     .map(({ chapter, sec }, i) => ({ no: i + 1, chapter, speech: `s${i}`, visual: "image" as const, visualPrompt: `p${i}`, overlayText: "OVERLAY", estSeconds: 1, sec }));
-  const audio = scenes.map((sc) => [sceneAssetKey(CHANNEL, VIDEO, sc, "tts"), Buffer.alloc(sc.sec * 16_000)]);
-  const saved = { hook: "h", body: "b", chapters: seconds.map((_, i) => ({ title: `Part ${i + 1}`, text: "t" })) };
+  const audio = scenes.map((sc) => [sceneAssetKey(CHANNEL, VIDEO, sc, "tts"), mp3(sc.sec)]);
+  const saved = { hook: "h", body: "b", chapters: seconds.map((_, i) => ({ title: options.titles?.[i] ?? `Part ${i + 1}`, text: "t" })) };
   const w = makeBuildWorld({
     bible,
     chat: () => JSON.stringify({ title: "T", description: options.description ?? "D", tags: [], thumbText: "BIG" }),
@@ -600,6 +607,40 @@ describe("chapter times and packaging rules", () => {
     const description = await finalizedDescription(finalizeWorld([[40, 30], [65], [20]]));
     assert.equal(description, "D\n\nChapters:\n0:00 Part 1\n1:10 Part 2\n2:15 Part 3");
   });
+
+  it("rounds every scene up to whole video frames, as the worker does", async () => {
+    // Ten scenes of 1.008 s last 31 frames each: 10.33 s on screen, not 10.08 s
+    const description = await finalizedDescription(finalizeWorld([Array<number>(60).fill(1), [20], [20]]));
+    assert.ok(description.includes("\n1:02 Part 2\n1:22 Part 3"), description);
+  });
+
+  for (const [name, audio] of [["is missing", undefined], ["has no readable frames", Buffer.from("not audio")]] as const) {
+    it(`adds no chapter list when a narration file ${name}`, async () => {
+      // Two scenes per chapter, so an estimate would still leave every chapter long enough
+      const w = finalizeWorld([[20, 20], [20, 20], [20, 20]]);
+      const key = [...w.s3Objects.keys()].find((k) => k.endsWith(".mp3"))!;
+      if (audio) w.s3Objects.set(key, audio);
+      else w.s3Objects.delete(key);
+      assert.equal(await finalizedDescription(w), "D");
+    });
+  }
+
+  it("removes angle brackets and caps chapter titles", async () => {
+    const long = `${"word ".repeat(19)}abcdefghij`;
+    const description = await finalizedDescription(
+      finalizeWorld([[20], [20], [20]], { description: "a <b> c", titles: ["<One>\nmore", long, "Three"] }),
+    );
+    assert.equal(description, `a b c\n\nChapters:\n0:00 One more\n0:20 ${"word ".repeat(19).trim()}\n0:40 Three`);
+  });
+
+  for (const [name, text, expected] of [
+    ["mid-word", `${"a".repeat(4_990)} ${"b".repeat(20)}`, "a".repeat(4_990)],
+    ["inside a surrogate pair", `${"a".repeat(4_999)}\u{1F680}tail`, "a".repeat(4_999)],
+  ] as const) {
+    it(`does not cut the description ${name}`, async () => {
+      assert.equal(await finalizedDescription(finalizeWorld([[20]], { description: text })), expected);
+    });
+  }
 
   it("two chapters get no chapter list", async () => {
     assert.equal(await finalizedDescription(finalizeWorld([[70], [70]])), "D");

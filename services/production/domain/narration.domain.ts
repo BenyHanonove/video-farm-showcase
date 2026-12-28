@@ -130,13 +130,23 @@ export function splitHook(text: string): { hook: string; body: string } {
   return { hook: sentences.slice(0, 2).join(" "), body: sentences.slice(2).join(" ") };
 }
 
+// Cut to a limit at a word break where there is one, never inside a surrogate pair
+export function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max + 1);
+  const space = head.search(/\s+\S*$/);
+  if (space > 0) return head.slice(0, space);
+  return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+}
+
 // Description timestamps; YouTube ignores them under three chapters or with one shorter than 10 s
 export function chapterStamps(chapters: Array<{ title: string; durationSec: number }>): string {
   if (chapters.length < 3 || chapters.some((c) => c.durationSec < 10)) return "";
   let startSec = 0;
   return chapters
     .map(({ title, durationSec }) => {
-      const at = Math.floor(startSec);
+      // Sums of frame lengths can land a hair under the whole second
+      const at = Math.floor(startSec + 1e-6);
       startSec += durationSec;
       return `${Math.floor(at / 60)}:${String(at % 60).padStart(2, "0")} ${title}`;
     })
