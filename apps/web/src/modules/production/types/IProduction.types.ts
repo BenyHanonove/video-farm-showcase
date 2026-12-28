@@ -21,6 +21,15 @@ export const ACTIVE_VIDEO_STATUSES = new Set<VideoStatus>([
   'changes_requested',
 ])
 
+// Statuses the archive route accepts
+export const ARCHIVABLE_VIDEO_STATUSES = new Set<VideoStatus>([
+  'awaiting_approval',
+  'changes_requested',
+  'approved',
+  'published',
+  'rejected',
+])
+
 export const RESUMABLE_STEPS = [
   'research',
   'script',

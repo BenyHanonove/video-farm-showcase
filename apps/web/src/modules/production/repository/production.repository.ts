@@ -60,6 +60,10 @@ class ProductionRepository extends BaseRepository {
     return this.post<IVideo | null>(`/videos/${id}/mark-published`, { youtubeVideoId, timestamp }, null)
   }
 
+  archiveVideo(id: string): Promise<IApiResponse<Record<string, unknown>>> {
+    return this.post<Record<string, unknown>>(`/videos/${id}/archive`, {}, {})
+  }
+
   getCosts(params?: { channelId?: string; from?: number; to?: number }): Promise<IApiResponse<ICostsSummary>> {
     return this.get<ICostsSummary>(
       '/costs',

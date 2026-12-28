@@ -133,6 +133,17 @@ export const ProductionStore = defineStore('production', () => {
     return true
   }
 
+  // Starts the upload job; the Drive link appears on the video later
+  const archiveVideo = async (id: string) => {
+    setError(null)
+    const res = await productionProvider.archiveVideo(id)
+    if (!res.success) {
+      setError(res.message)
+      return false
+    }
+    return true
+  }
+
   const fetchCosts = async (params?: { channelId?: string; from?: number; to?: number }) => {
     loadingCosts.value = true
     setError(null)
@@ -180,6 +191,7 @@ export const ProductionStore = defineStore('production', () => {
     rejectVideo,
     retryVideo,
     markPublished,
+    archiveVideo,
     fetchCosts,
     fetchRenderFleet,
   }
