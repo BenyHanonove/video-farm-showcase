@@ -39,6 +39,7 @@ export default defineConfig(({ mode }) => {
         '@plugins': fileURLToPath(new URL('./src/config/index.ts', import.meta.url)),
         '@env': fileURLToPath(new URL('./src/config/env/env.ts', import.meta.url)),
         '@auth': fileURLToPath(new URL('./src/modules/auth', import.meta.url)),
+        '@art-styles': fileURLToPath(new URL('./src/modules/art-styles', import.meta.url)),
         '@channels': fileURLToPath(new URL('./src/modules/channels', import.meta.url)),
         '@pitches': fileURLToPath(new URL('./src/modules/pitches', import.meta.url)),
         '@production': fileURLToPath(new URL('./src/modules/production', import.meta.url)),

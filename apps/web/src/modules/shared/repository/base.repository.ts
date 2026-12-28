@@ -40,6 +40,15 @@ export class BaseRepository {
     return this.wrap(response, fallback)
   }
 
+  protected async patch<TData, TBody = Record<string, unknown>>(
+    path: string,
+    body: TBody,
+    fallback: TData,
+  ): Promise<IApiResponse<TData>> {
+    const response = await this.client.patch<IRawResponse<TData>>(path, body)
+    return this.wrap(response, fallback)
+  }
+
   protected async del<TData>(path: string, fallback: TData): Promise<IApiResponse<TData>> {
     const response = await this.client.delete<IRawResponse<TData>>(path)
     return this.wrap(response, fallback)

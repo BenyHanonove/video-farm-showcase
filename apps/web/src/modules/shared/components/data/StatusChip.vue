@@ -16,6 +16,7 @@ const STATUS_COLORS: Record<string, string> = {
   awaiting_approval: 'warning',
   changes_requested: 'warning',
   paused: 'warning',
+  archived: 'grey',
   generating: 'secondary',
   revising: 'secondary',
   queued: 'secondary',
