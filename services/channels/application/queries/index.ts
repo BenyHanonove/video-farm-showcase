@@ -8,6 +8,7 @@ import { getChannelQuery } from "@vf/channels/application/queries/channel/channe
 import { listChannelsQuery } from "@vf/channels/application/queries/channel/channel.list";
 import { getChannelModelsQuery } from "@vf/channels/application/queries/model/model.get";
 import { listModelsQuery } from "@vf/channels/application/queries/model/models.list";
+import { listPromptsQuery } from "@vf/channels/application/queries/prompt/prompt.list";
 import { keyStatusQuery } from "@vf/channels/application/queries/user/user.keyStatus";
 import { userModelsQuery } from "@vf/channels/application/queries/user/user.models";
 
@@ -17,6 +18,7 @@ export function channelsQueries(invoker: Invoker): LayerRegistry {
     "channels.query.list": (payload, ctx) =>
       listChannelsQuery(invoker, (payload ?? {}) as { archived?: boolean }, ctx),
     "channels.query.artStyles": (_payload, ctx) => listArtStylesQuery(invoker, ctx),
+    "channels.query.prompts": (_payload, ctx) => listPromptsQuery(invoker, ctx),
     "channels.query.get": (payload, ctx) => getChannelQuery(invoker, payload as { id: string }, ctx),
     "channels.query.models": (payload, ctx) =>
       getChannelModelsQuery(invoker, payload as { channelId: string }, ctx),

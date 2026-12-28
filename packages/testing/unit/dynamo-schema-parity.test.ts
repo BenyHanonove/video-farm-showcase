@@ -8,13 +8,12 @@ import path from "node:path";
 import ts from "typescript";
 
 // Shared DynamoDB schema types
-import { ModelCatalogTableSchema, UserSettingsTableSchema, type GsiDefinition } from "@vf/shared";
+import { ModelCatalogTableSchema, PromptTableSchema, UserSettingsTableSchema, type GsiDefinition } from "@vf/shared";
 
 // All 15 declarative DynamoDB table schemas across the 4 services
 import { ChannelTableSchema } from "@vf/channels/domain/channel/channel.schema";
 import { ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
 import { ArtStyleTableSchema } from "@vf/channels/domain/artStyle/artStyle.schema";
-import { PromptTableSchema } from "@vf/channels/domain/prompt/prompt.schema";
 import { PitchChatTableSchema, PitchTableSchema } from "@vf/pitches/domain/pitches.contract";
 import {
   RenderJobTableSchema,

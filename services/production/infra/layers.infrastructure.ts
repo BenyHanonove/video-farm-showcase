@@ -14,6 +14,8 @@ export interface ProductionUpstreamConfig {
   channelTableArn: string;
   artStyleTableName: string;
   artStyleTableArn: string;
+  promptTableName: string;
+  promptTableArn: string;
   modelTableName: string;
   modelTableArn: string;
   modelCatalogTableName: string;
@@ -86,6 +88,7 @@ export function createProductionLayers(
       VIDEO_CHAT_TABLE_NAME: videoChatTable.name,
       CHANNEL_TABLE_NAME: upstream.channelTableName,
       ART_STYLE_TABLE_NAME: upstream.artStyleTableName,
+      PROMPT_TABLE_NAME: upstream.promptTableName,
       MODEL_TABLE_NAME: upstream.modelTableName,
       MODEL_CATALOG_TABLE_NAME: upstream.modelCatalogTableName,
       USER_SETTINGS_TABLE_NAME: upstream.userSettingsTableName,
@@ -120,6 +123,8 @@ export function createProductionLayers(
       },
       // The channel's default art style
       { actions: ["dynamodb:GetItem"], resources: [upstream.artStyleTableArn] },
+      // The owner's own prompts
+      { actions: ["dynamodb:GetItem"], resources: [upstream.promptTableArn] },
       {
         // The approved pitch thumbnail
         actions: ["s3:GetObject"],

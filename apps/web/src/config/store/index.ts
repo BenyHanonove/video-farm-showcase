@@ -9,6 +9,7 @@ export { PitchesStore } from '@pitches/index'
 export { ProductionStore } from '@production/index'
 export { InsightsStore } from '@insights/index'
 export { SettingsStore } from '@settings/index'
+export { PromptsStore } from '@prompts/index'
 export { SnackbarStore } from '@shared/index'
 
 // Initialize Pinia with persisted state plugin

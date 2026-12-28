@@ -24,6 +24,7 @@ import { usageUsd, type CostEntry } from "@vf/production/domain/video.domain";
 import {
   assertWithinCap,
   getJson,
+  instructionsFor,
   loadChannelAndPitch,
   prepareStep,
   readResearchNotes,
@@ -80,6 +81,7 @@ export async function answerVideoChat(
       background: JSON.stringify({ channelBible: loaded.data.channel.bible, researchNotes }),
       fields,
       messages,
+      instructions: await instructionsFor(deps, "chat"),
     }),
     json: true,
     params: setting.params,

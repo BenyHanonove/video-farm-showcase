@@ -31,6 +31,7 @@ function makeDeps(resolveKey: BuildDeps["resolveKey"], seenKeys: Array<string | 
     stage: "dev",
     ownerId: "owner-1",
     userTables: { settings: "settings", catalog: "catalog" },
+    promptTable: "prompts",
     resolveKey,
     videoTable: "v",
     channelTable: "c",

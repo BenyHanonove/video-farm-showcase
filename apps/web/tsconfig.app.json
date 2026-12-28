@@ -17,6 +17,7 @@
       "@pitches/*": ["./src/modules/pitches/*"],
       "@production/*": ["./src/modules/production/*"],
       "@insights/*": ["./src/modules/insights/*"],
+      "@prompts/*": ["./src/modules/prompts/*"],
       "@settings/*": ["./src/modules/settings/*"],
       "@shared/*": ["./src/modules/shared/*"]
     }

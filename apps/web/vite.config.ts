@@ -44,6 +44,7 @@ export default defineConfig(({ mode }) => {
         '@pitches': fileURLToPath(new URL('./src/modules/pitches', import.meta.url)),
         '@production': fileURLToPath(new URL('./src/modules/production', import.meta.url)),
         '@insights': fileURLToPath(new URL('./src/modules/insights', import.meta.url)),
+        '@prompts': fileURLToPath(new URL('./src/modules/prompts', import.meta.url)),
         '@settings': fileURLToPath(new URL('./src/modules/settings', import.meta.url)),
         '@shared': fileURLToPath(new URL('./src/modules/shared', import.meta.url)),
       },

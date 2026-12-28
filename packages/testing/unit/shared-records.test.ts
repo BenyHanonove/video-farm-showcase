@@ -2,12 +2,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-// Shared research and chat records
-import { ChatMessageRecordSchema, ResearchSchema } from "@vf/shared";
+// Shared research, chat and prompt records
+import { ChatMessageRecordSchema, PromptRecordSchema, PromptTableSchema, ResearchSchema } from "@vf/shared";
 
 // New table schemas in the owning services
 import { ArtStyleRecordSchema, ArtStyleTableSchema } from "@vf/channels/domain/artStyle/artStyle.schema";
-import { PromptRecordSchema, PromptTableSchema } from "@vf/channels/domain/prompt/prompt.schema";
 import { PitchChatRecordSchema, PitchChatTableSchema } from "@vf/pitches/domain/pitches.contract";
 import { VideoChatRecordSchema, VideoChatTableSchema } from "@vf/production/domain/production.contract";
 

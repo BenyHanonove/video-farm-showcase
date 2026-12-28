@@ -555,7 +555,7 @@ describe("art style wiring", () => {
   it("channels, pitches and production get the art style table with matching IAM", () => {
     const channels = read("channels/infra/layers.infrastructure.ts").replace(/\s+/g, " ");
     assert.match(channels, /ART_STYLE_TABLE_NAME: artStyleTable\.name/);
-    assert.match(channels, /"dynamodb:DeleteItem"\], resources: \[channelTable\.arn, artStyleTable\.arn\]/);
+    assert.match(channels, /"dynamodb:DeleteItem"\], resources: \[channelTable\.arn, artStyleTable\.arn, promptTable\.arn\]/);
     for (const svc of ["pitches", "production"]) {
       const layers = read(`${svc}/infra/layers.infrastructure.ts`).replace(/\s+/g, " ");
       assert.match(layers, /ART_STYLE_TABLE_NAME: upstream\.artStyleTableName/, svc);
@@ -601,5 +601,31 @@ describe("video chat wiring", () => {
     for (const route of ["GET /videos/{id}/chat", "POST /videos/{id}/chat", "POST /videos/{id}/chat/{messageId}/apply", "POST /videos/{id}/chat/{messageId}/undo", "POST /videos/{id}/rerender"]) {
       assert.ok(routes.includes(`"${route}"`), route);
     }
+  });
+});
+
+describe("owner prompt wiring", () => {
+  const read = (path: string) => readFileSync(join(REPO_ROOT, "services", path), "utf8");
+
+  it("channels may write and delete prompts; pitches and production may only read one", () => {
+    const channels = read("channels/infra/layers.infrastructure.ts").replace(/\s+/g, " ");
+    assert.match(channels, /PROMPT_TABLE_NAME: promptTable\.name/);
+    assert.match(channels, /"dynamodb:Query", \], resources: \[[^\]]*promptTable\.arn/);
+    assert.match(channels, /actions: \["dynamodb:DeleteItem"\], resources: \[[^\]]*promptTable\.arn/);
+    assert.match(read("channels/sst.config.ts"), /createChannelsLayers\([^;]*artStyleTable, promptTable,/);
+    for (const svc of ["pitches", "production"]) {
+      const layers = read(`${svc}/infra/layers.infrastructure.ts`).replace(/\s+/g, " ");
+      assert.match(layers, /PROMPT_TABLE_NAME: upstream\.promptTableName/, svc);
+      assert.deepEqual(layers.match(/actions: \[[^\]]*\], resources: \[[^\]]*promptTableArn[^\]]*\]/g), [
+        'actions: ["dynamodb:GetItem"], resources: [upstream.promptTableArn]',
+      ], svc);
+      for (const attr of ["name", "arn"]) assert.ok(read(`${svc}/sst.config.ts`).includes(`/vf/\${stage}/channels/tables/prompt/${attr}`), svc);
+    }
+  });
+
+  it("every prompt route is protected", () => {
+    const api = read("channels/infra/api.infrastructure.ts");
+    const routes = api.slice(0, api.indexOf("as const"));
+    for (const route of ["GET /prompts", "PUT /prompts/{key}", "DELETE /prompts/{key}"]) assert.ok(routes.includes(`"${route}"`), route);
   });
 });

@@ -26,13 +26,14 @@ import {
   type LayerResponse,
   type ModelStep,
   type ModelStepConfig,
+  type PromptKey,
   type ProviderName,
   type RequestContext,
   type Research,
   type Stage,
   type Visuals,
 } from "@vf/shared";
-import { DynamoReadModel, DynamoWriteModel, resolveUserModel, type UserModelTables } from "@vf/runtime";
+import { DynamoReadModel, DynamoWriteModel, resolvePrompt, resolveUserModel, type UserModelTables } from "@vf/runtime";
 import {
   buildMetadataPrompt, buildThumbnailPrompt,
   buildResearchPrompt,
@@ -148,6 +149,7 @@ export interface BuildDeps {
   videoTable: string;
   channelTable: string;
   artStyleTable?: string;
+  promptTable: string;
   modelTable: string;
   pitchTable: string;
   assetsBucket: string;
@@ -260,6 +262,11 @@ async function resolveStep(deps: BuildDeps, channelId: string, step: ModelStep |
   }
   const param = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/defaults/${step}` }));
   return ok(parseStepConfig(param.Parameter?.Value, step, deps.stage));
+}
+
+// The run owner's own instructions for a prompt, read once per model call
+export function instructionsFor(deps: BuildDeps, key: PromptKey): Promise<string | undefined> {
+  return resolvePrompt({ client: deps.doc, table: deps.promptTable }, deps.ownerId, key);
 }
 
 // Resolve a step's model config and provider bundle; configuration problems become Upstream errors without leaking parameter names
@@ -703,6 +710,7 @@ export async function buildResearch(
       briefJson: JSON.stringify({ ...(pitch.brief ?? {}), summary, productionPrompt }),
       tone: channel.bible?.tone ?? "calm",
       chapters: chapterPlan(length.data.minMinutes, length.data.maxMinutes).chapters,
+      instructions: await instructionsFor(deps, "research"),
     }),
     json: true,
     params: setting.params,
@@ -1117,6 +1125,7 @@ export async function buildFinalize(
       titleRules: channel.bible?.titleRules,
       thumbnailRules: channel.bible?.thumbnailRules,
       ownerFeedback: feedback,
+      instructions: await instructionsFor(deps, "metadata"),
     }),
     json: true,
   });

@@ -183,6 +183,7 @@ export async function aiGeneratePitches(
     count: number;
     hint?: string;
     setting: ModelStepConfig;
+    instructions?: string;
   },
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory = createProviders,
@@ -194,6 +195,7 @@ export async function aiGeneratePitches(
     existingTopics: input.existingTopics,
     count: input.count,
     hint: input.hint,
+    instructions: input.instructions,
   });
   return completeValidated(
     loaded.data,
@@ -232,6 +234,7 @@ export async function aiRevisePitch(
     summary?: string;
     productionPrompt?: string;
     setting: ModelStepConfig;
+    instructions?: string;
   },
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory = createProviders,
@@ -245,6 +248,7 @@ export async function aiRevisePitch(
     summary: input.summary,
     productionPrompt: input.productionPrompt,
     bibleSummary: input.bible ? JSON.stringify(input.bible) : undefined,
+    instructions: input.instructions,
   });
   return completeValidated(
     loaded.data,
@@ -271,18 +275,19 @@ export async function aiChatPitch(
     fields: Array<{ name: string; description: string }>;
     messages: ChatMessageDto[];
     setting: ModelStepConfig;
+    instructions?: string;
   },
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory = createProviders,
 ): Promise<LayerResponse<ChatTurn>> {
   const loaded = await loadProviders(input.setting.provider, resolveKey, factory);
   if (!loaded.ok) return loaded;
-  const { state, background, fields, messages, setting } = input;
+  const { state, background, fields, messages, setting, instructions } = input;
   const res = await loaded.data.chat.complete({
     model: setting.model,
     fallbackModel: setting.fallbackModel,
     task: "chat",
-    messages: buildChatPrompt({ subject: "video pitch", state, background, fields, messages }),
+    messages: buildChatPrompt({ subject: "video pitch", state, background, fields, messages, instructions }),
     json: true,
     params: setting.params,
   });

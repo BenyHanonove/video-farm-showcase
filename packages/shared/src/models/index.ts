@@ -1,4 +1,4 @@
-// Models subject: capability enum, step mapping, user model table schemas, research and chat records
+// Models subject: capability enum, step mapping, user model table schemas, research, chat and prompt records
 import {
   chatReply,
   filterChanges,
@@ -25,6 +25,8 @@ import type {
   ChatTurn,
   ChatTurnLock,
 } from "@vf/shared/models/src/chat.schema";
+import { PromptRecordSchema, PromptTableSchema } from "@vf/shared/models/src/prompts.schema";
+import type { PromptRecord } from "@vf/shared/models/src/prompts.schema";
 import { ResearchFactSchema, ResearchSchema } from "@vf/shared/models/src/research.schema";
 import type { Research, ResearchFact } from "@vf/shared/models/src/research.schema";
 import {
@@ -32,6 +34,8 @@ import {
   MODEL_CAPABILITIES,
   ModelCapability,
 } from "@vf/shared/models/src/consts/modelCapability.consts";
+import { MAX_PROMPT_CHARS, PROMPT_KEYS } from "@vf/shared/models/src/consts/promptKeys.consts";
+import type { PromptKey } from "@vf/shared/models/src/consts/promptKeys.consts";
 import {
   ModelCapabilitySchema,
   ModelCatalogRecordSchema,
@@ -58,8 +62,12 @@ export {
   isChatTurnRunning,
   MAX_CHAT_CHARS,
   MAX_CHAT_TURNS,
+  MAX_PROMPT_CHARS,
   parseChatTurn,
   planChatChange,
+  PROMPT_KEYS,
+  PromptRecordSchema,
+  PromptTableSchema,
   ResearchFactSchema,
   ResearchSchema,
   MODEL_CAPABILITIES,
@@ -79,6 +87,8 @@ export type {
   ChatTurn,
   ChatTurnLock,
   ModelCatalogRecord,
+  PromptKey,
+  PromptRecord,
   Research,
   ResearchFact,
   UserSettingsRecord,

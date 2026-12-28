@@ -32,6 +32,7 @@ import {
   askAgainOnce,
   assertWithinCap,
   getJson,
+  instructionsFor,
   loadChannelAndPitch,
   loadRebuildFeedback,
   parseObject,
@@ -324,6 +325,7 @@ export async function buildScript(
       feedback,
       ...voice,
       ...direction,
+      instructions: await instructionsFor(deps, "outline"),
     });
     const res = await askModel(run, writer, "outline", messages, (raw) => parseOutline(raw, plan.chapters, mock, bannedTopics));
     if (!res.ok) return askAgain(run, "outline", res);
@@ -366,6 +368,7 @@ export async function buildScript(
       ...voice,
       ...direction,
       ...extra,
+      instructions: await instructionsFor(deps, "chapter"),
     });
 
   // 2. Chapters, in order; one that breaks a changed rule is written again, unless its rewrite is fine
@@ -403,6 +406,7 @@ export async function buildScript(
       researchJson: await readResearchNotes(deps, input),
       bannedTopics,
       feedback,
+      instructions: await instructionsFor(deps, "review"),
     });
     const res = await askModel(run, editor.data, "review", messages, (raw) => parseReview(raw, count), true);
     if (res.ok) await savePart(run, "review", res.data.value, editor.data.setting, res.data.reply);
