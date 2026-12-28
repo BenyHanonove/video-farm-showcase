@@ -37,7 +37,7 @@ const patch = computed(() =>
 
 // Reload the form when the server copy changes or the style list arrives
 watch(
-  () => [props.channel.id, props.channel.timestamp],
+  [() => props.channel.id, () => props.channel.timestamp],
   () => {
     name.value = props.channel.name
     nicheSeed.value = props.channel.nicheSeed
@@ -45,7 +45,7 @@ watch(
   { immediate: true },
 )
 watch(
-  () => [props.channel.id, props.channel.timestamp, styleIds.value.join()],
+  [() => props.channel.id, () => props.channel.timestamp, () => styleIds.value.join()],
   () => {
     const saved = props.channel.defaultArtStyleId ?? ''
     artStyleId.value = styleIds.value.includes(saved) ? saved : null

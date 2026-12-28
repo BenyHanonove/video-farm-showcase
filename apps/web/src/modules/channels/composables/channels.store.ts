@@ -15,7 +15,7 @@ import type {
 } from '@channels/types/IChannel.types'
 
 export const ChannelsStore = defineStore('channels', () => {
-  const { data: channels, loading, error, set, add, update, remove, get, setLoading, setError, reset } =
+  const { data: channels, loading, error, set, add, update, remove, get: getListed, setLoading, setError, reset } =
     createEntityStore<IChannel>((a, b) => b.createdAt - a.createdAt)
 
   const selectedChannel = ref<IChannel | null>(null)
@@ -25,11 +25,19 @@ export const ChannelsStore = defineStore('channels', () => {
   const loadingModels = ref(false)
   const archivedChannels = ref<IChannel[]>([])
 
-  // Archived channels stay out of the main list
+  // Archived channels stay out of the main list but keep their names resolvable
   const keep = (channel: IChannel) => {
-    if (channel.status === 'archived') remove(channel.id)
-    else update(channel)
+    const others = archivedChannels.value.filter((c) => c.id !== channel.id)
+    if (channel.status === 'archived') {
+      remove(channel.id)
+      archivedChannels.value = [channel, ...others]
+    } else {
+      update(channel)
+      archivedChannels.value = others
+    }
   }
+
+  const get = (id: string) => getListed(id) ?? archivedChannels.value.find((c) => c.id === id)
 
   const select = (channel: IChannel) => {
     selectedChannel.value = channel
@@ -47,8 +55,9 @@ export const ChannelsStore = defineStore('channels', () => {
   const fetchChannels = async () => {
     setLoading(true)
     setError(null)
-    const res = await channelProvider.list()
+    const [res, archived] = await Promise.all([channelProvider.list(), channelProvider.list(true)])
     setLoading(false)
+    if (archived.success && archived.data) archivedChannels.value = archived.data
     if (!res.success || !res.data) {
       setError(res.message)
       return false
@@ -146,9 +155,6 @@ export const ChannelsStore = defineStore('channels', () => {
       return false
     }
     select(res.data)
-    if (res.data.status !== 'archived') {
-      archivedChannels.value = archivedChannels.value.filter((c) => c.id !== id)
-    }
     return true
   }
 

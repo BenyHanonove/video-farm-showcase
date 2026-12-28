@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ArtStylesStore } from '@art-styles/composables/artStyles.store'
 import type { IArtStyle } from '@art-styles/types/IArtStyle.types'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -18,6 +18,11 @@ const basePrompt = ref('')
 const negativePrompt = ref('')
 const submitting = ref(false)
 
+// The list copy: after a conflict it is reloaded and carries the new timestamp
+const current = computed(
+  () => artStylesStore.styles.find((s) => s.id === props.artStyle?.id) ?? props.artStyle,
+)
+
 watch(model, (open) => {
   if (!open) return
   name.value = props.artStyle?.name ?? ''
@@ -30,11 +35,11 @@ const handleSubmit = async () => {
   submitting.value = true
   const fields = { name: name.value.trim(), basePrompt: basePrompt.value.trim() }
   const negative = negativePrompt.value.trim()
-  const ok = props.artStyle
-    ? await artStylesStore.updateStyle(props.artStyle.id, {
+  const ok = current.value
+    ? await artStylesStore.updateStyle(current.value.id, {
         ...fields,
         negativePrompt: negative || null,
-        timestamp: props.artStyle.timestamp,
+        timestamp: current.value.timestamp,
       })
     : await artStylesStore.createStyle({ ...fields, ...(negative ? { negativePrompt: negative } : {}) })
   submitting.value = false

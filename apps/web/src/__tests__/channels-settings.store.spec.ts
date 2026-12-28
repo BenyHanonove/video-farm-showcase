@@ -54,7 +54,7 @@ describe('ChannelsStore settings', () => {
       .spyOn(channelProvider, 'setStatus')
       .mockResolvedValueOnce(ok(channel({ status: 'archived' })))
       .mockResolvedValueOnce(ok(channel({ status: 'active' })))
-    vi.spyOn(channelProvider, 'list').mockResolvedValue(ok([channel()]))
+    vi.spyOn(channelProvider, 'list').mockImplementation(async (archived) => ok(archived ? [] : [channel()]))
     const store = ChannelsStore()
     await store.fetchChannels()
 
@@ -76,6 +76,22 @@ describe('ChannelsStore settings', () => {
     await store.fetchChannel('c1')
     expect(store.channels).toEqual([])
     expect(store.selectedChannel?.id).toBe('c1')
+  })
+
+  it('keeps archived names resolvable without listing them', async () => {
+    vi.spyOn(channelProvider, 'list').mockImplementation(async (archived) =>
+      ok(archived ? [channel({ id: 'old', name: 'Old', status: 'archived' })] : [channel()]),
+    )
+    vi.spyOn(channelProvider, 'setStatus').mockResolvedValue(ok(channel({ status: 'archived' })))
+    const store = ChannelsStore()
+    await store.fetchChannels()
+
+    expect(store.get('old')?.name).toBe('Old')
+    expect(store.channels.map((c) => c.id)).toEqual(['c1'])
+
+    await store.setChannelStatus('c1', 'archive', 5)
+    expect(store.channels).toEqual([])
+    expect(store.get('c1')?.name).toBe('History')
   })
 
   it('loads archived channels separately', async () => {
