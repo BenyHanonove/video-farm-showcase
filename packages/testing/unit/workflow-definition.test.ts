@@ -311,7 +311,7 @@ describe("Drive archive after MarkReady", () => {
 
     const archive = def.States.Archive as TaskStateDefinition;
     assert.equal(archive.Parameters.op, "production.step.archive");
-    assert.deepEqual(archive.ResultSelector, { "pending.$": "$.data.pending" });
+    assert.deepEqual(archive.ResultSelector, { "pending.$": "$.data.pending", "round.$": "$.data.round" });
     assert.equal(archive.ResultPath, "$.archive");
     assert.equal(archive.Next, "ArchiveMore");
     assert.deepEqual(def.States.ArchiveMore, {

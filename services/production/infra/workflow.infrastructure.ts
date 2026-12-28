@@ -373,7 +373,7 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
             stage,
           },
         },
-        ResultSelector: { "pending.$": "$.data.pending" },
+        ResultSelector: { "pending.$": "$.data.pending", "round.$": "$.data.round" },
         ResultPath: "$.archive",
         Retry: [LAMBDA_RETRY],
         Catch: [{ ErrorEquals: ["States.ALL"], ResultPath: "$.error", Next: "ArchiveDone" }],

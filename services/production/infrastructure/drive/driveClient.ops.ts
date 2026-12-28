@@ -12,6 +12,9 @@ const FOLDER_MIME = "application/vnd.google-apps.folder";
 // One chunk may take much longer than a metadata request
 const REQUEST_TIMEOUT_MS = 30_000;
 const CHUNK_TIMEOUT_MS = 60_000;
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 1_000;
+const RATE_LIMIT_REASONS: ReadonlySet<string> = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
 
 export const DRIVE_LINK_EXPIRED = "Drive link expired, run linkDrive again";
 
@@ -33,6 +36,7 @@ const IdSchema = z.object({ id: z.string().min(1) });
 const FileSchema = IdSchema.extend({ trashed: z.boolean().optional() });
 const FileListSchema = z.object({ files: z.array(IdSchema) });
 const TokenSchema = z.object({ access_token: z.string().min(1) });
+const ReasonsSchema = z.object({ error: z.object({ errors: z.array(z.object({ reason: z.string() })) }) });
 const TokenErrorSchema = z.object({ error: z.string() });
 
 // Quote a value for a Drive search query
@@ -47,31 +51,48 @@ async function readBody<T>(res: Response, schema: z.ZodType<T>): Promise<T> {
   return parsed.data;
 }
 
+// Worth another try: too many requests (Drive also says it with 403) or a server problem
+async function isTemporary(res: Response): Promise<boolean> {
+  if (res.status === 429 || res.status >= 500) return true;
+  if (res.status !== 403) return false;
+  const body = ReasonsSchema.safeParse(await res.clone().json().catch(() => null));
+  return body.success && body.data.error.errors.some((e) => RATE_LIMIT_REASONS.has(e.reason));
+}
+
 const refused = (status: number) => new DomainException("Upstream", `Google Drive refused the request (${status})`);
 
 // Drive API v3 over fetch. Errors never include a URL, a reply body or the original cause: those can hold secrets
-export function createDriveClient(fetchFn: typeof fetch, credentials: DriveCredentials) {
+export function createDriveClient(fetchFn: typeof fetch, credentials: DriveCredentials, sleep: (ms: number) => Promise<void>) {
   let accessToken: string | undefined;
 
-  async function send(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+  // One request; undefined after a temporary failure or without an answer
+  async function send(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response | undefined> {
     try {
-      return await fetchFn(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetchFn(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+      return (await isTemporary(res)) ? undefined : res;
     } catch {
-      throw new DomainException("Upstream", "Google Drive could not be reached");
+      return undefined;
+    }
+  }
+
+  async function withRetries<T>(attempt: () => Promise<T | undefined>): Promise<T> {
+    for (let tries = 1; ; tries += 1) {
+      const result = await attempt();
+      if (result !== undefined) return result;
+      if (tries >= MAX_ATTEMPTS) throw new DomainException("Upstream", "Google Drive is not answering, try again later");
+      await sleep(RETRY_DELAY_MS * 2 ** (tries - 1));
     }
   }
 
   async function authorize(): Promise<string> {
     if (accessToken) return accessToken;
-    const res = await send(TOKEN_URL, {
-      method: "POST",
-      body: new URLSearchParams({
-        client_id: credentials.clientId,
-        client_secret: credentials.clientSecret,
-        refresh_token: credentials.refreshToken,
-        grant_type: "refresh_token",
-      }),
+    const body = new URLSearchParams({
+      client_id: credentials.clientId,
+      client_secret: credentials.clientSecret,
+      refresh_token: credentials.refreshToken,
+      grant_type: "refresh_token",
     });
+    const res = await withRetries(() => send(TOKEN_URL, { method: "POST", body }));
     if (!res.ok) {
       const failure = TokenErrorSchema.safeParse(await res.json().catch(() => null));
       if (failure.success && failure.data.error === "invalid_grant") throw new DomainException("Upstream", DRIVE_LINK_EXPIRED);
@@ -81,7 +102,13 @@ export function createDriveClient(fetchFn: typeof fetch, credentials: DriveCrede
     return accessToken;
   }
 
-  async function call(url: string, init: { method?: string; json?: object; headers?: Record<string, string> } = {}): Promise<Response> {
+  interface CallInit {
+    method?: string;
+    json?: object;
+    headers?: Record<string, string>;
+  }
+
+  async function callOnce(url: string, init: CallInit): Promise<Response | undefined> {
     return send(url, {
       method: init.method ?? "GET",
       headers: {
@@ -93,22 +120,22 @@ export function createDriveClient(fetchFn: typeof fetch, credentials: DriveCrede
     });
   }
 
+  const call = async (url: string, init: CallInit = {}): Promise<Response> => {
+    await authorize();
+    return withRetries(() => callOnce(url, init));
+  };
+
   // A session address is its own credential, so chunks carry no token
   async function putSession(sessionUri: string, contentRange: string, body?: Uint8Array<ArrayBuffer>): Promise<UploadState> {
-    let res: Response;
-    try {
-      res = await send(sessionUri, { method: "PUT", headers: { "content-range": contentRange }, ...(body ? { body } : {}) }, CHUNK_TIMEOUT_MS);
-    } catch {
-      return { kind: "retry" };
-    }
+    const res = await send(sessionUri, { method: "PUT", headers: { "content-range": contentRange }, ...(body ? { body } : {}) }, CHUNK_TIMEOUT_MS);
+    if (!res) return { kind: "retry" };
     if (res.ok) return { kind: "done", fileId: (await readBody(res, IdSchema)).id };
     if (res.status === 308) {
       const last = /^bytes=0-(\d+)$/.exec(res.headers.get("range") ?? "")?.[1];
       return { kind: "partial", offset: last === undefined ? 0 : Number(last) + 1 };
     }
-    if (res.status === 404 || res.status === 410) return { kind: "expired" };
-    if (res.status === 429 || res.status >= 500) return { kind: "retry" };
-    throw refused(res.status);
+    // Any other answer means this session will never work again
+    return { kind: "expired" };
   }
 
   return {
@@ -117,16 +144,20 @@ export function createDriveClient(fetchFn: typeof fetch, credentials: DriveCrede
       const conditions = [`name = ${quoted(name)}`, `mimeType = '${FOLDER_MIME}'`, "trashed = false"];
       if (parentId) conditions.push(`${quoted(parentId)} in parents`);
       const params = new URLSearchParams({ q: conditions.join(" and "), fields: "files(id)", orderBy: "createdTime", pageSize: "1" });
-      const found = await call(`${FILES_URL}?${params}`);
-      if (!found.ok) throw refused(found.status);
-      const existing = (await readBody(found, FileListSchema)).files[0];
-      if (existing) return existing.id;
-      const created = await call(`${FILES_URL}?fields=id`, {
-        method: "POST",
-        json: { name, mimeType: FOLDER_MIME, ...(parentId ? { parents: [parentId] } : {}) },
+      // A create whose answer was lost may have worked, so every try starts with the search
+      return withRetries(async () => {
+        const found = await call(`${FILES_URL}?${params}`);
+        if (!found.ok) throw refused(found.status);
+        const existing = (await readBody(found, FileListSchema)).files[0];
+        if (existing) return existing.id;
+        const created = await callOnce(`${FILES_URL}?fields=id`, {
+          method: "POST",
+          json: { name, mimeType: FOLDER_MIME, ...(parentId ? { parents: [parentId] } : {}) },
+        });
+        if (!created) return undefined;
+        if (!created.ok) throw refused(created.status);
+        return (await readBody(created, IdSchema)).id;
       });
-      if (!created.ok) throw refused(created.status);
-      return (await readBody(created, IdSchema)).id;
     },
 
     async folderExists(folderId: string): Promise<boolean> {

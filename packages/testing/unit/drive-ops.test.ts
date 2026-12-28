@@ -12,7 +12,7 @@ import type { JsonObject, JsonValue } from "@vf/shared";
 // Archive operation and helpers under test
 import { toVideoDto, type VideoRecord } from "@vf/production/domain/video.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
-import { archiveVideo, DRIVE_CHUNK_BYTES, driveSecretName, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
+import { archiveVideo, createDriveSecretReader, DRIVE_CHUNK_BYTES, driveSecretName, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
 
 const CHANNEL = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const VIDEO = "01ARZ3NDEKTSV4RRFFQ69G5FB0";
@@ -56,7 +56,10 @@ function makeWorld(options: { objects?: Record<string, string | Buffer>; channel
   const requests: string[] = [];
   const clock = { now: 1_000 };
   // One-off replies served before the normal behaviour, by request kind
-  const script: { put: Reply[]; token: Reply[] } = { put: [], token: [] };
+  const script: { put: Reply[]; token: Reply[]; start: Reply[] } = { put: [], token: [], start: [] };
+  // Answer lost after the folder was created
+  const lost = { creates: 0 };
+  const sleeps: number[] = [];
 
   const notFound = () => Object.assign(new Error("missing"), { name: "NotFound", $metadata: { httpStatusCode: 404 } });
   const s3 = {
@@ -80,6 +83,7 @@ function makeWorld(options: { objects?: Record<string, string | Buffer>; channel
   const conflict = () => Object.assign(new Error("conditional"), { name: "ConditionalCheckFailedException" });
   const doc = {
     async send(cmd: object) {
+      if (cmd instanceof GetCommand && cmd.input.TableName === "videos") return { Item: structuredClone(row) };
       if (cmd instanceof GetCommand) return { Item: { owner: "owner-1", id: CHANNEL, name: options.channelName ?? "Space" } };
       if (!(cmd instanceof UpdateCommand)) throw new Error("unexpected DynamoDB command");
       const values = (cmd.input.ExpressionAttributeValues ?? {}) as JsonObject;
@@ -137,6 +141,8 @@ function makeWorld(options: { objects?: Record<string, string | Buffer>; channel
     }
     assert.equal(headers.get("authorization"), "Bearer ACCESS-TOKEN");
     if (url.pathname.startsWith("/upload/drive/v3/files")) {
+      const forced = script.start.shift();
+      if (forced) return respond(forced);
       const fileId = url.pathname.split("/")[5];
       if (fileId && !files.some((f) => f.id === fileId)) return respond({ status: 404 });
       const meta = JSON.parse(String(init.body)) as { name: string; parents?: string[] };
@@ -148,6 +154,7 @@ function makeWorld(options: { objects?: Record<string, string | Buffer>; channel
       const meta = JSON.parse(String(init.body)) as { name: string; parents?: string[] };
       const folder = { id: `folder-${files.length + 1}`, name: meta.name, parent: meta.parents?.[0] ?? "", folder: true, size: 0 };
       files.push(folder);
+      if (lost.creates-- > 0) throw new Error("socket closed");
       return respond({ status: 200, body: { id: folder.id } });
     }
     const query = url.searchParams.get("q");
@@ -170,15 +177,16 @@ function makeWorld(options: { objects?: Record<string, string | Buffer>; channel
     fetch: fakeFetch as typeof fetch,
     readSecret: async () => ("secret" in options ? options.secret : SECRET),
     now: () => clock.now,
-    sleep: async () => {},
+    sleep: async (ms) => void sleeps.push(ms),
   };
   const run = () => archiveVideo(deps, { channelId: CHANNEL, videoId: VIDEO });
   const uploaded = () => files.filter((f) => !f.folder);
-  return { deps, run, row, files, uploaded, sessions, ranges, requests, script, clock, put, objects };
+  return { deps, run, row, files, uploaded, sessions, ranges, requests, script, lost, sleeps, clock, put, objects };
 }
 
 const bigVideo = () => ({ [FINAL_KEY]: Buffer.alloc(DRIVE_CHUNK_BYTES * 2 + 500, 1) });
 const SIZE = DRIVE_CHUNK_BYTES * 2 + 500;
+const RATE_LIMITED: Reply = { status: 403, body: { error: { errors: [{ reason: "userRateLimitExceeded" }] } } };
 
 describe("Drive archive upload", () => {
   it("sends a 3-chunk file with correct ranges and saves the link", async () => {
@@ -242,13 +250,34 @@ describe("Drive archive upload", () => {
     assert.equal(w.row.driveLeaseUntil, undefined);
   });
 
-  for (const status of [404, 410]) {
+  for (const status of [400, 403, 404, 410]) {
     it(`starts a new session when the old one answers ${status}`, async () => {
       const w = makeWorld({ objects: bigVideo() });
       w.script.put.push({ status });
       assert.deepEqual(await w.run(), { ok: true, data: { pending: false } });
       assert.equal(w.sessions.size, 2);
       assert.equal(w.uploaded().length, 1);
+    });
+  }
+
+  it("replaces a saved session that Drive rejects", async () => {
+    const w = makeWorld();
+    w.script.put.push(...Array.from({ length: 3 }, () => ({ status: 400 })));
+    assert.equal((await w.run()).ok, false);
+    assert.ok((w.row.driveUpload as JsonObject).session);
+    w.script.put.push({ status: 400 });
+    assert.deepEqual(await w.run(), { ok: true, data: { pending: false } });
+    assert.equal(w.uploaded().length, 1);
+  });
+
+  for (const [name, reply] of [["429", { status: 429 }], ["a rate-limit 403", RATE_LIMITED]] as const) {
+    it(`waits and keeps the session after ${name}`, async () => {
+      const w = makeWorld({ objects: bigVideo() });
+      w.script.put.push(reply);
+      assert.equal((await w.run()).ok, true);
+      assert.equal(w.sessions.size, 1);
+      assert.equal(w.sleeps.length, 1);
+      assert.equal(w.ranges[1], `bytes */${SIZE}`);
     });
   }
 
@@ -348,6 +377,55 @@ describe("Drive archive folders", () => {
   });
 });
 
+describe("Drive request retries", () => {
+  it("retries the token and the session start after temporary failures", async () => {
+    const w = makeWorld();
+    w.script.token.push({ status: 503 });
+    w.script.start.push({ status: 429 }, RATE_LIMITED);
+    assert.deepEqual(await w.run(), { ok: true, data: { pending: false } });
+    assert.equal(w.sleeps.length, 3);
+    assert.equal(w.uploaded().length, 1);
+  });
+
+  it("gives up after a few attempts, and at once on a real refusal", async () => {
+    const down = makeWorld();
+    down.script.start.push(...Array.from({ length: 20 }, () => ({ status: 503 })));
+    assert.equal((await down.run()).ok, false);
+    assert.equal(down.script.start.length, 17);
+    const refused = makeWorld();
+    refused.script.start.push({ status: 403, body: { error: { errors: [{ reason: "storageQuotaExceeded" }] } } });
+    assert.equal((await refused.run()).ok, false);
+    assert.equal(refused.sleeps.length, 0);
+  });
+
+  it("searches again before it repeats a folder creation whose answer was lost", async () => {
+    const w = makeWorld();
+    w.lost.creates = 1;
+    assert.equal((await w.run()).ok, true);
+    assert.deepEqual(w.files.filter((f) => f.folder).map((f) => f.name), ["Video Farm", "Space", VIDEO]);
+  });
+});
+
+describe("Drive secret reader", () => {
+  const reader = (send: () => Promise<object>) => createDriveSecretReader({ send } as never, "dev");
+  const failing = (name: string) => reader(async () => {
+    throw Object.assign(new Error("denied"), { name });
+  });
+
+  it("returns the stored value", async () => {
+    assert.equal(await reader(async () => ({ SecretString: SECRET }))(), SECRET);
+  });
+
+  it("reads a missing secret as not linked, also when IAM hides it behind AccessDenied", async () => {
+    assert.equal(await failing("ResourceNotFoundException")(), undefined);
+    assert.equal(await failing("AccessDeniedException")(), undefined);
+  });
+
+  it("passes on any other failure", async () => {
+    await assert.rejects(failing("InternalServiceError")());
+  });
+});
+
 describe("Drive archive guards", () => {
   for (const [name, secret] of [["no secret", undefined], ["a non-JSON secret", "raw-token"], ["an incomplete secret", "{}"]] as const) {
     it(`is skipped with ${name}`, async () => {
@@ -357,10 +435,11 @@ describe("Drive archive guards", () => {
     });
   }
 
-  it("is skipped while another run holds the lease, and takes over an expired one", async () => {
+  it("answers Conflict while another run holds the lease, and takes over an expired one", async () => {
     const w = makeWorld();
     w.row.driveLeaseUntil = w.clock.now + 1;
-    assert.deepEqual(await w.run(), { ok: true, data: { pending: false, skipped: true } });
+    const busy = await w.run();
+    assert.equal(!busy.ok && busy.error.type, "Conflict");
     assert.deepEqual(w.requests, []);
     w.clock.now += 10;
     assert.deepEqual(await w.run(), { ok: true, data: { pending: false } });
@@ -392,7 +471,7 @@ describe("Drive archive guards", () => {
   it("never puts a secret or session address in an error", async () => {
     const failures: Array<(w: ReturnType<typeof makeWorld>) => void> = [
       (w) => w.script.token.push({ status: 400, body: { error: "invalid_client", detail: "TOP-SECRET" } }),
-      (w) => w.script.put.push({ status: 403, body: { error: "REFRESH-TOKEN" } }),
+      (w) => w.script.start.push({ status: 403, body: { error: "REFRESH-TOKEN" } }),
       (w) => {
         w.deps.fetch = (async () => {
           throw new Error("fetch failed TOP-SECRET REFRESH-TOKEN upload_id");

@@ -12,11 +12,12 @@ import { DynamoReadModel, type DynamoReadClient, type DynamoWriteClient } from "
 // Domain keys and video types
 import { finalVideoKey, isSafeId, thumbKey, workKey } from "@vf/production/domain/keys.domain";
 import type { DriveUpload, VideoRecordContract } from "@vf/production/domain/production.contract";
-import type { RawScene } from "@vf/production/domain/video.domain";
+import { ARCHIVABLE_STATUSES, type RawScene } from "@vf/production/domain/video.domain";
 
 // Video writes, scene asset keys and the Drive API client
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { createDriveClient, DriveCredentialsSchema, type DriveClient, type DriveCredentials } from "@vf/production/infrastructure/drive/driveClient.ops";
+import { getVideoRecordByKey } from "@vf/production/infrastructure/video/read.repository";
 import { acquireDriveLease, releaseDriveLease, saveDriveUpload } from "@vf/production/infrastructure/video/write.repository";
 
 // Drive accepts chunks in multiples of 256 KiB
@@ -65,6 +66,11 @@ export function createDriveSecretReader(client: SecretsManagerClient, stage: Sta
       return (await client.send(new GetSecretValueCommand({ SecretId: driveSecretName(stage) }))).SecretString;
     } catch (error) {
       if (error instanceof Error && error.name === "ResourceNotFoundException") return undefined;
+      // The role may read only the full secret ARN, so a secret that does not exist yet is answered with a denial
+      if (error instanceof Error && error.name === "AccessDeniedException") {
+        logger.warn("Drive secret is missing or not readable; treating Drive as not linked", { secret: driveSecretName(stage) });
+        return undefined;
+      }
       throw error;
     }
   };
@@ -145,6 +151,8 @@ async function resolveFolder(deps: DriveDeps, drive: DriveClient, video: VideoRe
   return drive.findOrCreateFolder(video.id, await drive.findOrCreateFolder(channelName, root));
 }
 
+const sleepOf = (deps: DriveDeps) => deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
 interface UploadRun {
   drive: DriveClient;
   progress: DriveUpload;
@@ -155,7 +163,7 @@ interface UploadRun {
 // Upload one file through its saved session; false when the call's time is used up first
 async function uploadFile(deps: DriveDeps, run: UploadRun, file: ArchiveFile, source: SourceObject): Promise<boolean> {
   const { drive, progress } = run;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = sleepOf(deps);
   const resumed = progress.session?.name === file.name && progress.session.etag === source.etag;
   let sessionUri = resumed ? progress.session?.uri : undefined;
   // Unknown until Drive says how much it has
@@ -217,7 +225,7 @@ async function uploadChanges(deps: DriveDeps, credentials: DriveCredentials, vid
   const files = await listArchiveFiles(deps, video.channelId, video.id);
   if (!(await headSource(deps, finalVideoKey(video.channelId, video.id)))) return err("Conflict", "Video has no rendered file");
 
-  const drive = createDriveClient(deps.fetch, credentials);
+  const drive = createDriveClient(deps.fetch, credentials, sleepOf(deps));
   const folderId = await resolveFolder(deps, drive, video);
   const progress: DriveUpload = video.driveUpload?.folderId === folderId ? video.driveUpload : { folderId, files: {} };
   const save = async (fileId?: string) => {
@@ -256,7 +264,11 @@ export async function archiveVideo(
   const leased = await acquireDriveLease(deps.doc, deps.videoTable, key, { now, until: lease });
   if (!leased.ok) {
     if (leased.error.type !== "Conflict") return leased;
-    logger.info("Video is being archived or rebuilt; archive skipped", { videoId: input.videoId });
+    // A finished video refused the lease only because another run holds it: that is not done yet, so the caller hears about it
+    const video = await getVideoRecordByKey(deps.doc, deps.videoTable, key.channelId, key.id);
+    if (!video.ok) return video;
+    if (video.data && ARCHIVABLE_STATUSES.includes(video.data.status)) return err("Conflict", "Another archive run is working on this video");
+    logger.info("Video is not finished; archive skipped", { videoId: input.videoId });
     return ok({ pending: false, skipped: true });
   }
   try {

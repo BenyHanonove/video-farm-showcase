@@ -9,7 +9,7 @@ import { err, ok, type Invoker, type JsonObject, type LayerResponse, type Reques
 import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
 import { startBuildCommand } from "@vf/production/application/commands/build/build.start";
 import { archiveVideoCommand } from "@vf/production/application/commands/video/video.archive";
-import { ARCHIVE_CALLS_PER_JOB, MAX_ARCHIVE_ROUNDS } from "@vf/production/application/consts/production.consts";
+import { ARCHIVE_CALLS_PER_JOB, MAX_ARCHIVE_ROUNDS, MAX_ARCHIVE_STEP_ROUNDS } from "@vf/production/application/consts/production.consts";
 import { runArchiveVideoJob } from "@vf/production/application/jobs/video/video.archive.job";
 import { stepArchive } from "@vf/production/application/steps/archive.step";
 import { getCostsQuery } from "@vf/production/application/queries/costs/costs.get";
@@ -108,8 +108,22 @@ describe("Drive archive application flow", () => {
 
   it("the step runs one archive call and reports pending", async () => {
     const { invoker, calls } = recorder({ "drive.archiveVideo": () => ok({ pending: false, skipped: true }) });
-    assert.deepEqual(await stepArchive(invoker, { ...input, pitchId: "v1" }, ctx), { ok: true, data: { pending: false } });
+    assert.deepEqual(await stepArchive(invoker, { ...input, pitchId: "v1" }, ctx), { ok: true, data: { pending: false, round: 1 } });
     assert.deepEqual(calls, [{ op: "drive.archiveVideo", payload: input }]);
+  });
+
+  it("the step counts its rounds and stops at the limit", async () => {
+    const { invoker } = recorder({ "drive.archiveVideo": () => ok({ pending: true }) });
+    const at = (round: number) => stepArchive(invoker, { ...input, pitchId: "v1", archive: { round } }, ctx);
+    assert.deepEqual(await at(4), { ok: true, data: { pending: true, round: 5 } });
+    const last = await at(MAX_ARCHIVE_STEP_ROUNDS - 1);
+    assert.equal(!last.ok && last.error.type, "Upstream");
+  });
+
+  it("a busy archive fails the job, so it is retried", async () => {
+    const { invoker } = recorder({ "drive.archiveVideo": () => err("Conflict", "busy") });
+    const res = await runArchiveVideoJob(invoker, input, ctx);
+    assert.equal(!res.ok && res.error.type, "Conflict");
   });
 
   it("the command dispatches a job for a finished video", async () => {
