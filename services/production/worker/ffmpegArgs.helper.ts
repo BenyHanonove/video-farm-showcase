@@ -1,3 +1,6 @@
+// Motion names
+import type { Motion } from "@vf/production/domain/motion.domain";
+
 // Maximum length for rendered overlay captions (in Unicode code points)
 export const MAX_OVERLAY_CHARS = 80;
 
@@ -39,9 +42,31 @@ export function sanitizeOverlayText(raw: string | undefined): string {
 const FPS = 30;
 const BASE_ARGS = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y"];
 const LOCAL_ONLY = ["-protocol_whitelist", "file"];
-const FILL_FRAME = "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1";
+const fillFrame = (width: number, height: number) =>
+  `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1`;
+const FILL_FRAME = fillFrame(1920, 1080);
+// zoompan rounds its window to whole pixels, so stills are upscaled first to stop jitter
+const FILL_STILL = fillFrame(3840, 2160);
+export const FADE_FRAMES = 8;
+const ZOOM_SPAN = 0.18;
+const MAX_ZOOM = 1 + ZOOM_SPAN;
 
-// One 1920x1080 30fps segment without text: zoomed image or clip (held on its last frame) under the narration.
+// One camera move across the whole segment ("on" is the output frame number)
+function zoompanFilter(motion: Motion, frames: number): string {
+  const progress = `on/${Math.max(1, frames - 1)}`;
+  const centerX = "(iw-iw/zoom)/2";
+  const centerY = "(ih-ih/zoom)/2";
+  const moves: Record<Motion, { z: string; x: string }> = {
+    zoom_in: { z: `min(1+${ZOOM_SPAN}*${progress},${MAX_ZOOM})`, x: centerX },
+    zoom_out: { z: `max(${MAX_ZOOM}-${ZOOM_SPAN}*${progress},1)`, x: centerX },
+    pan_left: { z: `${MAX_ZOOM}`, x: `(iw-iw/zoom)*(1-${progress})` },
+    pan_right: { z: `${MAX_ZOOM}`, x: `(iw-iw/zoom)*${progress}` },
+  };
+  const { z, x } = moves[motion];
+  return `zoompan=z='${z}':x='${x}':y='${centerY}':d=${frames}:s=1920x1080:fps=${FPS}`;
+}
+
+// One 1920x1080 30fps segment without text: moving image or clip (held on its last frame) under the narration.
 // PCM audio and a whole number of frames keep segments the exact same length, so the join cannot drift.
 export function buildSegmentArgs(input: {
   visual: "image" | "video";
@@ -49,6 +74,9 @@ export function buildSegmentArgs(input: {
   audioPath: string;
   outputPath: string;
   durationSec: number;
+  // Images only: the camera move, and the previous picture to cross-fade from
+  motion?: Motion;
+  fadeFromPath?: string;
 }): { args: string[]; frames: number } {
   // No upper bound: narration must never be cut (the render deadline bounds runaway jobs)
   if (!Number.isFinite(input.durationSec)) {
@@ -57,9 +85,22 @@ export function buildSegmentArgs(input: {
   const frames = Math.ceil(Math.max(1, input.durationSec) * FPS);
   const isImage = input.visual === "image";
   const filter = isImage
-    ? `${FILL_FRAME},zoompan=z='min(zoom+0.0005,1.08)':d=${frames}:s=1920x1080:fps=${FPS}`
+    ? `${FILL_STILL},${zoompanFilter(input.motion ?? "zoom_in", frames)}`
     : `setpts=PTS-STARTPTS,${FILL_FRAME},fps=${FPS},tpad=stop=-1:stop_mode=clone`;
   const media = isImage ? ["-f", "image2", "-loop", "1"] : ["-f", "mov"];
+
+  // The previous still fades out on top of the new picture, inside the same number of frames
+  const fadeFrom = isImage ? input.fadeFromPath : undefined;
+  const fadeFrames = Math.min(FADE_FRAMES, Math.floor(frames / 4));
+  const fadeInput = fadeFrom
+    ? [...LOCAL_ONLY, "-f", "image2", "-loop", "1", "-framerate", String(FPS), "-t", String(fadeFrames / FPS), "-i", fadeFrom]
+    : [];
+  const video = fadeFrom
+    ? [
+        "-filter_complex",
+        `[0:v]${filter}[base];[2:v]${FILL_FRAME},format=yuva420p,fade=t=out:start_frame=0:nb_frames=${fadeFrames}:alpha=1[previous];[base][previous]overlay=eof_action=pass[v]`,
+      ]
+    : ["-vf", filter];
 
   return {
     frames,
@@ -72,13 +113,13 @@ export function buildSegmentArgs(input: {
       ...LOCAL_ONLY,
       "-i",
       input.audioPath,
-      "-vf",
-      filter,
+      ...fadeInput,
+      ...video,
       "-af",
       "apad",
       // Only the picture's video stream: some clips carry their own audio
       "-map",
-      "0:v:0",
+      fadeFrom ? "[v]" : "0:v:0",
       "-map",
       "1:a:0",
       "-frames:v",
@@ -102,6 +143,11 @@ export function buildSegmentArgs(input: {
       input.outputPath,
     ],
   };
+}
+
+// The last picture of a rendered segment: every frame overwrites the same file, so the final one stays
+export function buildLastFrameArgs(segmentPath: string, outputPath: string): string[] {
+  return [...BASE_ARGS, ...LOCAL_ONLY, "-f", "mov", "-sseof", "-0.5", "-i", segmentPath, "-map", "0:v:0", "-update", "1", outputPath];
 }
 
 // Join the segments. Captions are off by the owner's choice; when asked for, each scene's text is drawn only during that scene

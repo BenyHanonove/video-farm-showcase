@@ -1,3 +1,6 @@
+// Camera moves of image scenes
+import type { Motion } from "@vf/production/domain/motion.domain";
+
 // Shared metadata types and response helpers
 import { err, ok, type LastEditor, type LayerResponse, type Visuals } from "@vf/shared";
 
@@ -175,6 +178,8 @@ export interface RawScene {
   overlayText: string;
   visual: SceneVisual;
   visualPrompt: string;
+  // Camera move the scene plan suggested for a still picture
+  motion?: Motion;
   estSeconds: number;
   // 1-based script chapter the scene tells
   chapter?: number;
@@ -249,6 +254,7 @@ export type ManifestSceneInput = {
   audioKey: string;
   durationSec: number;
   overlayText: string;
+  motion?: Motion;
 } & ({ visual: "image"; imageKey: string } | { visual: "video"; clipKey: string });
 
 // Build deterministic 1920x1080 30fps render manifest with summed audio durations

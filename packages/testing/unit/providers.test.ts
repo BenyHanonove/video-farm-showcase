@@ -539,6 +539,7 @@ describe("long-form writing prompts", () => {
     const msgs = buildSceneVisualsPrompt({ segments: ["P_ONE", "P_TWO"], basePrompt: "P_BASE", motifs: ["P_MOTIF"], researchNotes: "P_RESEARCH", previousVisual: "P_PREVIOUS", ...voice, bannedTopics: ["P_BANNED"], feedback: ["P_FEEDBACK"] });
     assertIncludes(msgs[0]!.content, ['"scenes"', '"no"', '"visual"', '"visualPrompt"', '"overlayText"', 'Every scene is an "image".', "at most one scene"]);
     assert.ok(!msgs[0]!.content.includes('"estSeconds"'));
+    assertIncludes(msgs[0]!.content, ['"motion"', "zoom_in", "zoom_out", "pan_left", "pan_right", "Neighbouring scenes must use different motions"]);
     assert.ok(msgs[1]!.content.includes('"no":2'));
     assertOnlyWrapped(msgs, ["P_ONE", "P_TWO", "P_BASE", "P_MOTIF", "P_RESEARCH", "P_PREVIOUS", "P_TONE", "P_AUDIENCE", "P_BANNED", "P_FEEDBACK"]);
     assertIncludes(msgs[0]!.content, ["Never show any of the banned topics"]);

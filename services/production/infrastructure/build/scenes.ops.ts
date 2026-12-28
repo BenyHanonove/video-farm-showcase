@@ -4,6 +4,7 @@ import { buildSceneVisualsPrompt, TRUNCATED_REPLY_MESSAGE, type ProviderResult }
 
 // Domain rules and keys
 import { draftKey, workKey } from "@vf/production/domain/keys.domain";
+import { parseMotion } from "@vf/production/domain/motion.domain";
 import { sameWords, splitNarration } from "@vf/production/domain/narration.domain";
 import { countWords, usageUsd, type RawScene, type SceneVisual } from "@vf/production/domain/video.domain";
 
@@ -48,7 +49,9 @@ function parseVisuals(raw: string, segments: string[]): LayerResponse<ChapterSce
     const visualPrompt = typeof item.visualPrompt === "string" ? item.visualPrompt.trim() : "";
     if (!visualPrompt) return unusable(`segment ${no} has no visualPrompt`);
     const visual: SceneVisual = item.visual === "video" ? "video" : "image";
+    const motion = parseMotion(item.motion);
     scenes.push({
+      ...(motion ? { motion } : {}),
       speech,
       overlayText: typeof item.overlayText === "string" ? item.overlayText : "",
       visual,
