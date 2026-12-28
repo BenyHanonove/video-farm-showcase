@@ -40,6 +40,8 @@ export function buildConsentUrl(input: { clientId: string; redirectUri: string; 
 
 // Anything without the expected state is ignored, so a forged request cannot end the flow
 export function parseConsentCallback(requestUrl: string, expectedState: string): ConsentCallback {
+  // A target like "//" is not a URL; any local process can send one
+  if (!URL.canParse(requestUrl, "http://127.0.0.1")) return { kind: "ignore" };
   const params = new URL(requestUrl, "http://127.0.0.1").searchParams;
   if (params.get("state") !== expectedState) return { kind: "ignore" };
   const reason = params.get("error");
