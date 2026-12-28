@@ -122,6 +122,9 @@ const ALLOWED_TRANSITIONS: Record<VideoStatus, readonly VideoStatus[]> = {
 // Statuses in which the render worker accepts a job of the video
 export const RENDERABLE_STATUSES: readonly VideoStatus[] = ["preparing", "rendering"];
 
+// Statuses in which a rendered video may be copied to Drive
+export const ARCHIVABLE_STATUSES: readonly VideoStatus[] = ["awaiting_approval", "changes_requested", "approved", "published", "rejected"];
+
 // Every status that may move to `to` (used to build write conditions)
 export function transitionSources(to: VideoStatus): VideoStatus[] {
   return (Object.keys(ALLOWED_TRANSITIONS) as VideoStatus[]).filter((from) => ALLOWED_TRANSITIONS[from].includes(to));

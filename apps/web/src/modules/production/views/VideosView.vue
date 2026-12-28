@@ -8,6 +8,7 @@ import {
   type IVideo,
   type VideoStatus,
 } from '@production/types/IProduction.types'
+import VideoArchiveButton from '@production/components/VideoArchiveButton.vue'
 import VideoReviewDialog from '@production/components/VideoReviewDialog.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
 import { formatDateTime, formatDuration, formatUsd } from '@shared/utils/formatters.util'
@@ -189,6 +190,7 @@ onMounted(() => {
           <template #append>
             <div class="d-flex align-center ga-3">
               <StatusChip :status="video.status" />
+              <VideoArchiveButton :video="video" />
               <v-btn size="small" variant="text" color="primary" append-icon="mdi-arrow-right" @click.stop="openReview(video)">
                 Inspect
               </v-btn>

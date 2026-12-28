@@ -48,6 +48,10 @@ class ProductionProvider extends BaseProvider {
     return this.safeCall(productionRepository.markPublished(id, youtubeVideoId, timestamp), StatusCodes.OK)
   }
 
+  archiveVideo(id: string): Promise<IProviderResult<Record<string, unknown>>> {
+    return this.safeCall(productionRepository.archiveVideo(id), StatusCodes.ACCEPTED)
+  }
+
   getCosts(params?: { channelId?: string; from?: number; to?: number }): Promise<IProviderResult<ICostsSummary>> {
     return this.safeCall(productionRepository.getCosts(params), StatusCodes.OK)
   }

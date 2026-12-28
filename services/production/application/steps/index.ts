@@ -5,6 +5,7 @@ import type { Invoker, LayerRegistry } from "@vf/shared";
 import type { BuildInput } from "@vf/production/application/types/production.types";
 
 // Step handlers
+import { stepArchive } from "@vf/production/application/steps/archive.step";
 import { stepBuildManifest } from "@vf/production/application/steps/buildManifest.step";
 import { stepEnqueueRender } from "@vf/production/application/steps/enqueueRender.step";
 import { stepFinalize } from "@vf/production/application/steps/finalize.step";
@@ -31,6 +32,7 @@ export function productionSteps(invoker: Invoker): LayerRegistry {
     "production.step.buildManifest": (payload, ctx) => stepBuildManifest(invoker, payload as BuildInput, ctx),
     "production.step.enqueueRender": (payload, ctx) => stepEnqueueRender(invoker, payload as BuildInput, ctx),
     "production.step.markReady": (payload, ctx) => stepMarkReady(invoker, payload as BuildInput, ctx),
+    "production.step.archive": (payload, ctx) => stepArchive(invoker, payload as BuildInput, ctx),
     "production.step.markFailed": (payload, ctx) =>
       stepMarkFailed(invoker, payload as BuildInput & { step?: string; message?: string }, ctx),
   };

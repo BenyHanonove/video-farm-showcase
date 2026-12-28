@@ -34,7 +34,7 @@ flowchart LR
 
 ## 2. Step Functions Build Pipeline (10h Timeout)
 
-Every task retries transient AWS errors with `FULL` jitter and catches all failures into `MarkFailed`.
+Every task retries transient AWS errors with `FULL` jitter and catches all failures into `MarkFailed`, except `Archive`: a Drive problem never fails a finished video.
 
 ```mermaid
 flowchart LR
@@ -50,14 +50,15 @@ flowchart LR
     S8 --> SM["9. StartMachine\n(renderMachine Lambda)"]
     SM --> S9["10. Render\n(SQS TaskToken)"]
     S9 --> S10["11. MarkReady"]
-    S10 --> Done(["SUCCEEDED"])
+    S10 --> S11["12. Archive\n(Drive; repeats while pending)"]
+    S11 -- "done, skipped or failed" --> Done(["SUCCEEDED"])
 
     S1 & S5 & SM & S9 -. "on any error" .-> Fail["MarkFailed\n(sanitized <= 1000 chars)"]
 
     classDef step fill:#1f2937,stroke:#60a5fa,color:#fff
     classDef ok fill:#065f46,stroke:#34d399,color:#fff
     classDef bad fill:#7f1d1d,stroke:#f87171,color:#fff
-    class S1,S2,S3,S4,S5,S6,S7,S8,SM,S9,S10 step
+    class S1,S2,S3,S4,S5,S6,S7,S8,SM,S9,S10,S11 step
     class Done ok
     class Fail bad
 ```
@@ -99,3 +100,4 @@ flowchart LR
 | `POST /videos/:id/changes` | `videoChanges.post.ts` | `commands/video/video.requestChanges.ts` |
 | `POST /videos/:id/reject` | `videoReject.post.ts` | `commands/video/video.reject.ts` |
 | `POST /videos/:id/mark-published` | `videoMarkPublished.post.ts` | `commands/video/video.publish.ts` |
+| `POST /videos/:id/archive` | `videoArchive.post.ts` | `commands/video/video.archive.ts` (async job) |

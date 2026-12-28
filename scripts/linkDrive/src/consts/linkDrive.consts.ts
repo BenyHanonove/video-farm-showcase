@@ -1,11 +1,11 @@
-// Build manual Google Drive OAuth setup guide lines for the requested stage
+// Google Drive OAuth setup guide lines for the requested stage
 export function buildLinkDriveGuide(stage: "dev" | "live"): string[] {
   return [
     `Google Drive OAuth setup (stage: ${stage}):`,
-    "1. In Google Cloud Console, enable Google Drive API and set the OAuth consent screen to Production.",
-    "2. Create an OAuth client with scope https://www.googleapis.com/auth/drive.file.",
-    `3. Store Google OAuth client credentials for stage ${stage} per the owner runbook.`,
-    "4. Complete consent in the browser and paste the refresh token at the hidden prompt below.",
-    `   The token is written directly to Secrets Manager (vf/${stage}/drive/refresh-token) without touching shell history.`,
+    "1. In Google Cloud Console create a project and enable the Google Drive API.",
+    "2. Publish the OAuth consent screen (in testing mode the token expires after 7 days).",
+    "3. Create an OAuth client of type Desktop app.",
+    "4. Enter its client id and secret at the hidden prompts below, then open the printed link on this computer and consent.",
+    `   The refresh token goes directly to Secrets Manager (vf/${stage}/drive/refresh-token) and is never printed.`,
   ];
 }

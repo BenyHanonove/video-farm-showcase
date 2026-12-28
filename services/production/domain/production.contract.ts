@@ -90,6 +90,15 @@ export const DriveArchiveSchema = z
   })
   .strict();
 
+// Storage-only state of a Drive archive: finished files with the S3 ETag they were copied from, and the open upload session
+export const DriveUploadSchema = z
+  .object({
+    folderId: z.string().min(1),
+    files: z.record(z.string(), z.object({ id: z.string().min(1), etag: z.string().min(1) }).strict()),
+    session: z.object({ name: z.string().min(1), etag: z.string().min(1), uri: z.string().min(1) }).strict().optional(),
+  })
+  .strict();
+
 // Review comment schema
 export const ReviewCommentSchema = z
   .object({
@@ -163,6 +172,9 @@ export const VideoDtoSchema = z
   })
   .strict();
 
+// Outbound reply to an archive request (the upload itself runs in a job)
+export const ArchiveAcceptedDtoSchema = z.object({ accepted: z.literal(true) }).strict();
+
 // Full DynamoDB Video record schema (including storage-only fields)
 export const VideoRecordSchema = z
   .object({
@@ -183,6 +195,9 @@ export const VideoRecordSchema = z
     costs: z.record(z.string(), CostEntrySchema).default({}),
     package: VideoPackageSchema.optional(),
     drive: DriveArchiveSchema.optional(),
+    driveUpload: DriveUploadSchema.optional(),
+    // Epoch milliseconds until which one archive run owns the upload
+    driveLeaseUntil: z.number().int().positive().optional(),
     reviewComments: z.array(ReviewCommentSchema).default([]),
     youtubeVideoId: z.string().optional(),
     failure: VideoFailureSchema.optional(),
@@ -276,6 +291,8 @@ export type RetryVideoRequest = z.infer<typeof RetryVideoRequestSchema>;
 export type ChangesRequest = z.infer<typeof ChangesRequestSchema>;
 export type ApproveRejectVideoRequest = z.infer<typeof ApproveRejectVideoRequestSchema>;
 export type MarkPublishedRequest = z.infer<typeof MarkPublishedRequestSchema>;
+export type DriveArchiveContract = z.infer<typeof DriveArchiveSchema>;
+export type DriveUpload = z.infer<typeof DriveUploadSchema>;
 export type VideoDtoContract = z.infer<typeof VideoDtoSchema>;
 export type VideoRecordContract = z.infer<typeof VideoRecordSchema>;
 export type RenderJobDtoContract = z.infer<typeof RenderJobDtoSchema>;

@@ -57,6 +57,11 @@ export function createProductionLayers(
     .all([region, accountId])
     .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf-secrets/${stage}/users/*`));
 
+  // The Drive secret; Secrets Manager adds six random characters to its ARN
+  const driveSecretArn = $util
+    .all([region, accountId])
+    .apply(([r, a]) => `arn:aws:secretsmanager:${r}:${a}:secret:vf/${stage}/drive/refresh-token-??????`);
+
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ProductionDomain", {
     handler: "domain/domain.handler.handler",
@@ -116,6 +121,10 @@ export function createProductionLayers(
       {
         actions: ["ssm:GetParameter"],
         resources: [defaultsParamArn, openRouterKeyArn, capParamArn, userKeysArn],
+      },
+      {
+        actions: ["secretsmanager:GetSecretValue"],
+        resources: [driveSecretArn],
       },
       {
         actions: ["states:StartExecution"],

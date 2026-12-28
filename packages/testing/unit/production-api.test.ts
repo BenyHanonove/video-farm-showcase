@@ -283,10 +283,12 @@ describe("pitch.approved trigger and job envelope (H5 T11/T10)", () => {
       detail: { op, payload: { channelId: VALID_CHANNEL_ID, videoId: VALID_PITCH_ID, scope: "metadata" }, ctx: { requestId: "r", ownerId: "owner-1", stage: "dev" } },
     }) as never;
     const ok1 = await handler(job("production.job.reviseMetadata"));
+    const archive = await handler(job("production.job.archive"));
     const bad = await handler(job("production.command.approve"));
+    assert.equal((archive as { statusCode: number }).statusCode, 200);
     assert.equal((ok1 as { statusCode: number }).statusCode, 200);
     assert.equal((bad as { statusCode: number }).statusCode, 400);
-    assert.deepEqual(ops, ["production.job.reviseMetadata"]);
+    assert.deepEqual(ops, ["production.job.reviseMetadata", "production.job.archive"]);
   });
 });
 
@@ -303,6 +305,21 @@ describe("production API input validation (H5 T13)", () => {
   it("rejects a malformed path id", async () => {
     const res = await post("/videos/not-a-ulid/approve", { timestamp: 1 });
     assert.equal(res.statusCode, 400);
+  });
+
+  it("accepts an archive request, and passes on a Conflict", async () => {
+    const reply = (res: LayerResponse<object>) => {
+      const ops: string[] = [];
+      const api = createProductionApiHandler({ async call(_t, op) { ops.push(op); return res as never; } }, "dev");
+      const send = (id: string) => api(makeEvent("POST", `/videos/${id}/archive`, { claims: adminClaims })) as Promise<{ statusCode: number }>;
+      return { ops, send };
+    };
+    const accepted = reply(ok({ accepted: true }));
+    assert.equal((await accepted.send(VALID_VIDEO_ID)).statusCode, 202);
+    assert.deepEqual(accepted.ops, ["production.command.archive"]);
+    assert.equal((await accepted.send("not-a-ulid")).statusCode, 400);
+    assert.equal((await reply(err("Conflict", "no render")).send(VALID_VIDEO_ID)).statusCode, 409);
+    assert.equal((await reply(ok({ accepted: true, uri: "x" })).send(VALID_VIDEO_ID)).statusCode >= 500, true);
   });
 
   it("validates youtubeVideoId and the reason length", async () => {

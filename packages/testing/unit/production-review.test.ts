@@ -6,8 +6,7 @@ import assert from "node:assert/strict";
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import type { JsonObject } from "@vf/shared/json/index";
 
-// Drive chunk helper, review loop commands, and read/write repos under test
-import { buildDriveUploadChunks } from "@vf/production/infrastructure/drive/drive.ops";
+// Review loop commands, and read/write repos under test
 import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
 import { markPublishedCommand } from "@vf/production/application/commands/video/video.publish";
 import { rejectVideoCommand } from "@vf/production/application/commands/video/video.reject";
@@ -22,18 +21,6 @@ const ctx: RequestContext = {
   ownerId: "owner-1",
   stage: "dev",
 };
-
-describe("Drive resumable upload chunking", () => {
-  it("splits file sizes into 8 MB byte ranges", () => {
-    const eightMb = 8 * 1024 * 1024;
-    const chunks = buildDriveUploadChunks(eightMb * 2 + 500, eightMb);
-    assert.deepEqual(chunks, [
-      { start: 0, end: eightMb - 1 },
-      { start: eightMb, end: eightMb * 2 - 1 },
-      { start: eightMb * 2, end: eightMb * 2 + 499 },
-    ]);
-  });
-});
 
 describe("production review loop commands", () => {
   it("approves video and publishes video.approved", async () => {

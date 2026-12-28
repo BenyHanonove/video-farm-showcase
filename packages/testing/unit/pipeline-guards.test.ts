@@ -16,10 +16,8 @@ import { isTokenExpired, parseCliArgs } from "@vf/testing/cli/vf.cli";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/index";
 import { decideOidcOwnership } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 import { createAdminUser, validateAdminPassword } from "@vf/scripts/createAdmin/index";
-import { storeDriveRefreshToken } from "@vf/scripts/linkDrive/index";
 import type { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import type { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import type { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import type { S3Client } from "@aws-sdk/client-s3";
 
 describe("clean-dev guards", () => {
@@ -139,24 +137,6 @@ describe("admin and drive script hygiene", () => {
       "AdminAddUserToGroupCommand",
       "AdminDeleteUserCommand",
     ]);
-  });
-
-  it("storeDriveRefreshToken creates the secret when PutSecretValue reports ResourceNotFoundException", async () => {
-    const called: string[] = [];
-    const send: SecretsManagerClient["send"] = (async (cmd: object) => {
-      const name = cmd.constructor.name;
-      called.push(name);
-      if (name === "PutSecretValueCommand") {
-        const err = new Error("not found");
-        err.name = "ResourceNotFoundException";
-        throw err;
-      }
-      return {};
-    }) as SecretsManagerClient["send"];
-    const fakeSm = { send } as SecretsManagerClient;
-
-    await storeDriveRefreshToken(fakeSm, "dev", "refresh-token-value-123");
-    assert.deepEqual(called, ["PutSecretValueCommand", "CreateSecretCommand"]);
   });
 });
 

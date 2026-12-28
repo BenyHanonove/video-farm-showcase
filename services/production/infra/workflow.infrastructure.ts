@@ -103,6 +103,7 @@ export type StateDefinition =
   | ChoiceStateDefinition
   | FailStateDefinition
   | PassStateDefinition
+  | SucceedStateDefinition
   | MapStateDefinition;
 
 // Pause between two checks of a running clip job (the scene step itself gives up after 30 minutes)
@@ -355,8 +356,35 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
             Next: failedFor("MarkReady", "markReady"),
           },
         ],
-        End: true,
+        ResultPath: null,
+        Next: "Archive",
       },
+      // The video is ready before its Drive copy, so whatever happens here the build has succeeded
+      Archive: {
+        Type: "Task",
+        Resource: apiArn,
+        TimeoutSeconds: taskTimeoutSeconds,
+        Parameters: {
+          op: "production.step.archive",
+          "payload.$": "$",
+          ctx: {
+            "requestId.$": "$$.Execution.Name",
+            "ownerId.$": "$.ownerId",
+            stage,
+          },
+        },
+        ResultSelector: { "pending.$": "$.data.pending", "round.$": "$.data.round" },
+        ResultPath: "$.archive",
+        Retry: [LAMBDA_RETRY],
+        Catch: [{ ErrorEquals: ["States.ALL"], ResultPath: "$.error", Next: "ArchiveDone" }],
+        Next: "ArchiveMore",
+      },
+      ArchiveMore: {
+        Type: "Choice",
+        Choices: [{ Variable: "$.archive.pending", BooleanEquals: true, Next: "Archive" }],
+        Default: "ArchiveDone",
+      },
+      ArchiveDone: { Type: "Succeed" },
       MarkFailed: {
         Type: "Task",
         Resource: apiArn,
@@ -410,7 +438,7 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
 // Structural reference for the SST Function ARN (Output<string>) so this module type-checks outside SST globals
 type FunctionArn = aws.sfn.StateMachine["arn"];
 
-// Provision Step Functions build-video state machine (steps 1-7 + prepareRender + SQS waitForTaskToken Render + markReady + markFailed)
+// Provision Step Functions build-video state machine (steps 1-7 + prepareRender + SQS waitForTaskToken Render + markReady + archive + markFailed)
 export function createBuildWorkflow(
   stage: Stage,
   apiFn: { arn: FunctionArn },
