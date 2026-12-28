@@ -28,6 +28,7 @@ import { countWords, mentionedTopics, MIN_HOOK_CHARS, usageUsd } from "@vf/produ
 
 // Shared build-step helpers
 import {
+  askAgainOnce,
   assertWithinCap,
   getJson,
   loadChannelAndPitch,
@@ -69,6 +70,7 @@ interface Run {
   deps: BuildDeps;
   video: Video;
   revision: number;
+  attempt?: number;
 }
 
 const PENDING = ok<ScriptResult>({ pending: true });
@@ -198,6 +200,10 @@ async function prepareEditor(run: Run, step: ModelStep): Promise<LayerResponse<M
   });
 }
 
+// A required part whose reply was unusable (and billed) is asked for once more on the next invocation
+const askAgain = (run: Run, name: string, failure: LayerResponse<never>): Promise<LayerResponse<ScriptResult>> =>
+  askAgainOnce(run.deps, { partKey: partKey(run, name), attempt: run.attempt }, failure);
+
 // Editor work that failed keeps the draft, saved under the part so it is not paid for again
 async function skipPart(run: Run, name: string, value: object, reason: string): Promise<void> {
   logger.warn("Script editor skipped; the draft is kept", { videoId: run.video.videoId, part: name, reason });
@@ -236,7 +242,7 @@ async function assemble(run: Run, chapters: Array<{ title: string; text: string 
 // Step 3: write the script one model call at a time; every finished part is saved, so a retry never pays twice
 export async function buildScript(
   deps: BuildDeps,
-  input: Video,
+  input: Video & { attempt?: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<ScriptResult>> {
   const prep = await prepareStep(deps, input.channelId, "script");
@@ -249,7 +255,7 @@ export async function buildScript(
   const rebuild = await loadRebuildFeedback(deps, input);
   if (!rebuild.ok) return rebuild;
   const feedback = rebuild.data;
-  const run: Run = { deps, video: { channelId: input.channelId, videoId: input.videoId }, revision: feedback.length };
+  const run: Run = { deps, video: { channelId: input.channelId, videoId: input.videoId }, revision: feedback.length, attempt: input.attempt };
   const capCheck = () => assertWithinCap(deps, input.channelId, input.videoId);
 
   const title = pitch.title ?? "Untitled";
@@ -275,7 +281,7 @@ export async function buildScript(
       ...voice,
     });
     const res = await askModel(run, writer, "outline", messages, (raw) => parseOutline(raw, plan.chapters, mock, bannedTopics));
-    if (!res.ok) return res;
+    if (!res.ok) return askAgain(run, "outline", res);
     await savePart(run, "outline", res.data.value, writer.setting, res.data.reply);
     return PENDING;
   }
@@ -328,7 +334,7 @@ export async function buildScript(
     if (!cap.ok) return cap;
     const messages = await chapterMessages(no, drafts[no - 2] ?? "");
     const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, chapterRules(no)));
-    if (!res.ok) return res;
+    if (!res.ok) return askAgain(run, name, res);
     await savePart(run, name, res.data.value, writer.setting, res.data.reply);
     return PENDING;
   }

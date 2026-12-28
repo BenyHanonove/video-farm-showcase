@@ -9,6 +9,7 @@ import { countWords, usageUsd, type RawScene, type SceneVisual } from "@vf/produ
 
 // Shared build-step helpers
 import {
+  askAgainOnce,
   assertWithinCap,
   getJson,
   loadChannelAndPitch,
@@ -83,7 +84,7 @@ async function saveChapter(
 // Step 4: describe the pictures one chapter per invocation; every finished chapter is saved, so a retry never pays twice
 export async function buildPlanScenesDraft(
   deps: BuildDeps,
-  input: { channelId: string; videoId: string; visuals?: Visuals },
+  input: { channelId: string; videoId: string; visuals?: Visuals; attempt?: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<PlanResult>> {
   const prep = await prepareStep(deps, input.channelId, "scenes");
@@ -143,7 +144,10 @@ export async function buildPlanScenesDraft(
       params: setting.params,
     });
     const parsed = reply.truncated ? err("Upstream", TRUNCATED_REPLY_MESSAGE) : parseVisuals(reply.data, segments);
-    if (!parsed.ok) return rejectReply(deps, video, "scenes", setting, reply, parsed);
+    if (!parsed.ok) {
+      const rejected = await rejectReply(deps, video, "scenes", setting, reply, parsed);
+      return askAgainOnce(deps, { partKey: key, attempt: input.attempt }, rejected);
+    }
     await saveChapter(deps, video, key, `scenes-r${revision}-${chapter}`, parsed.data, setting, reply);
     return ok<PlanResult>({ pending: true });
   }

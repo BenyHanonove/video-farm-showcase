@@ -343,6 +343,22 @@ export async function rejectReply(
   return failure;
 }
 
+// Ask for a part once more after its first unusable reply of a build attempt; the second one fails the step
+export async function askAgainOnce(
+  deps: Pick<BuildDeps, "s3" | "assetsBucket">,
+  input: { partKey: string; attempt?: number },
+  failure: LayerResponse<never>,
+): Promise<LayerResponse<{ pending: true }>> {
+  const markerKey = input.partKey.replace(/\.json$/, "-unusable.json");
+  const attempt = input.attempt ?? 1;
+  const asked = (await s3ObjectExists(deps.s3, deps.assetsBucket, markerKey))
+    ? await getJson<{ attempt: number }>(deps.s3, deps.assetsBucket, markerKey)
+    : null;
+  if (asked?.attempt === attempt) return failure;
+  await putJson(deps.s3, deps.assetsBucket, markerKey, { attempt });
+  return ok({ pending: true });
+}
+
 // Cap lookup cached for five minutes per stage
 const CAP_TTL_MS = 300_000;
 const capCache = new Map<string, { value: number; at: number }>();

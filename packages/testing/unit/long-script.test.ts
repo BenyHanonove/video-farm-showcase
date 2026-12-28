@@ -203,18 +203,18 @@ describe("script written in chapters", () => {
   it("a short chapter is rejected and billed", async () => {
     const w = world({ s3: { [`${WORK}/draft-r0/outline.json`]: JSON.stringify(OUTLINE) } });
     useRealSetting(w);
-    const res = await buildScript(w.deps, input, ctx);
+    const res = await writeScript(w.deps, ctx);
     assert.equal(res.ok, false);
-    assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 1);
+    assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 2);
     assert.equal(w.s3Objects.has(`${WORK}/draft-r0/chapter-1.json`), false);
   });
 
   it("an outline without the planned chapters is rejected and billed", async () => {
     const w = world({ bible: { ...bible, length: { minMinutes: 8, maxMinutes: 12 } } });
     useRealSetting(w);
-    const res = await buildScript(w.deps, input, ctx);
+    const res = await writeScript(w.deps, ctx);
     assert.equal(res.ok, false);
-    assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 1);
+    assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 2);
   });
 
   it("stops before a model call once the cap is reached", async () => {
@@ -279,7 +279,7 @@ describe("each written piece is checked so the finished script passes validation
       assert.ok(!res.ok);
       assert.match(res.error.message, message);
       assert.equal(w.s3Objects.has(`${WORK}/draft-r0/chapter-1.json`), false);
-      assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 1);
+      assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 2);
     });
   }
 
@@ -399,13 +399,51 @@ describe("asked length, editor failures and banned words", () => {
     it(`rejects and bills an outline that mentions a banned topic in ${name}`, async () => {
       const w = world({ chat: () => JSON.stringify(outline) });
       useRealSetting(w);
-      const res = await buildScript(w.deps, input, ctx);
+      const res = await writeScript(w.deps, ctx);
       assert.ok(!res.ok);
       assert.match(res.error.message, /banned topic "gore"/);
       assert.equal(w.s3Objects.has(`${WORK}/draft-r0/outline.json`), false);
-      assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 1);
+      assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 2);
     });
   }
+});
+
+describe("one more try after an unusable reply", () => {
+  beforeEach(() => resetCostCapCache());
+
+  // Fails the first `times` replies of a task, then answers as usual
+  const flaky = (failing: string, times: number, usual: NonNullable<BuildWorldOptions["chat"]>): NonNullable<BuildWorldOptions["chat"]> => {
+    let left = times;
+    return (task, messages) => (task === failing && left-- > 0 ? "not json" : usual(task, messages));
+  };
+
+  for (const task of ["outline", "chapter"]) {
+    it(`asks for the ${task} again and finishes`, async () => {
+      const w = world({ chat: flaky(task, 1, replies()) });
+      assert.deepEqual(await buildScript(w.deps, { ...input, attempt: 1 }, ctx), ok({ pending: true }));
+      const res = await writeScript(w.deps, ctx);
+      assert.ok(res.ok && !res.data.pending);
+      assert.equal(w.prompts.length, 5);
+      // The unusable reply is billed next to the four usable ones
+      assert.equal(new Set(costKeys(w)).size, 5);
+    });
+  }
+
+  it("asks for a chapter's pictures again and finishes", async () => {
+    const w = scenesWorld(longScript(2, 100), { chat: flaky("scenes", 1, (_task, messages) => picturesFor(messages)) });
+    await plannedScenes(w);
+    assert.equal(w.prompts.length, 3);
+  });
+
+  it("fails on the second unusable reply, and a retry gets its own two tries", async () => {
+    const w = world({ chat: () => "not json" });
+    for (const attempt of [1, 2]) {
+      const first = await buildScript(w.deps, { ...input, attempt }, ctx);
+      assert.deepEqual(first, ok({ pending: true }));
+      assert.equal((await buildScript(w.deps, { ...input, attempt }, ctx)).ok, false);
+    }
+    assert.equal(w.prompts.length, 4);
+  });
 });
 
 describe("script step loop", () => {
@@ -527,11 +565,11 @@ describe("pictures per chapter", () => {
   ] as const) {
     it(`${name} fails and is billed`, async () => {
       const w = scenesWorld(longScript(2, 100), { chat: (_task, messages) => reply(messages) });
-      const res = await buildPlanScenesDraft(w.deps, input, ctx);
+      const res = await planAllScenes(w.deps, ctx);
       assert.ok(!res.ok);
       assert.equal(res.error.type, "Upstream");
       assert.equal(w.s3Objects.has(`${WORK}/draft-r0/scenes-1.json`), false);
-      assert.equal(costKeys(w).filter((k) => k.startsWith("scenes-failed-")).length, 1);
+      assert.equal(costKeys(w).filter((k) => k.startsWith("scenes-failed-")).length, 2);
     });
   }
 

@@ -137,8 +137,7 @@ describe("unusable paid replies are still booked", () => {
   ] as const) {
     it(`books the ${step} cost under its own key`, async () => {
       const world = makeBuildWorld({ s3, chat: () => "not json" });
-      const res = await run(world.deps, input, ctx);
-      assert.equal(res.ok, false);
+      await run(world.deps, input, ctx);
       const update = world.updates.find((u) => u.names["#s"] === step);
       assert.ok(update, "no cost recorded");
       assert.match(update.names["#k"]!, new RegExp(`^${step}-failed-`));

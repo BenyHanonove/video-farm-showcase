@@ -131,9 +131,9 @@ export const handler = createLayerHandler({
   "build.loadContext": (payload, ctx) => buildLoadContext(depsFor(ctx), payload as { channelId: string }, ctx),
   "build.research": (payload, ctx) =>
     buildResearch(depsFor(ctx), payload as { channelId: string; videoId: string; pitchId: string }, ctx),
-  "build.script": (payload, ctx) => buildScript(depsFor(ctx), payload as { channelId: string; videoId: string }, ctx),
+  "build.script": (payload, ctx) => buildScript(depsFor(ctx), payload as { channelId: string; videoId: string; attempt?: number }, ctx),
   "build.planScenesDraft": (payload, ctx) =>
-    buildPlanScenesDraft(depsFor(ctx), payload as { channelId: string; videoId: string; visuals?: Visuals }, ctx),
+    buildPlanScenesDraft(depsFor(ctx), payload as { channelId: string; videoId: string; visuals?: Visuals; attempt?: number }, ctx),
   "build.saveScenes": (payload, ctx) =>
     buildSaveScenes(depsFor(ctx), payload as { channelId: string; videoId: string; scenes: RawScene[] }),
   "build.listScenes": (payload) => buildListScenes(deps, payload as { channelId: string; videoId: string }),
