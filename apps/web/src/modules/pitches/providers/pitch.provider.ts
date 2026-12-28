@@ -5,6 +5,9 @@ import type { ICursorPage } from '@shared/types/IApiResponse.types'
 import type {
   IBatchPitchOutcome,
   IBatchPitchesRequest,
+  ICreatePitchRequest,
+  IPitchThumbnailRequest,
+  IUpdatePitchRequest,
   IGeneratePitchesRequest,
   IPitch,
   IPitchListFilters,
@@ -21,6 +24,22 @@ class PitchProvider extends BaseProvider {
 
   generate(channelId: string, payload: IGeneratePitchesRequest): Promise<IProviderResult<Record<string, unknown>>> {
     return this.safeCall(pitchRepository.generate(channelId, payload), [StatusCodes.OK, StatusCodes.ACCEPTED])
+  }
+
+  create(channelId: string, payload: ICreatePitchRequest): Promise<IProviderResult<IPitch | null>> {
+    return this.safeCall(pitchRepository.create(channelId, payload), StatusCodes.CREATED)
+  }
+
+  update(id: string, payload: IUpdatePitchRequest): Promise<IProviderResult<IPitch | null>> {
+    return this.safeCall(pitchRepository.update(id, payload), StatusCodes.OK)
+  }
+
+  remove(id: string, timestamp: number): Promise<IProviderResult<null>> {
+    return this.safeCall(pitchRepository.remove(id, timestamp), StatusCodes.OK)
+  }
+
+  regenerateThumbnail(id: string, payload: IPitchThumbnailRequest): Promise<IProviderResult<IPitch | null>> {
+    return this.safeCall(pitchRepository.regenerateThumbnail(id, payload), StatusCodes.ACCEPTED)
   }
 
   comment(id: string, text: string, timestamp: number): Promise<IProviderResult<Record<string, unknown>>> {

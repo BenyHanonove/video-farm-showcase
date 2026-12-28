@@ -7,6 +7,8 @@ import { SnackbarStore } from '@shared/composables/snackbar.store'
 import { PITCH_STATUSES, type IPitch, type PitchStatus } from '@pitches/types/IPitch.types'
 import GeneratePitchesDialog from '@pitches/components/GeneratePitchesDialog.vue'
 import PitchReviewDialog from '@pitches/components/PitchReviewDialog.vue'
+import PitchEditorDialog from '@pitches/components/PitchEditorDialog.vue'
+import PitchCreateDialog from '@pitches/components/PitchCreateDialog.vue'
 import { formatDateTime } from '@shared/utils/formatters.util'
 
 const route = useRoute()
@@ -21,6 +23,8 @@ const selectedStatus = ref<'all' | PitchStatus>('all')
 const selectedIds = ref<string[]>([])
 const generateDialog = ref(false)
 const reviewDialog = ref(false)
+const editorDialog = ref(false)
+const createDialog = ref(false)
 
 const pendingCount = computed(
   () => pitchesStore.pitches.filter((p) => p.status === 'pending_review').length,
@@ -55,6 +59,19 @@ const openReview = async (pitch: IPitch) => {
   await pitchesStore.fetchPitch(pitch.id)
 }
 
+const openEditor = async (pitch: IPitch) => {
+  pitchesStore.selectedPitch = pitch
+  editorDialog.value = true
+  await pitchesStore.fetchPitch(pitch.id)
+}
+
+// A new pitch opens in the editor, where its thumbnail can be drawn
+const openCreated = async (id: string) => {
+  pitchesStore.selectedPitch = null
+  editorDialog.value = true
+  await pitchesStore.fetchPitch(id)
+}
+
 const handleBatch = async (action: 'approve' | 'reject') => {
   if (selectedIds.value.length === 0) return
   const res = await pitchesStore.batchPitches(
@@ -78,6 +95,9 @@ onMounted(async () => {
 <template>
   <PageHeader title="Pitches" subtitle="Generate, revise, and approve video concepts before production">
     <template #actions>
+      <v-btn variant="outlined" prepend-icon="mdi-plus" class="mr-2" @click="createDialog = true">
+        New Pitch
+      </v-btn>
       <v-btn color="primary" prepend-icon="mdi-auto-fix" @click="generateDialog = true">
         Generate Pitches
       </v-btn>
@@ -215,6 +235,15 @@ onMounted(async () => {
           <template #append>
             <div class="d-flex align-center ga-3">
               <StatusChip :status="pitch.status" />
+              <v-btn
+                v-if="pitch.status === 'pending_review' || pitch.status === 'revising'"
+                size="small"
+                variant="text"
+                prepend-icon="mdi-pencil-outline"
+                @click.stop="openEditor(pitch)"
+              >
+                Edit
+              </v-btn>
               <v-btn size="small" variant="text" color="primary" append-icon="mdi-arrow-right" @click.stop="openReview(pitch)">
                 Review
               </v-btn>
@@ -234,4 +263,6 @@ onMounted(async () => {
 
   <GeneratePitchesDialog v-model="generateDialog" />
   <PitchReviewDialog v-model="reviewDialog" :pitch="pitchesStore.selectedPitch" />
+  <PitchEditorDialog v-model="editorDialog" :pitch="pitchesStore.selectedPitch" />
+  <PitchCreateDialog v-model="createDialog" :default-channel-id="selectedChannelId" @created="openCreated" />
 </template>

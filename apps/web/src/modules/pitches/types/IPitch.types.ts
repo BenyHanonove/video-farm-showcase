@@ -30,6 +30,40 @@ export interface IPitchFailure {
   message: string
 }
 
+export interface IPitchResearch {
+  origin: 'ai' | 'owner'
+  notes: string
+  facts: { claim: string; sourceUrl?: string }[]
+}
+
+// Fields an owner may write
+export interface ICreatePitchRequest {
+  title: string
+  brief?: IPitchBrief
+  summary?: string
+  productionPrompt?: string
+  targetMinutes?: number
+  maxSecondsPerImage?: number
+  research?: IPitchResearch
+}
+
+// null clears an optional field
+export interface IUpdatePitchRequest {
+  title?: string
+  brief?: IPitchBrief
+  summary?: string | null
+  productionPrompt?: string | null
+  targetMinutes?: number | null
+  maxSecondsPerImage?: number | null
+  research?: IPitchResearch | null
+  timestamp: number
+}
+
+export interface IPitchThumbnailRequest {
+  note?: string
+  timestamp: number
+}
+
 export interface IPitch {
   id: string
   channelId: string
@@ -40,6 +74,13 @@ export interface IPitch {
   conceptThumbKey?: string
   conceptThumbUrl?: string
   revisions: IPitchRevision[]
+  summary?: string
+  productionPrompt?: string
+  thumbText?: string
+  source?: 'ai' | 'owner'
+  targetMinutes?: number
+  maxSecondsPerImage?: number
+  research?: IPitchResearch
   topicKey?: string
   failure?: IPitchFailure
   createdAt: number
