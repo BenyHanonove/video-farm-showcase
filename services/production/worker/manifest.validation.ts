@@ -17,6 +17,7 @@ export type ValidManifestScene = {
   durationSec: number;
   overlayText: string;
   motion?: Motion;
+  pause?: true;
 } & ({ visual: "image"; imageKey: string } | { visual: "video"; clipKey: string });
 
 export interface ValidManifest {
@@ -109,6 +110,7 @@ export function validateManifest(
       durationSec,
       overlayText: sanitizeOverlayText(overlayRaw),
       ...(motion ? { motion } : {}),
+      ...(item.pause === true ? { pause: true as const } : {}),
     });
   }
 

@@ -18,6 +18,7 @@ import { TimeoutError } from "@vf/runtime";
 import { ConfigError, EnvKey, loadConfig, logger, parseJsonValue, type JsonValue } from "@vf/shared";
 import { finalVideoKey } from "@vf/production/domain/keys.domain";
 import { resolveSceneMotions } from "@vf/production/domain/motion.domain";
+import { PAUSE_SEC } from "@vf/production/domain/sound.domain";
 import { RENDERABLE_STATUSES, type VideoStatus } from "@vf/production/domain/video.domain";
 import { buildJoinArgs, buildLastFrameArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
 import {
@@ -528,6 +529,7 @@ function startWorker(): void {
           audioPath: audPath,
           outputPath: segmentPath,
           durationSec,
+          pauseSec: scene.pause ? PAUSE_SEC : 0,
           motion: motions[index],
           fadeFromPath,
         });

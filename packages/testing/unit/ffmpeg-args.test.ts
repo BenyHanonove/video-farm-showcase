@@ -130,7 +130,7 @@ describe("ffmpegArgs hardening (H6 T1)", () => {
 });
 
 describe("ffmpegArgs motion and cross-fade", () => {
-  const build = (extra: { visual?: "image" | "video"; motion?: Motion; fadeFromPath?: string; durationSec?: number } = {}) =>
+  const build = (extra: { visual?: "image" | "video"; motion?: Motion; fadeFromPath?: string; durationSec?: number; pauseSec?: number } = {}) =>
     buildSegmentArgs({
       visual: "image",
       mediaPath: "/tmp/vf/2.png",
@@ -180,6 +180,19 @@ describe("ffmpegArgs motion and cross-fade", () => {
       build({ visual: "video", motion: "pan_left", fadeFromPath: "/tmp/vf/1.last.png" }).args,
       build({ visual: "video" }).args,
     );
+  });
+
+  it("opens a paused scene with silence and lengthens it by the pause", () => {
+    const { args, frames } = build({ durationSec: 2, pauseSec: 0.6 });
+    assert.equal(frames, 78);
+    assert.equal(valueOf(args, "-frames:v"), "78");
+    assert.equal(valueOf(args, "-t"), String(78 / 30));
+    assert.equal(valueOf(args, "-af"), "adelay=600:all=1,apad");
+  });
+
+  it("is unchanged without a pause", () => {
+    assert.deepEqual(build({ durationSec: 2, pauseSec: 0 }).args, build({ durationSec: 2 }).args);
+    assert.equal(valueOf(build().args, "-af"), "apad");
   });
 
   it("extracts the last frame of a segment into one picture", () => {

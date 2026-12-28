@@ -664,6 +664,16 @@ describe("pictures per chapter", () => {
     assert.deepEqual(costKeys(w), ["scenes-r1-1", "scenes-r1-2"]);
   });
 
+  it("joins the chapters with the pauses the rules allow", async () => {
+    const w = scenesWorld(longScript(2, 100), {
+      chat: (_task, messages) => picturesFor(messages).replaceAll('"visual":', '"pause":true,"visual":'),
+    });
+    const scenes = await plannedScenes(w);
+    const allowed = Math.ceil(scenes.length / 8);
+    // Every segment asked: never the first, never two in a row, at most one in eight
+    assert.deepEqual(scenes.flatMap((s) => (s.pause ? [s.no] : [])), Array.from({ length: allowed }, (_, i) => 2 + i * 2));
+  });
+
   it("the step saves scenes only once nothing is pending", async () => {
     const ops: string[] = [];
     let pending = true;
@@ -751,6 +761,16 @@ describe("chapter times and packaging rules", () => {
       assert.equal(await finalizedDescription(w), "D");
     });
   }
+
+  it("counts a pause into the chapter times that follow it", async () => {
+    // 69.6 s of narration after the first scene: the pause moves chapter 2 from 1:09 to 1:10
+    const w = finalizeWorld([[40, 29.6], [65], [20]]);
+    const scenesKey = `${WORK}/scenes.json`;
+    const scenes = JSON.parse(String(w.s3Objects.get(scenesKey))) as Array<{ pause?: boolean }>;
+    scenes[1]!.pause = true;
+    w.s3Objects.set(scenesKey, JSON.stringify(scenes));
+    assert.equal(await finalizedDescription(w), "D\n\nChapters:\n0:00 Part 1\n1:10 Part 2\n2:15 Part 3");
+  });
 
   it("removes angle brackets and caps chapter titles", async () => {
     const long = `${"word ".repeat(19)}abcdefghij`;

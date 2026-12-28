@@ -126,6 +126,23 @@ describe("production domain", () => {
     assert.equal(manifest.scenes[1]!.startSec, 8.5);
   });
 
+  it("adds a pause to the length of the video and to every later start", () => {
+    const scene = (no: number, pause?: true) => ({
+      no, visual: "image" as const, imageKey: "i", audioKey: "a", durationSec: 2, overlayText: "", ...(pause ? { pause } : {}),
+    });
+    const manifest = buildManifest({ videoId: "v1", channelId: "c1", scenes: [scene(1), scene(2, true), scene(3)] });
+    assert.equal(manifest.totalDurationSec, 6.6);
+    assert.deepEqual(manifest.scenes.map((s) => s.startSec), [0, 2, 4.6]);
+
+    const rawScenes = [1, 2, 3].map((no) => ({
+      no, speech: "s", overlayText: "", visual: "image" as const, visualPrompt: "p", estSeconds: 10,
+      ...(no === 2 ? { pause: true as const } : {}),
+    }));
+    const planned = planScenes({ rawScenes, basePrompt: "", negativePrompt: "" });
+    assert.ok(planned.ok);
+    assert.deepEqual(planned.data.map((s) => [s.startSec, s.endSec]), [[0, 10], [10, 20.6], [20.6, 30.6]]);
+  });
+
   it("computes total cost grouped by step and by model", () => {
     const summary = computeCostSummary([
       { step: "script", provider: "openrouter", model: "m-text", usd: 0.02, units: 1000 },

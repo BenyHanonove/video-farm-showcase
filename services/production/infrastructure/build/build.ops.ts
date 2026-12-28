@@ -56,6 +56,7 @@ import {
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
 import { executionArnOf, finalVideoKey, thumbKey as thumbObjectKey, workKey, type WorkFile } from "@vf/production/domain/keys.domain";
 import { chapterPlan, chapterStamps, cutText, MAX_VIDEO_MINUTES, sameWords } from "@vf/production/domain/narration.domain";
+import { PAUSE_SEC } from "@vf/production/domain/sound.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
 
@@ -863,12 +864,16 @@ export async function buildSceneAssets(
 // YouTube refuses angle brackets
 const stripAngles = (text: string) => text.replace(/[<>]/g, "");
 
-// Seconds a narration stays on screen: its MP3 length in whole frames, as rendered; undefined when it cannot be read
-async function renderedSceneSec(deps: Pick<BuildDeps, "s3" | "assetsBucket">, audioKey: string): Promise<number | undefined> {
+// Seconds a scene stays on screen: its pause and MP3 length in whole frames, as rendered; undefined when it cannot be read
+async function renderedSceneSec(
+  deps: Pick<BuildDeps, "s3" | "assetsBucket">,
+  audioKey: string,
+  pauseSec: number,
+): Promise<number | undefined> {
   try {
     const audio = await deps.s3.send(new GetObjectCommand({ Bucket: deps.assetsBucket, Key: audioKey }));
     const seconds = mp3DurationSec(await audio.Body!.transformToByteArray());
-    return seconds === undefined ? undefined : Math.ceil(Math.max(1, seconds) * RENDER_FPS) / RENDER_FPS;
+    return seconds === undefined ? undefined : Math.ceil(Math.max(1, seconds + pauseSec) * RENDER_FPS) / RENDER_FPS;
   } catch (error) {
     const e = error as Error | object | null | undefined;
     if (!isS3NotFound(e) && !isS3Forbidden(e)) throw error;
@@ -886,7 +891,9 @@ async function chapterBlock(
   const names = titles.map((t) => cutText(stripAngles(t).replace(/\s+/g, " ").trim(), MAX_CHAPTER_TITLE_CHARS));
   if (names.length < 3 || names.some((name) => !name)) return "";
   const lengths = await Promise.all(
-    scenes.map((s) => renderedSceneSec(deps, sceneAssetKey(input.channelId, input.videoId, s, "tts"))),
+    scenes.map((s) =>
+      renderedSceneSec(deps, sceneAssetKey(input.channelId, input.videoId, s, "tts"), s.pause ? PAUSE_SEC : 0),
+    ),
   );
   if (lengths.includes(undefined)) return "";
   const chapters = names.map((title, index) => ({
@@ -1086,6 +1093,7 @@ export async function buildLoadManifestInputs(
         durationSec,
         overlayText: s.overlayText,
         ...(s.motion ? { motion: s.motion } : {}),
+        ...(s.pause ? { pause: true } : {}),
       };
     }),
   );

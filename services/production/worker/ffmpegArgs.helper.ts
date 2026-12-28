@@ -74,6 +74,8 @@ export function buildSegmentArgs(input: {
   audioPath: string;
   outputPath: string;
   durationSec: number;
+  // Silence held before the narration starts
+  pauseSec?: number;
   // Images only: the camera move, and the previous picture to cross-fade from
   motion?: Motion;
   fadeFromPath?: string;
@@ -82,7 +84,8 @@ export function buildSegmentArgs(input: {
   if (!Number.isFinite(input.durationSec)) {
     throw new Error(`Validation: scene duration is not finite: ${input.durationSec}`);
   }
-  const frames = Math.ceil(Math.max(1, input.durationSec) * FPS);
+  const pauseSec = input.pauseSec ?? 0;
+  const frames = Math.ceil(Math.max(1, input.durationSec + pauseSec) * FPS);
   const isImage = input.visual === "image";
   const filter = isImage
     ? `${FILL_STILL},${zoompanFilter(input.motion ?? "zoom_in", frames)}`
@@ -116,7 +119,7 @@ export function buildSegmentArgs(input: {
       ...fadeInput,
       ...video,
       "-af",
-      "apad",
+      pauseSec > 0 ? `adelay=${Math.round(pauseSec * 1000)}:all=1,apad` : "apad",
       // Only the picture's video stream: some clips carry their own audio
       "-map",
       fadeFrom ? "[v]" : "0:v:0",
