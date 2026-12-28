@@ -2,8 +2,9 @@
 import * as aws from "@pulumi/aws";
 import { all, interpolate } from "@pulumi/pulumi";
 
-// Shared stage type and Cognito issuer builder
-import { buildCognitoIssuer, type Stage } from "@vf/shared";
+// Shared stage type, env keys, Cognito issuer and CORS builders
+import { buildCognitoIssuer, EnvKey, type Stage } from "@vf/shared";
+import { buildCorsConfiguration } from "@vf/runtime/infra/index";
 
 const PROTECTED_ROUTES = [
   "POST /channels/{channelId}/pitches/generate",
@@ -36,6 +37,7 @@ export function createPitchesApi(
   const api = new aws.apigatewayv2.Api("PitchesHttpApi", {
     name: stage === "live" ? "vf-pitches-api" : "vf-dev-pitches-api",
     protocolType: "HTTP",
+    corsConfiguration: buildCorsConfiguration(process.env[EnvKey.WebOrigins]),
   });
 
   const authorizer = new aws.apigatewayv2.Authorizer("PitchesJwtAuthorizer", {

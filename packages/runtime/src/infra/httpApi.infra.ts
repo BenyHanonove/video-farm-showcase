@@ -2,11 +2,38 @@
 import * as aws from "@pulumi/aws";
 import { interpolate } from "@pulumi/pulumi";
 
-// Shared Cognito issuer helper
-import { buildCognitoIssuer } from "@vf/shared";
+// Shared Cognito issuer helper, env keys and typed config error
+import { buildCognitoIssuer, ConfigError, EnvKey } from "@vf/shared";
 
 // Internal config types
-import type { ServiceHttpApiConfig } from "@vf/runtime/infra/httpApi.types";
+import type { HttpApiCorsConfiguration, ServiceHttpApiConfig } from "@vf/runtime/infra/httpApi.types";
+
+// https with a plain host name, or http on localhost; no wildcard, userinfo, path or IPv6
+const WEB_ORIGIN_PATTERN = /^(?:https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*|http:\/\/localhost)(?::\d+)?$/;
+
+// Return the origin exactly as a browser sends it; the error omits the value because it may hold credentials
+function parseWebOrigin(entry: string, position: number): string {
+  const origin = entry.toLowerCase().replace(/\/$/, "");
+  if (!WEB_ORIGIN_PATTERN.test(origin) || !URL.canParse(origin) || new URL(origin).origin !== origin) {
+    throw new ConfigError(
+      `${EnvKey.WebOrigins} entry ${position} is not an allowed origin. Use https://host[:port] or http://localhost[:port], with no wildcard, path or default port.`,
+      [EnvKey.WebOrigins],
+    );
+  }
+  return origin;
+}
+
+// Build the CORS block from a comma-separated origin list; no origins means no CORS
+export function buildCorsConfiguration(raw: string | undefined): HttpApiCorsConfiguration | undefined {
+  const entries = (raw ?? "").split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
+  if (entries.length === 0) return undefined;
+  return {
+    allowOrigins: [...new Set(entries.map((entry, index) => parseWebOrigin(entry, index + 1)))],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allowHeaders: ["authorization", "content-type"],
+    maxAge: 3600,
+  };
+}
 
 // Provision a standard JWT-protected HTTP API v2, optional public routes, EventBridge rule, and SSM api-url
 export function createServiceHttpApi(config: ServiceHttpApiConfig) {
@@ -16,6 +43,7 @@ export function createServiceHttpApi(config: ServiceHttpApiConfig) {
   const api = new aws.apigatewayv2.Api(`${resourcePrefix}HttpApi`, {
     name: stage === "live" ? `vf-${service}-api` : `vf-dev-${service}-api`,
     protocolType: "HTTP",
+    corsConfiguration: buildCorsConfiguration(process.env[EnvKey.WebOrigins]),
   });
 
   const authorizer = new aws.apigatewayv2.Authorizer(`${resourcePrefix}JwtAuthorizer`, {

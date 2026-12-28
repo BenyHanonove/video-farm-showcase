@@ -2,8 +2,9 @@
 import * as aws from "@pulumi/aws";
 import { all, interpolate } from "@pulumi/pulumi";
 
-// Shared stage type and Cognito issuer builder
-import { buildCognitoIssuer, type Stage } from "@vf/shared";
+// Shared stage type, env keys, Cognito issuer and CORS builders
+import { buildCognitoIssuer, EnvKey, type Stage } from "@vf/shared";
+import { buildCorsConfiguration } from "@vf/runtime/infra/index";
 
 // All JWT-protected routes for the channels service
 const PROTECTED_ROUTES = [
@@ -51,6 +52,7 @@ export function createChannelsApi(
   const api = new aws.apigatewayv2.Api("ChannelsHttpApi", {
     name: stage === "live" ? "vf-channels-api" : "vf-dev-channels-api",
     protocolType: "HTTP",
+    corsConfiguration: buildCorsConfiguration(process.env[EnvKey.WebOrigins]),
   });
 
   const authorizer = new aws.apigatewayv2.Authorizer("ChannelsJwtAuthorizer", {

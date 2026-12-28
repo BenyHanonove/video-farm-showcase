@@ -14,6 +14,9 @@ export enum EnvKey {
   CognitoClientId = "COGNITO_CLIENT_ID",
   AllowedEmailsParam = "ALLOWED_EMAILS_PARAM",
 
+  // Browser origins allowed to call the APIs (deploy time only)
+  WebOrigins = "WEB_ORIGINS",
+
   // AI provider & models
   OpenRouterApiKey = "OPENROUTER_API_KEY",
   ChatModel = "CHAT_MODEL",

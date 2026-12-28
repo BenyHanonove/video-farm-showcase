@@ -25,6 +25,14 @@ export interface EventRuleConfig {
   eventBusName: string;
 }
 
+// API Gateway CORS block (never a wildcard, never credentials mode)
+export interface HttpApiCorsConfiguration {
+  allowOrigins: string[];
+  allowMethods: string[];
+  allowHeaders: string[];
+  maxAge: number;
+}
+
 // Parameters for creating a service HTTP API v2 preserving exact Pulumi logical names
 export interface ServiceHttpApiConfig {
   service: string;

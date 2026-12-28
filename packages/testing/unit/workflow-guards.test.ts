@@ -146,6 +146,13 @@ describe("GitHub Actions workflow security guards", () => {
     );
   });
 
+  it("both deploy jobs pass WEB_ORIGINS", () => {
+    const { jobs } = splitWorkflowJobs(readWorkflow("deploy.yml"));
+    for (const name of ["deploy-dev", "deploy-live"]) {
+      assert.match(jobs[name] ?? "", /^ {6}WEB_ORIGINS: \$\{\{ vars\.WEB_ORIGINS \}\}$/m, `${name} must pass vars.WEB_ORIGINS`);
+    }
+  });
+
   it("ci.yml declares read-only permissions", () => {
     const ci = readWorkflow("ci.yml");
     assert.match(ci, /permissions:\s*\n\s+contents:\s*read/);
