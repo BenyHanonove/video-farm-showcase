@@ -172,6 +172,9 @@ export const VideoDtoSchema = z
   })
   .strict();
 
+// Outbound reply to an archive request (the upload itself runs in a job)
+export const ArchiveAcceptedDtoSchema = z.object({ accepted: z.literal(true) }).strict();
+
 // Full DynamoDB Video record schema (including storage-only fields)
 export const VideoRecordSchema = z
   .object({

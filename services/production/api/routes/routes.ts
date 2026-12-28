@@ -7,6 +7,7 @@ import { costsGetRoute } from "@vf/production/api/routes/src/costs.get";
 import { renderFleetGetRoute } from "@vf/production/api/routes/src/renderFleet.get";
 import { videoGetRoute } from "@vf/production/api/routes/src/video.get";
 import { videoApprovePostRoute } from "@vf/production/api/routes/src/videoApprove.post";
+import { videoArchivePostRoute } from "@vf/production/api/routes/src/videoArchive.post";
 import { videoChangesPostRoute } from "@vf/production/api/routes/src/videoChanges.post";
 import { videoMarkPublishedPostRoute } from "@vf/production/api/routes/src/videoMarkPublished.post";
 import { videoRejectPostRoute } from "@vf/production/api/routes/src/videoReject.post";
@@ -24,5 +25,6 @@ export const productionRoutes: readonly RouteDefinition[] = [
   videoChangesPostRoute,
   videoRejectPostRoute,
   videoMarkPublishedPostRoute,
+  videoArchivePostRoute,
   videoGetRoute,
 ];

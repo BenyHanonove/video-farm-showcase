@@ -381,6 +381,21 @@ describe("production OpenRouter key access (H5 T2)", () => {
   });
 });
 
+describe("production Drive access", () => {
+  const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), "utf8");
+  it("only the infrastructure Lambda reads the one Drive secret", () => {
+    const src = read("services/production/infra/layers.infrastructure.ts");
+    assert.equal(src.split("secretsmanager:").length, 3);
+    assert.match(src, /actions: \["secretsmanager:GetSecretValue"\],\s*resources: \[driveSecretArn\]/);
+    assert.match(src, /arn:aws:secretsmanager:\$\{r\}:\$\{a\}:secret:vf\/\$\{stage\}\/drive\/refresh-token-\?{6}`/);
+    assert.ok(src.indexOf("resources: [driveSecretArn]") < src.indexOf('new sst.aws.Function("ProductionApplication"'));
+  });
+  it("the archive route needs a login", () => {
+    const src = read("services/production/infra/api.infrastructure.ts");
+    assert.ok(src.slice(0, src.indexOf("as const")).includes('"POST /videos/{id}/archive"'));
+  });
+});
+
 describe("ops Lambda alarms (H5 T12)", () => {
   it("sst.config.ts defines an errors alarm for render machine, DLQ handler and reconciler", () => {
     const text = readFileSync(join(REPO_ROOT, "services/production/sst.config.ts"), "utf8");

@@ -295,6 +295,42 @@ describe("asset Map state (H5 T9)", () => {
   });
 });
 
+describe("Drive archive after MarkReady", () => {
+  const def = buildStateMachineDefinition({
+    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
+    renderMachineArn: MACHINE_ARN,
+    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    stage: "dev",
+  });
+
+  it("runs after MarkReady with the build input and repeats while pending", () => {
+    const markReady = def.States.MarkReady as TaskStateDefinition;
+    assert.equal(markReady.Next, "Archive");
+    assert.equal(markReady.End, undefined);
+    assert.equal(markReady.ResultPath, null);
+
+    const archive = def.States.Archive as TaskStateDefinition;
+    assert.equal(archive.Parameters.op, "production.step.archive");
+    assert.deepEqual(archive.ResultSelector, { "pending.$": "$.data.pending" });
+    assert.equal(archive.ResultPath, "$.archive");
+    assert.equal(archive.Next, "ArchiveMore");
+    assert.deepEqual(def.States.ArchiveMore, {
+      Type: "Choice",
+      Choices: [{ Variable: "$.archive.pending", BooleanEquals: true, Next: "Archive" }],
+      Default: "ArchiveDone",
+    });
+  });
+
+  it("a thrown Archive ends the execution successfully and never reaches MarkFailed", () => {
+    const archive = def.States.Archive as TaskStateDefinition;
+    assert.equal(archive.Catch?.length, 1);
+    assert.deepEqual(archive.Catch?.[0]?.ErrorEquals, ["States.ALL"]);
+    assert.equal(archive.Catch?.[0]?.Next, "ArchiveDone");
+    assert.deepEqual(def.States.ArchiveDone, { Type: "Succeed" });
+    assert.equal(def.States.FailedArchive, undefined);
+  });
+});
+
 describe("sanitizeFailureMessage (H5 T8)", () => {
   it("handles Error-only, Cause JSON, Cause text and plain text", () => {
     assert.equal(sanitizeFailureMessage(JSON.stringify({ Error: "States.Timeout" })), "States.Timeout");
