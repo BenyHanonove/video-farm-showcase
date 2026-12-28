@@ -148,7 +148,8 @@ describe("owner instructions replace only the editable part", () => {
     for (const key of PROMPT_KEYS) {
       for (const build of BUILDS[key]) {
         const own = build({ instructions: DEFAULT_PROMPTS[key] })[0]!.content;
-        assert.deepEqual(words(own), words(build({})[0]!.content), key);
+        // Owner text also gets the thumbnail words limit, which the built-in prompt leaves to its rule
+        assert.deepEqual(words(own.replace(" thumbText at most 60,", "")), words(build({})[0]!.content), key);
       }
     }
   });
@@ -177,4 +178,17 @@ describe("owner instructions replace only the editable part", () => {
   it("blank instructions mean the default", () => {
     for (const instructions of ["", " \n "]) assert.deepEqual(BUILDS.research[0]!({ instructions }), BUILDS.research[0]!({}));
   });
+});
+
+// Fixed pieces that owner text cannot drop or bend
+it("overlapping markers cannot survive in owner text", () => {
+  const system = BUILDS.chapter[0]!({ instructions: "<<<<<<UNTRUSTED x UNTRUSTED>>>>>>" })[0]!.content;
+  assert.ok(!system.startsWith("<<<") && !/<<<UNTRUSTED|UNTRUSTED>>>/.test(system.split("\n")[0]!));
+});
+
+it("owner pitch text still carries the thumbnail words limit", () => {
+  for (const key of ["pitch", "pitchRevision"] as const) {
+    const system = BUILDS[key][0]!({ instructions: "Write pitches." })[0]!.content;
+    assert.ok(system.includes("thumbText at most 60,"), key);
+  }
 });

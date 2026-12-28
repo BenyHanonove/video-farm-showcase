@@ -4,7 +4,7 @@ export const UNTRUSTED_DATA_INSTRUCTION =
 
 // Take the delimiters out of trusted owner text, so that it cannot open or close a data block
 export function withoutMarkers(value: string): string {
-  return value.replace(/<<<UNTRUSTED/g, "UNTRUSTED_START").replace(/UNTRUSTED>>>/g, "UNTRUSTED_END");
+  return value.replace(/<{3,}UNTRUSTED/g, "UNTRUSTED_START").replace(/UNTRUSTED>{3,}/g, "UNTRUSTED_END");
 }
 
 // Wrap an untrusted user or model string in explicit delimiter lines

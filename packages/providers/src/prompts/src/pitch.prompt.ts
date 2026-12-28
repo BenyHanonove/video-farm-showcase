@@ -19,6 +19,9 @@ const HONESTY_RULE = "- Rests on real, checkable events. Never invent facts.\n";
 const THUMB_TEXT_RULE = `"thumbText": 2-4 words drawn large on the thumbnail: a stake, a number or a twist that is true and does not repeat the title.\n`;
 
 // All generated production prompts share this many chars, so that many candidates still fit in one reply
+// Said only with owner text, which may drop the rule above; the default prompts stay as they were
+const thumbTextLimit = (instructions?: string) => (instructions?.trim() ? " thumbText at most 60," : "");
+
 const PROMPT_BUDGET_CHARS = 12_000;
 const MAX_GENERATED_PROMPT_CHARS = 1500;
 const MAX_REVISED_PROMPT_CHARS = 8000;
@@ -29,9 +32,9 @@ const productionPromptRule = (maxChars: number) =>
   `"productionPrompt": at most ${maxChars} chars, instructions for the writer who plans and writes the whole script from research. Say which moment to open on, the central question, the order of the main turns, what to stress and what to leave out, and how to end. Write instructions, not narration. Name something as a fact only if you are sure it is true, and tell the writer to check anything doubtful in the research. Do not set a length or a number of chapters, and do not describe pictures.`;
 
 // Pieces of the new pitches prompt; the production prompt limit depends on how many are asked for
-export function pitchParts(maxPromptChars: number): PromptPart[] {
+export function pitchParts(maxPromptChars: number, instructions?: string): PromptPart[] {
   return [
-    `Return JSON { "candidates": [{ "title", "topic", "thumbText", "summary", "productionPrompt", "brief": { "hook", "story", "angle", "ending" } }] }. Lengths in chars: title 30-70, topic 3-120, each brief field 1-600.\n`,
+    `Return JSON { "candidates": [{ "title", "topic", "thumbText", "summary", "productionPrompt", "brief": { "hook", "story", "angle", "ending" } }] }. Lengths in chars:${thumbTextLimit(instructions)} title 30-70, topic 3-120, each brief field 1-600.\n`,
     editable(PITCH_RULES),
     HONESTY_RULE,
     editable(THUMB_TEXT_RULE),
@@ -42,10 +45,10 @@ export function pitchParts(maxPromptChars: number): PromptPart[] {
 }
 
 // Pieces of the pitch revision prompt
-export function pitchRevisionParts(): PromptPart[] {
+export function pitchRevisionParts(instructions?: string): PromptPart[] {
   return [
     editable("Revise the pitch based on owner feedback."),
-    ` Return JSON { "title", "thumbText", "summary", "productionPrompt", "brief": { "hook", "story", "angle", "ending" } }. Lengths in chars: title 30-70, each brief field 1-600.`,
+    ` Return JSON { "title", "thumbText", "summary", "productionPrompt", "brief": { "hook", "story", "angle", "ending" } }. Lengths in chars:${thumbTextLimit(instructions)} title 30-70, each brief field 1-600.`,
     editable(`\n${PITCH_RULES}`),
     HONESTY_RULE,
     editable(THUMB_TEXT_RULE),
@@ -67,7 +70,7 @@ export function buildPitchPrompt(input: {
   return [
     {
       role: "system",
-      content: buildSystem(pitchParts(promptChars), input.instructions),
+      content: buildSystem(pitchParts(promptChars, input.instructions), input.instructions),
     },
     {
       role: "user",
@@ -92,7 +95,7 @@ export function buildPitchRevisionPrompt(input: {
   return [
     {
       role: "system",
-      content: buildSystem(pitchRevisionParts(), input.instructions),
+      content: buildSystem(pitchRevisionParts(input.instructions), input.instructions),
     },
     {
       role: "user",
