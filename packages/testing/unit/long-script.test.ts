@@ -7,6 +7,7 @@ import { resetCostCapCache } from "@vf/production/infrastructure/build/build.ops
 import { buildScript } from "@vf/production/infrastructure/build/script.ops";
 import { buildStateMachineDefinition } from "@vf/production/infra/workflow.infrastructure";
 import { stepScript } from "@vf/production/application/steps/script.step";
+import { validateScript } from "@vf/production/domain/video.domain";
 import { ok, type Invoker, type RequestContext } from "@vf/shared";
 
 // Shared fixtures
@@ -199,6 +200,119 @@ describe("script written in chapters", () => {
     assert.ok(!res.ok && res.error.type === "Policy");
     assert.equal(w.prompts.length, 0);
   });
+});
+
+// A chapter of exactly `count` words whose first two sentences make a long enough hook
+const words = (count: number, lead = "At dawn the probe fell silent. Nobody knew why.") => {
+  const rest = count - lead.split(" ").length;
+  return `${lead} ${Array.from({ length: rest }, () => "signal").join(" ")}`;
+};
+
+// Real-provider world whose chapter replies come from `chapter`
+function realWorld(
+  chapter: (no: number, rewrite: boolean) => string,
+  options: { review?: string; outlineSize?: number } & BuildWorldOptions = {},
+) {
+  const titles = Array.from({ length: options.outlineSize ?? 2 }, (_, i) => ({ title: `T${i + 1}` }));
+  const w = world({
+    ...options,
+    chat: (task, messages) => {
+      if (task === "outline") return JSON.stringify({ chapters: titles });
+      if (task === "review") return options.review ?? JSON.stringify({ weak: [] });
+      const user = messages[1]!.content;
+      const no = Number(/Write chapter (\d+) /.exec(user)?.[1]);
+      return JSON.stringify({ text: chapter(no, user.includes("Draft to rewrite")) });
+    },
+  });
+  useRealSetting(w);
+  return w;
+}
+
+// The finished script must pass the same check the workflow applies to it
+function assertPasses(res: Awaited<ReturnType<typeof writeScript>>): void {
+  assert.ok(res.ok && !res.data.pending);
+  assert.deepEqual(validateScript(res.data).errors, []);
+}
+
+describe("each written piece is checked so the finished script passes validation", () => {
+  beforeEach(() => resetCostCapCache());
+
+  // 1-2 minutes: two chapters of about 113 words, so 68 to 158 words each
+  for (const count of [68, 158]) {
+    it(`accepts chapters of ${count} words and the script passes`, async () => {
+      assertPasses(await writeScript(realWorld(() => words(count)).deps, ctx));
+    });
+  }
+
+  for (const [name, text, message] of [
+    ["is under 60% of its length", words(67), /67 words/],
+    ["is over 140% of its length", words(159), /159 words/],
+    ["mentions a banned topic", words(100, "At dawn the GORE was everywhere. Nobody knew why."), /banned topic "gore"/],
+    ["opens with a hook too short to pass", words(100, "No. Never."), /hook/i],
+  ] as const) {
+    it(`rejects and bills a chapter that ${name}`, async () => {
+      const w = realWorld(() => text);
+      const res = await writeScript(w.deps, ctx);
+      assert.ok(!res.ok);
+      assert.match(res.error.message, message);
+      assert.equal(w.s3Objects.has(`${WORK}/draft-r0/chapter-1.json`), false);
+      assert.equal(costKeys(w).filter((k) => k.includes("failed")).length, 1);
+    });
+  }
+
+  it("a retry rewrites only the rejected chapter", async () => {
+    let second = words(10);
+    const w = realWorld((no) => (no === 1 ? words(100) : second));
+    assert.equal((await writeScript(w.deps, ctx)).ok, false);
+    second = words(100);
+    const before = w.prompts.length;
+    assertPasses(await writeScript(w.deps, ctx));
+    assert.deepEqual(tasks(w).slice(before), ["chapter", "review"]);
+  });
+
+  // Exactly 10 minutes: 900 to 2100 words overall, planned as six chapters of 250
+  for (const [outlineSize, tooShort, tooLong] of [
+    [5, 179, 351],
+    [7, 149, 301],
+  ] as const) {
+    it(`narrows the chapter bounds when the outline has ${outlineSize} chapters`, async () => {
+      const tight = { ...bible, length: { minMinutes: 10, maxMinutes: 10 } };
+      for (const count of [tooShort, tooLong]) {
+        assert.equal((await writeScript(realWorld(() => words(count), { outlineSize, bible: tight }).deps, ctx)).ok, false);
+      }
+      for (const count of [tooShort + 1, tooLong - 1]) {
+        assertPasses(await writeScript(realWorld(() => words(count), { outlineSize, bible: tight }).deps, ctx));
+      }
+    });
+  }
+
+  for (const [name, rewrite] of [
+    ["is too short", words(20)],
+    ["mentions a banned topic", words(100, "At dawn the gore was everywhere. Nobody knew why.")],
+  ] as const) {
+    it(`keeps the draft when a rewrite ${name}`, async () => {
+      const w = realWorld((_no, isRewrite) => (isRewrite ? rewrite : words(100)), {
+        review: JSON.stringify({ weak: [{ chapter: 2, notes: "flat" }] }),
+      });
+      assertPasses(await writeScript(w.deps, ctx));
+      assert.equal(script(w).chapters[1].text, words(100));
+    });
+  }
+
+  for (const [count, rewritten] of [
+    [2, [2]],
+    [3, [2, 3]],
+  ] as const) {
+    it(`rewrites at most half of ${count} chapters, rounded up, taking the editor's first`, async () => {
+      const review = JSON.stringify({ weak: [3, 2, 1].map((chapter) => ({ chapter, notes: "flat" })) });
+      const w = realWorld(() => words(150), { review, outlineSize: count, bible: { ...bible, length: { minMinutes: 2, maxMinutes: 3 } } });
+      assertPasses(await writeScript(w.deps, ctx));
+      assert.deepEqual(
+        costKeys(w).filter((k) => k.includes("rewrite")),
+        rewritten.map((no) => `script-r0-rewrite-${no}`),
+      );
+    });
+  }
 });
 
 describe("script step loop", () => {

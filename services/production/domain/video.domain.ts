@@ -122,6 +122,19 @@ export function canTransitionVideo(from: VideoStatus, to: VideoStatus): boolean 
   return ALLOWED_TRANSITIONS[from].includes(to);
 }
 
+// Shortest hook a script may open with
+export const MIN_HOOK_CHARS = 20;
+
+export function countWords(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+// Banned topics the text mentions, ignoring case
+export function mentionedTopics(text: string, bannedTopics: string[]): string[] {
+  const lower = text.toLowerCase();
+  return bannedTopics.filter((banned) => banned.trim() && lower.includes(banned.toLowerCase().trim()));
+}
+
 // Validate script hook length, word range, and banned topics
 export function validateScript(input: {
   hook: string;
@@ -131,19 +144,16 @@ export function validateScript(input: {
   maxWords: number;
 }): { valid: boolean; errors: string[]; wordCount: number } {
   const errors: string[] = [];
-  if (input.hook.trim().length < 20) {
-    errors.push("Hook is too short (minimum 20 characters).");
+  if (input.hook.trim().length < MIN_HOOK_CHARS) {
+    errors.push(`Hook is too short (minimum ${MIN_HOOK_CHARS} characters).`);
   }
   const combined = `${input.hook} ${input.body}`.trim();
-  const wordCount = combined ? combined.split(/\s+/).length : 0;
+  const wordCount = countWords(combined);
   if (wordCount < input.minWords || wordCount > input.maxWords) {
     errors.push(`Word count ${wordCount} outside target range ${input.minWords}..${input.maxWords}.`);
   }
-  const lower = combined.toLowerCase();
-  for (const banned of input.bannedTopics) {
-    if (banned.trim() && lower.includes(banned.toLowerCase().trim())) {
-      errors.push(`Script mentions banned topic "${banned}".`);
-    }
+  for (const banned of mentionedTopics(combined, input.bannedTopics)) {
+    errors.push(`Script mentions banned topic "${banned}".`);
   }
   return { valid: errors.length === 0, errors, wordCount };
 }

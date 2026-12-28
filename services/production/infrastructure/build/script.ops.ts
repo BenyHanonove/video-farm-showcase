@@ -25,7 +25,7 @@ import {
 import { draftKey, workKey } from "@vf/production/domain/keys.domain";
 import { chapterPlan, splitHook } from "@vf/production/domain/narration.domain";
 import { VideoTableSchema } from "@vf/production/domain/production.contract";
-import { usageUsd } from "@vf/production/domain/video.domain";
+import { countWords, mentionedTopics, MIN_HOOK_CHARS, usageUsd } from "@vf/production/domain/video.domain";
 
 // Shared build-step helpers
 import {
@@ -43,8 +43,9 @@ import {
 
 // Words of the previous chapter the next one continues from
 const PREVIOUS_END_WORDS = 60;
-// A chapter shorter than this share of its target is unusable
-const MIN_CHAPTER_SHARE = 0.5;
+// A chapter outside these shares of its target length is unusable
+const MIN_CHAPTER_SHARE = 0.6;
+const MAX_CHAPTER_SHARE = 1.4;
 
 type Outline = { promise: string; chapters: Array<{ title: string } & Record<string, JsonValue>> };
 type Chapter = { text: string };
@@ -52,6 +53,8 @@ type Weak = { chapter: number; notes: string };
 type Review = { weak: Weak[]; skipped?: string };
 type Model = { setting: ModelStepConfig; providers: ProviderBundle };
 type Video = { channelId: string; videoId: string };
+// What one chapter must satisfy so that the joined script passes validateScript
+type ChapterRules = { minWords: number; maxWords: number; bannedTopics: string[]; opensVideo: boolean };
 type ScriptResult =
   | { pending: true }
   | { pending: false; hook: string; body: string; bannedTopics: string[]; minWords: number; maxWords: number };
@@ -96,15 +99,25 @@ function parseOutline(raw: string, planned: number, mock: boolean): LayerRespons
   return ok({ promise: typeof record.promise === "string" ? record.promise : "", chapters: chapters as Outline["chapters"] });
 }
 
-// Narration of one chapter, long enough to be worth keeping
-function parseChapter(raw: string, minWords: number): LayerResponse<Chapter> {
+// Narration of one chapter; no rules means the mock provider, whose placeholders are not judged
+function parseChapter(raw: string, rules: ChapterRules | null): LayerResponse<Chapter> {
   const value = parseObject(raw)?.text;
   const text = typeof value === "string" ? value.trim() : "";
-  if (!text || text.split(/\s+/).length < minWords) return unusable("chapter");
+  if (!text) return unusable("chapter");
+  if (!rules) return ok({ text });
+  const words = countWords(text);
+  if (words < rules.minWords || words > rules.maxWords) {
+    return err("Upstream", `Chapter has ${words} words; expected ${rules.minWords}-${rules.maxWords}`);
+  }
+  const banned = mentionedTopics(text, rules.bannedTopics)[0];
+  if (banned) return err("Upstream", `Chapter mentions a banned topic "${banned}"`);
+  if (rules.opensVideo && splitHook(text).hook.length < MIN_HOOK_CHARS) {
+    return err("Upstream", "Chapter opens with a hook that is too short");
+  }
   return ok({ text });
 }
 
-// Weak chapters the editor named, without repeats or numbers that do not exist
+// Weak chapters the editor named, without repeats or numbers that do not exist, at most half of all rounded up
 function parseReview(raw: string, count: number): LayerResponse<Review> {
   const items = parseObject(raw)?.weak;
   if (!Array.isArray(items)) return unusable("review");
@@ -115,7 +128,9 @@ function parseReview(raw: string, count: number): LayerResponse<Review> {
     if (typeof chapter !== "number" || !Number.isInteger(chapter) || chapter < 1 || chapter > count) continue;
     if (typeof notes === "string" && notes.trim() !== "") weak.set(chapter, notes.trim());
   }
-  return ok({ weak: [...weak].map(([chapter, notes]) => ({ chapter, notes })).sort((a, b) => a.chapter - b.chapter) });
+  // The editor's first picks are kept, then put in chapter order so each rewrite can follow the one before
+  const kept = [...weak].slice(0, Math.ceil(count / 2)).map(([chapter, notes]) => ({ chapter, notes }));
+  return ok({ weak: kept.sort((a, b) => a.chapter - b.chapter) });
 }
 
 // One model call; an unusable reply is billed here, a usable one by savePart
@@ -261,7 +276,19 @@ export async function buildScript(
   const outline = await readPart<Outline>(run, "outline");
   const outlineJson = JSON.stringify(outline);
   const count = outline.chapters.length;
-  const minChapterWords = mock ? 0 : Math.round(plan.wordsPerChapter * MIN_CHAPTER_SHARE);
+  // About 150 spoken words per minute; the mock provider keeps a lenient range
+  const minWords = mock ? 10 : Math.round(minMinutes * 150 * 0.6);
+  const maxWords = mock ? 5000 : Math.round(maxMinutes * 150 * 1.4);
+  // Narrowed by the outline's real chapter count, so that the chapters always add up to the script's range
+  const chapterRules = (index: number): ChapterRules | null =>
+    mock
+      ? null
+      : {
+          minWords: Math.max(Math.ceil(plan.wordsPerChapter * MIN_CHAPTER_SHARE), Math.ceil(minWords / count)),
+          maxWords: Math.min(Math.floor(plan.wordsPerChapter * MAX_CHAPTER_SHARE), Math.floor(maxWords / count)),
+          bannedTopics,
+          opensVideo: index === 1,
+        };
   const chapterMessages = async (index: number, previous: string, extra: { editorNotes?: string; draft?: string } = {}) =>
     buildChapterPrompt({
       outlineJson,
@@ -286,7 +313,7 @@ export async function buildScript(
     const cap = await capCheck();
     if (!cap.ok) return cap;
     const messages = await chapterMessages(no, drafts[no - 2] ?? "");
-    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, minChapterWords));
+    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, chapterRules(no)));
     if (!res.ok) return res;
     await savePart(run, name, res.data.value, writer.setting, res.data.reply);
     return PENDING;
@@ -327,7 +354,7 @@ export async function buildScript(
     const cap = await capCheck();
     if (!cap.ok) return cap;
     const messages = await chapterMessages(chapter, texts[chapter - 2] ?? "", { editorNotes: notes, draft });
-    const res = await askOptional(run, writer, "chapter", messages, (raw) => parseChapter(raw, minChapterWords));
+    const res = await askOptional(run, writer, "chapter", messages, (raw) => parseChapter(raw, chapterRules(chapter)));
     if (res.ok) await savePart(run, name, res.data.value, writer.setting, res.data.reply);
     else await skipPart(run, name, { text: draft }, res.error.message);
     return PENDING;
@@ -338,13 +365,5 @@ export async function buildScript(
     run,
     texts.map((text, i) => ({ title: outline.chapters[i]?.title ?? "", text })),
   );
-  // About 150 spoken words per minute; the mock provider keeps a lenient range
-  return ok<ScriptResult>({
-    pending: false,
-    hook,
-    body,
-    bannedTopics,
-    minWords: mock ? 10 : Math.round(minMinutes * 150 * 0.6),
-    maxWords: mock ? 5000 : Math.round(maxMinutes * 150 * 1.4),
-  });
+  return ok<ScriptResult>({ pending: false, hook, body, bannedTopics, minWords, maxWords });
 }
