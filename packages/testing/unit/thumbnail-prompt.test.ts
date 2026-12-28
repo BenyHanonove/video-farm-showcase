@@ -23,6 +23,11 @@ describe("thumbnail prompt", () => {
     assert.ok(prompt.length < 1800);
   });
 
+  it("puts the owner's note last, where it wins, and only when there is one", () => {
+    assert.match(buildThumbnailPrompt({ hook: "h", note: " a red door " }).split("\n").at(-1)!, /wins over everything above: a red door$/);
+    assert.ok(!buildThumbnailPrompt({ hook: "h" }).includes("owner"));
+  });
+
   it("asks the pitch writer for thumbnail words and keeps them", () => {
     assert.match(buildPitchPrompt({ bibleSummary: "{}", existingTopics: [], count: 1 })[0]!.content, /thumbText/);
     assert.match(buildPitchRevisionPrompt({ title, briefJson: "{}", comment: "c" })[0]!.content, /thumbText/);

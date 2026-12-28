@@ -19,7 +19,8 @@ import {
 } from "@vf/runtime";
 
 // Domain pitch types
-import type { PitchBrief } from "@vf/pitches/domain/pitch.domain";
+import type { PitchBrief, PitchTexts } from "@vf/pitches/domain/pitch.domain";
+import type { CreatePitchRequest, UpdatePitchRequest } from "@vf/pitches/domain/pitches.contract";
 
 // Infrastructure CQRS read/write repositories and AI operations
 import {
@@ -29,13 +30,17 @@ import {
 } from "@vf/pitches/infrastructure/pitch/read.repository";
 import {
   approvePitch,
+  createOwnerPitch,
   createPlaceholders,
+  deletePitch,
   markPitchFailed,
   rejectPitch,
   revertRevising,
   saveGeneratedPitch,
   savePitchRevision,
+  savePitchThumbnail,
   setPitchRevising,
+  updatePitch,
 } from "@vf/pitches/infrastructure/pitch/write.repository";
 import {
   aiGenerateConceptThumb,
@@ -98,7 +103,7 @@ export const handler = createLayerHandler({
     saveGeneratedPitch(
       writeClient,
       pitchTable,
-      payload as { channelId: string; id: string; title: string; brief: PitchBrief; topicKey: string; conceptThumbKey: string },
+      payload as { channelId: string; id: string; title: string; brief: PitchBrief; topicKey: string; conceptThumbKey: string } & PitchTexts,
       readClient,
     ),
   "pitchRepo.markFailed": (payload) =>
@@ -112,8 +117,16 @@ export const handler = createLayerHandler({
       writeClient,
       readClient,
       pitchTable,
-      payload as { channelId: string; id: string; revision: number; title: string; brief: PitchBrief; conceptThumbKey: string; comment: string },
+      payload as { channelId: string; id: string; revision: number; title: string; brief: PitchBrief; conceptThumbKey: string; comment: string } & PitchTexts,
     ),
+  "pitchRepo.saveThumbnail": (payload) =>
+    savePitchThumbnail(writeClient, readClient, pitchTable, payload as { channelId: string; id: string; conceptThumbKey: string }),
+  "pitchRepo.create": (payload, ctx) =>
+    createOwnerPitch(writeClient, pitchTable, payload as CreatePitchRequest & { channelId: string }, ctx),
+  "pitchRepo.update": (payload, ctx) =>
+    updatePitch(writeClient, readClient, pitchTable, payload as UpdatePitchRequest & { id: string }, ctx),
+  "pitchRepo.delete": (payload, ctx) =>
+    deletePitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp: number }, ctx),
   "pitchRepo.approve": (payload, ctx) =>
     approvePitch(writeClient, readClient, pitchTable, payload as { id: string; timestamp?: number }, ctx),
   "pitchRepo.reject": (payload, ctx) =>
@@ -124,12 +137,12 @@ export const handler = createLayerHandler({
       keyResolverFor(ctx),
     ),
   "ai.revisePitch": (payload, ctx) =>
-    aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; bible?: JsonValue | object; setting: ModelStepConfig }, keyResolverFor(ctx)),
+    aiRevisePitch(payload as { title: string; brief: PitchBrief; comment: string; bible?: JsonValue | object; summary?: string; productionPrompt?: string; setting: ModelStepConfig }, keyResolverFor(ctx)),
   "ai.generateConceptThumb": (payload, ctx) =>
     aiGenerateConceptThumb(
       s3,
       assetsBucket,
-      payload as { channelId: string; pitchId: string; revision: number; basePrompt?: string; hook: string; words?: string; setting: ModelStepConfig },
+      payload as { channelId: string; pitchId: string; revision?: number; basePrompt?: string; hook: string; words?: string; note?: string; setting: ModelStepConfig },
       keyResolverFor(ctx),
     ),
   "events.publish": (payload) => {

@@ -2,7 +2,7 @@
 import { ok, type Invoker, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
 
 // Domain pitch types
-import type { PitchBrief, PitchDto } from "@vf/pitches/domain/pitch.domain";
+import type { PitchBrief, PitchDto, PitchTexts } from "@vf/pitches/domain/pitch.domain";
 
 // Internal types
 import type { UpstreamChannel } from "@vf/pitches/application/types/pitches.types";
@@ -36,9 +36,11 @@ export async function runRevisePitchJob(
   const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
   if (!channel.ok) return fail(channel);
 
-  const revised = await invoker.call<{ title: string; brief: PitchBrief; thumbText?: string }>("infrastructure", "ai.revisePitch", {
+  const revised = await invoker.call<{ title: string; brief: PitchBrief } & PitchTexts>("infrastructure", "ai.revisePitch", {
     title: pitch.data.title ?? "",
     brief: pitch.data.brief ?? { hook: "", story: "", angle: "", ending: "" },
+    summary: pitch.data.summary,
+    productionPrompt: pitch.data.productionPrompt,
     comment: input.text,
     bible: channel.data.bible ?? {},
     setting: setting.data,
@@ -67,6 +69,9 @@ export async function runRevisePitchJob(
     title: revised.data.title,
     brief: revised.data.brief,
     conceptThumbKey: thumb.data.key,
+    summary: revised.data.summary,
+    productionPrompt: revised.data.productionPrompt,
+    thumbText: revised.data.thumbText,
     comment: input.text,
   }, ctx);
   if (!saved.ok) {

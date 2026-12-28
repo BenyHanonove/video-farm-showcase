@@ -56,12 +56,19 @@ const MOCK_BIBLE: JsonValue = {
   length: { minMinutes: 8, maxMinutes: 12 },
 };
 
+// Texts shared by every mock pitch
+const MOCK_PITCH_TEXTS = {
+  summary: "A space mission goes silent and engineers trace the cause. It ends with what the failure changed.",
+  productionPrompt: "Open on the moment of silence. Follow the investigation step by step and end on the lesson.",
+};
+
 // Deterministic mock pitch candidates (6 distinct topics with valid title lengths)
 const MOCK_PITCH_CANDIDATES: JsonValue = {
   candidates: [
     {
       title: "The Last Signal From Mars Polar Lander",
       topic: "mars polar lander disappearance 1999",
+      ...MOCK_PITCH_TEXTS,
       brief: {
         hook: "Minutes before touchdown, NASA lost contact forever.",
         story: "Engineers traced the silence back to a single software flaw.",
@@ -72,6 +79,7 @@ const MOCK_PITCH_CANDIDATES: JsonValue = {
     {
       title: "The Forgotten Moon Probe That Orbited Forever",
       topic: "lunar orbiter silent satellite",
+      ...MOCK_PITCH_TEXTS,
       brief: {
         hook: "In deep space, silence can last for decades.",
         story: "Mission control traced the anomaly back to a single overlooked reading.",
@@ -82,6 +90,7 @@ const MOCK_PITCH_CANDIDATES: JsonValue = {
     {
       title: "Why The Galileo Antenna Never Opened Fully",
       topic: "galileo high gain antenna failure",
+      ...MOCK_PITCH_TEXTS,
       brief: {
         hook: "Halfway to Jupiter, the main dish jammed shut.",
         story: "Engineers reprogrammed a tiny backup antenna to save the mission.",
@@ -92,6 +101,7 @@ const MOCK_PITCH_CANDIDATES: JsonValue = {
     {
       title: "How Voyager Two Survived Neptune Radiation",
       topic: "voyager two neptune flyby",
+      ...MOCK_PITCH_TEXTS,
       brief: {
         hook: "Four billion kilometers out, every watt counted.",
         story: "Aging hardware pushed through a fierce magnetic field.",
@@ -102,6 +112,7 @@ const MOCK_PITCH_CANDIDATES: JsonValue = {
     {
       title: "The Soviet Venus Probe Built For Nine Minutes",
       topic: "venera lander extreme pressure",
+      ...MOCK_PITCH_TEXTS,
       brief: {
         hook: "Crushing pressure and acid clouds awaited touchdown.",
         story: "Engineers sealed titanium hulls to capture the first surface views.",
@@ -112,6 +123,7 @@ const MOCK_PITCH_CANDIDATES: JsonValue = {
     {
       title: "What Really Happened To Phobos Two Spacecraft",
       topic: "phobos two mars mission mystery",
+      ...MOCK_PITCH_TEXTS,
       brief: {
         hook: "Just days before landing on Phobos, the carrier vanished.",
         story: "Telemetry pointed to an onboard computer reset during spin.",
@@ -190,6 +202,7 @@ function buildMockPitchRevision(rawPrompt: string): JsonValue {
 
   return {
     title: revisedTitle,
+    ...MOCK_PITCH_TEXTS,
     brief: { ...brief, angle: `${brief.angle} Updated per comment.` },
   };
 }

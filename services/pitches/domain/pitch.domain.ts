@@ -1,5 +1,5 @@
 // Shared response helpers and metadata/JSON types
-import { err, ok, type JsonValue, type LastEditor, type LayerResponse } from "@vf/shared";
+import { err, ok, type JsonValue, type LastEditor, type LayerResponse, type Research } from "@vf/shared";
 
 // Allowed pitch lifecycle statuses
 export type PitchStatus =
@@ -8,7 +8,8 @@ export type PitchStatus =
   | "revising"
   | "approved"
   | "rejected"
-  | "failed";
+  | "failed"
+  | "deleted";
 
 // Structured pitch brief
 export interface PitchBrief {
@@ -27,24 +28,37 @@ export interface PitchRevision {
   at: number;
 }
 
+// Texts the model writes besides the title and brief: owner summary, production prompt and thumbnail words
+export interface PitchTexts {
+  summary?: string;
+  productionPrompt?: string;
+  thumbText?: string;
+}
+
 // Candidate returned by the LLM before dedupe
-export interface PitchCandidate {
+export interface PitchCandidate extends PitchTexts {
   title: string;
   topic: string;
   brief: PitchBrief;
-  thumbText?: string;
 }
 
 // Accepted candidate after dedupe and validation
-export interface AcceptedPitchCandidate {
+export interface AcceptedPitchCandidate extends PitchTexts {
   title: string;
   topicKey: string;
   brief: PitchBrief;
-  thumbText?: string;
+}
+
+// Optional pitch content; absent on pitches older than the pitch editor
+export interface PitchContent extends PitchTexts {
+  source?: "ai" | "owner";
+  targetMinutes?: number;
+  maxSecondsPerImage?: number;
+  research?: Research;
 }
 
 // Full DynamoDB item including storage-only fields
-export interface PitchRecord {
+export interface PitchRecord extends PitchContent {
   owner: string;
   channelId: string;
   id: string;
@@ -64,7 +78,7 @@ export interface PitchRecord {
 }
 
 // Public read DTO with storage-only fields stripped
-export interface PitchDto {
+export interface PitchDto extends PitchContent {
   id: string;
   channelId: string;
   status: PitchStatus;
@@ -83,11 +97,12 @@ export interface PitchDto {
 // Pure allowed status transition table
 const ALLOWED_TRANSITIONS: Record<PitchStatus, readonly PitchStatus[]> = {
   generating: ["pending_review", "failed"],
-  pending_review: ["revising", "approved", "rejected"],
+  pending_review: ["revising", "approved", "rejected", "deleted"],
   revising: ["pending_review", "failed"],
   approved: [],
   rejected: [],
   failed: ["generating"],
+  deleted: [],
 };
 
 export function canTransitionPitch(from: PitchStatus, to: PitchStatus): boolean {
@@ -162,10 +177,30 @@ function validatePitchBrief(raw: JsonValue | object | undefined): LayerResponse<
   });
 }
 
-// Thumbnail words are optional: a bad value is dropped rather than rejecting the pitch
-function thumbWords(raw: JsonValue | undefined): { thumbText?: string } {
+// Longest texts: a generated production prompt is shorter, because many candidates share one reply
+export const MAX_SUMMARY_CHARS = 500;
+export const MAX_PRODUCTION_PROMPT_CHARS = 8000;
+export const MAX_GENERATED_PROMPT_CHARS = 1500;
+
+// Cut an over-long model text at a word break
+function clip(raw: JsonValue | undefined, max: number): string {
   const text = typeof raw === "string" ? raw.trim() : "";
-  return text && text.length <= 60 ? { thumbText: text } : {};
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const space = head.lastIndexOf(" ");
+  return (space > 0 ? head.slice(0, space) : head).trim();
+}
+
+// These texts are optional: a bad value is dropped or cut rather than rejecting the pitch
+function pitchTexts(obj: Record<string, JsonValue | undefined>, maxPrompt: number): PitchTexts {
+  const thumbText = typeof obj.thumbText === "string" ? obj.thumbText.trim() : "";
+  const summary = clip(obj.summary, MAX_SUMMARY_CHARS);
+  const productionPrompt = clip(obj.productionPrompt, maxPrompt);
+  return {
+    ...(summary ? { summary } : {}),
+    ...(productionPrompt ? { productionPrompt } : {}),
+    ...(thumbText && thumbText.length <= 60 ? { thumbText } : {}),
+  };
 }
 
 // Strictly validate an LLM pitch candidate and return a clean object with known fields only
@@ -186,13 +221,13 @@ export function validatePitchCandidate(raw: JsonValue | object | undefined): Lay
   }
   const brief = validatePitchBrief(obj.brief);
   if (!brief.ok) return brief;
-  return ok({ title, topic, brief: brief.data, ...thumbWords(obj.thumbText) });
+  return ok({ title, topic, brief: brief.data, ...pitchTexts(obj, MAX_GENERATED_PROMPT_CHARS) });
 }
 
 // Strictly validate a revised pitch reply (title 30..70 and structured brief)
 export function validatePitchRevision(
   raw: JsonValue | object | undefined,
-): LayerResponse<{ title: string; brief: PitchBrief; thumbText?: string }> {
+): LayerResponse<{ title: string; brief: PitchBrief } & PitchTexts> {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return err("Validation", "Revised pitch must be an object");
   }
@@ -204,7 +239,7 @@ export function validatePitchRevision(
   }
   const brief = validatePitchBrief(obj.brief);
   if (!brief.ok) return brief;
-  return ok({ title, brief: brief.data, ...thumbWords(obj.thumbText) });
+  return ok({ title, brief: brief.data, ...pitchTexts(obj, MAX_PRODUCTION_PROMPT_CHARS) });
 }
 
 // Dedupe candidates by Jaccard >= 0.6, drop invalid or banned candidates without throwing
@@ -225,7 +260,7 @@ export function dedupePitchCandidates(input: {
     const valid = validatePitchCandidate(rawCandidate);
     if (!valid.ok) continue;
 
-    const { title, topic, brief, thumbText } = valid.data;
+    const { title, topic, brief, ...texts } = valid.data;
     const topicKey = normalizeTopicKey(topic);
     if (!topicKey) continue;
 
@@ -240,7 +275,7 @@ export function dedupePitchCandidates(input: {
     if (isDup) continue;
 
     seenKeys.push(topicKey);
-    kept.push({ title, topicKey, brief, ...(thumbText ? { thumbText } : {}) });
+    kept.push({ title, topicKey, brief, ...texts });
   }
 
   return kept;
@@ -266,6 +301,13 @@ export function toPitchDto(
     revision: record.revision,
     ...(record.title !== undefined ? { title: record.title } : {}),
     ...(record.brief !== undefined ? { brief: record.brief } : {}),
+    ...(record.summary !== undefined ? { summary: record.summary } : {}),
+    ...(record.productionPrompt !== undefined ? { productionPrompt: record.productionPrompt } : {}),
+    ...(record.thumbText !== undefined ? { thumbText: record.thumbText } : {}),
+    ...(record.source !== undefined ? { source: record.source } : {}),
+    ...(record.targetMinutes !== undefined ? { targetMinutes: record.targetMinutes } : {}),
+    ...(record.maxSecondsPerImage !== undefined ? { maxSecondsPerImage: record.maxSecondsPerImage } : {}),
+    ...(record.research !== undefined ? { research: record.research } : {}),
     ...(record.conceptThumbKey !== undefined ? { conceptThumbKey: record.conceptThumbKey } : {}),
     ...(conceptThumbUrl !== undefined ? { conceptThumbUrl } : {}),
     revisions: record.revisions ?? [],

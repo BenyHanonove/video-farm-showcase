@@ -7,8 +7,12 @@ import { buildCognitoIssuer, type Stage } from "@vf/shared";
 
 const PROTECTED_ROUTES = [
   "POST /channels/{channelId}/pitches/generate",
+  "POST /channels/{channelId}/pitches",
   "GET /pitches",
   "GET /pitches/{id}",
+  "PATCH /pitches/{id}",
+  "DELETE /pitches/{id}",
+  "POST /pitches/{id}/thumbnail",
   "POST /pitches/{id}/comment",
   "POST /pitches/{id}/approve",
   "POST /pitches/{id}/reject",

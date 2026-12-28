@@ -16,9 +16,11 @@ import {
   ApproveRejectPitchRequestSchema,
   BatchPitchesRequestSchema,
   CommentPitchRequestSchema,
+  CreatePitchRequestSchema,
   GeneratePitchesRequestSchema,
   PitchDtoSchema,
   PitchTableSchema,
+  UpdatePitchRequestSchema,
 } from "@vf/pitches/domain/pitches.contract";
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
@@ -204,5 +206,47 @@ describe("pitches domain", () => {
       BatchPitchesRequestSchema.safeParse({ approve: [VALID_PITCH_ID], comments: { [VALID_PITCH_ID]: "fix" } }).success,
       false,
     );
+  });
+});
+
+describe("pitch texts and owner fields", () => {
+  const title = "Why The Galileo Antenna Never Opened Fully";
+
+  it("keeps the summary and production prompt through validation and dedupe, cutting long ones at a word", () => {
+    const candidate = { title, topic: "galileo antenna failure", brief, summary: " short ", productionPrompt: "word ".repeat(400) };
+    const [kept] = dedupePitchCandidates({ candidates: [candidate], existingTopicKeys: [], bannedTopics: [], count: 1 });
+    assert.equal(kept?.summary, "short");
+    assert.ok(kept!.productionPrompt!.length <= 1500 && kept!.productionPrompt!.endsWith("word"));
+
+    // A revision may carry the owner's longer prompt
+    const revised = validatePitchRevision({ ...candidate, summary: "s".repeat(600) });
+    assert.ok(revised.ok);
+    assert.equal(revised.data.productionPrompt, candidate.productionPrompt.trim());
+    assert.equal(revised.data.summary?.length, 500);
+  });
+
+  it("a deleted pitch can only come from review and is final", () => {
+    assert.equal(canTransitionPitch("pending_review", "deleted"), true);
+    assert.equal(canTransitionPitch("approved", "deleted"), false);
+    assert.equal(canTransitionPitch("deleted", "pending_review"), false);
+  });
+
+  it("limits what the owner may write", () => {
+    const create = (extra: object) => CreatePitchRequestSchema.safeParse({ title: "My own pitch", ...extra }).success;
+    assert.equal(create({}), true);
+    assert.equal(CreatePitchRequestSchema.safeParse({ summary: "s" }).success, false);
+    assert.equal(create({ summary: "s".repeat(501) }), false);
+    assert.equal(create({ productionPrompt: "p".repeat(8000) }), true);
+    assert.equal(create({ productionPrompt: "p".repeat(8001) }), false);
+    for (const targetMinutes of [0, 31, 2.5]) assert.equal(create({ targetMinutes }), false);
+    for (const maxSecondsPerImage of [2, 31]) assert.equal(create({ maxSecondsPerImage }), false);
+    assert.equal(create({ research: { origin: "owner", notes: "n" } }), true);
+    assert.equal(create({ research: { origin: "owner", notes: " " } }), false);
+    assert.equal(create({ research: { origin: "ai", notes: "n" } }), false);
+    assert.equal(create({ source: "ai" }), false);
+
+    assert.equal(UpdatePitchRequestSchema.safeParse({ timestamp: 1 }).success, false);
+    assert.equal(UpdatePitchRequestSchema.safeParse({ timestamp: 1, research: null }).success, true);
+    assert.equal(UpdatePitchRequestSchema.safeParse({ timestamp: 1, title: null }).success, false);
   });
 });

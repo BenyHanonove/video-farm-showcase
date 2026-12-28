@@ -25,6 +25,7 @@ import { pitchesRoutes } from "@vf/pitches/api/routes/routes";
 const ALLOWED_JOB_OPS: ReadonlySet<string> = new Set([
   "pitches.job.generate",
   "pitches.job.revise",
+  "pitches.job.thumbnail",
 ]);
 
 const httpRouter = createHttpRouter({

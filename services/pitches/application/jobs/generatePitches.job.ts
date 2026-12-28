@@ -99,6 +99,9 @@ export async function runGeneratePitchesJob(
       brief: candidate.brief,
       topicKey: candidate.topicKey,
       conceptThumbKey: thumb.data.key,
+      summary: candidate.summary,
+      productionPrompt: candidate.productionPrompt,
+      thumbText: candidate.thumbText,
     }, ctx);
     if (!stored.ok) {
       // Idempotent replay: placeholder already transitioned out of generating

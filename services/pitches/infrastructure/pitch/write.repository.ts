@@ -11,12 +11,19 @@ import {
 // Domain pitch types, helpers, and table schema
 import {
   appendPitchRevision,
+  normalizeTopicKey,
   toPitchDto,
   type PitchBrief,
   type PitchDto,
   type PitchStatus,
+  type PitchTexts,
 } from "@vf/pitches/domain/pitch.domain";
-import { PitchTableSchema, type PitchRecordContract } from "@vf/pitches/domain/pitches.contract";
+import {
+  PitchTableSchema,
+  type CreatePitchRequest,
+  type PitchRecordContract,
+  type UpdatePitchRequest,
+} from "@vf/pitches/domain/pitches.contract";
 import {
   findPitchById,
   getPitchRecordByKey,
@@ -37,6 +44,7 @@ export async function transitionPitch(
     to: PitchStatus;
     expectedTimestamp?: number;
     set: Record<string, JsonValue | object>;
+    remove?: readonly string[];
     requireExisting?: boolean;
   },
 ): Promise<LayerResponse<PitchRecordContract>> {
@@ -62,6 +70,11 @@ export async function transitionPitch(
     idx += 1;
   }
 
+  const removeNames = (input.remove ?? []).map((attr, i) => {
+    names[`#r${i}`] = attr;
+    return `#r${i}`;
+  });
+
   const fromTokens = input.from.map((st, i) => {
     const token = `:f${i}`;
     values[token] = st;
@@ -81,7 +94,7 @@ export async function transitionPitch(
   const model = new DynamoWriteModel(writeClient, tableName, PitchTableSchema);
   try {
     const res = await model.update(key, {
-      UpdateExpression: `SET ${setClauses.join(", ")}`,
+      UpdateExpression: `SET ${setClauses.join(", ")}${removeNames.length ? ` REMOVE ${removeNames.join(", ")}` : ""}`,
       ConditionExpression: condParts.join(" AND "),
       ExpressionAttributeNames: names,
       ExpressionAttributeValues: values,
@@ -139,6 +152,46 @@ export async function createPlaceholders(
   return ok(ids);
 }
 
+// The optional texts of a reply that are present
+function textsOf(input: PitchTexts): Record<string, string> {
+  return {
+    ...(input.summary ? { summary: input.summary } : {}),
+    ...(input.productionPrompt ? { productionPrompt: input.productionPrompt } : {}),
+    ...(input.thumbText ? { thumbText: input.thumbText } : {}),
+  };
+}
+
+// Create an owner-written pitch, ready for review; it has no thumbnail yet
+export async function createOwnerPitch(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  input: CreatePitchRequest & { channelId: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<PitchDto>> {
+  const now = Date.now();
+  const topicKey = normalizeTopicKey(input.title);
+  const model = new DynamoWriteModel(writeClient, tableName, PitchTableSchema);
+  const res = await model.put(
+    {
+      ...input,
+      owner: ctx.ownerId,
+      id: newId(),
+      status: "pending_review",
+      statusCreatedAt: `pending_review#${now}`,
+      source: "owner",
+      ...(topicKey ? { topicKey } : {}),
+      revision: 1,
+      revisions: input.brief ? [{ n: 1, title: input.title, brief: input.brief, at: now }] : [],
+      createdAt: now,
+      timestamp: now,
+      lastEditor: "api",
+    },
+    { conditionExpression: "attribute_not_exists(id)" },
+  );
+  if (!res.ok) return res;
+  return ok(toPitchDto(res.data));
+}
+
 // Save generated pitch content and transition generating -> pending_review
 export async function saveGeneratedPitch(
   writeClient: DynamoWriteClient,
@@ -150,7 +203,7 @@ export async function saveGeneratedPitch(
     brief: PitchBrief;
     topicKey: string;
     conceptThumbKey: string;
-  },
+  } & PitchTexts,
   readClient?: DynamoReadClient,
 ): Promise<LayerResponse<PitchDto>> {
   const now = Date.now();
@@ -177,6 +230,8 @@ export async function saveGeneratedPitch(
         brief: input.brief,
         topicKey: input.topicKey,
         conceptThumbKey: input.conceptThumbKey,
+        source: "ai",
+        ...textsOf(input),
         revisions: [{ n: 1, title: input.title, brief: input.brief, conceptThumbKey: input.conceptThumbKey, at: now }],
         timestamp: now,
         lastEditor: "workflow",
@@ -257,7 +312,7 @@ export async function savePitchRevision(
     brief: PitchBrief;
     conceptThumbKey: string;
     comment: string;
-  },
+  } & PitchTexts,
 ): Promise<LayerResponse<PitchDto>> {
   const current = await getPitchRecordByKey(readClient, tableName, input.channelId, input.id);
   if (!current.ok) return current;
@@ -286,10 +341,114 @@ export async function savePitchRevision(
         title: input.title,
         brief: input.brief,
         conceptThumbKey: input.conceptThumbKey,
+        ...textsOf(input),
         revisions,
         timestamp: now,
         lastEditor: "workflow",
       },
+      // The new picture was drawn without words
+      ...(input.thumbText ? {} : { remove: ["thumbText"] }),
+    },
+  );
+  if (!res.ok) return res;
+  return ok(toPitchDto(res.data));
+}
+
+// Save a regenerated thumbnail and return the pitch to review
+export async function savePitchThumbnail(
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
+  tableName: string,
+  input: { channelId: string; id: string; conceptThumbKey: string },
+): Promise<LayerResponse<PitchDto>> {
+  const current = await getPitchRecordByKey(readClient, tableName, input.channelId, input.id);
+  if (!current.ok) return current;
+  const res = await transitionPitch(
+    writeClient,
+    tableName,
+    { channelId: input.channelId, id: input.id },
+    {
+      from: ["revising"],
+      to: "pending_review",
+      set: {
+        statusCreatedAt: `pending_review#${current.data.createdAt}`,
+        conceptThumbKey: input.conceptThumbKey,
+        lastEditor: "workflow",
+      },
+    },
+  );
+  if (!res.ok) return res;
+  return ok(toPitchDto(res.data));
+}
+
+// Edit a pitch in review; null clears a field, and a new title or brief starts a revision
+export async function updatePitch(
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
+  tableName: string,
+  input: UpdatePitchRequest & { id: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<PitchDto>> {
+  const found = await findPitchById(readClient, tableName, input.id, ctx);
+  if (!found.ok) return found;
+  const existing = found.data;
+  if (!existing) return err("NotFound", `Pitch "${input.id}" not found`);
+  // The new revision list is built from this copy, so it must be the one the owner saw
+  if (existing.timestamp !== input.timestamp) return err("Conflict", "Stale timestamp");
+
+  const { id, timestamp, ...changes } = input;
+  const set: Record<string, JsonValue | object> = { lastEditor: "api" };
+  const remove: string[] = [];
+  for (const [attr, value] of Object.entries(changes)) {
+    if (value === null) remove.push(attr);
+    else if (value !== undefined) set[attr] = value;
+  }
+  const title = input.title ?? existing.title;
+  const brief = input.brief ?? existing.brief;
+  if ((input.title !== undefined || input.brief !== undefined) && title && brief) {
+    const n = existing.revision + 1;
+    const { conceptThumbKey } = existing;
+    set.revision = n;
+    set.revisions = appendPitchRevision(existing.revisions, {
+      n,
+      title,
+      brief,
+      ...(conceptThumbKey ? { conceptThumbKey } : {}),
+      at: Date.now(),
+    });
+  }
+
+  const res = await transitionPitch(
+    writeClient,
+    tableName,
+    { channelId: existing.channelId, id },
+    { from: ["pending_review"], to: "pending_review", expectedTimestamp: timestamp, set, remove },
+  );
+  if (!res.ok) return res;
+  return ok(toPitchDto(res.data));
+}
+
+// Mark a pending_review pitch deleted; the row stays so that its topic is not suggested again
+export async function deletePitch(
+  writeClient: DynamoWriteClient,
+  readClient: DynamoReadClient,
+  tableName: string,
+  input: { id: string; timestamp: number },
+  ctx: RequestContext,
+): Promise<LayerResponse<PitchDto>> {
+  const found = await findPitchById(readClient, tableName, input.id, ctx);
+  if (!found.ok) return found;
+  const existing = found.data;
+  if (!existing) return err("NotFound", `Pitch "${input.id}" not found`);
+  const res = await transitionPitch(
+    writeClient,
+    tableName,
+    { channelId: existing.channelId, id: existing.id },
+    {
+      from: ["pending_review"],
+      to: "deleted",
+      expectedTimestamp: input.timestamp,
+      set: { statusCreatedAt: `deleted#${existing.createdAt}`, lastEditor: "api" },
     },
   );
   if (!res.ok) return res;
@@ -308,6 +467,9 @@ export async function approvePitch(
   if (!found.ok) return found;
   const existing = found.data;
   if (!existing) return err("NotFound", `Pitch "${input.id}" not found`);
+  if (existing.status === "pending_review" && !existing.conceptThumbKey) {
+    return err("Policy", "Create a thumbnail before approving the pitch");
+  }
 
   const res = await transitionPitch(
     writeClient,
