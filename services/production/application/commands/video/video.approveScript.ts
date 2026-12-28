@@ -1,8 +1,8 @@
 // Shared invoker port and response helpers
 import { err, ok, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
-// Domain types
-import type { VideoDto } from "@vf/production/domain/video.domain";
+// Domain types and script revision
+import { scriptRevision, type VideoDto } from "@vf/production/domain/video.domain";
 
 // Channel check shared with retry
 import { requireActiveChannel } from "@vf/production/application/commands/video/video.requireActiveChannel";
@@ -39,6 +39,7 @@ export async function approveScriptCommand(
     attempt,
     expectedAttempt: video.attempt ?? 1,
     expectedTimestamp: input.timestamp,
+    approvedRevision: scriptRevision(video.reviewComments),
   }, ctx);
   if (!prepared.ok) return prepared;
   const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {

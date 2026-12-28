@@ -690,7 +690,7 @@ describe("pictures per chapter", () => {
     assert.deepEqual(ops, ["build.planScenesDraft"]);
     pending = false;
     assert.deepEqual(await stepPlanScenes(invoker, { ...input, pitchId: VIDEO }, ctx), ok({ pending: false, stop: false }));
-    assert.deepEqual(ops.slice(1), ["build.planScenesDraft", "video.planScenes", "build.saveScenes", "build.scriptApproval"]);
+    assert.deepEqual(ops.slice(1), ["build.planScenesDraft", "video.planScenes", "build.saveScenes", "build.scriptApproval", "videoRepo.approveScriptRevision"]);
     required = true;
     assert.deepEqual(await stepPlanScenes(invoker, { ...input, pitchId: VIDEO }, ctx), ok({ pending: false, stop: true }));
   });

@@ -15,7 +15,7 @@ import { approveScriptCommand } from "@vf/production/application/commands/video/
 import { rewriteScriptCommand } from "@vf/production/application/commands/video/video.rewriteScript";
 import { requestChangesCommand } from "@vf/production/application/commands/video/video.requestChanges";
 import { listVideos } from "@vf/production/infrastructure/video/read.repository";
-import { markQueuedFailed } from "@vf/production/infrastructure/video/write.repository";
+import { addReviewComment, markQueuedFailed } from "@vf/production/infrastructure/video/write.repository";
 import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 
 const ctx: RequestContext = {
@@ -259,7 +259,7 @@ describe("script approval and rewrite", () => {
         const p = payload as JsonObject;
         calls.push({ op, payload: p });
         if (options.fail?.includes(op)) return err("Upstream", `${op} down`);
-        const video = { id: "v1", channelId: "c1", pitchId: "v1", attempt: 1, visuals: "mixed", status: options.status ?? "awaiting_script_approval" };
+        const video = { id: "v1", channelId: "c1", pitchId: "v1", attempt: 1, visuals: "mixed", reviewComments: [{ at: 1, text: "again", scope: "rebuild" }], status: options.status ?? "awaiting_script_approval" };
         if (op === "videoRepo.getById" || op === "videoRepo.addComment") return ok(video) as never;
         if (op === "build.loadContext") return ok({ status: options.channel ?? "active", bibleStatus: "approved" }) as never;
         if (op === "build.checkArtifacts") return ok({ present: !options.missing?.includes(String(p.step)) }) as never;
@@ -285,6 +285,7 @@ describe("script approval and rewrite", () => {
       { channelId: "c1", videoId: "v1", pitchId: "v1", ownerId: "owner-1", attempt: 2, visuals: "mixed", resumeFrom: "assets" },
     ]);
     assert.equal(w.of("videoRepo.setPreparingForRetry")[0]!.expectedTimestamp, 10);
+    assert.equal(w.of("videoRepo.setPreparingForRetry")[0]!.approvedRevision, 1);
   });
 
   it("neither approves nor rewrites while the build runs or when the video is finished", async () => {
@@ -332,17 +333,33 @@ describe("script approval and rewrite", () => {
     assert.deepEqual(w.of("videoRepo.updateStatus"), []);
   });
 
-  it("a waiting script takes no metadata or thumbnail change", async () => {
-    const w = world();
-    const res = await requestChangesCommand(w.invoker, { id: "v1", text: "x", scope: "metadata", timestamp: 10 }, ctx);
-    assert.equal(res.ok, true);
-    const { addReviewComment } = await import("@vf/production/infrastructure/video/write.repository");
-    const row = { owner: "owner-1", channelId: "c1", id: "v1", pitchId: "v1", status: "awaiting_script_approval", steps: {}, costs: {}, reviewComments: [], createdAt: 1, timestamp: 10, lastEditor: "workflow" };
-    for (const scope of ["metadata", "rebuild"]) {
+  it("a rewrite whose new attempt cannot be written is failed too, under the old attempt", async () => {
+    const w = world({ fail: ["videoRepo.setPreparingForRetry"] });
+    assert.equal((await rewrite(w)).ok, false);
+    const [failed] = w.of("videoRepo.markFailed");
+    assert.deepEqual([failed?.step, failed?.attempt], ["script", 1]);
+    assert.deepEqual(w.of("workflow.start"), []);
+  });
+
+  it("only a rendered video takes a metadata or thumbnail change; a waiting script takes a rebuild", async () => {
+    const pkg = { title: "t", description: "d", tags: [], thumbKey: "k", thumbText: "" };
+    const comment = async (scope: string, video: object) => {
+      const row = { owner: "owner-1", channelId: "c1", id: "v1", pitchId: "v1", steps: {}, costs: {}, reviewComments: [], createdAt: 1, timestamp: 10, lastEditor: "workflow", ...video };
       let sources: JsonObject = {};
       const client = { async send(cmd: { input: { ExpressionAttributeValues?: JsonObject } }) { sources = cmd.input.ExpressionAttributeValues ?? {}; return { Items: [row], Attributes: row }; } };
-      await addReviewComment(client as never, client as never, "T", { id: "v1", text: "x", scope, timestamp: 10 }, ctx);
-      assert.equal(Object.values(sources).includes("awaiting_script_approval"), scope === "rebuild");
+      const res = await addReviewComment(client as never, client as never, "T", { id: "v1", text: "x", scope, timestamp: 10 }, ctx);
+      return { res, waiting: Object.values(sources).includes("awaiting_script_approval") };
+    };
+    for (const scope of ["metadata", "thumbnail"]) {
+      for (const video of [{ status: "changes_requested" }, { status: "changes_requested", package: pkg }]) {
+        const { res } = await comment(scope, video);
+        assert.ok(!res.ok && res.error.type === "Conflict", scope);
+      }
+      const { res, waiting } = await comment(scope, { status: "awaiting_approval", package: { ...pkg, videoKey: "v" } });
+      assert.equal(res.ok, true);
+      assert.equal(waiting, false);
     }
+    const rebuild = await comment("rebuild", { status: "awaiting_script_approval" });
+    assert.equal(rebuild.res.ok && rebuild.waiting, true);
   });
 });

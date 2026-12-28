@@ -130,7 +130,8 @@ const replies = (task: string, messages: Parameters<typeof picturesFor>[0]): str
 
 // A build whose video row checks and applies the conditions of a save
 async function plannedWorld() {
-  const world = makeBuildWorld({ chat: replies, s3: { [`${WORK}/research.json`]: JSON.stringify({ title: "t", notes: "n" }) } });
+  const reviewComments: Array<{ at: number; text: string; scope: string }> = [];
+  const world = makeBuildWorld({ reviewComments, chat: replies, s3: { [`${WORK}/research.json`]: JSON.stringify({ title: "t", notes: "n" }) } });
   const row: JsonObject = {
     owner: "owner-1", channelId: CHANNEL, id: VIDEO, pitchId: VIDEO, status: "awaiting_script_approval", attempt: 1, steps: {}, costs: {},
     scenesKey: `${WORK}/scenes.json`, reviewComments: [], createdAt: 1, timestamp: 5, lastEditor: "workflow",
@@ -161,7 +162,7 @@ async function plannedWorld() {
   assert.ok(scenes.ok);
   await buildSaveScenes(world.deps, { ...input, scenes: scenes.data });
   const file = (name: string) => JSON.parse(String(world.s3Objects.get(`${WORK}/${name}`)));
-  return { world, row, run, file };
+  return { world, row, run, file, reviewComments };
 }
 
 describe("saved script edits", () => {
@@ -201,6 +202,19 @@ describe("saved script edits", () => {
     assert.deepEqual(w.file("script.json"), script);
     assert.deepEqual(w.file("scenes.json"), scenes);
     assert.equal(w.world.prompts.length, paid);
+  });
+
+  it("a rebuild comment has an edited script written and planned again", async () => {
+    const w = await plannedWorld();
+    assert.ok((await save(w)).ok);
+    w.reviewComments.push({ at: 1, text: "again", scope: "rebuild" });
+    // The scene step alone must not keep scenes of an older revision either
+    const planned = await planAllScenes(w.world.deps, ctx);
+    assert.ok(planned.ok && !planned.data.pending && planned.data.kept === undefined);
+    const again = await w.run();
+    assert.equal(again.script.edited, undefined);
+    assert.equal(w.file("script.json").revision, 1);
+    assert.ok(!w.file("script.json").hook.includes("The owner wrote this."));
   });
 
   it("a stale timestamp or another status is a Conflict and writes nothing", async () => {

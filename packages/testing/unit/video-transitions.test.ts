@@ -118,6 +118,16 @@ describe("fenced Video transitions (H5 T4)", () => {
     assert.deepEqual([v[":f0"], v[":f1"], v[":f2"], v[":f3"]], ["failed", "changes_requested", "awaiting_script_approval", undefined]);
   });
 
+  it("a script approval is fenced on the timestamp and records the approved revision", async () => {
+    const w = writer({ status: "preparing" });
+    await setPreparingForRetry(w.client, "T", "arn:stateMachine:b", { channelId: "CH", id: "V", attempt: 3, expectedAttempt: 2, expectedTimestamp: 5, approvedRevision: 1 });
+    const { ConditionExpression, UpdateExpression, ExpressionAttributeValues } = w.sent[0]!.input;
+    assert.match(ConditionExpression ?? "", /#ts = :ets/);
+    assert.equal(ExpressionAttributeValues?.[":ets"], 5);
+    assert.match(UpdateExpression ?? "", /approvedRevision = :rev/);
+    assert.equal(ExpressionAttributeValues?.[":rev"], 1);
+  });
+
   it("stepMarkFailed treats Conflict as success and never publishes", async () => {
     const calls: string[] = [];
     const invoker: Invoker = {

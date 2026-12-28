@@ -26,6 +26,7 @@ import {
 } from "@vf/production/infrastructure/video/read.repository";
 import {
   addReviewComment,
+  approveScriptRevision,
   approveVideo,
   createQueuedVideo,
   markQueuedFailed,
@@ -122,7 +123,7 @@ export const handler = createLayerHandler({
       deps.doc,
       deps.videoTable,
       deps.stateMachineArn,
-      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number },
+      payload as { channelId: string; id: string; attempt: number; expectedAttempt: number; expectedTimestamp?: number; approvedRevision?: number },
     ),
   "videoRepo.markQueuedFailed": (payload) =>
     markQueuedFailed(deps.doc, deps.videoTable, payload as { channelId: string; id: string; reason: string }),
@@ -153,7 +154,9 @@ export const handler = createLayerHandler({
     buildSaveScenes(depsFor(ctx), payload as { channelId: string; videoId: string; scenes: RawScene[] }),
   "script.get": (payload, ctx) => getScript(depsFor(ctx), payload as { id: string }, ctx),
   "script.save": (payload, ctx) => saveScript(depsFor(ctx), payload as SaveScriptRequest & { id: string }, ctx),
-  "build.scriptApproval": () => readScriptApproval(deps),
+  "build.scriptApproval": (payload) => readScriptApproval(deps, payload as { channelId: string; videoId: string }),
+  "videoRepo.approveScriptRevision": (payload) =>
+    approveScriptRevision(deps.doc, deps.videoTable, payload as { channelId: string; id: string; revision: number; expectedAttempt?: number }),
   "build.listScenes": (payload) => buildListScenes(deps, payload as { channelId: string; videoId: string }),
   "build.sceneAssets": (payload, ctx) =>
     buildSceneAssets(depsFor(ctx), payload as { channelId: string; videoId: string; no: number }, ctx),

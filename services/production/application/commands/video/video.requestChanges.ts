@@ -7,6 +7,11 @@ import type { VideoDto } from "@vf/production/domain/video.domain";
 // Channel check shared with retry
 import { requireActiveChannel } from "@vf/production/application/commands/video/video.requireActiveChannel";
 
+// The comment already outdated the waiting script, so a rewrite that did not start is left to a retry
+async function failRewrite(invoker: Invoker, video: VideoDto, attempt: number, message: string, ctx: RequestContext): Promise<void> {
+  await invoker.call("infrastructure", "videoRepo.markFailed", { channelId: video.channelId, id: video.id, step: "script", message, attempt }, ctx);
+}
+
 // Request changes (metadata/thumbnail revise in an async job; rebuild restarts the workflow)
 export async function requestChangesCommand(
   invoker: Invoker,
@@ -47,7 +52,10 @@ export async function requestChangesCommand(
       attempt: nextAttempt,
       expectedAttempt: updated.data.attempt ?? 1,
     }, ctx);
-    if (!prepared.ok) return prepared;
+    if (!prepared.ok) {
+      if (scriptStage) await failRewrite(invoker, updated.data, updated.data.attempt ?? 1, prepared.error.message, ctx);
+      return prepared;
+    }
 
     const started = await invoker.call<{ executionArn: string }>("infrastructure", "workflow.start", {
       channelId: updated.data.channelId,
@@ -59,14 +67,7 @@ export async function requestChangesCommand(
       ...(updated.data.visuals ? { visuals: updated.data.visuals } : {}),
     }, ctx);
     if (!started.ok && scriptStage) {
-      // The comment already outdated the waiting script, so the rewrite is left to a retry
-      await invoker.call("infrastructure", "videoRepo.markFailed", {
-        channelId: updated.data.channelId,
-        id: updated.data.id,
-        step: "script",
-        message: started.error.message,
-        attempt: nextAttempt,
-      }, ctx);
+      await failRewrite(invoker, updated.data, nextAttempt, started.error.message, ctx);
       return started;
     }
     if (!started.ok) {

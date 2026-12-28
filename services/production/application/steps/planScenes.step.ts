@@ -27,7 +27,18 @@ export async function stepPlanScenes(invoker: Invoker, input: BuildInput, ctx: R
     const saved = await invoker.call("infrastructure", "build.saveScenes", { ...input, scenes: planned.data }, ctx);
     if (!saved.ok) return saved;
   }
-  const approval = await invoker.call<{ required: boolean }>("infrastructure", "build.scriptApproval", {}, ctx);
+  const { channelId, videoId, attempt } = input;
+  const approval = await invoker.call<{ required: boolean; revision: number }>("infrastructure", "build.scriptApproval", { channelId, videoId }, ctx);
   if (!approval.ok) return approval;
+  if (!approval.data.required) {
+    // Remembered, so turning approval on later does not stop a retry of this script
+    const recorded = await invoker.call("infrastructure", "videoRepo.approveScriptRevision", {
+      channelId,
+      id: videoId,
+      revision: approval.data.revision,
+      ...(attempt !== undefined ? { expectedAttempt: attempt } : {}),
+    }, ctx);
+    if (!recorded.ok) return recorded;
+  }
   return ok({ pending: false, stop: approval.data.required });
 }

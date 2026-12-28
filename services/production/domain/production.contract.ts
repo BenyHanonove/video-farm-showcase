@@ -254,6 +254,8 @@ export const VideoRecordSchema = z
     package: VideoPackageSchema.optional(),
     drive: DriveArchiveSchema.optional(),
     driveUpload: DriveUploadSchema.optional(),
+    // Script revision that may use paid assets: the owner approved it, or its build needed no approval
+    approvedRevision: z.number().int().nonnegative().optional(),
     // Epoch milliseconds until which one archive run owns the upload
     driveLeaseUntil: z.number().int().positive().optional(),
     reviewComments: z.array(ReviewCommentSchema).default([]),

@@ -49,6 +49,7 @@ import {
   DEFAULT_VIDEO_MAX_USD_CLIPS,
   parseVideoMaxUsd,
   sceneConcurrency,
+  scriptRevision,
   usageUsd,
   type CostEntry,
   type ManifestSceneInput,
@@ -399,13 +400,21 @@ async function readVideoCap(deps: BuildDeps, visuals: Visuals = "images"): Promi
   return value;
 }
 
-// Whether a build stops for the owner to approve its script; a missing parameter means it does not
-export async function readScriptApproval(deps: Pick<BuildDeps, "ssm" | "stage">): Promise<LayerResponse<{ required: boolean }>> {
+// Whether builds stop for the owner to approve the script (a missing parameter means they do not),
+// and whether this video's current script revision is approved already
+export async function readScriptApproval(
+  deps: Pick<BuildDeps, "ssm" | "stage" | "doc" | "videoTable">,
+  input: { channelId: string; videoId: string },
+): Promise<LayerResponse<{ required: boolean; approved: boolean; revision: number }>> {
+  const video = await new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema).get({ channelId: input.channelId, id: input.videoId });
+  if (!video.ok) return video;
+  const revision = scriptRevision(video.data?.reviewComments ?? []);
+  const approved = video.data?.approvedRevision === revision;
   try {
     const res = await deps.ssm.send(new GetParameterCommand({ Name: `/vf/${deps.stage}/production/script-approval` }));
-    return ok({ required: res.Parameter?.Value?.trim() === "on" });
+    return ok({ required: res.Parameter?.Value?.trim() === "on", approved, revision });
   } catch (error) {
-    if (error instanceof Error && error.name === "ParameterNotFound") return ok({ required: false });
+    if (error instanceof Error && error.name === "ParameterNotFound") return ok({ required: false, approved, revision });
     throw error;
   }
 }

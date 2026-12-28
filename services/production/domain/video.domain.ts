@@ -136,6 +136,11 @@ export function canTransitionVideo(from: VideoStatus, to: VideoStatus): boolean 
   return ALLOWED_TRANSITIONS[from].includes(to);
 }
 
+// Script revision of a video: every rebuild comment asks for a new one
+export function scriptRevision(comments: ReadonlyArray<{ scope: string }>): number {
+  return comments.filter((comment) => comment.scope === "rebuild").length;
+}
+
 // Shortest hook a script may open with
 export const MIN_HOOK_CHARS = 20;
 
