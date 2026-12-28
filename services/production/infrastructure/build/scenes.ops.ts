@@ -4,7 +4,7 @@ import { buildSceneVisualsPrompt, TRUNCATED_REPLY_MESSAGE, type ProviderResult }
 
 // Domain rules and keys
 import { draftKey, workKey } from "@vf/production/domain/keys.domain";
-import { splitNarration } from "@vf/production/domain/narration.domain";
+import { sameWords, splitNarration } from "@vf/production/domain/narration.domain";
 import { countWords, usageUsd, type RawScene, type SceneVisual } from "@vf/production/domain/video.domain";
 
 // Shared build-step helpers
@@ -29,7 +29,7 @@ import {
 const WORDS_PER_SECOND = 2.5;
 
 // A scene of one chapter; numbers are given when all chapters are joined
-type ChapterScene = Omit<RawScene, "no" | "chapter">;
+type ChapterScene = Omit<RawScene, "no" | "chapter" | "revision">;
 type Video = { channelId: string; videoId: string };
 type PlanResult =
   | { pending: true }
@@ -59,7 +59,7 @@ function parseVisuals(raw: string, segments: string[]): LayerResponse<ChapterSce
   return ok(scenes);
 }
 
-// Save the pictures of one chapter, then book their cost
+// Save the pictures of one chapter, then book their cost; pictures planned again keep the cost of the first ones
 async function saveChapter(
   deps: BuildDeps,
   video: Video,
@@ -69,11 +69,12 @@ async function saveChapter(
   setting: ModelStepConfig,
   reply: ProviderResult<string>,
 ): Promise<void> {
+  const again = await s3ObjectExists(deps.s3, deps.assetsBucket, key);
   await putJson(deps.s3, deps.assetsBucket, key, { scenes });
   await recordStepCost(deps, {
     ...video,
     step: "scenes",
-    key: costKey,
+    key: again ? `${costKey}-${Date.now()}` : costKey,
     provider: setting.provider,
     model: setting.model,
     ...usageUsd(reply.usage, "chat"),
@@ -114,9 +115,12 @@ export async function buildPlanScenesDraft(
   for (const [index, text] of chapters.entries()) {
     const chapter = index + 1;
     const key = draftKey(input.channelId, input.videoId, revision, `scenes-${chapter}`);
-    if (await s3ObjectExists(deps.s3, deps.assetsBucket, key)) {
-      const saved = await getJson<{ scenes: ChapterScene[] }>(deps.s3, deps.assetsBucket, key);
-      for (const scene of saved.scenes) scenes.push({ ...scene, no: scenes.length + 1, chapter });
+    const saved = (await s3ObjectExists(deps.s3, deps.assetsBucket, key))
+      ? await getJson<{ scenes: ChapterScene[] }>(deps.s3, deps.assetsBucket, key)
+      : null;
+    // A chapter written again since then needs new pictures
+    if (saved && sameWords(saved.scenes.map((s) => s.speech).join(" "), text)) {
+      for (const scene of saved.scenes) scenes.push({ ...scene, no: scenes.length + 1, chapter, revision });
       continue;
     }
     const cap = await assertWithinCap(deps, input.channelId, input.videoId);

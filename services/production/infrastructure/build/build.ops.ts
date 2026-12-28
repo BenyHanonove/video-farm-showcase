@@ -54,8 +54,8 @@ import {
   type VideoPackage,
 } from "@vf/production/domain/video.domain";
 import { RenderJobTableSchema, VideoTableSchema } from "@vf/production/domain/production.contract";
-import { executionArnOf, finalVideoKey, thumbKey as thumbObjectKey, workKey } from "@vf/production/domain/keys.domain";
-import { chapterPlan, chapterStamps, cutText, MAX_VIDEO_MINUTES } from "@vf/production/domain/narration.domain";
+import { executionArnOf, finalVideoKey, thumbKey as thumbObjectKey, workKey, type WorkFile } from "@vf/production/domain/keys.domain";
+import { chapterPlan, chapterStamps, cutText, MAX_VIDEO_MINUTES, sameWords } from "@vf/production/domain/narration.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
 import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
 
@@ -572,7 +572,7 @@ async function loadReviewFeedback(
 
 // Owner comments that asked for a rebuild; their number is the script revision, so a failed read must not pass as none
 export async function loadRebuildFeedback(
-  deps: BuildDeps,
+  deps: Pick<BuildDeps, "doc" | "videoTable">,
   input: { channelId: string; videoId: string },
 ): Promise<LayerResponse<string[]>> {
   const videoRead = new DynamoReadModel(deps.doc, deps.videoTable, VideoTableSchema);
@@ -1000,42 +1000,52 @@ export async function buildFinalize(
   return ok({ thumbKey });
 }
 
-// Artifacts a resumable step needs before it can run again (scene asset keys derive from scenes.json)
+// Artifacts a resumable step needs before it can run again; those of an older script revision do not count
 export async function buildCheckArtifacts(
-  deps: Pick<BuildDeps, "s3" | "assetsBucket">,
+  deps: Pick<BuildDeps, "s3" | "assetsBucket" | "doc" | "videoTable">,
   input: { channelId: string; videoId: string; step: string },
 ): Promise<LayerResponse<{ present: boolean }>> {
-  const { channelId, videoId } = input;
+  const { channelId, videoId, step } = input;
   const exists = (key: string) => s3ObjectExists(deps.s3, deps.assetsBucket, key);
+  if (step === "research") return ok({ present: true });
+  if (step === "script") return ok({ present: await exists(workKey(channelId, videoId, "research.json")) });
+
+  const read = async <T>(file: WorkFile): Promise<T | null> => {
+    const key = workKey(channelId, videoId, file);
+    return (await exists(key)) ? getJson<T>(deps.s3, deps.assetsBucket, key) : null;
+  };
   const allExist = async (keys: string[]) => {
     for (const key of keys) if (!(await exists(key))) return false;
     return true;
   };
-  const sceneAssetKeys = async (): Promise<string[] | null> => {
-    const scenesKey = workKey(channelId, videoId, "scenes.json");
-    if (!(await exists(scenesKey))) return null;
-    const scenes = await getJson<RawScene[]>(deps.s3, deps.assetsBucket, scenesKey);
-    return [scenesKey, ...scenes.flatMap((sc) => [sceneAssetKey(channelId, videoId, sc, sc.visual === "video" ? "video" : "image"), sceneAssetKey(channelId, videoId, sc, "tts")])];
-  };
-  switch (input.step) {
-    case "research":
-      return ok({ present: true });
-    case "script":
-      return ok({ present: await exists(workKey(channelId, videoId, "research.json")) });
-    case "planScenes":
-      return ok({ present: await exists(workKey(channelId, videoId, "script.json")) });
-    case "assets":
-      return ok({ present: await exists(workKey(channelId, videoId, "scenes.json")) });
-    case "finalize": {
-      const keys = await sceneAssetKeys();
-      return ok({ present: keys !== null && (await allExist(keys)) });
+  const rebuilds = await loadRebuildFeedback(deps, input);
+  if (!rebuilds.ok) return rebuilds;
+  const isCurrent = (part: { revision?: number }) => (part.revision ?? 0) === rebuilds.data.length;
+
+  const script = await read<{ hook: string; body: string; revision?: number }>("script.json");
+  if (!script || !isCurrent(script)) return ok({ present: false });
+  if (step === "planScenes") return ok({ present: true });
+
+  const scenes = await read<RawScene[]>("scenes.json");
+  if (!scenes || !scenes.every(isCurrent)) return ok({ present: false });
+  // Scripts saved without a revision come from builds whose scenes could reword the narration
+  const told = scenes.map((sc) => sc.speech).join(" ");
+  if (script.revision !== undefined && !sameWords(told, `${script.hook} ${script.body}`)) return ok({ present: false });
+  if (step === "assets") return ok({ present: true });
+
+  const visualKey = (sc: RawScene) => sceneAssetKey(channelId, videoId, sc, sc.visual === "video" ? "video" : "image");
+  const audioKey = (sc: RawScene) => sceneAssetKey(channelId, videoId, sc, "tts");
+  const assetKeys = scenes.flatMap((sc) => [visualKey(sc), audioKey(sc)]);
+  switch (step) {
+    case "finalize":
+      return ok({ present: await allExist(assetKeys) });
+    case "manifest":
+      return ok({ present: await allExist([...assetKeys, thumbObjectKey(channelId, videoId)]) });
+    case "render": {
+      const manifest = await read<{ scenes: ManifestSceneInput[] }>("manifest.json");
+      const used = manifest?.scenes.flatMap((sc) => [sc.visual === "video" ? sc.clipKey : sc.imageKey, sc.audioKey]);
+      return ok({ present: used?.join() === assetKeys.join() });
     }
-    case "manifest": {
-      const keys = await sceneAssetKeys();
-      return ok({ present: keys !== null && (await allExist([...keys, thumbObjectKey(channelId, videoId)])) });
-    }
-    case "render":
-      return ok({ present: await exists(workKey(channelId, videoId, "manifest.json")) });
     default:
       return ok({ present: false });
   }

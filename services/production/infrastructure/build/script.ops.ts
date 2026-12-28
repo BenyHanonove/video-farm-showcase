@@ -250,7 +250,7 @@ async function assemble(run: Run, chapters: Array<{ title: string; text: string 
   const { hook, body } = splitHook(chapters.map((c) => c.text).join(" "));
   const { channelId, videoId } = run.video;
   const key = workKey(channelId, videoId, "script.json");
-  await putJson(run.deps.s3, run.deps.assetsBucket, key, { hook, body, chapters });
+  await putJson(run.deps.s3, run.deps.assetsBucket, key, { hook, body, chapters, revision: run.revision });
   const now = Date.now();
   const videoWrite = new DynamoWriteModel(run.deps.doc, run.deps.videoTable, VideoTableSchema);
   // A skipped editor reply leaves the step marked failed, so it is closed here

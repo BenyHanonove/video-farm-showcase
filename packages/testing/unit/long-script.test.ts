@@ -80,6 +80,7 @@ describe("script written in chapters", () => {
     assert.ok(res.ok && !res.data.pending);
     assert.deepEqual(tasks(w), ["outline", "chapter", "chapter", "review"]);
     const saved = script(w);
+    assert.equal(saved.revision, 0);
     assert.deepEqual(saved.chapters, [{ title: "One", text: FIRST }, { title: "Two", text: SECOND }]);
     assert.equal(`${saved.hook} ${saved.body}`, `${FIRST} ${SECOND}`);
     assert.equal(res.data.hook, saved.hook);
@@ -635,13 +636,22 @@ describe("pictures per chapter", () => {
   });
 
   it("saved chapters are not requested again", async () => {
-    const part = { scenes: [{ speech: "kept words", overlayText: "", visual: "image", visualPrompt: "kept", estSeconds: 1 }] };
-    const w = scenesWorld(longScript(2, 100), { s3: { [`${WORK}/draft-r0/scenes-1.json`]: JSON.stringify(part) } });
+    const saved = longScript(2, 100);
+    const part = { scenes: [{ speech: saved.chapters[0]!.text, overlayText: "", visual: "image", visualPrompt: "kept", estSeconds: 1 }] };
+    const w = scenesWorld(saved, { s3: { [`${WORK}/draft-r0/scenes-1.json`]: JSON.stringify(part) } });
     const scenes = await plannedScenes(w);
     assert.equal(w.prompts.length, 1);
-    assert.equal(scenes[0]!.speech, "kept words");
+    assert.equal(scenes[0]!.visualPrompt, "kept");
     assert.equal(scenes[1]!.no, 2);
     assert.deepEqual(costKeys(w), ["scenes-r0-2"]);
+  });
+
+  it("a chapter written again gets new pictures, billed next to the old ones", async () => {
+    const part = { scenes: [{ speech: "older words", overlayText: "", visual: "image", visualPrompt: "old", estSeconds: 1 }] };
+    const w = scenesWorld(longScript(1, 100), { s3: { [`${WORK}/draft-r0/scenes-1.json`]: JSON.stringify(part) } });
+    const scenes = await plannedScenes(w);
+    assert.ok(scenes.every((s) => s.visualPrompt !== "old" && s.revision === 0));
+    assert.match(costKeys(w)[0]!, /^scenes-r0-1-\d+$/);
   });
 
   it("a rebuild comment plans the pictures again", async () => {

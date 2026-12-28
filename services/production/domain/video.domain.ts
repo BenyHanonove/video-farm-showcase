@@ -178,6 +178,8 @@ export interface RawScene {
   estSeconds: number;
   // 1-based script chapter the scene tells
   chapter?: number;
+  // Script revision the scene was planned for (absent: the first)
+  revision?: number;
 }
 
 // One segment of the script: what is shown, what is said, and when (estimated from the text)

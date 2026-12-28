@@ -165,7 +165,7 @@ describe("artifact checks for resume (H5 T8)", () => {
 
   it("finalize needs scenes.json and every scene asset", async () => {
     const scenes = [{ no: 1, speech: "n", overlayText: "o", visualPrompt: "p", estSeconds: 8 }];
-    const world = makeBuildWorld({ s3: { [`work/${CHANNEL}/${VIDEO}/scenes.json`]: JSON.stringify(scenes) } });
+    const world = makeBuildWorld({ s3: { [`work/${CHANNEL}/${VIDEO}/script.json`]: SCRIPT, [`work/${CHANNEL}/${VIDEO}/scenes.json`]: JSON.stringify(scenes) } });
     const before = await buildCheckArtifacts(world.deps, { channelId: CHANNEL, videoId: VIDEO, step: "finalize" });
     assert.equal(before.ok && before.data.present, false);
     for (const kind of ["image", "tts"] as const) {
@@ -173,5 +173,48 @@ describe("artifact checks for resume (H5 T8)", () => {
     }
     const after = await buildCheckArtifacts(world.deps, { channelId: CHANNEL, videoId: VIDEO, step: "finalize" });
     assert.equal(after.ok && after.data.present, true);
+  });
+
+  const ALL_STEPS = ["script", "planScenes", "assets", "finalize", "manifest", "render"];
+  // Resumable steps of a build whose saved files belong to `revision` while the video has `rebuilds` rebuild comments
+  async function resumable(options: { revision?: number; rebuilds: number; speech?: string; manifestSpeech?: string }): Promise<string[]> {
+    const { revision, rebuilds, speech = "One two. Three." } = options;
+    const work = `work/${CHANNEL}/${VIDEO}`;
+    const scene = { no: 1, speech, overlayText: "", visual: "image" as const, visualPrompt: "p", estSeconds: 8, revision };
+    const audioKey = sceneAssetKey(CHANNEL, VIDEO, { ...scene, speech: options.manifestSpeech ?? speech }, "tts");
+    const imageKey = sceneAssetKey(CHANNEL, VIDEO, scene, "image");
+    const world = makeBuildWorld({
+      reviewComments: Array.from({ length: rebuilds }, (_, at) => ({ at, text: "again", scope: "rebuild" })),
+      s3: {
+        [`${work}/research.json`]: "{}",
+        [`${work}/script.json`]: JSON.stringify({ hook: "One two.", body: "Three.", revision }),
+        [`${work}/scenes.json`]: JSON.stringify([scene]),
+        [`${work}/manifest.json`]: JSON.stringify({ scenes: [{ visual: "image", imageKey, audioKey }] }),
+        [`videos/${CHANNEL}/${VIDEO}/thumb.png`]: "x",
+        [imageKey]: "x",
+        [sceneAssetKey(CHANNEL, VIDEO, scene, "tts")]: "x",
+      },
+    });
+    const present: string[] = [];
+    for (const step of ALL_STEPS) {
+      const res = await buildCheckArtifacts(world.deps, { ...input, step });
+      if (res.ok && res.data.present) present.push(step);
+    }
+    return present;
+  }
+
+  it("resumes anywhere when everything belongs to the current revision, or predates revisions", async () => {
+    assert.deepEqual(await resumable({ revision: 1, rebuilds: 1 }), ALL_STEPS);
+    assert.deepEqual(await resumable({ rebuilds: 0, speech: "Reworded." }), ALL_STEPS);
+  });
+
+  it("resumes only from the script after a rebuild whose script was not finished", async () => {
+    assert.deepEqual(await resumable({ revision: 0, rebuilds: 1 }), ["script"]);
+    assert.deepEqual(await resumable({ rebuilds: 1 }), ["script"]);
+  });
+
+  it("does not resume from scenes or a manifest of an older text", async () => {
+    assert.deepEqual(await resumable({ revision: 0, rebuilds: 0, speech: "Older words." }), ["script", "planScenes"]);
+    assert.deepEqual(await resumable({ revision: 0, rebuilds: 0, manifestSpeech: "Older words." }), ALL_STEPS.slice(0, -1));
   });
 });

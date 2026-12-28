@@ -33,6 +33,11 @@ function toWords(text: string): string[] {
   return text.split(/\s+/).filter(Boolean);
 }
 
+// Whether two texts say the same words, whatever the spacing
+export function sameWords(a: string, b: string): boolean {
+  return toWords(a).join(" ") === toWords(b).join(" ");
+}
+
 // Word counts after which a cut falls on punctuation and leaves enough words on both sides
 function breakPoints(words: string[], from: number): number[] {
   const points: number[] = [];
