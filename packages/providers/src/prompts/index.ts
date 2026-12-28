@@ -17,6 +17,7 @@ import {
   buildMetadataPrompt,
   buildResearchPrompt,
 } from "@vf/providers/prompts/src/production.prompt";
+import { buildThumbnailPrompt } from "@vf/providers/prompts/src/thumbnail.prompt";
 
 export {
   buildBiblePrompt,
@@ -29,4 +30,5 @@ export {
   buildResearchPrompt,
   buildReviewPrompt,
   buildSceneVisualsPrompt,
+  buildThumbnailPrompt,
 };

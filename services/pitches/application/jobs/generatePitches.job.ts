@@ -85,7 +85,9 @@ export async function runGeneratePitchesJob(
       channelId: input.channelId,
       pitchId,
       revision: 1,
-      prompt: `${channel.data.bible?.artStyle?.basePrompt ?? ""} ${candidate.title}`.trim(),
+      basePrompt: channel.data.bible?.artStyle?.basePrompt,
+      hook: candidate.brief.hook,
+      words: candidate.thumbText,
       setting: imageModel.data,
     }, ctx);
     if (!thumb.ok) return failRemaining("ai.generateConceptThumb", thumb);

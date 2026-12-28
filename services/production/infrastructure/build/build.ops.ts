@@ -32,7 +32,7 @@ import {
 } from "@vf/shared";
 import { DynamoReadModel, DynamoWriteModel, resolveUserModel, type UserModelTables } from "@vf/runtime";
 import {
-  buildMetadataPrompt,
+  buildMetadataPrompt, buildThumbnailPrompt,
   buildResearchPrompt,
   createProviders,
   imageContentType,
@@ -499,7 +499,6 @@ export async function buildLoadContext(
 
 // Largest research notes text forwarded into later prompts
 export const MAX_RESEARCH_PROMPT_CHARS = 30_000;
-const MAX_THUMB_PROMPT_CHARS = 400;
 const SCRIPT_SUMMARY_CHARS = 600;
 // YouTube's limit
 const MAX_DESCRIPTION_CHARS = 5_000;
@@ -957,9 +956,7 @@ export async function buildFinalize(
   const thumb = await thumbProviders.image.generate({
     model: thumbSetting.model,
     fallbackModel: thumbSetting.fallbackModel,
-    prompt: `${channel.bible?.artStyle?.basePrompt ?? ""}, ${parsed.data.thumbText || parsed.data.title}`
-      .replace(/^, /, "")
-      .slice(0, MAX_THUMB_PROMPT_CHARS),
+    prompt: buildThumbnailPrompt({ basePrompt: channel.bible?.artStyle?.basePrompt, hook: script.hook, words: parsed.data.thumbText }),
     size: "1280x720",
   });
   const thumbKey = thumbObjectKey(input.channelId, input.videoId);
