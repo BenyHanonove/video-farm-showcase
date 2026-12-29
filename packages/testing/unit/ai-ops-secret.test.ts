@@ -184,4 +184,63 @@ describe("AI ops OpenRouter key resolution", () => {
     assert.equal(failAttempts, 2);
     if (!failRes.ok) assert.equal(failRes.error.type, "Upstream");
   });
+
+  it("aiGenerateBible and aiReviseBible strip unknown keys from model replies without retrying", async () => {
+    const validBible = {
+      niche: "Space history",
+      angle: "Forensic storytelling",
+      audience: "Science viewers",
+      tone: "Calm",
+      motifs: [],
+      narrator: { style: "measured", pace: "normal" as const },
+      hookPatterns: ["h1", "h2", "h3", "h4", "h5"],
+      titleRules: ["Under 70 chars"],
+      thumbnailRules: ["Max 5 words"],
+      bannedTopics: ["conspiracies"],
+      length: { minMinutes: 8, maxMinutes: 12 },
+    };
+
+    const replyWithExtras = {
+      ...validBible,
+      artStyle: { basePrompt: "oil painting" },
+      extraField: "ignored",
+      narrator: { ...validBible.narrator, voiceId: "onyx" },
+    };
+
+    let genAttempts = 0;
+    const genRes = await aiGenerateBible(
+      { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },
+      noKey,
+      () => ({
+        ...createProviders("mock"),
+        chat: {
+          async complete() {
+            genAttempts += 1;
+            return { data: JSON.stringify(replyWithExtras), usage: { usd: 0 } };
+          },
+        },
+      }),
+    );
+    assert.equal(genRes.ok, true);
+    assert.equal(genAttempts, 1);
+    if (genRes.ok) assert.deepEqual(genRes.data.bible, validBible);
+
+    let revAttempts = 0;
+    const revRes = await aiReviseBible(
+      { currentBible: validBible, comment: "tighter", setting: { provider: "mock", model: "mock", params: {} } },
+      noKey,
+      () => ({
+        ...createProviders("mock"),
+        chat: {
+          async complete() {
+            revAttempts += 1;
+            return { data: JSON.stringify(replyWithExtras), usage: { usd: 0 } };
+          },
+        },
+      }),
+    );
+    assert.equal(revRes.ok, true);
+    assert.equal(revAttempts, 1);
+    if (revRes.ok) assert.deepEqual(revRes.data.bible, validBible);
+  });
 });

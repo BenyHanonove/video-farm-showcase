@@ -14,12 +14,12 @@ export const ChannelBibleMotifSchema = z.object({
   promptSnippet: z.string().trim().max(200),
 });
 
-export const ChannelBibleNarratorSchema = z
-  .object({
-    style: z.string().trim().max(200),
-    pace: z.enum(["slow", "normal", "fast"]),
-  })
-  .strict();
+const ChannelBibleNarratorShape = z.object({
+  style: z.string().trim().max(200),
+  pace: z.enum(["slow", "normal", "fast"]),
+});
+
+export const ChannelBibleNarratorSchema = ChannelBibleNarratorShape.strict();
 
 export const ChannelBibleLengthSchema = z
   .object({
@@ -30,22 +30,27 @@ export const ChannelBibleLengthSchema = z
     message: "maxMinutes must be greater than or equal to minMinutes",
   });
 
+const ChannelBibleShape = z.object({
+  niche: z.string().trim().min(1).max(300),
+  angle: z.string().trim().min(1).max(300),
+  audience: z.string().trim().min(1).max(300),
+  tone: z.string().trim().min(1).max(300),
+  motifs: z.array(ChannelBibleMotifSchema).max(30),
+  narrator: ChannelBibleNarratorSchema,
+  hookPatterns: z.array(z.string().trim().max(200)).min(5, "Bible requires at least 5 hookPatterns").max(30),
+  titleRules: z.array(z.string().trim().max(200)).max(30),
+  thumbnailRules: z.array(z.string().trim().max(200)).max(30),
+  bannedTopics: z.array(z.string().trim().max(200)).max(30),
+  length: ChannelBibleLengthSchema,
+});
+
 // Strict, so the art style (styles service) and the voice (channel field) cannot come back into the bible
-export const ChannelBibleSchema = z
-  .object({
-    niche: z.string().trim().min(1).max(300),
-    angle: z.string().trim().min(1).max(300),
-    audience: z.string().trim().min(1).max(300),
-    tone: z.string().trim().min(1).max(300),
-    motifs: z.array(ChannelBibleMotifSchema).max(30),
-    narrator: ChannelBibleNarratorSchema,
-    hookPatterns: z.array(z.string().trim().max(200)).min(5, "Bible requires at least 5 hookPatterns").max(30),
-    titleRules: z.array(z.string().trim().max(200)).max(30),
-    thumbnailRules: z.array(z.string().trim().max(200)).max(30),
-    bannedTopics: z.array(z.string().trim().max(200)).max(30),
-    length: ChannelBibleLengthSchema,
-  })
-  .strict();
+export const ChannelBibleSchema = ChannelBibleShape.strict();
+
+// Model replies strip unknown keys so extra LLM fields do not trigger a paid retry
+export const ModelChannelBibleSchema = ChannelBibleShape.extend({
+  narrator: ChannelBibleNarratorShape.strip(),
+}).strip();
 
 export const BibleRevisionSchema = z.object({
   n: z.number().int().positive(),

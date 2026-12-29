@@ -13,8 +13,8 @@ import {
   type ProviderBundle,
 } from "@vf/providers";
 
-// Domain bible types and strict validator
-import { validateBible } from "@vf/channels/domain/bible/bible.rules";
+// Domain bible types and stripping validator for model replies
+import { validateModelBible } from "@vf/channels/domain/bible/bible.rules";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
@@ -108,7 +108,7 @@ export async function aiGenerateBible(
     input.setting,
     "bible",
     messages,
-    (raw) => validateBible(raw),
+    (raw) => validateModelBible(raw),
     "bible",
   );
   if (!validated.ok) return validated;
@@ -138,7 +138,7 @@ export async function aiReviseBible(
     input.setting,
     "bible-revision",
     messages,
-    (raw) => validateBible(raw),
+    (raw) => validateModelBible(raw),
     "revised bible",
   );
   if (!validated.ok) return validated;

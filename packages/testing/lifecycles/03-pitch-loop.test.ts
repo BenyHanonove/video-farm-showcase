@@ -71,7 +71,7 @@ describe("lifecycle 03: pitch loop (dev)", () => {
     pitchesUrl = channelsUrl;
     channelTableName = "VF-Dev-Channels-Channel";
     pitchTableName = "VF-Dev-Pitches-Pitch";
-    assetsBucket = await getParam("/vf/dev/assets/bucket");
+    assetsBucket = await getParam("/vf/dev/pitches/assets/bucket");
     originalAllowedEmails = await getParam("/vf/dev/auth/allowed-emails");
 
     await ssm.send(

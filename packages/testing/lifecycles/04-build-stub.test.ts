@@ -40,7 +40,8 @@ let clientId = "";
 let channelTable = "";
 let pitchTable = "";
 let videoTable = "";
-let assetsBucket = "";
+let pitchesAssetsBucket = "";
+let videosAssetsBucket = "";
 let adminToken = "";
 let adminSub = "";
 let channelId = "";
@@ -76,7 +77,8 @@ describe("lifecycle 04: production build workflow up to render stub (dev)", { sk
     channelTable = "VF-Dev-Channels-Channel";
     pitchTable = "VF-Dev-Pitches-Pitch";
     videoTable = await getParam("/vf/dev/videos/tables/video/name");
-    assetsBucket = await getParam("/vf/dev/assets/bucket");
+    pitchesAssetsBucket = await getParam("/vf/dev/pitches/assets/bucket");
+    videosAssetsBucket = await getParam("/vf/dev/videos/assets/bucket");
     originalAllowedEmails = await getParam("/vf/dev/auth/allowed-emails");
 
     await ssm.send(
@@ -128,14 +130,19 @@ describe("lifecycle 04: production build workflow up to render stub (dev)", { sk
   });
 
   after(async () => {
-    if (channelId && assetsBucket) {
-      for (const prefix of [`pitches/${channelId}/`, `videos/${channelId}/`]) {
-        const list = await s3.send(new ListObjectsV2Command({ Bucket: assetsBucket, Prefix: prefix }));
+    if (channelId) {
+      const targets: Array<[string, string]> = [
+        [pitchesAssetsBucket, `pitches/${channelId}/`],
+        [videosAssetsBucket, `videos/${channelId}/`],
+      ];
+      for (const [bucket, prefix] of targets) {
+        if (!bucket) continue;
+        const list = await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix }));
         const keys = (list.Contents ?? []).map((o) => o.Key).filter((k): k is string => Boolean(k));
         if (keys.length > 0) {
           await s3.send(
             new DeleteObjectsCommand({
-              Bucket: assetsBucket,
+              Bucket: bucket,
               Delete: { Objects: keys.map((Key) => ({ Key })) },
             }),
           );

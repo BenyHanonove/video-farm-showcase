@@ -99,5 +99,11 @@ export function createServiceAssetsBucket(
     new aws.s3.BucketLifecycleConfigurationV2(`${prefix}Lifecycle`, { bucket: bucket.id, rules: lifecycle });
   }
 
+  new aws.ssm.Parameter(`${prefix}BucketParam`, {
+    name: `/vf/${stage}/${service}/assets/bucket`,
+    type: "String",
+    value: bucket.bucket,
+  });
+
   return { bucket };
 }

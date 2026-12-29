@@ -62,7 +62,7 @@ onMounted(artStylesStore.fetchStyles)
   <EmptyState
     v-if="!artStylesStore.loading && artStylesStore.styles.length === 0"
     title="No art styles yet"
-    subtitle="Channels use their bible art style until you pick one here."
+    subtitle="Create an art style before adding a channel."
     :icon="Palette"
   />
 

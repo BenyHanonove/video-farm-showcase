@@ -212,6 +212,34 @@ describe("channels API layer", () => {
     ]);
   });
 
+  it("rejects PUT /channels/{id}/bible when bible contains artStyle or unknown keys", async () => {
+    let called = false;
+    const invoker: Invoker = {
+      async call() {
+        called = true;
+        return ok(validChannelDto) as never;
+      },
+    };
+    const handler = createChannelsApiHandler(invoker, "dev");
+
+    const withArtStyle = await handler(
+      makeEvent("PUT", `/channels/${VALID_ULID}/bible`, {
+        claims: adminClaims,
+        body: { bible: { ...validBible, artStyle: { basePrompt: "oil" } }, timestamp: 1 },
+      }),
+    );
+    assert.equal(withArtStyle.statusCode, 400);
+
+    const withUnknown = await handler(
+      makeEvent("PUT", `/channels/${VALID_ULID}/bible`, {
+        claims: adminClaims,
+        body: { bible: { ...validBible, extraKey: true }, timestamp: 1 },
+      }),
+    );
+    assert.equal(withUnknown.statusCode, 400);
+    assert.equal(called, false);
+  });
+
   it("forwards EventBridge async job events to application", async () => {
     let forwardedOp = "";
     const invoker: Invoker = {

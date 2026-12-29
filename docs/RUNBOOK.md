@@ -119,7 +119,7 @@ Both calls must return `200`, and the second must show `configured: true`. An ac
 > Deleting the old `live` tables and stacks **permanently deletes** existing `live` channel, pitch, video, and settings data. Confirm you accept losing that data before running any removal command.
 
 > [!NOTE]
-> Online SST v4 documentation could not be fetched while writing this section. **Verify the exact `sst remove` flags and retained/protected resource behavior against the current SST v4 documentation** before executing against `live`.
+> Per SST v4 docs on `protect` and `removal`, removing a protected, retained `live` stage requires setting `protect: false` and `removal: "remove"`, deploying once so SST records the state change, and then running `sst remove`.
 
 ### Steps
 
@@ -127,16 +127,14 @@ Both calls must return `200`, and the second must show `configured: true`. An ac
    - Confirm that deleting the current `live` channel, pitch, video, and settings data is accepted. It cannot be undone.
 
 2. **Remove the old `insights` and `production` stacks and their protected, retained `live` tables**
-   - Old `live` stacks have protection and `removal: "retain"` enabled. Temporarily disable `protect` (and `deletionProtectionEnabled` on DynamoDB tables if enabled in AWS) before removing the stacks.
-   - Verify the exact command flags against current SST v4 docs first, then from each legacy app directory run `npx sst remove --stage <dev|live>` *(unverified flag/behavior against current SST v4 docs — check docs before running on `live`)*.
+   - In each legacy app's `sst.config.ts`, set `protect: false` and `removal: "remove"`, deploy once so SST records the state change, and then run `npx sst remove --stage <dev|live>`.
    - In AWS DynamoDB (`eu-west-1`), disable deletion protection on any retained old `live` tables (`VF-*` tables belonging to the old `channels`, `pitches`, `production`, and `insights` apps) and delete them explicitly once the stacks are gone.
-   - Remove the old shared `vf-ci-permissions-boundary` managed policy only after confirming no IAM role still has it attached.
 
 3. **Run the CI bootstrap**
    ```bash
    npm run bootstrap:ci
    ```
-   This updates `vf-ci-bootstrap` and `vf-ci-boundaries` so the deploy roles attach only the 9 per-service boundaries (`vf-boundary-<svc>`) and drop legacy `production` and `vf-ci-permissions-boundary` permissions.
+   This updates `vf-ci-bootstrap` and `vf-ci-boundaries` so the deploy roles attach only the 9 per-service boundaries (`vf-boundary-<svc>`) and drop legacy `production` and `vf-ci-permissions-boundary` permissions. CloudFormation automatically deletes the old `vf-ci-permissions-boundary` managed policy during this update once it is detached from all roles (no need to treat a 404 on manual deletion as an error).
 
 4. **Merge to `main` and deploy**
    - Merging to `main` triggers `deploy.yml` (`bootstrap-ci` → `deploy-dev` → `deploy-live`), deploying all 9 services in order (`core account ai styles channels pitches videos render youtube`) behind the single HTTP API (`/vf/<stage>/api/url`).
