@@ -122,6 +122,8 @@ const hasMediaStage = computed(
 <style scoped>
 .video-media-frame {
   position: relative;
+  width: 100%;
+  max-width: min(760px, calc(58vh * 16 / 9));
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background-color: #0b090d !important;
