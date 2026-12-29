@@ -80,13 +80,39 @@ onMounted(loadChannel)
   <template v-else-if="channel">
     <v-row dense class="mb-4">
       <v-col cols="12" sm="3">
-        <MetricCard title="Channel Status" :value="channel.status" icon="mdi-check-decagram" color="primary" />
+        <MetricCard
+          title="Channel Status"
+          :value="channel.status"
+          icon="mdi-check-decagram"
+          color="primary"
+          size="compact"
+        >
+          <template #value>
+            <span class="text-capitalize">{{ channel.status.replace(/_/g, ' ') }}</span>
+          </template>
+        </MetricCard>
       </v-col>
       <v-col cols="12" sm="3">
-        <MetricCard title="Bible Status" :value="channel.bibleStatus" icon="mdi-book-open-variant" color="secondary" />
+        <MetricCard
+          title="Bible Status"
+          :value="channel.bibleStatus"
+          icon="mdi-book-open-variant"
+          color="secondary"
+          size="compact"
+        >
+          <template #value>
+            <span class="text-capitalize">{{ channel.bibleStatus.replace(/_/g, ' ') }}</span>
+          </template>
+        </MetricCard>
       </v-col>
       <v-col cols="12" sm="3">
-        <MetricCard title="Language" :value="channel.language" icon="mdi-translate" color="info" />
+        <MetricCard
+          title="Language"
+          :value="channel.language.toUpperCase()"
+          icon="mdi-translate"
+          color="info"
+          size="compact"
+        />
       </v-col>
       <v-col cols="12" sm="3">
         <MetricCard
@@ -94,6 +120,7 @@ onMounted(loadChannel)
           :value="formatDateTime(channel.timestamp)"
           icon="mdi-clock-outline"
           color="accent"
+          size="compact"
         />
       </v-col>
     </v-row>
