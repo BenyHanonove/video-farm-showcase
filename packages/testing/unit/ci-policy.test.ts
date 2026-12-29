@@ -579,6 +579,10 @@ describe("CI deploy policy and permissions boundary", () => {
     assert.equal(data?.Condition, undefined);
   });
 
+  it("boundary has no Secrets Manager access, because no Lambda uses it", () => {
+    assert.equal(JSON.stringify(buildPermissionsBoundary(ACCOUNT_ID, REGION)).includes("secretsmanager"), false);
+  });
+
   it("boundary denies iam except worker PassRole", () => {
     const boundary = buildPermissionsBoundary(ACCOUNT_ID, REGION);
     assert.equal(boundary.Version, "2012-10-17");

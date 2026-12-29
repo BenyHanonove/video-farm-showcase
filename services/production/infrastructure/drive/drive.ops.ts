@@ -1,13 +1,20 @@
 // External AWS SDK clients and Zod
 import { GetObjectCommand, HeadObjectCommand, type S3Client } from "@aws-sdk/client-s3";
-import { GetSecretValueCommand, type SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { z } from "zod";
 
-// Shared response helpers, typed failure and JSON parsing
-import { defineDynamoTable, DomainException, err, logger, ok, parseJsonValue, type LayerResponse, type Stage } from "@vf/shared";
+// Shared response helpers and typed failure
+import { defineDynamoTable, DomainException, err, logger, ok, type LayerResponse, type Stage } from "@vf/shared";
 
-// Runtime CQRS clients
-import { DynamoReadModel, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
+// Runtime CQRS clients and the owner's stored Drive credentials
+import {
+  DynamoReadModel,
+  parseDriveCredentials,
+  userDriveParam,
+  type DriveCredentials,
+  type DynamoReadClient,
+  type DynamoWriteClient,
+  type SecureReader,
+} from "@vf/runtime";
 
 // Domain keys and video types
 import { finalVideoKey, isSafeId, thumbKey, workKey } from "@vf/production/domain/keys.domain";
@@ -16,7 +23,7 @@ import { ARCHIVABLE_STATUSES, type RawScene } from "@vf/production/domain/video.
 
 // Video writes, scene asset keys and the Drive API client
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
-import { createDriveClient, DriveCredentialsSchema, type DriveClient, type DriveCredentials } from "@vf/production/infrastructure/drive/driveClient.ops";
+import { createDriveClient, type DriveClient } from "@vf/production/infrastructure/drive/driveClient.ops";
 import { getVideoRecordByKey } from "@vf/production/infrastructure/video/read.repository";
 import { acquireDriveLease, releaseDriveLease, saveDriveUpload } from "@vf/production/infrastructure/video/write.repository";
 
@@ -41,7 +48,9 @@ export interface DriveDeps {
   channelTable: string;
   assetsBucket: string;
   fetch: typeof fetch;
-  readSecret: () => Promise<string | undefined>;
+  stage: Stage;
+  // Uncached, so a replaced link is used at once
+  read: SecureReader;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -54,37 +63,6 @@ const ChannelNameTableSchema = defineDynamoTable({
   recordSchema: z.object({ name: z.string().optional() }).passthrough(),
   buildKey: (key: { owner: string; id: string }) => ({ owner: key.owner, id: key.id }),
 });
-
-export function driveSecretName(stage: Stage): string {
-  return `vf/${stage}/drive/refresh-token`;
-}
-
-// Read the Drive secret; undefined while the owner has not linked Drive
-export function createDriveSecretReader(client: SecretsManagerClient, stage: Stage): () => Promise<string | undefined> {
-  return async () => {
-    try {
-      return (await client.send(new GetSecretValueCommand({ SecretId: driveSecretName(stage) }))).SecretString;
-    } catch (error) {
-      if (error instanceof Error && error.name === "ResourceNotFoundException") return undefined;
-      // The role may read only the full secret ARN, so a secret that does not exist yet is answered with a denial
-      if (error instanceof Error && error.name === "AccessDeniedException") {
-        logger.warn("Drive secret is missing or not readable; treating Drive as not linked", { secret: driveSecretName(stage) });
-        return undefined;
-      }
-      throw error;
-    }
-  };
-}
-
-// Anything but the complete JSON secret counts as not linked
-function parseCredentials(raw: string | undefined): DriveCredentials | undefined {
-  if (!raw) return undefined;
-  try {
-    return DriveCredentialsSchema.safeParse(parseJsonValue(raw)).data;
-  } catch {
-    return undefined;
-  }
-}
 
 interface SourceObject {
   etag: string;
@@ -252,7 +230,14 @@ export async function archiveVideo(
   input: { channelId: string; videoId: string },
 ): Promise<LayerResponse<{ pending: boolean; skipped?: boolean }>> {
   if (!isSafeId(input.channelId) || !isSafeId(input.videoId)) return err("Validation", "Invalid channelId or videoId");
-  const credentials = parseCredentials(await deps.readSecret());
+  // The video says whose Drive it goes to
+  const found = await getVideoRecordByKey(deps.doc, deps.videoTable, input.channelId, input.videoId);
+  if (!found.ok) return found;
+  if (!found.data) {
+    logger.info("Video does not exist; archive skipped", { videoId: input.videoId });
+    return ok({ pending: false, skipped: true });
+  }
+  const credentials = parseDriveCredentials(await deps.read(userDriveParam(deps.stage, found.data.owner)));
   if (!credentials) {
     logger.info("Drive is not linked; archive skipped", { videoId: input.videoId });
     return ok({ pending: false, skipped: true });

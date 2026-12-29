@@ -288,7 +288,6 @@ export function buildPermissionsBoundary(accountId: string, region: string): Iam
           "ssm:GetParameter",
           "ssm:GetParameters",
           "ssm:GetParametersByPath",
-          "secretsmanager:GetSecretValue",
         ],
         Resource: [
           `arn:aws:dynamodb:${region}:${acct}:table/VF-*`,
@@ -302,7 +301,6 @@ export function buildPermissionsBoundary(accountId: string, region: string): Iam
           `arn:aws:states:${region}:${acct}:execution:vf-*:*`,
           `arn:aws:lambda:${region}:${acct}:function:vf-*`,
           `arn:aws:ssm:${region}:${acct}:parameter/vf/*`,
-          `arn:aws:secretsmanager:${region}:${acct}:secret:vf/*`,
         ],
       },
       // User-owned keys and Drive credentials: workload roles only, never the deploy roles

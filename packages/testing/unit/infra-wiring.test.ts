@@ -285,7 +285,7 @@ describe("infra hardcoded region and coupling guards", () => {
   it("pitches and production may only read user keys, the model catalog and user settings", () => {
     for (const [svc, ssmResources] of [
       ["pitches", "defaultsParamArn, openRouterKeyArn, userKeysArn"],
-      ["production", "defaultsParamArn, openRouterKeyArn, capParamArn, scriptApprovalArn, userKeysArn"],
+      ["production", "defaultsParamArn, openRouterKeyArn, capParamArn, scriptApprovalArn, userKeysArn, userDriveArn"],
     ] as const) {
       const src = readFileSync(join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts"), "utf8");
       const statements = (src.match(/actions: \[[^}]*\}/g) ?? []).map((s) => s.replace(/\s+/g, " "));
@@ -295,8 +295,10 @@ describe("infra hardcoded region and coupling guards", () => {
       assert.deepEqual(statements.filter((s) => /modelCatalogTableArn|userSettingsTableArn/.test(s)), [
         'actions: ["dynamodb:GetItem"], resources: [upstream.modelCatalogTableArn, upstream.userSettingsTableArn], }',
       ]);
-      assert.match(src, /userKeysArn = [^;]*`\/vf-secrets\/\$\{stage\}\/users\/\*`/);
-      assert.equal(src.match(/vf-secrets/g)?.length, 1);
+      // Each secret is named, so only production reaches the Drive credentials and nobody here the pending link
+      assert.match(src, /userKeysArn = [^;]*`\/vf-secrets\/\$\{stage\}\/users\/\*\/openrouter-key`/);
+      assert.equal(/userDriveArn = [^;]*`\/vf-secrets\/\$\{stage\}\/users\/\*\/google-drive`/.test(src), svc === "production");
+      assert.equal(src.match(/vf-secrets/g)?.length, svc === "production" ? 2 : 1);
       assert.match(src, /MODEL_CATALOG_TABLE_NAME: upstream\.modelCatalogTableName/);
       assert.match(src, /USER_SETTINGS_TABLE_NAME: upstream\.userSettingsTableName/);
 
@@ -398,12 +400,11 @@ describe("production OpenRouter key access (H5 T2)", () => {
 
 describe("production Drive access", () => {
   const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), "utf8");
-  it("only the infrastructure Lambda reads the one Drive secret", () => {
+  it("only the infrastructure Lambda reads the Drive credentials, and Secrets Manager is out", () => {
     const src = read("services/production/infra/layers.infrastructure.ts");
-    assert.equal(src.split("secretsmanager:").length, 3);
-    assert.match(src, /actions: \["secretsmanager:GetSecretValue"\],\s*resources: \[driveSecretArn\]/);
-    assert.match(src, /arn:aws:secretsmanager:\$\{r\}:\$\{a\}:secret:vf\/\$\{stage\}\/drive\/refresh-token-\?{6}`/);
-    assert.ok(src.indexOf("resources: [driveSecretArn]") < src.indexOf('new sst.aws.Function("ProductionApplication"'));
+    assert.equal(src.includes("secretsmanager"), false);
+    assert.equal(src.split("userDriveArn").length, 3);
+    assert.ok(src.lastIndexOf("userDriveArn") < src.indexOf('new sst.aws.Function("ProductionApplication"'));
   });
   it("the archive route needs a login", () => {
     const src = read("services/production/infra/api.infrastructure.ts");

@@ -4,6 +4,9 @@ import { z } from "zod";
 // Shared typed failure
 import { DomainException } from "@vf/shared";
 
+// The owner's stored Drive credentials
+import type { DriveCredentials } from "@vf/runtime";
+
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const FILES_URL = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files";
@@ -16,14 +19,7 @@ const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 1_000;
 const RATE_LIMIT_REASONS: ReadonlySet<string> = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
 
-export const DRIVE_LINK_EXPIRED = "Drive link expired, run linkDrive again";
-
-export const DriveCredentialsSchema = z.object({
-  clientId: z.string().min(1),
-  clientSecret: z.string().min(1),
-  refreshToken: z.string().min(1),
-});
-export type DriveCredentials = z.infer<typeof DriveCredentialsSchema>;
+export const DRIVE_LINK_EXPIRED = "Google Drive link expired. Connect it again in the dashboard Settings.";
 
 // Where a resumable upload stands
 export type UploadState =

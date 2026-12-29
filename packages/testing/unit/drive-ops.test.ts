@@ -12,7 +12,7 @@ import type { JsonObject, JsonValue } from "@vf/shared";
 // Archive operation and helpers under test
 import { toVideoDto, type VideoRecord } from "@vf/production/domain/video.domain";
 import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
-import { archiveVideo, createDriveSecretReader, DRIVE_CHUNK_BYTES, driveSecretName, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
+import { archiveVideo, DRIVE_CHUNK_BYTES, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
 
 const CHANNEL = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const VIDEO = "01ARZ3NDEKTSV4RRFFQ69G5FB0";
@@ -175,7 +175,8 @@ function makeWorld(options: { objects?: Record<string, string | Buffer>; channel
     channelTable: "channels",
     assetsBucket: "bucket",
     fetch: fakeFetch as typeof fetch,
-    readSecret: async () => ("secret" in options ? options.secret : SECRET),
+    stage: "dev",
+    read: async () => ("secret" in options ? options.secret : SECRET),
     now: () => clock.now,
     sleep: async (ms) => void sleeps.push(ms),
   };
@@ -414,23 +415,29 @@ describe("Drive request retries", () => {
   });
 });
 
-describe("Drive secret reader", () => {
-  const reader = (send: () => Promise<object>) => createDriveSecretReader({ send } as never, "dev");
-  const failing = (name: string) => reader(async () => {
-    throw Object.assign(new Error("denied"), { name });
+describe("Drive credentials", () => {
+  it("are read from the parameter of the video's owner", async () => {
+    const w = makeWorld();
+    const names: string[] = [];
+    w.deps.read = async (name) => (names.push(name), SECRET);
+    assert.equal((await w.run()).ok, true);
+    assert.deepEqual(names, ["/vf-secrets/dev/users/owner-1/google-drive"]);
   });
 
-  it("returns the stored value", async () => {
-    assert.equal(await reader(async () => ({ SecretString: SECRET }))(), SECRET);
+  it("a failed read is an error, not an unlinked Drive", async () => {
+    const w = makeWorld();
+    w.deps.read = async () => {
+      throw Object.assign(new Error("denied"), { name: "AccessDeniedException" });
+    };
+    await assert.rejects(w.run(), /denied/);
+    assert.equal(w.row.driveLeaseUntil, undefined);
   });
 
-  it("reads a missing secret as not linked, also when IAM hides it behind AccessDenied", async () => {
-    assert.equal(await failing("ResourceNotFoundException")(), undefined);
-    assert.equal(await failing("AccessDeniedException")(), undefined);
-  });
-
-  it("passes on any other failure", async () => {
-    await assert.rejects(failing("InternalServiceError")());
+  it("a missing video is skipped without a read", async () => {
+    const w = makeWorld();
+    w.deps.read = async () => assert.fail("no read without an owner");
+    w.deps.doc = { send: async () => ({}) } as never;
+    assert.deepEqual(await w.run(), { ok: true, data: { pending: false, skipped: true } });
   });
 });
 
@@ -472,7 +479,7 @@ describe("Drive archive guards", () => {
     const before = structuredClone(w.row);
     w.script.token.push({ status: 400, body: { error: "invalid_grant" } });
     const res = await w.run();
-    assert.equal(!res.ok && res.error.message, "Drive link expired, run linkDrive again");
+    assert.equal(!res.ok && res.error.message, "Google Drive link expired. Connect it again in the dashboard Settings.");
     assert.deepEqual(w.row, before);
   });
 
@@ -502,9 +509,5 @@ describe("Drive archive guards", () => {
     assert.equal(w.row.status, "awaiting_approval");
     const dto = JSON.stringify(toVideoDto({ ...w.row, driveUpload: { folderId: "x", files: {} }, driveLeaseUntil: 5 } as object as VideoRecord));
     assert.equal(dto.includes("driveUpload") || dto.includes("driveLease"), false);
-  });
-
-  it("names the secret per stage", () => {
-    assert.equal(driveSecretName("dev"), "vf/dev/drive/refresh-token");
   });
 });

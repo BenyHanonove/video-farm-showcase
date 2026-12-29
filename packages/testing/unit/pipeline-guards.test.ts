@@ -90,7 +90,7 @@ describe("clean-dev guards", () => {
   });
 });
 
-describe("admin and drive script hygiene", () => {
+describe("admin script hygiene", () => {
   it("validateAdminPassword rejects padded or short passwords without echoing the value", () => {
     const padded = " padded-password1A";
     const trailing = "GoodPassword1 ";

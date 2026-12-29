@@ -3,7 +3,6 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { S3Client } from "@aws-sdk/client-s3";
-import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { SFNClient } from "@aws-sdk/client-sfn";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
@@ -78,7 +77,7 @@ import {
   type TurnKey,
 } from "@vf/production/infrastructure/videoChat/write.repository";
 import { getFleetStatus } from "@vf/production/infrastructure/fleet/fleet.ops";
-import { archiveVideo, createDriveSecretReader, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
+import { archiveVideo, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
 
 const sqs = new SQSClient({});
 const renderJobTable = process.env[EnvKey.RenderJobTableName] ?? "";
@@ -88,7 +87,8 @@ const videoChatTable = process.env[EnvKey.VideoChatTableName] ?? "";
 
 const ssm = new SSMClient({});
 const stage = requireStage(process.env[EnvKey.Stage]);
-const readSecret = createCachedReader(createSsmSecureReader(ssm));
+const secretReader = createSsmSecureReader(ssm);
+const readSecret = createCachedReader(secretReader);
 
 // Shared AWS clients reused across warm invocations
 const deps: Omit<BuildDeps, "ownerId" | "resolveKey"> = {
@@ -121,7 +121,8 @@ const driveDeps: DriveDeps = {
   channelTable: deps.channelTable,
   assetsBucket: deps.assetsBucket,
   fetch: globalThis.fetch,
-  readSecret: createDriveSecretReader(new SecretsManagerClient({}), stage),
+  stage,
+  read: secretReader,
 };
 
 // Build deps of one request, bound to the user in its context
