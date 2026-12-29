@@ -21,6 +21,7 @@ const pitchId = computed(() => String(route.params.pitchId ?? ''))
 
 const loaded = ref(false)
 const notFound = ref(false)
+const hadPitch = ref(false)
 const editorOpen = ref(false)
 const commentText = ref('')
 const reason = ref('')
@@ -33,9 +34,10 @@ const revisionQuickPrompts = [
   { label: 'Shift angle', prompt: 'Try a fresh storytelling angle on this topic' },
 ]
 
-const pitch = computed(() =>
-  pitchesStore.selectedPitch?.id === pitchId.value ? pitchesStore.selectedPitch : null,
-)
+const pitch = computed(() => {
+  if (notFound.value) return null
+  return pitchesStore.selectedPitch?.id === pitchId.value ? pitchesStore.selectedPitch : null
+})
 
 const item = computed(() => (pitch.value ? ideaItem(pitch.value) : null))
 
@@ -87,30 +89,52 @@ watch(
 const load = async () => {
   loaded.value = false
   notFound.value = false
+  hadPitch.value = false
+  commentText.value = ''
+  reason.value = ''
+  editorOpen.value = false
+  activeControlTab.value = 'revise'
   const cId = channelId.value
   const pId = pitchId.value
   if (cId && !channelsStore.get(cId)) {
     void channelsStore.fetchChannel(cId)
   }
   const fetched = await pitchesStore.fetchPitch(pId)
+  if (pId !== pitchId.value) return
   loaded.value = true
   if (!fetched) {
     notFound.value = true
     return
   }
+  hadPitch.value = true
   if (route.query.edit === '1' && (fetched.status === 'pending_review' || fetched.status === 'revising')) {
     editorOpen.value = true
   }
 }
 
-watch(pitchId, load, { immediate: true })
+watch(
+  pitchId,
+  (next) => {
+    if (next) void load()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => pitchesStore.selectedPitch,
+  (next) => {
+    if (route.name === 'idea' && loaded.value && !notFound.value && hadPitch.value && !next) {
+      void router.replace({ name: 'channel-detail', params: { id: channelId.value } })
+    }
+  },
+)
 
 const applyQuickPrompt = (prompt: string) => {
   commentText.value = prompt
 }
 
 const handleApprove = async () => {
-  if (!pitch.value) return
+  if (!pitch.value || busy.value) return
   busy.value = true
   const ok = await pitchesStore.approvePitch(pitch.value.id, pitch.value.timestamp, reason.value)
   busy.value = false
@@ -123,7 +147,7 @@ const handleApprove = async () => {
 }
 
 const handleReject = async () => {
-  if (!pitch.value) return
+  if (!pitch.value || busy.value) return
   busy.value = true
   const ok = await pitchesStore.rejectPitch(pitch.value.id, pitch.value.timestamp, reason.value)
   busy.value = false
@@ -136,7 +160,7 @@ const handleReject = async () => {
 }
 
 const handleComment = async () => {
-  if (!pitch.value || !commentText.value.trim()) return
+  if (!pitch.value || !commentText.value.trim() || busy.value) return
   busy.value = true
   const ok = await pitchesStore.commentPitch(
     pitch.value.id,
@@ -162,7 +186,7 @@ const handleComment = async () => {
       class="mb-4"
     />
 
-    <v-card v-if="loaded && notFound" class="pa-6" border>
+    <v-card v-if="loaded && (notFound || !pitch)" class="pa-6" border>
       <h1 class="text-h6 font-weight-bold mb-2">Not found</h1>
       <p class="text-body-2 text-medium-emphasis mb-4">
         This idea could not be found.

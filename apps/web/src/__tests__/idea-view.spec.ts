@@ -5,6 +5,7 @@ import { createVuetify } from 'vuetify'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import IdeaView from '@pitches/views/IdeaView.vue'
 import { pitchProvider } from '@pitches/providers/pitch.provider'
+import { PitchesStore } from '@pitches/composables/pitches.store'
 import { productionProvider } from '@production/providers/production.provider'
 import { channelProvider } from '@channels/providers/channel.provider'
 import type { IPitch } from '@pitches/types/IPitch.types'
@@ -180,5 +181,30 @@ describe('IdeaView', () => {
     expect(wrapper.text()).toContain('Not found')
     const back = wrapper.find('a[href="/dashboard/channels/c1"]')
     expect(back.exists()).toBe(true)
+  })
+
+  it('redirects to the channel when the idea is deleted', async () => {
+    vi.spyOn(pitchProvider, 'getById').mockResolvedValue(ok(pitch()))
+    const { router } = await mountView()
+    const store = PitchesStore()
+    store.selectedPitch = null
+    await flushPromises()
+
+    expect(router.currentRoute.value.name).toBe('channel-detail')
+    expect(router.currentRoute.value.params).toEqual({ id: 'c1' })
+  })
+
+  it('ignores a stale selected pitch and stops polling when not found', async () => {
+    vi.useFakeTimers()
+    const store = PitchesStore()
+    store.selectedPitch = pitch({ id: 'missing', status: 'revising' })
+    const getById = vi.spyOn(pitchProvider, 'getById').mockResolvedValue(fail('Not found', 404))
+    const { wrapper } = await mountView('/dashboard/channels/c1/ideas/missing')
+
+    expect(wrapper.text()).toContain('Not found')
+    expect(wrapper.find('.idea-view > .v-progress-linear').exists()).toBe(false)
+    getById.mockClear()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(getById).not.toHaveBeenCalled()
   })
 })
