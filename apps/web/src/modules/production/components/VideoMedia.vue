@@ -19,8 +19,8 @@ const hasMediaStage = computed(
 </script>
 
 <template>
-  <div v-if="hasMediaStage">
-    <v-sheet color="background" rounded="lg" border class="video-media-frame mb-3">
+  <div v-if="hasMediaStage" class="video-media-root d-flex flex-column">
+    <v-sheet color="background" rounded="lg" border class="video-media-frame flex-grow-1 mb-3">
       <!-- Inline HTML5 Video Player -->
       <template
         v-if="video.package?.videoUrl && (isPlayingVideo || !video.package?.thumbUrl)"
@@ -120,10 +120,14 @@ const hasMediaStage = computed(
 </template>
 
 <style scoped>
+.video-media-root {
+  height: 100%;
+}
+
 .video-media-frame {
   position: relative;
   width: 100%;
-  max-width: min(100%, calc(62vh * 16 / 9));
+  min-height: 240px;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background-color: #0b090d !important;

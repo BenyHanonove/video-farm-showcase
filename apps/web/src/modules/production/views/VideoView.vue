@@ -252,8 +252,8 @@ const handleRetry = async () => {
       <template v-if="video.status === 'awaiting_approval'">
         <RerenderAlert :video="video" @started="poller.start()" />
 
-        <v-row class="mb-4" align="start">
-          <v-col cols="12" lg="7">
+        <v-row class="mb-4" align="stretch">
+          <v-col cols="12" lg="7" class="d-flex flex-column">
             <VideoMedia :video="video" />
           </v-col>
 
@@ -289,9 +289,9 @@ const handleRetry = async () => {
               </div>
             </v-card>
 
-            <v-card class="pa-4" border>
+            <v-card class="pa-4 flex-grow-1 d-flex flex-column" border>
               <div class="text-subtitle-2 font-weight-bold mb-3">Request changes</div>
-              <div class="d-flex flex-column ga-3">
+              <div class="d-flex flex-column ga-3 flex-grow-1">
                 <v-select
                   v-model="changeScope"
                   :items="['metadata', 'thumbnail', 'rebuild']"
@@ -309,6 +309,7 @@ const handleRetry = async () => {
                   variant="tonal"
                   height="40"
                   block
+                  class="mt-auto"
                   :loading="busy"
                   :disabled="!changeText.trim()"
                   @click="handleChanges"
