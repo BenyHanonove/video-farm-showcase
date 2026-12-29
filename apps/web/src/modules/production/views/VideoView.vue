@@ -257,20 +257,23 @@ const handleRetry = async () => {
             <VideoMedia :video="video" />
           </v-col>
 
-          <v-col cols="12" lg="5" class="d-flex flex-column ga-4">
-            <v-card class="pa-4" border>
-              <div class="text-subtitle-2 font-weight-bold mb-3">Decision</div>
+          <v-col cols="12" lg="5" class="d-flex flex-column ga-3">
+            <v-card class="pa-3" border>
+              <div class="text-subtitle-2 font-weight-bold mb-2">Decision</div>
               <v-text-field
                 v-model="note"
                 label="Note (optional)"
                 placeholder="Optional note saved with Approve or Reject..."
+                density="compact"
+                variant="outlined"
                 hide-details="auto"
-                class="mb-3"
+                class="mb-2"
               />
               <div class="d-flex flex-wrap justify-end ga-2">
                 <v-btn
                   color="error"
                   variant="tonal"
+                  size="small"
                   prepend-icon="mdi-close-circle-outline"
                   :loading="busy"
                   @click="handleReject"
@@ -280,6 +283,7 @@ const handleRetry = async () => {
                 <v-btn
                   color="success"
                   variant="flat"
+                  size="small"
                   prepend-icon="mdi-check-circle-outline"
                   :loading="busy"
                   @click="handleApprove"
@@ -289,25 +293,29 @@ const handleRetry = async () => {
               </div>
             </v-card>
 
-            <v-card class="pa-4 flex-grow-1 d-flex flex-column" border>
-              <div class="text-subtitle-2 font-weight-bold mb-3">Request changes</div>
-              <div class="d-flex flex-column ga-3 flex-grow-1">
+            <v-card class="pa-3 flex-grow-1 d-flex flex-column" border>
+              <div class="text-subtitle-2 font-weight-bold mb-2">Request changes</div>
+              <div class="d-flex flex-column ga-2 flex-grow-1">
                 <v-select
                   v-model="changeScope"
                   :items="['metadata', 'thumbnail', 'rebuild']"
                   label="Scope"
+                  density="compact"
+                  variant="outlined"
                   hide-details="auto"
                 />
                 <v-text-field
                   v-model="changeText"
                   placeholder="Describe what to change..."
+                  density="compact"
+                  variant="outlined"
                   hide-details="auto"
                   @keyup.enter="handleChanges"
                 />
                 <v-btn
                   color="warning"
                   variant="tonal"
-                  height="40"
+                  size="small"
                   block
                   class="mt-auto"
                   :loading="busy"
