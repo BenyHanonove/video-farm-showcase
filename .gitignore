@@ -8,3 +8,9 @@ dist/
 logs/
 *.log
 .DS_Store
+
+# Local-only planning, settings and AI agent files
+docs/superpowers/
+.superpowers/
+.claude/
+CLAUDE.md
