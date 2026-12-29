@@ -37,6 +37,10 @@ const PROTECTED_ROUTES = [
   "GET /me/openrouter-key",
   "PUT /me/openrouter-key",
   "DELETE /me/openrouter-key",
+  "GET /me/drive",
+  "DELETE /me/drive",
+  "POST /me/drive/authorize",
+  "POST /me/drive/complete",
 ] as const;
 
 // Provision HTTP API v2 with default throttling & access logs, EventBridge job DLQ/retry, Lambda failure destination, and SSM api-url

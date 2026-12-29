@@ -51,8 +51,8 @@ export const KeyStatusDtoSchema = z.discriminatedUnion("configured", [
     .strict(),
 ]);
 
-// Outbound public DTO schema (record without userId; a user with no row has no updatedAt)
-export const UserSettingsDtoSchema = UserSettingsRecordSchema.omit({ userId: true }).partial({ updatedAt: true });
+// Outbound public DTO schema (record without userId and the Drive date; a user with no row has no updatedAt)
+export const UserSettingsDtoSchema = UserSettingsRecordSchema.omit({ userId: true, driveLinkedAt: true }).partial({ updatedAt: true });
 
 export type SelectModelsInput = z.output<typeof SelectModelsRequestSchema>;
 export type KeyDeletedDto = z.infer<typeof KeyDeletedDtoSchema>;

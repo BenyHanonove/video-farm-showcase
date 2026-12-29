@@ -72,12 +72,16 @@ export function openRouterKeyParam(stage: Stage): string {
   return `/vf/${stage}/openrouter/api-key`;
 }
 
-// Return the SSM SecureString parameter name of one user's own key (outside /vf, so deploy roles cannot read it)
-export function userOpenRouterKeyParam(stage: Stage, userId: string): string {
+// Return the SSM SecureString parameter name of one user's own secret (outside /vf, so deploy roles cannot read it)
+export function userSecretParam(stage: Stage, userId: string, name: string): string {
   if (!/^[A-Za-z0-9-]+$/.test(userId)) {
-    throw new Error("Invalid user id for the OpenRouter key parameter");
+    throw new Error("Invalid user id for a user secret parameter");
   }
-  return `/vf-secrets/${stage}/users/${userId}/openrouter-key`;
+  return `/vf-secrets/${stage}/users/${userId}/${name}`;
+}
+
+export function userOpenRouterKeyParam(stage: Stage, userId: string): string {
+  return userSecretParam(stage, userId, "openrouter-key");
 }
 
 // Resolve the provider API key (undefined for mock; the user's own key, else the stage key, for openrouter)

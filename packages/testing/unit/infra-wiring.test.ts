@@ -261,15 +261,25 @@ describe("infra hardcoded region and coupling guards", () => {
       assert.match(src, /openRouterKeyParam\(/, `services/${svc}/infra/layers.infrastructure.ts must wire openRouterKeyParam`);
     }
 
-    // Channels alone stores user keys, and only under its own stage prefix
+    // Channels alone stores user secrets, each named, and only under its own stage prefix
     const channels = readFileSync(join(REPO_ROOT, "services/channels/infra/layers.infrastructure.ts"), "utf8");
     const ssmStatements = channels.match(/actions: \["ssm:[^}]*\}/g)?.map((s) => s.replace(/\s+/g, " "));
     assert.deepEqual(ssmStatements, [
       'actions: ["ssm:GetParameter"], resources: [defaultsParamArn, openRouterKeyArn], }',
-      'actions: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], resources: [userKeysArn], }',
+      'actions: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], resources: userSecretArns, }',
     ]);
-    assert.match(channels, /userKeysArn = region\.apply\(\(r\) =>\s*buildSsmParameterArn\(r, accountId, `\/vf-secrets\/\$\{stage\}\/users\/\*`\)/);
+    assert.match(channels, /userSecretArns = \["openrouter-key", "google-drive", "google-drive-pending"\]\.map\(\(name\) =>\s*region\.apply\(\(r\) => buildSsmParameterArn\(r, accountId, `\/vf-secrets\/\$\{stage\}\/users\/\*\/\$\{name\}`\)\)/);
     assert.equal(channels.match(/vf-secrets/g)?.length, 1);
+    assert.ok(channels.indexOf("resources: userSecretArns") < channels.indexOf('new sst.aws.Function("ChannelsApplication"'));
+  });
+
+  it("every Drive route of the channels API needs a login", () => {
+    const src = readFileSync(join(REPO_ROOT, "services/channels/infra/api.infrastructure.ts"), "utf8");
+    const list = /PROTECTED_ROUTES = \[([^\]]*)\]/.exec(src)?.[1] ?? "";
+    for (const route of ["GET /me/drive", "DELETE /me/drive", "POST /me/drive/authorize", "POST /me/drive/complete"]) {
+      assert.ok(list.includes(`"${route}"`), route);
+    }
+    assert.equal(src.split("/me/drive").length, 5);
   });
 
   it("pitches and production may only read user keys, the model catalog and user settings", () => {

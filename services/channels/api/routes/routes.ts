@@ -26,6 +26,10 @@ import { unarchiveChannelPostRoute } from "@vf/channels/api/routes/src/channelUn
 
 import { listCatalogGetRoute } from "@vf/channels/api/routes/src/catalog.get";
 import { saveCatalogPostRoute } from "@vf/channels/api/routes/src/catalog.post";
+import { deleteDriveRoute } from "@vf/channels/api/routes/src/drive.delete";
+import { getDriveGetRoute } from "@vf/channels/api/routes/src/drive.get";
+import { authorizeDrivePostRoute } from "@vf/channels/api/routes/src/driveAuthorize.post";
+import { completeDrivePostRoute } from "@vf/channels/api/routes/src/driveComplete.post";
 import { resetPromptDeleteRoute } from "@vf/channels/api/routes/src/prompt.delete";
 import { savePromptPutRoute } from "@vf/channels/api/routes/src/prompt.put";
 import { listPromptsGetRoute } from "@vf/channels/api/routes/src/prompts.get";
@@ -67,4 +71,8 @@ export const channelsRoutes: readonly RouteDefinition[] = [
   getUserKeyGetRoute,
   saveUserKeyPutRoute,
   deleteUserKeyRoute,
+  getDriveGetRoute,
+  authorizeDrivePostRoute,
+  completeDrivePostRoute,
+  deleteDriveRoute,
 ];

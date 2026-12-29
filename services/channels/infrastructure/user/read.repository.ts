@@ -17,7 +17,19 @@ export async function getUserSettings(
   const res = await model.get({ userId: ctx.ownerId });
   if (!res.ok) return res;
   if (res.data === null) return ok({ hasOpenRouterKey: false });
-  const { userId: _userId, ...dto } = res.data;
+  const { userId: _userId, driveLinkedAt: _driveLinkedAt, ...dto } = res.data;
   void _userId;
+  void _driveLinkedAt;
   return ok(dto);
+}
+
+// When the caller linked Google Drive, if they did
+export async function getDriveLinkedAt(
+  client: DynamoReadClient,
+  tableName: string,
+  ctx: RequestContext,
+): Promise<LayerResponse<{ linkedAt?: number }>> {
+  const res = await new DynamoReadModel(client, tableName, UserSettingsTableSchema).get({ userId: ctx.ownerId });
+  if (!res.ok) return res;
+  return ok(res.data?.driveLinkedAt === undefined ? {} : { linkedAt: res.data.driveLinkedAt });
 }

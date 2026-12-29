@@ -27,9 +27,9 @@ export function createChannelsLayers(
   const openRouterKeyArn = region.apply((r) =>
     buildSsmParameterArn(r, accountId, openRouterKeyParam(stage)),
   );
-  // User-owned keys live outside /vf, so the CI deploy roles cannot read them
-  const userKeysArn = region.apply((r) =>
-    buildSsmParameterArn(r, accountId, `/vf-secrets/${stage}/users/*`),
+  // User-owned secrets live outside /vf, so the CI deploy roles cannot read them
+  const userSecretArns = ["openrouter-key", "google-drive", "google-drive-pending"].map((name) =>
+    region.apply((r) => buildSsmParameterArn(r, accountId, `/vf-secrets/${stage}/users/*/${name}`)),
   );
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
@@ -39,7 +39,7 @@ export function createChannelsLayers(
     memory: "256 MB",
   });
 
-  // Infrastructure adapter: owned tables, SSM defaults read, user key storage, and EventBridge publish
+  // Infrastructure adapter: owned tables, SSM defaults read, user key and Drive link storage, and EventBridge publish
   const infraFn = new sst.aws.Function("ChannelsInfrastructure", {
     handler: "infrastructure/index.handler",
     timeout: "540 seconds",
@@ -79,7 +79,7 @@ export function createChannelsLayers(
       },
       {
         actions: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"],
-        resources: [userKeysArn],
+        resources: userSecretArns,
       },
     ],
   });
