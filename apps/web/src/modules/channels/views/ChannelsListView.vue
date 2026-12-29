@@ -145,8 +145,9 @@ onMounted(() => {
     <v-row v-else align="stretch">
       <v-col v-for="channel in visibleChannels" :key="channel.id" cols="12" md="4">
         <v-card
-          color="background"
-          variant="outlined"
+          color="surface-subtle"
+          variant="flat"
+          border
           hover
           height="100%"
           class="pa-4 d-flex flex-column justify-space-between"

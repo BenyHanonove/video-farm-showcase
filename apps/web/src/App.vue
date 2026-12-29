@@ -15,3 +15,9 @@ const route = useRoute()
     <AppSnackbar />
   </v-app>
 </template>
+
+<style>
+:root {
+  color-scheme: light dark;
+}
+</style>

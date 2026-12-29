@@ -193,34 +193,40 @@ const handleSaveJson = async () => {
         </v-col>
       </v-row>
 
-      <v-divider class="my-4" />
-
-      <div class="text-subtitle-2 font-weight-bold mb-2">Request AI Revision</div>
-      <div class="d-flex flex-wrap ga-2 align-start">
-        <v-text-field
-          v-model="commentText"
-          label="Revision comment"
-          placeholder="Ask the AI to adjust tone, art style, hooks, or banned topics..."
-          class="flex-grow-1"
-        />
-        <v-btn
-          color="secondary"
-          prepend-icon="mdi-send"
-          :loading="busy"
-          :disabled="!commentText.trim()"
-          @click="handleComment"
-        >
-          Send Revision
-        </v-btn>
-        <v-btn
-          variant="outlined"
-          prepend-icon="mdi-refresh"
-          :loading="busy"
-          @click="handleGenerate"
-        >
-          Regenerate
-        </v-btn>
-      </div>
+      <v-sheet color="surface-subtle" rounded="lg" border class="pa-4 mt-4">
+        <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
+          <div class="text-subtitle-2 font-weight-bold">Request AI Revision</div>
+          <span class="text-caption text-medium-emphasis">Adjust tone, art style, hooks, or banned topics</span>
+        </div>
+        <div class="d-flex flex-wrap align-center ga-2">
+          <v-text-field
+            v-model="commentText"
+            placeholder="Ask the AI to adjust tone, art style, hooks, or banned topics..."
+            bg-color="background"
+            class="flex-grow-1"
+          />
+          <v-btn
+            color="secondary"
+            variant="tonal"
+            height="40"
+            prepend-icon="mdi-send"
+            :loading="busy"
+            :disabled="!commentText.trim()"
+            @click="handleComment"
+          >
+            Send Revision
+          </v-btn>
+          <v-btn
+            variant="outlined"
+            height="40"
+            prepend-icon="mdi-refresh"
+            :loading="busy"
+            @click="handleGenerate"
+          >
+            Regenerate
+          </v-btn>
+        </div>
+      </v-sheet>
     </div>
   </v-card>
 </template>

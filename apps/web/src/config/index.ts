@@ -10,7 +10,7 @@ export const vuetify = createVuetify({
     sets: { mdi },
   },
   theme: {
-    defaultTheme: 'dark',
+    defaultTheme: 'system',
     themes: {
       light: lightTheme,
       dark: darkTheme,
@@ -25,20 +25,24 @@ export const vuetify = createVuetify({
     VBtn: {
       rounded: 'lg',
       variant: 'flat',
+      class: 'text-none font-weight-medium',
     },
     VTextField: {
       variant: 'outlined',
-      density: 'comfortable',
+      density: 'compact',
+      rounded: 'lg',
       hideDetails: 'auto',
     },
     VTextarea: {
       variant: 'outlined',
-      density: 'comfortable',
+      density: 'compact',
+      rounded: 'lg',
       hideDetails: 'auto',
     },
     VSelect: {
       variant: 'outlined',
-      density: 'comfortable',
+      density: 'compact',
+      rounded: 'lg',
       hideDetails: 'auto',
     },
     VChip: {
