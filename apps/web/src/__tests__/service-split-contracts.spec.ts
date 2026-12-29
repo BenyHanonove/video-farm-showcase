@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import CreateChannelDialog from '@channels/components/CreateChannelDialog.vue'
 import { buildChannelPatch } from '@channels/utils/channelPatch.util'
 import type { IChannel } from '@channels/types/IChannel.types'
+import ChannelsListView from '@channels/views/ChannelsListView.vue'
 import HomeView from '@channels/views/HomeView.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { artStyleProvider } from '@art-styles/providers/artStyle.provider'
@@ -48,6 +49,7 @@ const createTestRouter = () =>
     history: createMemoryHistory(),
     routes: [
       { path: '/dashboard', name: 'dashboard-home', component: { template: '<div />' } },
+      { path: '/dashboard/channels', name: 'channels-list', component: { template: '<div />' } },
       { path: '/dashboard/settings', name: 'settings', component: { template: '<div />' } },
       { path: '/dashboard/channels/:id', name: 'channel-detail', component: { template: '<div />' } },
     ],
@@ -151,6 +153,13 @@ describe('service-split dashboard contracts', () => {
     expect(saveSpy).toHaveBeenCalledTimes(1)
     const sentPayload = saveSpy.mock.calls[0]?.[0] ?? {}
     expect('speechVoice' in sentPayload).toBe(false)
+    // The route schema is strict, so only these four fields may be sent
+    expect(sentPayload).toEqual({
+      textModelId: 'openai/gpt-4.1',
+      imageModelId: 'openai/gpt-image-1',
+      speechModelId: 'openai/tts-1',
+      videoModelId: 'openai/sora-2',
+    })
   })
 
   it('counts linked channels on the dashboard from GET /youtube/links', async () => {
@@ -194,6 +203,31 @@ describe('service-split dashboard contracts', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Linked channels: 2')
+  })
+
+  it('shows the YouTube badge of each channel card from GET /youtube/links', async () => {
+    vi.spyOn(insightsProvider, 'listYoutubeLinks').mockResolvedValue(
+      ok({ items: [{ channelId: '01ARZ3NDEKTSV4RRFFQ69G5FAV', linkedAt: 100 }] }),
+    )
+    ChannelsStore().channels = [
+      makeChannel({ name: 'Linked one' }),
+      makeChannel({ id: '01ARZ3NDEKTSV4RRFFQ69G5FA2', name: 'Other one' }),
+    ]
+    const router = createTestRouter()
+    await router.push('/dashboard')
+    await router.isReady()
+
+    const wrapper = mount(ChannelsListView, {
+      global: {
+        plugins: [router],
+        stubs: { PageHeader: true, EmptyState: true, StatusChip: true, CreateChannelDialog: true },
+      },
+    })
+    await flushPromises()
+
+    const cardText = (name: string) => wrapper.findAll('.group').find((c) => c.text().includes(name))?.text()
+    expect(cardText('Linked one')).toContain('YouTube Linked')
+    expect(cardText('Other one')).toContain('Not Linked')
   })
 
   it('submits palette and aspectRatio from ArtStyleDialog with defaults [] and 16:9', async () => {

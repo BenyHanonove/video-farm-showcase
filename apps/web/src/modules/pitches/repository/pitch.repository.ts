@@ -10,6 +10,7 @@ import type {
   IGeneratePitchesRequest,
   IPitch,
   IPitchListFilters,
+  IVisuals,
 } from '@pitches/types/IPitch.types'
 
 class PitchRepository extends BaseRepository {
@@ -63,8 +64,17 @@ class PitchRepository extends BaseRepository {
     return this.post<Record<string, unknown>>(`/pitches/${id}/comment`, { text, timestamp }, {})
   }
 
-  approve(id: string, timestamp: number, reason?: string): Promise<IApiResponse<IPitch | null>> {
-    const body = reason?.trim() ? { timestamp, reason: reason.trim() } : { timestamp }
+  approve(
+    id: string,
+    timestamp: number,
+    reason?: string,
+    visuals?: IVisuals,
+  ): Promise<IApiResponse<IPitch | null>> {
+    const body = {
+      timestamp,
+      ...(reason?.trim() ? { reason: reason.trim() } : {}),
+      ...(visuals && visuals !== 'images' ? { visuals } : {}),
+    }
     return this.post<IPitch | null>(`/pitches/${id}/approve`, body, null)
   }
 

@@ -7,8 +7,6 @@ import { Badge } from '@ui/badge'
 import { Button } from '@ui/button'
 import { Card } from '@ui/card'
 import { Input } from '@ui/input'
-import { Progress } from '@ui/progress'
-import { Separator } from '@ui/separator'
 import { Skeleton } from '@ui/skeleton'
 import CreateChannelDialog from '@channels/components/CreateChannelDialog.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
@@ -70,6 +68,19 @@ const visibleArchivedChannels = computed(() => {
 const videosCountFor = (channelId: string) =>
   productionStore.videos.filter((v) => v.channelId === channelId).length
 
+const videoCountLabel = (channelId: string) => {
+  const count = videosCountFor(channelId)
+  return count === 1 ? '1 video' : `${count} videos`
+}
+
+const channelInitials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('') || 'VF'
+
 const openChannel = (id: string) => {
   void router.push({ name: 'channel-detail', params: { id } })
 }
@@ -114,21 +125,19 @@ onMounted(() => {
     </template>
   </PageHeader>
 
-  <Progress v-if="channelsStore.loading" class="mb-4" />
-
   <Alert v-if="channelsStore.error" variant="destructive" class="mb-4">
     <AlertDescription>{{ channelsStore.error }}</AlertDescription>
   </Alert>
 
-  <Card class="p-4">
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div class="relative min-w-[220px] flex-1">
+  <div class="space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="relative min-w-[220px] flex-1 sm:max-w-md">
         <Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           v-model="channelsStore.searchQuery"
           placeholder="Search channels by name or niche"
           aria-label="Search channels by name or niche"
-          class="pr-8 pl-9"
+          class="bg-card pr-8 pl-9"
         />
         <button
           v-if="channelsStore.searchQuery"
@@ -171,16 +180,21 @@ onMounted(() => {
         icon="archive"
       />
 
-      <div v-else class="divide-y rounded-lg border">
+      <div v-else class="divide-y rounded-xl border bg-card">
         <RouterLink
           v-for="channel in visibleArchivedChannels"
           :key="channel.id"
           :to="{ name: 'channel-detail', params: { id: channel.id } }"
-          class="flex items-center justify-between gap-3 p-3 no-underline transition-colors hover:bg-muted/50"
+          class="flex items-center justify-between gap-3 p-3.5 no-underline transition-colors hover:bg-muted/50"
         >
-          <div class="min-w-0">
-            <div class="truncate text-sm font-medium text-foreground">{{ channel.name }}</div>
-            <div class="truncate text-xs text-muted-foreground">{{ channel.nicheSeed }}</div>
+          <div class="flex min-w-0 items-center gap-3">
+            <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-xs font-bold text-muted-foreground">
+              {{ channelInitials(channel.name) }}
+            </span>
+            <div class="min-w-0">
+              <div class="truncate text-sm font-medium text-foreground">{{ channel.name }}</div>
+              <div class="truncate text-xs text-muted-foreground">{{ channel.nicheSeed }}</div>
+            </div>
           </div>
           <Button
             type="button"
@@ -197,7 +211,7 @@ onMounted(() => {
     <template v-else>
       <div
         v-if="channelsStore.loading && channelsStore.channels.length === 0"
-        class="grid grid-cols-1 gap-4 md:grid-cols-3"
+        class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
       >
         <Skeleton v-for="n in 3" :key="n" class="h-44 rounded-xl" />
       </div>
@@ -214,45 +228,73 @@ onMounted(() => {
         </Button>
       </EmptyState>
 
-      <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         <Card
           v-for="channel in visibleChannels"
           :key="channel.id"
-          class="flex h-full cursor-pointer flex-col justify-between bg-surface-subtle p-4 shadow-none transition-colors hover:border-primary"
+          class="group flex h-full cursor-pointer flex-col justify-between gap-4 rounded-xl bg-card p-4 shadow-none transition-colors hover:border-primary/60"
           @click="openChannel(channel.id)"
         >
-          <div>
-            <div class="mb-2 flex items-start justify-between gap-2">
-              <div class="text-base font-bold">{{ channel.name }}</div>
-              <StatusChip :status="channel.status" />
+          <div class="space-y-2.5">
+            <div class="flex items-start justify-between gap-3">
+              <div class="flex min-w-0 items-center gap-3">
+                <span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-xs font-bold text-primary">
+                  {{ channelInitials(channel.name) }}
+                </span>
+                <div class="min-w-0">
+                  <div class="truncate text-sm font-bold text-foreground transition-colors group-hover:text-primary">
+                    {{ channel.name }}
+                  </div>
+                  <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span
+                      class="size-1.5 shrink-0 rounded-full"
+                      :class="channel.bibleStatus === 'approved' ? 'bg-success' : 'bg-warning'"
+                      aria-hidden="true"
+                    />
+                    <span class="truncate capitalize">Bible {{ channel.bibleStatus }}</span>
+                    <span aria-hidden="true">·</span>
+                    <span class="uppercase">{{ channel.language }}</span>
+                  </div>
+                </div>
+              </div>
+              <StatusChip :status="channel.status" class="shrink-0" />
             </div>
-            <p class="mb-4 text-sm text-muted-foreground">{{ channel.nicheSeed }}</p>
+
+            <p
+              class="line-clamp-2 text-xs leading-relaxed text-muted-foreground"
+              :title="channel.nicheSeed"
+            >
+              {{ channel.nicheSeed }}
+            </p>
           </div>
 
-          <div>
-            <Separator class="mb-3" />
-            <div class="mb-3 flex flex-wrap gap-2">
-              <Badge
-                :variant="channel.bibleStatus === 'approved' ? 'success' : 'default'"
-                class="capitalize"
-              >
-                Bible: {{ channel.bibleStatus }}
-              </Badge>
+          <div class="flex items-center justify-between gap-2 border-t pt-3">
+            <div class="flex min-w-0 items-center gap-2 text-xs">
+              <span class="font-semibold tabular-nums text-foreground">
+                {{ videoCountLabel(channel.id) }}
+              </span>
               <Badge :variant="insightsStore.isChannelLinked(channel.id) ? 'success' : 'muted'">
                 {{ insightsStore.isChannelLinked(channel.id) ? 'YouTube Linked' : 'Not Linked' }}
               </Badge>
             </div>
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-muted-foreground">
-                {{ videosCountFor(channel.id) }} videos · {{ channel.language }}
-              </span>
-              <span class="font-medium text-primary">Open →</span>
-            </div>
+            <span class="shrink-0 text-xs font-semibold text-primary">Open →</span>
           </div>
         </Card>
+
+        <button
+          type="button"
+          class="flex min-h-[164px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-transparent p-4 text-center text-muted-foreground transition-colors hover:border-primary/60 hover:bg-card hover:text-foreground"
+          @click="createDialog = true"
+        >
+          <span class="flex size-8 items-center justify-center rounded-lg bg-muted">
+            <Plus class="size-4" aria-hidden="true" />
+          </span>
+          <span class="text-xs font-semibold">New channel</span>
+          <span class="text-xs text-muted-foreground">Generate a bible &amp; start creating</span>
+        </button>
       </div>
     </template>
-  </Card>
+  </div>
 
   <CreateChannelDialog v-model="createDialog" @created="openChannel" />
 </template>

@@ -8,12 +8,12 @@ describe('shadcn-vue foundation', () => {
     expect(cn('px-2 py-1', false && 'hidden', 'px-4')).toBe('py-1 px-4')
   })
 
-  it('defines exact Nocturne Plum light and dark hex tokens in main.css', () => {
+  it('defines exact Obsidian Coral light and dark hex tokens in main.css', () => {
     const css = readFileSync(resolve(__dirname, '../styles/main.css'), 'utf8')
     const required = [
-      '#9D174D', '#4C1D95', '#DB2777', '#F8F6F9', '#1F1724', '#F4F0F7',
+      '#C2410C', '#4F46E5', '#EA580C', '#F8F8F7', '#18181B', '#EFEFED',
       '#DC2626', '#D97706', '#2563EB', '#059669',
-      '#A855F7', '#F472B6', '#0E0B10', '#FAF5FF', '#18131C', '#211A27',
+      '#F97316', '#818CF8', '#FB923C', '#0E0E10', '#FAFAFA', '#17171A', '#222227',
       '#FB7185', '#FBBF24', '#60A5FA', '#34D399',
     ]
     for (const hex of required) {

@@ -319,7 +319,7 @@ describe('VideoView', () => {
     expect(wrapper.text()).toContain('Not found')
   })
 
-  it('links back to channels for an unknown legacy bookmark', async () => {
+  it('says not found for an unknown legacy bookmark', async () => {
     vi.spyOn(productionProvider, 'getVideo').mockResolvedValue({
       success: false,
       message: 'Not found',
@@ -328,7 +328,35 @@ describe('VideoView', () => {
     })
     const { wrapper } = await mountAt('/dashboard/videos/unknown-id/script')
     expect(wrapper.text()).toContain('Not found')
-    expect(wrapper.text()).toContain('Back to channels')
-    expect(wrapper.find('a').attributes('href')).toBe('/dashboard/channels')
+    expect(wrapper.text()).not.toContain('Back to channels')
+  })
+
+  it('offers Download Thumbnail in the More actions menu when thumbUrl is present', async () => {
+    const review = makeVideo({
+      status: 'awaiting_approval',
+      package: {
+        title: 'Rendered Title',
+        description: 'Video description',
+        tags: ['history'],
+        thumbKey: 'k1',
+        thumbText: 'LOST',
+        thumbUrl: 'https://cdn.example.com/thumb.jpg',
+      },
+      drive: undefined,
+    })
+    vi.spyOn(productionProvider, 'getVideo').mockResolvedValue(ok(review))
+
+    await mountAt('/dashboard/channels/c1/videos/vid-internal-999')
+    const trigger = document.body.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')
+    expect(trigger).not.toBeNull()
+    trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flushPromises()
+
+    const link = Array.from(document.body.querySelectorAll('a')).find((a) =>
+      a.textContent?.includes('Download Thumbnail'),
+    )
+    expect(link).toBeDefined()
+    expect(link!.getAttribute('href')).toBe('https://cdn.example.com/thumb.jpg')
+    expect(link!.hasAttribute('download')).toBe(true)
   })
 })

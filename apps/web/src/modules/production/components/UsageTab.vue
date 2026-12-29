@@ -87,8 +87,6 @@ onMounted(() => {
     </FormField>
   </div>
 
-  <Progress v-if="isLoading" class="mb-4" />
-
   <Alert v-if="productionStore.error" variant="destructive" class="mb-4">
     <AlertDescription>{{ productionStore.error }}</AlertDescription>
   </Alert>

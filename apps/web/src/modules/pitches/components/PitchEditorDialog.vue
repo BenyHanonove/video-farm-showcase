@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Loader2 } from 'lucide-vue-next'
+import { Loader2, RefreshCw } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@ui/alert'
 import { Button } from '@ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ui/dialog'
@@ -136,65 +136,87 @@ const handleDelete = async () => {
     <DialogContent
       v-if="pitch"
       :aria-describedby="undefined"
-      class="flex max-h-[90vh] flex-col sm:max-w-[720px]"
+      class="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[920px]"
     >
-      <Progress v-if="working || pitchesStore.loadingDetail" />
-      <DialogHeader class="flex-row items-center justify-between gap-2 space-y-0 pr-8">
-        <DialogTitle>Edit Pitch</DialogTitle>
+      <Progress v-if="working || pitchesStore.loadingDetail" class="rounded-none" />
+      <DialogHeader class="flex-row items-center justify-between gap-3 space-y-0 border-b px-6 py-4 pr-12">
+        <DialogTitle class="text-lg font-semibold tracking-tight">Edit Pitch</DialogTitle>
         <StatusChip :status="pitch.status" />
       </DialogHeader>
 
-      <div class="space-y-4 overflow-y-auto pr-1">
+      <div class="flex-1 space-y-6 overflow-y-auto px-6 py-5">
         <Alert v-if="working" variant="info">
           <AlertDescription>
             The AI is working on this pitch. It can be edited when it returns to review.
           </AlertDescription>
         </Alert>
 
-        <img
-          v-if="pitch.conceptThumbUrl"
-          :src="pitch.conceptThumbUrl"
-          :alt="pitch.title"
-          class="max-h-[260px] w-full rounded-lg object-cover"
-        />
-        <Alert v-else-if="!pitch.conceptThumbKey" variant="warning">
-          <AlertDescription>
-            No thumbnail yet. A pitch cannot be approved without one.
-          </AlertDescription>
-        </Alert>
+        <!-- Thumbnail section -->
+        <section class="rounded-xl border bg-muted/30 p-4">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-[240px_1fr] sm:items-center">
+            <img
+              v-if="pitch.conceptThumbUrl"
+              :src="pitch.conceptThumbUrl"
+              :alt="pitch.title"
+              class="aspect-video w-full rounded-lg border bg-card object-cover shadow-xs"
+            />
+            <div
+              v-else-if="!pitch.conceptThumbKey"
+              class="flex aspect-video w-full items-center justify-center rounded-lg border border-dashed bg-card px-4 text-center text-xs text-muted-foreground"
+            >
+              No thumbnail yet. A pitch cannot be approved without one.
+            </div>
+            <div
+              v-else
+              class="flex aspect-video w-full items-center justify-center rounded-lg border bg-card px-4 text-center text-xs text-muted-foreground"
+            >
+              Thumbnail queued
+            </div>
 
-        <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <FormField label="Thumbnail note (optional)" html-for="pitch-thumb-note" class="flex-1">
-            <Input id="pitch-thumb-note" v-model="note" maxlength="500" />
-          </FormField>
-          <Button
-            type="button"
-            variant="secondary"
-            :disabled="!editable || busy"
-            @click="handleThumbnail"
-          >
-            <Loader2 v-if="working" class="size-4 animate-spin" />
-            New thumbnail
-          </Button>
-        </div>
+            <div class="space-y-3">
+              <FormField label="Thumbnail note (optional)" html-for="pitch-thumb-note">
+                <Input
+                  id="pitch-thumb-note"
+                  v-model="note"
+                  maxlength="500"
+                  placeholder="Describe any changes you want in the new thumbnail"
+                  class="h-10 bg-card px-3.5 text-sm"
+                />
+              </FormField>
+              <div class="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  :disabled="!editable || busy"
+                  class="bg-card"
+                  @click="handleThumbnail"
+                >
+                  <Loader2 v-if="working" class="size-4 animate-spin" />
+                  <RefreshCw v-else class="size-4" />
+                  New thumbnail
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
 
         <PitchFields v-model="form" :disabled="!editable" />
 
-        <ChatPanel
-          v-if="model && canChat"
-          class="mt-4"
-          api="pitches"
-          :path="`/pitches/${pitch.id}`"
-          :can-apply="editable"
-          :on-changed="chatChanged"
-        />
+        <div v-if="model && canChat" class="border-t pt-5">
+          <ChatPanel
+            api="pitches"
+            :path="`/pitches/${pitch.id}`"
+            :can-apply="editable"
+            :on-changed="chatChanged"
+          />
+        </div>
       </div>
 
-      <DialogFooter class="items-center">
+      <DialogFooter class="items-center gap-2 border-t bg-muted/30 px-6 py-3.5">
         <Button
           type="button"
           variant="ghost"
-          class="text-destructive hover:text-destructive sm:mr-auto"
+          class="text-destructive hover:bg-destructive/10 hover:text-destructive sm:mr-auto"
           :disabled="!editable || busy"
           @click="confirmDelete = true"
         >

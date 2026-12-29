@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ArrowLeft } from 'lucide-vue-next'
 import type { IWorkItem, Stage } from '@channels/utils/workflow.util'
 
 const props = defineProps<{
   item: IWorkItem
-  channelName: string
 }>()
 
 const STAGES: { key: Exclude<Stage, 'published'>; label: string }[] = [
@@ -37,14 +35,6 @@ const stageMarker = (state: 'done' | 'current' | 'error' | 'upcoming'): string =
 
 <template>
   <header class="stage-header mb-6">
-    <RouterLink
-      :to="{ name: 'channel-detail', params: { id: item.channelId } }"
-      class="stage-back mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground no-underline hover:underline"
-    >
-      <ArrowLeft class="size-[18px]" />
-      <span>{{ channelName || 'Channel' }}</span>
-    </RouterLink>
-
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0 flex-1">
         <h1 class="stage-title text-2xl font-bold text-foreground">

@@ -106,4 +106,21 @@ describe('PitchesStore editing', () => {
     expect(del).toHaveBeenCalledWith('/pitches/p1?timestamp=2')
     expect(post).toHaveBeenCalledWith('/pitches/p1/thumbnail', { timestamp: 2 })
   })
+
+  it('sends visuals only for mixed or clips', async () => {
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ status: 200, data: { message: 'OK', data: null } })
+    const store = PitchesStore()
+
+    await store.approvePitch('p1', 5)
+    await store.approvePitch('p1', 5, '', 'images')
+    await store.approvePitch('p1', 5, '', 'mixed')
+    await store.approvePitch('p1', 5, ' go ', 'clips')
+
+    expect(post.mock.calls).toEqual([
+      ['/pitches/p1/approve', { timestamp: 5 }],
+      ['/pitches/p1/approve', { timestamp: 5 }],
+      ['/pitches/p1/approve', { timestamp: 5, visuals: 'mixed' }],
+      ['/pitches/p1/approve', { timestamp: 5, reason: 'go', visuals: 'clips' }],
+    ])
+  })
 })

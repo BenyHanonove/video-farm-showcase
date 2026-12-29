@@ -81,6 +81,7 @@ const makeRouter = () =>
     history: createMemoryHistory(),
     routes: [
       { path: '/dashboard', name: 'dashboard-home', component: HomeView },
+      { path: '/dashboard/channels', name: 'channels-list', component: { template: '<div />' } },
       { path: '/dashboard/settings', name: 'settings', component: { template: '<div />' } },
       { path: '/dashboard/channels/:id', name: 'channel-detail', component: { template: '<div />' } },
       { path: '/dashboard/channels/:id/ideas/:pitchId', name: 'idea', component: { template: '<div />' } },
@@ -201,6 +202,47 @@ describe('HomeView', () => {
     await retryBtn!.trigger('click')
     await flushPromises()
 
+    expect(wrapper.text()).toContain('Nothing is waiting for you.')
+  })
+
+  it('shows a layout-matched skeleton while initial work is loading', async () => {
+    const channelsStore = ChannelsStore()
+    channelsStore.channels = [makeChannel({ id: 'ch-1', name: 'History Vault', bibleStatus: 'approved' })]
+    const settingsStore = SettingsStore()
+    settingsStore.keyStatus = { configured: true, usageUsd: 0, limitUsd: null, remainingUsd: null }
+
+    const resolvers: Array<() => void> = []
+    vi.spyOn(productionProvider, 'listVideos').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(() => resolve(ok({ items: [] })))
+        }),
+    )
+    vi.spyOn(pitchProvider, 'list').mockResolvedValue(ok({ items: [] }))
+
+    const router = makeRouter()
+    await router.push({ name: 'dashboard-home' })
+    await router.isReady()
+
+    const wrapper = mount(HomeView, {
+      attachTo: document.body,
+      global: {
+        plugins: [router],
+        stubs: {
+          PageHeader: { props: ['title', 'subtitle'], template: '<div><h1>{{ title }}</h1><slot name="actions" /></div>' },
+          EmptyState: { props: ['title', 'subtitle'], template: '<div><h2>{{ title }}</h2><slot /></div>' },
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="home-skeleton"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Nothing is waiting for you.')
+
+    for (const resolve of resolvers) resolve()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="home-skeleton"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('Nothing is waiting for you.')
   })
 

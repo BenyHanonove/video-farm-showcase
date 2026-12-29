@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, CheckCircle2, Loader2, Pencil, XCircle } from 'lucide-vue-next'
+import { CheckCircle2, Loader2, Pencil, XCircle } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@ui/alert'
 import { Button } from '@ui/button'
 import { Card } from '@ui/card'
 import { Input } from '@ui/input'
 import { Progress } from '@ui/progress'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@ui/tabs'
 import StageHeader from '@channels/components/StageHeader.vue'
-import { ChannelsStore } from '@channels/composables/channels.store'
 import { ideaItem } from '@channels/utils/workflow.util'
 import PitchEditorDialog from '@pitches/components/PitchEditorDialog.vue'
 import { PitchesStore } from '@pitches/composables/pitches.store'
+import type { IVisuals } from '@pitches/types/IPitch.types'
 import { productionProvider } from '@production/providers/production.provider'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 import { usePolling } from '@shared/composables/usePolling.composable'
@@ -20,7 +27,6 @@ import { usePolling } from '@shared/composables/usePolling.composable'
 const route = useRoute()
 const router = useRouter()
 const pitchesStore = PitchesStore()
-const channelsStore = ChannelsStore()
 const snackbar = SnackbarStore()
 
 const channelId = computed(() => String(route.params.id ?? ''))
@@ -33,7 +39,14 @@ const editorOpen = ref(false)
 const commentText = ref('')
 const reason = ref('')
 const busy = ref(false)
+const visuals = ref<IVisuals>('images')
 const activeControlTab = ref<'revise' | 'note'>('revise')
+
+const visualsOptions: { value: IVisuals; label: string }[] = [
+  { value: 'images', label: 'Images' },
+  { value: 'mixed', label: 'Mixed' },
+  { value: 'clips', label: 'Clips' },
+]
 
 const revisionQuickPrompts = [
   { label: 'Sharper hook', prompt: 'Make the hook punchier and shorter' },
@@ -47,8 +60,6 @@ const pitch = computed(() => {
 })
 
 const item = computed(() => (pitch.value ? ideaItem(pitch.value) : null))
-
-const channelName = computed(() => channelsStore.get(channelId.value)?.name ?? '')
 
 const canDecide = computed(() => pitch.value?.status === 'pending_review')
 const canEdit = computed(
@@ -99,13 +110,10 @@ const load = async () => {
   hadPitch.value = false
   commentText.value = ''
   reason.value = ''
+  visuals.value = 'images'
   editorOpen.value = false
   activeControlTab.value = 'revise'
-  const cId = channelId.value
   const pId = pitchId.value
-  if (cId && !channelsStore.get(cId)) {
-    void channelsStore.fetchChannel(cId)
-  }
   const fetched = await pitchesStore.fetchPitch(pId)
   if (pId !== pitchId.value) return
   loaded.value = true
@@ -136,10 +144,15 @@ watch(
   },
 )
 
-const setActiveControlTab = (value: string | number) => {
+const setActiveControlTab = (value: unknown) => {
   if (value === 'revise' || value === 'note') {
     activeControlTab.value = value
   }
+}
+
+const setVisuals = (value: string | number) => {
+  const option = visualsOptions.find((o) => o.value === value)
+  if (option) visuals.value = option.value
 }
 
 const applyQuickPrompt = (prompt: string) => {
@@ -149,7 +162,12 @@ const applyQuickPrompt = (prompt: string) => {
 const handleApprove = async () => {
   if (!pitch.value || busy.value) return
   busy.value = true
-  const ok = await pitchesStore.approvePitch(pitch.value.id, pitch.value.timestamp, reason.value)
+  const ok = await pitchesStore.approvePitch(
+    pitch.value.id,
+    pitch.value.timestamp,
+    reason.value,
+    visuals.value,
+  )
   busy.value = false
   if (ok) {
     snackbar.success('Pitch approved — video production queued')
@@ -199,20 +217,13 @@ const handleComment = async () => {
 
     <Card v-if="loaded && (notFound || !pitch)" class="p-6">
       <h1 class="mb-2 text-lg font-bold">Not found</h1>
-      <p class="mb-4 text-sm text-muted-foreground">
+      <p class="text-sm text-muted-foreground">
         This idea could not be found.
       </p>
-      <RouterLink
-        :to="{ name: 'channel-detail', params: { id: channelId } }"
-        class="inline-flex items-center gap-1 text-sm text-primary no-underline hover:underline"
-      >
-        <ArrowLeft class="size-4" />
-        <span>Back to {{ channelName || 'channel' }}</span>
-      </RouterLink>
     </Card>
 
     <template v-else-if="pitch && item">
-      <StageHeader :item="item" :channel-name="channelName">
+      <StageHeader :item="item">
         <template v-if="canEdit" #actions>
           <Button type="button" variant="outline" @click="editorOpen = true">
             <Pencil class="size-4" />
@@ -298,8 +309,23 @@ const handleComment = async () => {
       <!-- Compact Tabbed Controls: AI Revision & Decision Note -->
       <template v-if="canDecide">
         <div class="mb-4 rounded-lg border bg-surface-subtle p-4">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <Tabs :model-value="activeControlTab" @update:model-value="setActiveControlTab">
+          <div class="@container mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="w-full @sm:hidden">
+              <Select :model-value="activeControlTab" @update:model-value="setActiveControlTab">
+                <SelectTrigger class="w-full" aria-label="Action mode">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="revise">Request AI Revision</SelectItem>
+                  <SelectItem value="note">Decision Note</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Tabs
+              :model-value="activeControlTab"
+              class="hidden @sm:flex"
+              @update:model-value="setActiveControlTab"
+            >
               <TabsList>
                 <TabsTrigger value="revise">Request AI Revision</TabsTrigger>
                 <TabsTrigger value="note" class="gap-1.5">
@@ -365,6 +391,23 @@ const handleComment = async () => {
         </div>
 
         <div class="flex flex-wrap items-center justify-end gap-2">
+          <div class="mr-auto flex flex-col items-start gap-1">
+            <Tabs :model-value="visuals" @update:model-value="setVisuals">
+              <TabsList aria-label="What the video shows">
+                <TabsTrigger
+                  v-for="option in visualsOptions"
+                  :key="option.value"
+                  :value="option.value"
+                  :disabled="busy"
+                >
+                  {{ option.label }}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <span v-if="visuals !== 'images'" class="text-xs text-muted-foreground">
+              Clips cost more. Uses the video model from Settings.
+            </span>
+          </div>
           <Button
             type="button"
             variant="outline"
