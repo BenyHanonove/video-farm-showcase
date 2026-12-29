@@ -37,8 +37,8 @@ flowchart LR
 
 | Path | Content |
 | --- | --- |
-| [services/](services/) | The nine backend services |
-| [packages/](packages/) | Shared contracts, runtime, AI providers and tests |
+| [services/](services/README.md) | The nine backend services, each with its own README |
+| [packages/](packages/README.md) | Shared contracts, runtime, AI providers and tests |
 | [apps/web/](apps/web/) | Dashboard |
 | [docs/SHOWCASE.md](docs/SHOWCASE.md) | Design decisions, costs and trade-offs |
 | [docs/SETUP.md](docs/SETUP.md) | Deploying it yourself |
