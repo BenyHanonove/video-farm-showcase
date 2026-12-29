@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 
 // Shared service map and response helpers
-import { err, ok, SERVICE_CALLS, type JsonValue, type RequestContext } from "@vf/shared";
+import { EnvKey, err, ok, SERVICE_CALLS, type JsonValue, type RequestContext } from "@vf/shared";
 
 // Subject under test
 import { callService, serviceFunctionName, type LambdaSendClient } from "@vf/runtime";
@@ -99,6 +99,61 @@ describe("callService", () => {
     const paid = failingClient("TimeoutError");
     await callService(paid.client, { owner: "render", fn: "request", stage: "dev" }, "render.request", {}, ctx, schema);
     assert.equal(paid.calls(), 1);
+  });
+});
+
+// Client that answers with raw bytes, optionally as a crashed function
+function rawClient(body: string, functionError?: string): LambdaSendClient {
+  return {
+    send: async () => ({
+      ...(functionError ? { FunctionError: functionError } : {}),
+      Payload: new TextEncoder().encode(body),
+    }),
+  };
+}
+
+// Run a call with LOG_STACKS=1 (the most verbose logging) and return everything written to stderr
+async function captureLogs(run: () => Promise<object>): Promise<string> {
+  const write = process.stderr.write;
+  const logStacks = process.env[EnvKey.LogStacks];
+  let logs = "";
+  process.stderr.write = ((chunk: string) => {
+    logs += chunk;
+    return true;
+  }) as typeof process.stderr.write;
+  process.env[EnvKey.LogStacks] = "1";
+  try {
+    await run();
+  } finally {
+    process.stderr.write = write;
+    if (logStacks === undefined) delete process.env[EnvKey.LogStacks];
+    else process.env[EnvKey.LogStacks] = logStacks;
+  }
+  return logs;
+}
+
+describe("callService logging", () => {
+  it("never logs the callee's error text on a FunctionError, only its type and function name", async () => {
+    const body = JSON.stringify({ errorType: "SyntaxError", errorMessage: "sk-hidden", trace: ["sk-trace"] });
+    const logs = await captureLogs(() => callService(rawClient(body, "Unhandled"), target, "style.get", {}, ctx, schema));
+    assert.doesNotMatch(logs, /sk-hidden|sk-trace/);
+    assert.match(logs, /SyntaxError/);
+    assert.match(logs, /vf-dev-styles-internal/);
+  });
+
+  it("never logs a parser snippet of a reply that is not JSON", async () => {
+    const logs = await captureLogs(() => callService(rawClient("sk-hidden"), target, "style.get", {}, ctx, schema));
+    assert.doesNotMatch(logs, /sk-hid/);
+    assert.match(logs, /vf-dev-styles-internal/);
+  });
+});
+
+describe("callService reply envelope", () => {
+  it("rejects a reply without ok true even when its data fits the schema", async () => {
+    for (const reply of [{ data: { name: "ink" } }, { ok: "yes", data: { name: "ink" } }]) {
+      const res = await callService(fakeClient(reply).client, target, "style.get", {}, ctx, schema);
+      assert.equal(!res.ok && res.error.type, "Upstream");
+    }
   });
 });
 

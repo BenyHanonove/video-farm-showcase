@@ -43,13 +43,17 @@ export async function callService<T>(
   schema: z.ZodType<T>,
 ): Promise<LayerResponse<T>> {
   const functionName = serviceFunctionName(target.stage, target.owner, target.fn);
-  const invoker = new LambdaInvoker(client, { application: functionName }, { idempotentOps: IDEMPOTENT_SERVICE_OPS });
+  const invoker = new LambdaInvoker(client, { application: functionName }, {
+    idempotentOps: IDEMPOTENT_SERVICE_OPS,
+    hideCalleeDetail: true,
+  });
   const reply = await invoker.call<T>("application", op, payload, ctx);
 
   // Reply values may be secrets, so the failure message never repeats them
   const invalid = err("Upstream", `Invalid reply from ${target.owner}-${target.fn} for ${op}`);
   if (typeof reply !== "object" || reply === null) return invalid;
   if (reply.ok === false) return reply.error ? reply : invalid;
+  if (reply.ok !== true) return invalid;
   const parsed = schema.safeParse(reply.data);
   return parsed.success ? { ok: true, data: parsed.data } : invalid;
 }
