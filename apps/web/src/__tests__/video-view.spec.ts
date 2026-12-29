@@ -224,19 +224,25 @@ describe('VideoView', () => {
     }
   })
 
-  it('names a building video after its idea and hides the id outside Details', async () => {
+  it('names a building video after its idea and keeps the id inside Details', async () => {
     const building = makeVideo({ status: 'preparing', package: undefined })
     vi.spyOn(productionProvider, 'getVideo').mockResolvedValue(ok(building))
 
     const { wrapper } = await mountAt('/dashboard/channels/c1/videos/vid-internal-999')
     expect(wrapper.text()).toContain('The Lost Fleet of 1715')
-    expect(wrapper.text()).not.toContain('vid-internal-999')
+    // Expanded by default with summarized metrics; ID is inside Details, never in the page title
+    expect(wrapper.text()).toContain('$0.25 · 3:05 · 12 scenes · Attempt 1')
+    expect(wrapper.text()).toContain('vid-internal-999')
+    expect(wrapper.find('h1').text()).not.toContain('vid-internal-999')
 
-    const detailsBtn = button('Details')
+    const detailsBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Details'),
+    )
     expect(detailsBtn).toBeDefined()
+    expect(detailsBtn!.getAttribute('aria-expanded')).toBe('true')
     detailsBtn!.click()
     await flushPromises()
-    expect(wrapper.text()).toContain('vid-internal-999')
+    expect(detailsBtn!.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('keeps unsaved script edits when the status changes', async () => {

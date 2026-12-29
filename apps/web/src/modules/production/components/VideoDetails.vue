@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { stepLabel } from '@channels/utils/workflow.util'
 import type { IVideo } from '@production/types/IProduction.types'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -10,6 +10,7 @@ const props = defineProps<{
 }>()
 
 const snackbar = SnackbarStore()
+const panel = ref<number | undefined>(0)
 
 const STEP_ORDER = ['research', 'script', 'scenes', 'planScenes', 'voice', 'image', 'assets', 'finalize', 'manifest', 'render']
 
@@ -26,9 +27,16 @@ const orderedSteps = computed(() => {
   })
 })
 
-const doneStepCount = computed(
-  () => orderedSteps.value.filter(([, state]) => state.status === 'done').length,
-)
+const summaryParts = computed(() => {
+  const parts: string[] = []
+  if (props.video.totalCostUsd !== undefined) parts.push(formatUsd(props.video.totalCostUsd))
+  if (props.video.durationSec) parts.push(formatDuration(props.video.durationSec))
+  if (props.video.sceneCount !== undefined) {
+    parts.push(`${props.video.sceneCount} ${props.video.sceneCount === 1 ? 'scene' : 'scenes'}`)
+  }
+  parts.push(`Attempt ${props.video.attempt ?? 1}`)
+  return parts
+})
 
 const copyDescription = async () => {
   const text = props.video.package?.description
@@ -43,9 +51,17 @@ const copyDescription = async () => {
 </script>
 
 <template>
-  <v-expansion-panels variant="accordion" class="mt-6">
-    <v-expansion-panel title="Details">
-      <v-expansion-panel-text>
+  <v-expansion-panels v-model="panel" variant="accordion" class="mt-4">
+    <v-expansion-panel>
+      <v-expansion-panel-title class="video-details-title">
+        <div class="d-flex flex-wrap align-center justify-space-between ga-2 w-100 pr-2">
+          <span class="text-subtitle-2 font-weight-bold">Details</span>
+          <span class="text-caption text-medium-emphasis video-metric-val">
+            {{ summaryParts.join(' · ') }}
+          </span>
+        </div>
+      </v-expansion-panel-title>
+      <v-expansion-panel-text class="pt-2">
         <!-- Compact Metrics Grid -->
         <v-row dense class="mb-4">
           <v-col cols="6" sm="3">
@@ -92,9 +108,6 @@ const copyDescription = async () => {
         >
           <div class="d-flex align-center justify-space-between mb-2.5">
             <span class="video-eyebrow text-medium-emphasis">Pipeline Steps</span>
-            <span class="text-caption font-weight-medium text-success">
-              {{ doneStepCount }} / {{ orderedSteps.length }} done
-            </span>
           </div>
           <div class="video-steps-grid">
             <v-chip
