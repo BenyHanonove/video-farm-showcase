@@ -149,11 +149,9 @@ describe("infra hardcoded region and coupling guards", () => {
         /permissionsBoundary/,
         `services/${svc}/sst.config.ts must attach permissionsBoundary via $transform`,
       );
-      assert.match(
-        src,
-        /vf-ci-permissions-boundary/,
-        `services/${svc}/sst.config.ts must reference vf-ci-permissions-boundary`,
-      );
+      // core has its own boundary; the others move to theirs when they are split
+      const policy = svc === "core" ? "vf-boundary-core" : "vf-ci-permissions-boundary";
+      assert.ok(src.includes(`:policy/${policy}\``), `services/${svc}/sst.config.ts must reference ${policy}`);
     }
   });
 

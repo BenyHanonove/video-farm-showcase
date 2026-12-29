@@ -19,6 +19,7 @@ import { EnvKey, logger } from "@vf/shared";
 // Shared CLI helper and internal bootstrap modules
 import { runScriptMain } from "@vf/scripts/shared/index";
 import {
+  BOUNDARIES_STACK_NAME,
   MAX_WAIT_TIME_SECONDS,
   REGION,
   STACK_NAME,
@@ -30,7 +31,7 @@ import {
   formatRepoSubjectPrefix,
   isStackNotFoundError,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
-import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
+import { buildBootstrapTemplate, buildBoundariesTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
 import type {
   BootstrapTemplateInput,
   CloudFormationTemplate,
@@ -47,7 +48,54 @@ async function oidcProviderExists(iam: IAMClient): Promise<boolean> {
   );
 }
 
-// Deploy or update the vf-ci-bootstrap CloudFormation stack
+// Read the deployed template of a stack, or undefined when the stack does not exist
+async function readStackTemplate(cfn: CloudFormationClient, stackName: string): Promise<string | undefined> {
+  try {
+    await cfn.send(new DescribeStacksCommand({ StackName: stackName }));
+    const tpl = await cfn.send(new GetTemplateCommand({ StackName: stackName }));
+    return tpl.TemplateBody ?? "";
+  } catch (err: unknown) {
+    if (isStackNotFoundError(err instanceof Error ? err : undefined)) return undefined;
+    throw err;
+  }
+}
+
+// Create or update one stack and wait until it is done
+async function deployStack(
+  cfn: CloudFormationClient,
+  stackName: string,
+  template: CloudFormationTemplate,
+  exists: boolean,
+): Promise<void> {
+  const input = {
+    StackName: stackName,
+    TemplateBody: JSON.stringify(template),
+    Capabilities: ["CAPABILITY_NAMED_IAM" as const],
+  };
+  const waiter = { client: cfn, maxWaitTime: MAX_WAIT_TIME_SECONDS };
+
+  if (!exists) {
+    await cfn.send(new CreateStackCommand({ ...input, EnableTerminationProtection: true }));
+    await waitUntilStackCreateComplete(waiter, { StackName: stackName });
+    return;
+  }
+  try {
+    await cfn.send(new UpdateStackCommand(input));
+  } catch (err: unknown) {
+    if (
+      err instanceof Error &&
+      err.name === "ValidationError" &&
+      err.message.includes("No updates are to be performed")
+    ) {
+      logger.info(`${stackName} already up to date`);
+      return;
+    }
+    throw err;
+  }
+  await waitUntilStackUpdateComplete(waiter, { StackName: stackName });
+}
+
+// Deploy or update the vf-ci-bootstrap and vf-ci-boundaries CloudFormation stacks
 async function main(): Promise<void> {
   const repo = assertValidRepo(process.env[EnvKey.GithubRepo]);
   const accountId = assertValidAccountId(process.env[EnvKey.AwsAccountId]);
@@ -58,68 +106,15 @@ async function main(): Promise<void> {
   const iam = new IAMClient({ region: REGION });
   const cfn = new CloudFormationClient({ region: REGION });
 
-  let exists = true;
-  let stackTemplate: string | undefined;
-  try {
-    await cfn.send(new DescribeStacksCommand({ StackName: STACK_NAME }));
-    const tpl = await cfn.send(new GetTemplateCommand({ StackName: STACK_NAME }));
-    stackTemplate = tpl.TemplateBody;
-  } catch (err: unknown) {
-    if (isStackNotFoundError(err instanceof Error ? err : undefined)) {
-      exists = false;
-    } else {
-      throw err;
-    }
-  }
-
+  const stackTemplate = await readStackTemplate(cfn, STACK_NAME);
   const providerExists = await oidcProviderExists(iam);
   const { createOidcProvider } = decideOidcOwnership({ stackTemplate, providerExists });
-  const templateBody = JSON.stringify(
-    buildBootstrapTemplate({ repo, accountId, createOidcProvider, ownerId, repoId }),
-  );
+  const template = buildBootstrapTemplate({ repo, accountId, createOidcProvider, ownerId, repoId });
 
-  if (exists) {
-    let updated = true;
-    try {
-      await cfn.send(
-        new UpdateStackCommand({
-          StackName: STACK_NAME,
-          TemplateBody: templateBody,
-          Capabilities: ["CAPABILITY_NAMED_IAM"],
-        }),
-      );
-    } catch (err: unknown) {
-      if (
-        err instanceof Error &&
-        err.name === "ValidationError" &&
-        err.message.includes("No updates are to be performed")
-      ) {
-        logger.info("bootstrap already up to date");
-        updated = false;
-      } else {
-        throw err;
-      }
-    }
-    if (updated) {
-      await waitUntilStackUpdateComplete(
-        { client: cfn, maxWaitTime: MAX_WAIT_TIME_SECONDS },
-        { StackName: STACK_NAME },
-      );
-    }
-  } else {
-    await cfn.send(
-      new CreateStackCommand({
-        StackName: STACK_NAME,
-        TemplateBody: templateBody,
-        Capabilities: ["CAPABILITY_NAMED_IAM"],
-        EnableTerminationProtection: true,
-      }),
-    );
-    await waitUntilStackCreateComplete(
-      { client: cfn, maxWaitTime: MAX_WAIT_TIME_SECONDS },
-      { StackName: STACK_NAME },
-    );
-  }
+  // The bootstrap stack goes first: it lets the bootstrap role manage the boundaries stack
+  await deployStack(cfn, STACK_NAME, template, stackTemplate !== undefined);
+  const boundariesTemplate = await readStackTemplate(cfn, BOUNDARIES_STACK_NAME);
+  await deployStack(cfn, BOUNDARIES_STACK_NAME, buildBoundariesTemplate(accountId), boundariesTemplate !== undefined);
 
   const described = await cfn.send(new DescribeStacksCommand({ StackName: STACK_NAME }));
   const outputs = described.Stacks?.[0]?.Outputs ?? [];

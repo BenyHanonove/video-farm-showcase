@@ -1,3 +1,6 @@
+// Shared service list
+import { SERVICE_NAMES, type ServiceName } from "@vf/shared";
+
 // Validation regexes for GitHub repository slug, numeric IDs, and 12-digit AWS account ID
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const GITHUB_NUMERIC_ID_PATTERN = /^\d+$/;
@@ -12,8 +15,8 @@ export const BOOTSTRAP_ROLE_NAME = "gha-vf-bootstrap";
 export type CiEnvironment = "dev" | "production";
 export type CiStage = "dev" | "live";
 
-// SST v4 service names that produce vf-<svc>-dev-* IAM role names
-const DEV_SERVICES = ["core", "channels", "pitches", "production", "insights"] as const;
+// Every deployed SST app; production and insights stay until they are split and renamed
+const DEPLOYED_SERVICES = [...SERVICE_NAMES, "production", "insights"] as const;
 
 // Strict IAM policy JSON shapes (JsonObject-compatible without unknown/any)
 export type IamConditionMap = {
@@ -137,6 +140,11 @@ export function boundaryArn(accountId: string): string {
   return `arn:aws:iam::${validAccountId}:policy/${BOUNDARY_POLICY_NAME}`;
 }
 
+// ARN of one service's own permissions boundary
+export function serviceBoundaryArn(accountId: string, service: ServiceName): string {
+  return `arn:aws:iam::${assertValidAccountId(accountId)}:policy/vf-boundary-${service}`;
+}
+
 // Build a pinned GitHub OIDC trust policy using exact StringEquals conditions
 export function buildTrustPolicy(input: TrustPolicyInput): IamPolicyDocument {
   const repo = assertValidRepo(input.repo);
@@ -185,7 +193,7 @@ export function buildBootstrapTrustPolicy(
   };
 }
 
-// Build scoped IAM statements allowing gha-vf-bootstrap to update only the vf-ci-bootstrap stack and its resources
+// Build scoped IAM statements allowing gha-vf-bootstrap to update only the two bootstrap stacks and their resources
 export function buildBootstrapRoleStatements(
   accountId: string,
   region: string,
@@ -201,7 +209,10 @@ export function buildBootstrapRoleStatements(
         "cloudformation:UpdateStack",
         "cloudformation:CreateStack",
       ],
-      Resource: [`arn:aws:cloudformation:${region}:${acct}:stack/vf-ci-bootstrap/*`],
+      Resource: [
+        `arn:aws:cloudformation:${region}:${acct}:stack/vf-ci-bootstrap/*`,
+        `arn:aws:cloudformation:${region}:${acct}:stack/vf-ci-boundaries/*`,
+      ],
     },
     {
       Sid: "ListOidcProviders",
@@ -243,6 +254,7 @@ export function buildBootstrapRoleStatements(
         `arn:aws:iam::${acct}:role/gha-vf-*`,
         `arn:aws:iam::${acct}:policy/gha-vf-*`,
         boundaryArn(acct),
+        `arn:aws:iam::${acct}:policy/vf-boundary-*`,
         `arn:aws:iam::${acct}:oidc-provider/token.actions.githubusercontent.com`,
       ],
     },
@@ -385,18 +397,13 @@ export function buildDeployStatements(
   stage: CiStage,
 ): IamPolicyStatement[] {
   const acct = assertValidAccountId(accountId);
-  const boundary = boundaryArn(acct);
+  // The old shared boundary stays attachable until no service uses it
+  const boundaries = [boundaryArn(acct), ...SERVICE_NAMES.map((svc) => serviceBoundaryArn(acct, svc))];
   const isDev = stage === "dev";
 
   const lambdaArns = isDev
     ? [`arn:aws:lambda:${region}:${acct}:function:vf-dev-*`]
-    : [
-        `arn:aws:lambda:${region}:${acct}:function:vf-core-*`,
-        `arn:aws:lambda:${region}:${acct}:function:vf-channels-*`,
-        `arn:aws:lambda:${region}:${acct}:function:vf-pitches-*`,
-        `arn:aws:lambda:${region}:${acct}:function:vf-production-*`,
-        `arn:aws:lambda:${region}:${acct}:function:vf-insights-*`,
-      ];
+    : DEPLOYED_SERVICES.map((svc) => `arn:aws:lambda:${region}:${acct}:function:vf-${svc}-*`);
 
   const logGroupArns = isDev
     ? [
@@ -410,16 +417,10 @@ export function buildDeployStatements(
         `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/apigw/vf-dev-*:*`,
       ]
     : [
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-core-*`,
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-core-*:*`,
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-channels-*`,
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-channels-*:*`,
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-pitches-*`,
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-pitches-*:*`,
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-production-*`,
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-production-*:*`,
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-insights-*`,
-        `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-insights-*:*`,
+        ...DEPLOYED_SERVICES.flatMap((svc) => {
+          const group = `arn:aws:logs:${region}:${acct}:log-group:/aws/lambda/vf-${svc}-*`;
+          return [group, `${group}:*`];
+        }),
         `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-*`,
         `arn:aws:logs:${region}:${acct}:log-group:/aws/vendedlogs/states/vf-*:*`,
         `arn:aws:logs:${region}:${acct}:log-group:/aws/apigateway/vf-*`,
@@ -429,7 +430,7 @@ export function buildDeployStatements(
       ];
 
   const tablePrefix = isDev ? "VF-Dev-*" : "VF-*";
-  const devServiceRoleArns = DEV_SERVICES.map((svc) => `arn:aws:iam::${acct}:role/vf-${svc}-dev-*`);
+  const devServiceRoleArns = DEPLOYED_SERVICES.map((svc) => `arn:aws:iam::${acct}:role/vf-${svc}-dev-*`);
   const stageRoleArns = isDev
     ? [`arn:aws:iam::${acct}:role/vf-dev-*`, ...devServiceRoleArns]
     : [`arn:aws:iam::${acct}:role/vf-*`];
@@ -866,7 +867,7 @@ export function buildDeployStatements(
         },
       },
     },
-    // IAM role creation and mutation strictly require the permissions boundary
+    // IAM role creation and mutation strictly require one of the known permissions boundaries
     {
       Sid: "ScopedIamRoleMutations",
       Effect: "Allow",
@@ -886,7 +887,7 @@ export function buildDeployStatements(
       ],
       Condition: {
         StringEquals: {
-          "iam:PermissionsBoundary": boundary,
+          "iam:PermissionsBoundary": boundaries,
         },
       },
     },
@@ -967,12 +968,12 @@ export function buildDeployStatements(
         },
       },
     },
-    // Explicit Deny protecting CI roles and the permissions boundary policy (F01)
+    // Explicit Deny protecting CI roles and the permissions boundary policies (F01)
     {
       Sid: "ProtectCiRolesAndBoundary",
       Effect: "Deny",
       Action: ["iam:*"],
-      Resource: [`arn:aws:iam::${acct}:role/gha-vf-*`, boundary],
+      Resource: [`arn:aws:iam::${acct}:role/gha-vf-*`, boundaryArn(acct), `arn:aws:iam::${acct}:policy/vf-boundary-*`],
     },
     // Explicit Deny preventing removal of permissions boundaries on any role (F01)
     {
@@ -981,12 +982,15 @@ export function buildDeployStatements(
       Action: ["iam:DeleteRolePermissionsBoundary", "iam:DeleteUserPermissionsBoundary"],
       Resource: "*",
     },
-    // Explicit Deny protecting the CI bootstrap CloudFormation stack (F01)
+    // Explicit Deny protecting the CI bootstrap CloudFormation stacks (F01)
     {
       Sid: "DenyBootstrapStackModification",
       Effect: "Deny",
       Action: ["cloudformation:*"],
-      Resource: `arn:aws:cloudformation:${region}:${acct}:stack/vf-ci-bootstrap/*`,
+      Resource: [
+        `arn:aws:cloudformation:${region}:${acct}:stack/vf-ci-bootstrap/*`,
+        `arn:aws:cloudformation:${region}:${acct}:stack/vf-ci-boundaries/*`,
+      ],
     },
   ];
 

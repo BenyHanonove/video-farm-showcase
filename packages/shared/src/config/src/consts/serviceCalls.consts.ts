@@ -1,14 +1,16 @@
-// The nine services of the system, one SST app each
-export type ServiceName =
-  | "core"
-  | "account"
-  | "ai"
-  | "styles"
-  | "channels"
-  | "pitches"
-  | "videos"
-  | "render"
-  | "youtube";
+// The nine services of the system in deployment order, one SST app each
+export const SERVICE_NAMES = [
+  "core",
+  "account",
+  "ai",
+  "styles",
+  "channels",
+  "pitches",
+  "videos",
+  "render",
+  "youtube",
+] as const;
+export type ServiceName = (typeof SERVICE_NAMES)[number];
 
 // One Lambda an owner exposes to other services, its ops and the only services allowed to invoke it
 export interface ServiceCall {

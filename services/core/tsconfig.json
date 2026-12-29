@@ -4,6 +4,8 @@
     "paths": {
       "@vf/shared": ["../../packages/shared/src/index.ts"],
       "@vf/shared/*": ["../../packages/shared/src/*.ts"],
+      "@vf/runtime": ["../../packages/runtime/src/index.ts"],
+      "@vf/runtime/*": ["../../packages/runtime/src/*.ts"],
       "@vf/core/*": ["./*.ts"]
     }
   },
