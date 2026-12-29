@@ -47,6 +47,7 @@ const changeText = ref('')
 const changeScope = ref<ChangeScope>('metadata')
 const resumeFrom = ref<ResumableStep | undefined>(undefined)
 const busy = ref(false)
+const actionsExpanded = ref(false)
 
 const video = computed(() => {
   if (notFound.value) return null
@@ -252,14 +253,14 @@ const handleRetry = async () => {
       <template v-if="video.status === 'awaiting_approval'">
         <RerenderAlert :video="video" @started="poller.start()" />
 
-        <v-row class="mb-4" align="stretch">
-          <v-col cols="12" lg="7" class="d-flex flex-column">
-            <VideoMedia :video="video" />
+        <v-row class="mb-4" align="start">
+          <v-col cols="12" lg="7">
+            <VideoMedia :video="video" hide-actions />
           </v-col>
 
           <v-col cols="12" lg="5" class="d-flex flex-column ga-3">
-            <v-card class="pa-3" border>
-              <div class="text-subtitle-2 font-weight-bold mb-2">Decision</div>
+            <v-card class="pa-4" border>
+              <div class="text-subtitle-2 font-weight-bold mb-3">Decision</div>
               <v-text-field
                 v-model="note"
                 label="Note (optional)"
@@ -267,7 +268,7 @@ const handleRetry = async () => {
                 density="compact"
                 variant="outlined"
                 hide-details="auto"
-                class="mb-2"
+                class="mb-3"
               />
               <div class="d-flex flex-wrap justify-end ga-2">
                 <v-btn
@@ -293,38 +294,82 @@ const handleRetry = async () => {
               </div>
             </v-card>
 
-            <v-card class="pa-3 flex-grow-1 d-flex flex-column" border>
-              <div class="text-subtitle-2 font-weight-bold mb-2">Request changes</div>
-              <div class="d-flex flex-column ga-2 flex-grow-1">
-                <v-select
-                  v-model="changeScope"
-                  :items="['metadata', 'thumbnail', 'rebuild']"
-                  label="Scope"
-                  density="compact"
-                  variant="outlined"
-                  hide-details="auto"
-                />
-                <v-text-field
-                  v-model="changeText"
-                  placeholder="Describe what to change..."
-                  density="compact"
-                  variant="outlined"
-                  hide-details="auto"
-                  @keyup.enter="handleChanges"
-                />
-                <v-btn
-                  color="warning"
-                  variant="tonal"
-                  size="small"
-                  block
-                  class="mt-auto"
-                  :loading="busy"
-                  :disabled="!changeText.trim()"
-                  @click="handleChanges"
-                >
-                  Request changes
-                </v-btn>
-              </div>
+            <v-card class="pa-4" border>
+              <div class="text-subtitle-2 font-weight-bold mb-3">Request changes</div>
+              <v-select
+                v-model="changeScope"
+                :items="['metadata', 'thumbnail', 'rebuild']"
+                label="Scope"
+                density="compact"
+                variant="outlined"
+                hide-details="auto"
+                class="mb-3"
+              />
+              <v-text-field
+                v-model="changeText"
+                placeholder="Describe what to change..."
+                density="compact"
+                variant="outlined"
+                hide-details="auto"
+                class="mb-3"
+                @keyup.enter="handleChanges"
+              />
+              <v-btn
+                color="warning"
+                variant="tonal"
+                size="small"
+                block
+                :loading="busy"
+                :disabled="!changeText.trim()"
+                @click="handleChanges"
+              >
+                Request changes
+              </v-btn>
+            </v-card>
+
+            <v-card
+              v-if="video.package?.videoUrl || video.drive?.webViewLink"
+              border
+              class="overflow-hidden"
+            >
+              <v-btn
+                variant="text"
+                block
+                class="justify-space-between px-4 text-none"
+                height="44"
+                :append-icon="actionsExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                @click="actionsExpanded = !actionsExpanded"
+              >
+                <span class="text-subtitle-2 font-weight-bold">Actions</span>
+              </v-btn>
+              <v-expand-transition>
+                <div v-show="actionsExpanded" class="px-4 pb-4 pt-1 d-flex flex-column ga-2">
+                  <v-btn
+                    v-if="video.package?.videoUrl"
+                    :href="video.package.videoUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    variant="outlined"
+                    size="small"
+                    block
+                    prepend-icon="mdi-open-in-new"
+                  >
+                    Open Video URL
+                  </v-btn>
+                  <v-btn
+                    v-if="video.drive?.webViewLink"
+                    :href="video.drive.webViewLink"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    variant="outlined"
+                    size="small"
+                    block
+                    prepend-icon="mdi-google-drive"
+                  >
+                    Open in Drive
+                  </v-btn>
+                </div>
+              </v-expand-transition>
             </v-card>
           </v-col>
         </v-row>

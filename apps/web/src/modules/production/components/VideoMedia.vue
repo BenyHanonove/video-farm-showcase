@@ -3,9 +3,15 @@ import { computed, ref, watch } from 'vue'
 import type { IVideo } from '@production/types/IProduction.types'
 import { formatDuration } from '@shared/utils/formatters.util'
 
-const props = defineProps<{
-  video: IVideo
-}>()
+const props = withDefaults(
+  defineProps<{
+    video: IVideo
+    hideActions?: boolean
+  }>(),
+  {
+    hideActions: false,
+  },
+)
 
 const isPlayingVideo = ref(false)
 
@@ -20,7 +26,7 @@ const hasMediaStage = computed(
 
 <template>
   <div v-if="hasMediaStage" class="video-media-root d-flex flex-column">
-    <v-sheet color="background" rounded="lg" border class="video-media-frame flex-grow-1 mb-3">
+    <v-sheet color="background" rounded="lg" border class="video-media-frame">
       <!-- Inline HTML5 Video Player -->
       <template
         v-if="video.package?.videoUrl && (isPlayingVideo || !video.package?.thumbUrl)"
@@ -82,19 +88,9 @@ const hasMediaStage = computed(
     </v-sheet>
 
     <div
-      v-if="video.package?.videoUrl || video.drive?.webViewLink"
-      class="d-flex flex-wrap align-center ga-2"
+      v-if="!hideActions && (video.package?.videoUrl || video.drive?.webViewLink)"
+      class="d-flex flex-wrap align-center ga-2 mt-3"
     >
-      <v-btn
-        v-if="video.package?.videoUrl && video.package?.thumbUrl"
-        variant="tonal"
-        color="primary"
-        height="38"
-        :prepend-icon="isPlayingVideo ? 'mdi-image-outline' : 'mdi-play-circle-outline'"
-        @click="isPlayingVideo = !isPlayingVideo"
-      >
-        {{ isPlayingVideo ? 'Show Thumbnail' : 'Play Video' }}
-      </v-btn>
       <v-btn
         v-if="video.package?.videoUrl"
         :href="video.package.videoUrl"
@@ -120,14 +116,9 @@ const hasMediaStage = computed(
 </template>
 
 <style scoped>
-.video-media-root {
-  height: 100%;
-}
-
 .video-media-frame {
   position: relative;
   width: 100%;
-  min-height: 240px;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background-color: #0b090d !important;
