@@ -26,10 +26,6 @@ const orderedSteps = computed(() => {
   })
 })
 
-const doneStepCount = computed(
-  () => orderedSteps.value.filter(([, state]) => state.status === 'done').length,
-)
-
 const copyDescription = async () => {
   const text = props.video.package?.description
   if (!text) return
@@ -92,9 +88,6 @@ const copyDescription = async () => {
         >
           <div class="d-flex align-center justify-space-between mb-2.5">
             <span class="video-eyebrow text-medium-emphasis">Pipeline Steps</span>
-            <span class="text-caption font-weight-medium text-success">
-              {{ doneStepCount }} / {{ orderedSteps.length }} done
-            </span>
           </div>
           <div class="video-steps-grid">
             <v-chip

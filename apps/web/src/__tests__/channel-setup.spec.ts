@@ -221,6 +221,7 @@ describe('Channel Setup and Analytics tabs', () => {
     vi.spyOn(insightsProvider, 'getChannelMetrics').mockResolvedValue(ok(metrics))
 
     const workStore = WorkStore()
+    workStore.loadedChannelId = 'c1'
     workStore.channelVideos = [
       makeVideo({ id: 'v-by-id', package: { title: 'Roman Concrete', description: '', tags: [], thumbKey: '', thumbText: '' } }),
       makeVideo({
@@ -261,5 +262,48 @@ describe('Channel Setup and Analytics tabs', () => {
     await chip90!.trigger('click')
     await flushPromises()
     expect(summarySpy).toHaveBeenCalledWith(90, undefined)
+  })
+
+  it('filters out daily metrics from a different channel and loads videos when loadedChannelId differs', async () => {
+    const metrics: IChannelMetric[] = [
+      {
+        channelId: 'c1',
+        date: '2026-12-01',
+        views: 100,
+        estimatedMinutesWatched: 10,
+        subscribersGained: 1,
+        subscribersLost: 0,
+        impressions: 500,
+        impressionsCtr: 0.05,
+        estimatedRevenueUsd: 1,
+      },
+      {
+        channelId: 'c2',
+        date: '2026-11-11',
+        views: 999,
+        estimatedMinutesWatched: 99,
+        subscribersGained: 9,
+        subscribersLost: 0,
+        impressions: 5000,
+        impressionsCtr: 0.09,
+        estimatedRevenueUsd: 9,
+      },
+    ]
+    vi.spyOn(insightsProvider, 'getSummary').mockResolvedValue(ok({ channels: {}, leaderboard: [] }))
+    vi.spyOn(insightsProvider, 'getChannelMetrics').mockResolvedValue(ok(metrics))
+
+    const workStore = WorkStore()
+    workStore.loadedChannelId = 'c2'
+    const loadChannelSpy = vi.spyOn(workStore, 'loadChannel').mockResolvedValue(true)
+
+    const wrapper = mount(ChannelAnalyticsTab, {
+      props: { channel: makeChannel({ id: 'c1' }) },
+      global: { plugins: [createVuetify()] },
+    })
+    await flushPromises()
+
+    expect(loadChannelSpy).toHaveBeenCalledWith('c1')
+    expect(wrapper.text()).toContain('2026-12-01')
+    expect(wrapper.text()).not.toContain('2026-11-11')
   })
 })

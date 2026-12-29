@@ -45,6 +45,8 @@ const counts = computed<Record<StageFilter, number>>(() => {
       v-for="chip in STAGE_CHIPS"
       :key="chip.key"
       :data-stage-chip="chip.key"
+      role="tab"
+      :aria-selected="selected === chip.key"
       :color="selected === chip.key ? 'primary' : undefined"
       :variant="selected === chip.key ? 'flat' : 'tonal'"
       size="small"

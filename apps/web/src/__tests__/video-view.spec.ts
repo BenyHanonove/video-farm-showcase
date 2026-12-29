@@ -237,6 +237,7 @@ describe('VideoView', () => {
     detailsBtn!.click()
     await flushPromises()
     expect(wrapper.text()).toContain('vid-internal-999')
+    expect(wrapper.text()).not.toContain('2 / 2 done')
   })
 
   it('keeps unsaved script edits when the status changes', async () => {

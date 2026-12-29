@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { WorkStore } from '@channels/composables/work.store'
@@ -22,7 +22,11 @@ const generateDialog = ref(false)
 const createDialog = ref(false)
 
 const channelId = computed(() => String(route.params.id ?? ''))
-const channel = computed(() => channelsStore.selectedChannel)
+const channel = computed(() =>
+  channelsStore.selectedChannel?.id === channelId.value ? channelsStore.selectedChannel : null,
+)
+const loaded = ref(false)
+let loadRequestId = 0
 
 const activeTab = computed<ChannelTab>({
   get: () => {
@@ -41,15 +45,28 @@ const activeTab = computed<ChannelTab>({
 })
 
 const poller = usePolling(async () => {
-  const updated = await channelsStore.fetchChannel(channelId.value)
+  const id = channelId.value
+  if (!id) return false
+  const updated = await channelsStore.fetchChannel(id)
+  if (id !== channelId.value) return false
   return updated?.bibleStatus === 'generating'
 }, 4000)
 
 const loadChannel = async () => {
-  if (!channelId.value) return
-  const loaded = await channelsStore.fetchChannel(channelId.value)
-  await channelsStore.fetchChannelModels(channelId.value)
-  if (loaded?.bibleStatus === 'generating') {
+  const id = channelId.value
+  const reqId = ++loadRequestId
+  poller.stop()
+  loaded.value = false
+  if (!id) {
+    loaded.value = true
+    return
+  }
+  const fetched = await channelsStore.fetchChannel(id)
+  if (reqId !== loadRequestId) return
+  await channelsStore.fetchChannelModels(id)
+  if (reqId !== loadRequestId) return
+  loaded.value = true
+  if (fetched?.bibleStatus === 'generating') {
     poller.start()
   }
 }
@@ -74,7 +91,7 @@ watch(
   },
 )
 
-onMounted(loadChannel)
+watch(channelId, loadChannel, { immediate: true })
 </script>
 
 <template>
@@ -116,6 +133,12 @@ onMounted(loadChannel)
   <template v-if="channelsStore.loadingDetail && !channel">
     <v-skeleton-loader type="card, article" class="rounded-lg" />
   </template>
+
+  <v-card v-else-if="loaded && !channel" variant="outlined" class="pa-6 text-center">
+    <div class="text-h6 font-weight-bold mb-2">Not found</div>
+    <div class="text-body-2 text-medium-emphasis mb-4">This channel could not be found.</div>
+    <v-btn variant="outlined" :to="{ name: 'channels-list' }">Back to channels</v-btn>
+  </v-card>
 
   <template v-else-if="channel">
     <v-tabs v-model="activeTab" color="primary" class="mb-4">

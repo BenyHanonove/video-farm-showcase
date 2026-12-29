@@ -41,6 +41,10 @@ const resolveVideoTitle = (videoId: string): string => {
   return videoTitle(match, pitchById.value.get(match.pitchId))
 }
 
+const channelMetricsRows = computed(() =>
+  insightsStore.channelMetrics.filter((m) => m.channelId === props.channel.id),
+)
+
 const leaderboardRows = computed(() =>
   (insightsStore.summary?.leaderboard ?? [])
     .filter((entry) => entry.channelId === props.channel.id)
@@ -59,8 +63,7 @@ const loadChannelMetrics = async () => {
 }
 
 const ensureVideosLoaded = () => {
-  const hasChannelVideos = workStore.channelVideos.some((v) => v.channelId === props.channel.id)
-  if (!hasChannelVideos && !workStore.loading) {
+  if (workStore.loadedChannelId !== props.channel.id && !workStore.loadingChannel) {
     void workStore.loadChannel(props.channel.id)
   }
 }
@@ -105,14 +108,14 @@ onMounted(loadAll)
       </div>
 
       <v-skeleton-loader
-        v-if="insightsStore.loadingChannelMetrics && insightsStore.channelMetrics.length === 0"
+        v-if="insightsStore.loadingChannelMetrics && channelMetricsRows.length === 0"
         type="table-heading, table-row@4"
       />
 
       <v-data-table
         v-else
         :headers="channelMetricsHeaders"
-        :items="insightsStore.channelMetrics"
+        :items="channelMetricsRows"
         :loading="insightsStore.loadingChannelMetrics"
         density="comfortable"
       >

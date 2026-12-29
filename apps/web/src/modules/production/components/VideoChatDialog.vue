@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { videoTitle } from '@channels/utils/workflow.util'
 import RerenderAlert from '@production/components/RerenderAlert.vue'
 import { ProductionStore } from '@production/composables/production.store'
 import { ACTIVE_VIDEO_STATUSES, CHANGEABLE_VIDEO_STATUSES, type IVideo } from '@production/types/IProduction.types'
@@ -66,7 +67,7 @@ const openScript = () => {
   <v-dialog v-model="model" max-width="720" scrollable>
     <v-card v-if="model && current" class="pa-2">
       <v-card-title class="d-flex align-center justify-space-between ga-3">
-        <span class="text-h6 font-weight-bold text-truncate">{{ current.package?.title || current.id }}</span>
+        <span class="text-h6 font-weight-bold text-truncate">{{ videoTitle(current) }}</span>
         <StatusChip :status="current.status" />
       </v-card-title>
 

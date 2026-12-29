@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { type RouteLocationRaw, useRouter } from 'vue-router'
 import CreateChannelDialog from '@channels/components/CreateChannelDialog.vue'
 import WorkRow from '@channels/components/WorkRow.vue'
@@ -30,7 +30,9 @@ const appInit = useAppInitialization()
 const createChannelDialog = ref(false)
 
 const channelsLoaded = computed(() => !appInit.initializing.value && !channelsStore.loading)
-const hasNoChannels = computed(() => channelsLoaded.value && channelsStore.channels.length === 0)
+const hasNoChannels = computed(
+  () => channelsLoaded.value && !channelsStore.error && channelsStore.channels.length === 0,
+)
 
 const setupSteps = computed<SetupStep[]>(() => {
   const steps: SetupStep[] = []
@@ -80,6 +82,7 @@ const poller = usePolling(async () => {
 }, 4000)
 
 const load = async () => {
+  if (hasNoChannels.value) return
   await workStore.loadHome()
   if (workStore.inProgress.length > 0) {
     poller.start()
@@ -88,6 +91,24 @@ const load = async () => {
   }
 }
 
+const homeLoadedForReadyState = ref(false)
+
+watch(
+  [channelsLoaded, hasNoChannels, () => channelsStore.error],
+  ([ready, empty, chError]) => {
+    if (!ready || chError || empty) {
+      poller.stop()
+      homeLoadedForReadyState.value = false
+      return
+    }
+    if (!homeLoadedForReadyState.value) {
+      homeLoadedForReadyState.value = true
+      void load()
+    }
+  },
+  { immediate: true },
+)
+
 watch(
   () => workStore.inProgress.length,
   (count) => {
@@ -95,10 +116,6 @@ watch(
     else poller.stop()
   },
 )
-
-onMounted(() => {
-  void load()
-})
 </script>
 
 <template>
@@ -116,6 +133,15 @@ onMounted(() => {
 
   <template v-else>
     <PageHeader title="Home" subtitle="What needs your attention right now" />
+
+    <v-alert v-if="channelsStore.error" type="error" variant="tonal" class="mb-4">
+      <div class="d-flex flex-wrap align-center justify-space-between ga-3">
+        <span>{{ channelsStore.error }}</span>
+        <v-btn size="small" variant="outlined" color="error" @click="channelsStore.fetchChannels()">
+          Retry
+        </v-btn>
+      </div>
+    </v-alert>
 
     <v-progress-linear v-if="workStore.loading" indeterminate color="primary" class="mb-4" />
 
@@ -181,7 +207,7 @@ onMounted(() => {
           :channel-name="channelName(item.channelId)"
         />
       </div>
-      <div v-else class="text-body-2 text-medium-emphasis">
+      <div v-else-if="!workStore.error && !workStore.loading" class="text-body-2 text-medium-emphasis">
         Nothing in progress right now.
       </div>
     </section>
