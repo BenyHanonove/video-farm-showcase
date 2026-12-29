@@ -25,7 +25,11 @@ const ok = <T>(data: T) => ({ success: true, message: 'OK', statusCode: 200, dat
 
 const options = () => ({
   plugins: [createVuetify()],
-  stubs: { VDialog: { template: '<div><slot /></div>' }, StatusChip: true },
+  stubs: {
+    VDialog: { template: '<div><slot /></div>' },
+    DialogPortal: { template: '<div><slot /></div>' },
+    StatusChip: true,
+  },
 })
 
 vi.stubGlobal(

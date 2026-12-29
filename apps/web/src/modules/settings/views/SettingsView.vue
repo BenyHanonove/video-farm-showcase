@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Tabs, TabsList, TabsTrigger } from '@ui/tabs'
 import ConnectionsTab from '@settings/components/ConnectionsTab.vue'
 import ModelsTab from '@settings/components/ModelsTab.vue'
 import ArtStylesTab from '@art-styles/components/ArtStylesTab.vue'
@@ -20,15 +21,16 @@ const VALID_TABS: readonly SettingsTab[] = [
 const route = useRoute()
 const router = useRouter()
 
-const activeTab = computed<SettingsTab>({
-  get() {
-    const raw = typeof route.query.tab === 'string' ? route.query.tab : ''
-    return VALID_TABS.includes(raw as SettingsTab) ? (raw as SettingsTab) : 'connections'
-  },
-  set(tab) {
-    void router.replace({ name: 'settings', query: { ...route.query, tab } })
-  },
+const activeTab = computed<SettingsTab>(() => {
+  const raw = typeof route.query.tab === 'string' ? route.query.tab : ''
+  return VALID_TABS.includes(raw as SettingsTab) ? (raw as SettingsTab) : 'connections'
 })
+
+const setActiveTab = (value: unknown) => {
+  if (typeof value === 'string' && VALID_TABS.includes(value as SettingsTab)) {
+    void router.replace({ name: 'settings', query: { ...route.query, tab: value } })
+  }
+}
 </script>
 
 <template>
@@ -37,13 +39,15 @@ const activeTab = computed<SettingsTab>({
     subtitle="Manage your connections, models, art styles, prompts, and usage"
   />
 
-  <v-tabs v-model="activeTab" color="primary" class="mb-4">
-    <v-tab value="connections">Connections</v-tab>
-    <v-tab value="models">Models</v-tab>
-    <v-tab value="art-styles">Art Styles</v-tab>
-    <v-tab value="prompts">Prompts</v-tab>
-    <v-tab value="usage">Usage</v-tab>
-  </v-tabs>
+  <Tabs :model-value="activeTab" class="mb-4" @update:model-value="setActiveTab">
+    <TabsList class="h-auto flex-wrap">
+      <TabsTrigger value="connections">Connections</TabsTrigger>
+      <TabsTrigger value="models">Models</TabsTrigger>
+      <TabsTrigger value="art-styles">Art Styles</TabsTrigger>
+      <TabsTrigger value="prompts">Prompts</TabsTrigger>
+      <TabsTrigger value="usage">Usage</TabsTrigger>
+    </TabsList>
+  </Tabs>
 
   <ConnectionsTab v-if="activeTab === 'connections'" />
   <ModelsTab v-else-if="activeTab === 'models'" />
