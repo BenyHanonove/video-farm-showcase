@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 // Subject under test
-import { checkLayers, checkIacIam, checkCqrs, checkFileNaming } from "@vf/testing/pipeline/layerCheck.script";
+import {
+  checkLayers,
+  checkIacIam,
+  checkCqrs,
+  checkFileNaming,
+  checkLambdaSdkInvoke,
+} from "@vf/testing/pipeline/layerCheck.script";
 
 // Execute callback inside an isolated temporary repo directory
 function withTempRepo(fn: (dir: string) => void): void {
@@ -475,5 +481,43 @@ describe("layer-check file naming rules", () => {
     assert.equal(violations.length, 1);
     assert.match(violations[0]!, /packages\/shared\/src\/foo\.misc\.ts/);
     assert.match(violations[0]!, /\.misc/);
+  });
+});
+
+describe("layer-check Lambda SDK InvokeCommand rules", () => {
+  it("allows InvokeCommand inside packages/runtime", () => {
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        "packages/runtime/src/lambda/src/lambdaInvoker.client.ts",
+        `import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";\nexport const send = (c: LambdaClient) => c.send(new InvokeCommand({ FunctionName: "x" }));`,
+      );
+      assert.deepEqual(checkLambdaSdkInvoke(dir), []);
+    });
+  });
+
+  it("rejects InvokeCommand in any service file outside @vf/runtime (including handlers and workers)", () => {
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        "services/channels/infrastructure/direct.ops.ts",
+        `import { InvokeCommand } from "@aws-sdk/client-lambda";\nexport { InvokeCommand };`,
+      );
+      writeFixture(
+        dir,
+        "services/videos/internal/direct.handler.ts",
+        `import { InvokeCommand as RunFn } from "@aws-sdk/client-lambda";\nexport { RunFn };`,
+      );
+      writeFixture(
+        dir,
+        "services/render/worker/direct.helper.ts",
+        `import * as lambdaSdk from "@aws-sdk/client-lambda";\nexport const x = new lambdaSdk.InvokeCommand({ FunctionName: "x" });`,
+      );
+      const violations = checkLambdaSdkInvoke(dir);
+      assert.equal(violations.length, 3);
+      assert.ok(violations.some((v) => v.includes("services/channels/infrastructure/direct.ops.ts")));
+      assert.ok(violations.some((v) => v.includes("services/videos/internal/direct.handler.ts")));
+      assert.ok(violations.some((v) => v.includes("services/render/worker/direct.helper.ts")));
+    });
   });
 });

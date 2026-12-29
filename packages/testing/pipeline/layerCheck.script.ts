@@ -754,21 +754,73 @@ export function checkFileNaming(files: string[]): string[] {
   return Array.from(violations).sort();
 }
 
+// Reject AWS SDK InvokeCommand usage in any service outside @vf/runtime
+export function checkLambdaSdkInvoke(rootDir: string = DEFAULT_ROOT): string[] {
+  const servicesDir = join(rootDir, "services");
+  if (!existsSync(servicesDir)) return [];
+
+  const violations = new Set<string>();
+  const files = walkTs(servicesDir);
+
+  for (const file of files) {
+    const rel = normalizeRel(relative(rootDir, file));
+    if (/^services\/[^/]+\/(sst\.config\.ts|infra\/.+\.ts)$/.test(rel)) continue;
+
+    const content = readFileSync(file, "utf8");
+    if (!content.includes("InvokeCommand")) continue;
+    const sf = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+    let flagged = false;
+
+    function visit(node: ts.Node): void {
+      if (flagged) return;
+      if (
+        ts.isImportDeclaration(node) &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        node.moduleSpecifier.text === "@aws-sdk/client-lambda" &&
+        node.importClause?.namedBindings &&
+        ts.isNamedImports(node.importClause.namedBindings) &&
+        node.importClause.namedBindings.elements.some(
+          (el) => (el.propertyName ? el.propertyName.text : el.name.text) === "InvokeCommand",
+        )
+      ) {
+        flagged = true;
+        violations.add(`[SDK-INVOKE] ${rel}: must not import InvokeCommand outside @vf/runtime`);
+        return;
+      }
+      if (
+        ts.isNewExpression(node) &&
+        ((ts.isIdentifier(node.expression) && node.expression.text === "InvokeCommand") ||
+          (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "InvokeCommand"))
+      ) {
+        flagged = true;
+        violations.add(`[SDK-INVOKE] ${rel}: must not construct InvokeCommand outside @vf/runtime`);
+        return;
+      }
+      ts.forEachChild(node, visit);
+    }
+
+    visit(sf);
+  }
+
+  return Array.from(violations).sort();
+}
+
 // CLI entry point
 const isMain = process.argv[1] && fileURLToPath(import.meta.url).endsWith(process.argv[1].replace(/^.*\//, ""));
 if (isMain && process.argv[1]?.includes("layerCheck.script")) {
   const importViolations = checkLayers(DEFAULT_ROOT);
   const iamViolations = checkIacIam(DEFAULT_ROOT);
   const cqrsViolations = checkCqrs(DEFAULT_ROOT);
+  const sdkInvokeViolations = checkLambdaSdkInvoke(DEFAULT_ROOT);
   const namingFiles = [
     ...walkTs(join(DEFAULT_ROOT, "packages")),
     ...walkTs(join(DEFAULT_ROOT, "services")),
     ...walkTs(join(DEFAULT_ROOT, "scripts")),
   ].map((f) => normalizeRel(relative(DEFAULT_ROOT, f)));
   const namingViolations = checkFileNaming(namingFiles);
-  const all = [...importViolations, ...iamViolations, ...cqrsViolations, ...namingViolations];
+  const all = [...importViolations, ...iamViolations, ...cqrsViolations, ...sdkInvokeViolations, ...namingViolations];
   if (all.length > 0) {
-    console.error(`Found ${all.length} layer/IAM/CQRS/naming violation(s):`);
+    console.error(`Found ${all.length} layer/IAM/CQRS/SDK-invoke/naming violation(s):`);
     for (const v of all) console.error(`  - ${v}`);
     process.exit(1);
   }
