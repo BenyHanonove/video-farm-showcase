@@ -58,15 +58,15 @@ const handleSubmit = async () => {
   <Dialog v-model:open="model">
     <DialogContent
       :aria-describedby="undefined"
-      class="flex max-h-[90vh] flex-col sm:max-w-[720px]"
+      class="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[920px]"
     >
-      <DialogHeader>
-        <DialogTitle>New Pitch</DialogTitle>
+      <DialogHeader class="border-b px-6 py-4 pr-12">
+        <DialogTitle class="text-lg font-semibold tracking-tight">New Pitch</DialogTitle>
       </DialogHeader>
-      <div class="grid gap-4 overflow-y-auto pr-1">
+      <div class="flex-1 space-y-6 overflow-y-auto px-6 py-5">
         <FormField label="Channel" html-for="create-pitch-channel">
           <Select :model-value="channelId || undefined" @update:model-value="setChannelId">
-            <SelectTrigger id="create-pitch-channel">
+            <SelectTrigger id="create-pitch-channel" class="h-10">
               <SelectValue placeholder="Select a channel" />
             </SelectTrigger>
             <SelectContent>
@@ -82,7 +82,7 @@ const handleSubmit = async () => {
         </FormField>
         <PitchFields v-model="form" />
       </div>
-      <DialogFooter class="items-center">
+      <DialogFooter class="items-center gap-2 border-t bg-muted/30 px-6 py-3.5">
         <span v-if="form.title && problem" class="mr-auto text-xs text-destructive">
           {{ problem }}
         </span>
