@@ -80,6 +80,7 @@ const createTestRouter = () =>
       { path: '/dashboard/channels/:id', name: 'channel-detail', component: ChannelDetailView },
       { path: '/dashboard/channels/:id/ideas/:pitchId', name: 'idea', component: { template: '<div>Idea</div>' } },
       { path: '/dashboard/channels/:id/videos/:videoId', name: 'video', component: { template: '<div>Video</div>' } },
+      { path: '/dashboard/settings', name: 'settings', component: { template: '<div>Settings</div>' } },
     ],
   })
 

@@ -3,10 +3,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { WorkStore } from '@channels/composables/work.store'
-import BibleEditorCard from '@channels/components/BibleEditorCard.vue'
-import ChannelModelsPanel from '@channels/components/ChannelModelsPanel.vue'
-import ChannelSettingsPanel from '@channels/components/ChannelSettingsPanel.vue'
+import ChannelSetupTab from '@channels/components/ChannelSetupTab.vue'
 import ChannelWorkTab from '@channels/components/ChannelWorkTab.vue'
+import ChannelAnalyticsTab from '@insights/components/ChannelAnalyticsTab.vue'
 import GeneratePitchesDialog from '@pitches/components/GeneratePitchesDialog.vue'
 import PitchCreateDialog from '@pitches/components/PitchCreateDialog.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
@@ -130,16 +129,10 @@ onMounted(loadChannel)
         <ChannelWorkTab :channel="channel" />
       </v-window-item>
       <v-window-item value="setup">
-        <div class="d-flex flex-column ga-6">
-          <BibleEditorCard :channel="channel" />
-          <ChannelModelsPanel :channel-id="channel.id" />
-          <ChannelSettingsPanel :channel="channel" />
-        </div>
+        <ChannelSetupTab :channel="channel" />
       </v-window-item>
       <v-window-item value="analytics">
-        <v-card variant="outlined" class="pa-6 text-center text-medium-emphasis">
-          Analytics will appear here.
-        </v-card>
+        <ChannelAnalyticsTab :channel="channel" />
       </v-window-item>
     </v-window>
 
