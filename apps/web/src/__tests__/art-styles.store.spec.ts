@@ -4,12 +4,14 @@ import { ArtStylesStore } from '@art-styles/composables/artStyles.store'
 import { artStyleProvider } from '@art-styles/providers/artStyle.provider'
 import { artStyleRepository } from '@art-styles/repository/artStyle.repository'
 import type { IArtStyle } from '@art-styles/types/IArtStyle.types'
-import { channelsApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 
 const style = (over: Partial<IArtStyle> = {}): IArtStyle => ({
   id: 's1',
   name: 'Ink',
   basePrompt: 'ink drawing',
+  palette: [],
+  aspectRatio: '16:9',
   createdAt: 1,
   timestamp: 2,
   ...over,
@@ -71,8 +73,8 @@ describe('ArtStylesStore', () => {
 
   it('calls the art style routes', async () => {
     const response = { status: 200, data: { message: 'OK', data: null } }
-    const patch = vi.spyOn(channelsApi, 'patch').mockResolvedValue(response)
-    const del = vi.spyOn(channelsApi, 'delete').mockResolvedValue(response)
+    const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue(response)
+    const del = vi.spyOn(apiClient, 'delete').mockResolvedValue(response)
 
     await artStyleRepository.update('s1', { negativePrompt: null, timestamp: 2 })
     await artStyleRepository.remove('s1')

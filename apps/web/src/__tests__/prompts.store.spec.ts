@@ -4,7 +4,7 @@ import { PromptsStore } from '@prompts/composables/prompts.store'
 import { promptProvider } from '@prompts/providers/prompt.provider'
 import { promptRepository } from '@prompts/repository/prompt.repository'
 import type { IPrompt } from '@prompts/types/IPrompt.types'
-import { channelsApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 
 const prompt = (over: Partial<IPrompt> = {}): IPrompt => ({
   key: 'pitch',
@@ -120,9 +120,9 @@ describe('PromptsStore', () => {
 
   it('calls the prompt routes', async () => {
     const response = { status: 200, data: { message: 'OK', data: null } }
-    const get = vi.spyOn(channelsApi, 'get').mockResolvedValue(response)
-    const put = vi.spyOn(channelsApi, 'put').mockResolvedValue(response)
-    const del = vi.spyOn(channelsApi, 'delete').mockResolvedValue(response)
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue(response)
+    const put = vi.spyOn(apiClient, 'put').mockResolvedValue(response)
+    const del = vi.spyOn(apiClient, 'delete').mockResolvedValue(response)
 
     await promptRepository.list()
     await promptRepository.save('chat', { template: 'x', timestamp: 2 })

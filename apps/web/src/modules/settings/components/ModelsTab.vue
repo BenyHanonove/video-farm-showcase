@@ -25,7 +25,6 @@ const snackbar = SnackbarStore()
 const textModelId = ref('')
 const imageModelId = ref('')
 const speechModelId = ref('')
-const speechVoice = ref('')
 const videoModelId = ref('')
 
 const capabilityFilter = ref<'all' | ModelCapability>('all')
@@ -42,7 +41,6 @@ watch(
     textModelId.value = s.textModelId ?? ''
     imageModelId.value = s.imageModelId ?? ''
     speechModelId.value = s.speechModelId ?? ''
-    speechVoice.value = s.speechVoice ?? ''
     videoModelId.value = s.videoModelId ?? ''
   },
   { immediate: true },
@@ -64,7 +62,6 @@ const handleSaveModels = async () => {
     ...(textModelId.value.trim() ? { textModelId: textModelId.value.trim() } : {}),
     ...(imageModelId.value.trim() ? { imageModelId: imageModelId.value.trim() } : {}),
     ...(speechModelId.value.trim() ? { speechModelId: speechModelId.value.trim() } : {}),
-    ...(speechVoice.value.trim() ? { speechVoice: speechVoice.value.trim() } : {}),
     ...(videoModelId.value.trim() ? { videoModelId: videoModelId.value.trim() } : {}),
   }
   if (Object.keys(payload).length === 0) return
@@ -136,10 +133,7 @@ onMounted(() => {
           <FormField label="Speech Model ID" html-for="default-speech-model">
             <Input id="default-speech-model" v-model="speechModelId" />
           </FormField>
-          <FormField label="Speech Voice" html-for="default-speech-voice">
-            <Input id="default-speech-voice" v-model="speechVoice" />
-          </FormField>
-          <FormField label="Video Clip Model ID" html-for="default-video-model" class="sm:col-span-2">
+          <FormField label="Video Clip Model ID" html-for="default-video-model">
             <Input id="default-video-model" v-model="videoModelId" />
           </FormField>
         </div>

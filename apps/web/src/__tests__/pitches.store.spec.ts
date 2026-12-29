@@ -4,7 +4,7 @@ import { PitchesStore } from '@pitches/composables/pitches.store'
 import { pitchProvider } from '@pitches/providers/pitch.provider'
 import { pitchRepository } from '@pitches/repository/pitch.repository'
 import type { IPitch } from '@pitches/types/IPitch.types'
-import { pitchesApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 
 const pitch = (over: Partial<IPitch> = {}): IPitch => ({
   id: 'p1',
@@ -92,9 +92,9 @@ describe('PitchesStore editing', () => {
 
   it('calls the pitch routes', async () => {
     const response = { status: 200, data: { message: 'OK', data: null } }
-    const post = vi.spyOn(pitchesApi, 'post').mockResolvedValue(response)
-    const patch = vi.spyOn(pitchesApi, 'patch').mockResolvedValue(response)
-    const del = vi.spyOn(pitchesApi, 'delete').mockResolvedValue(response)
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue(response)
+    const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue(response)
+    const del = vi.spyOn(apiClient, 'delete').mockResolvedValue(response)
 
     await pitchRepository.create('c1', { title: 'New' })
     await pitchRepository.update('p1', { summary: null, timestamp: 2 })

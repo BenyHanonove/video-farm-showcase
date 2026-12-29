@@ -31,45 +31,36 @@ const channelsStore = ChannelsStore()
 const artStylesStore = ArtStylesStore()
 const snackbar = SnackbarStore()
 
-const BIBLE_STYLE_SENTINEL = '__bible_default__'
-
 const name = ref('')
 const nicheSeed = ref('')
-const artStyleId = ref<string | null>(null)
+const artStyleId = ref('')
+const voiceId = ref('')
 const saving = ref(false)
 const changingStatus = ref(false)
 const confirmArchive = ref(false)
 
-const styleIds = computed(() => artStylesStore.styles.map((s) => s.id))
-const selectedStyleValue = computed(() => artStyleId.value ?? BIBLE_STYLE_SENTINEL)
-
 const setStyleValue = (value: AcceptableValue) => {
   if (typeof value !== 'string') return
-  artStyleId.value = value === BIBLE_STYLE_SENTINEL ? null : value
+  artStyleId.value = value
 }
 
 const patch = computed(() =>
-  buildChannelPatch(
-    props.channel,
-    { name: name.value, nicheSeed: nicheSeed.value, artStyleId: artStyleId.value },
-    styleIds.value,
-  ),
+  buildChannelPatch(props.channel, {
+    name: name.value,
+    nicheSeed: nicheSeed.value,
+    artStyleId: artStyleId.value,
+    voiceId: voiceId.value,
+  }),
 )
 
-// Reload the form when the server copy changes or the style list arrives
+// Reload the form when the server copy changes
 watch(
   [() => props.channel.id, () => props.channel.timestamp],
   () => {
     name.value = props.channel.name
     nicheSeed.value = props.channel.nicheSeed
-  },
-  { immediate: true },
-)
-watch(
-  [() => props.channel.id, () => props.channel.timestamp, () => styleIds.value.join()],
-  () => {
-    const saved = props.channel.defaultArtStyleId ?? ''
-    artStyleId.value = styleIds.value.includes(saved) ? saved : null
+    artStyleId.value = props.channel.artStyleId
+    voiceId.value = props.channel.voiceId ?? ''
   },
   { immediate: true },
 )
@@ -105,22 +96,24 @@ const handleStatus = async (action: ChannelStatusAction) => {
       <FormField label="Niche Seed" html-for="channel-settings-niche">
         <Textarea id="channel-settings-niche" v-model="nicheSeed" maxlength="500" rows="3" />
       </FormField>
-      <FormField label="Default Art Style" html-for="channel-settings-art-style">
+      <FormField label="Art Style" html-for="channel-settings-art-style">
         <Select
-          :model-value="selectedStyleValue"
+          :model-value="artStyleId"
           :disabled="artStylesStore.loading"
           @update:model-value="setStyleValue"
         >
           <SelectTrigger id="channel-settings-art-style">
-            <SelectValue />
+            <SelectValue placeholder="Select an art style" />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem :value="BIBLE_STYLE_SENTINEL">Use the bible art style</SelectItem>
             <SelectItem v-for="style in artStylesStore.styles" :key="style.id" :value="style.id">
               {{ style.name }}
             </SelectItem>
           </SelectContent>
         </Select>
+      </FormField>
+      <FormField label="Voice ID (optional)" html-for="channel-settings-voice-id">
+        <Input id="channel-settings-voice-id" v-model="voiceId" maxlength="64" placeholder="e.g. alloy" />
       </FormField>
     </div>
 

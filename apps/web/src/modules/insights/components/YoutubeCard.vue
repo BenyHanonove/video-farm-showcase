@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { Loader2, RefreshCw, Unlink, Youtube } from 'lucide-vue-next'
 import { Button } from '@ui/button'
 import { Card } from '@ui/card'
-import { ChannelsStore } from '@channels/composables/channels.store'
 import type { IChannel } from '@channels/types/IChannel.types'
 import { InsightsStore } from '@insights/composables/insights.store'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -16,11 +15,17 @@ const emit = defineEmits<{
   synced: []
 }>()
 
-const channelsStore = ChannelsStore()
 const insightsStore = InsightsStore()
 const snackbar = SnackbarStore()
 
 const busy = ref(false)
+const isLinked = computed(() => insightsStore.isChannelLinked(props.channel.id))
+
+onMounted(() => {
+  if (!insightsStore.youtubeLinksLoaded) {
+    void insightsStore.fetchYoutubeLinks()
+  }
+})
 
 const handleLinkYoutube = async () => {
   busy.value = true
@@ -31,7 +36,7 @@ const handleLinkYoutube = async () => {
     snackbar.info('Opened YouTube OAuth authorization in a new tab')
   } else if (res) {
     snackbar.success('YouTube channel linked')
-    await channelsStore.fetchChannel(props.channel.id)
+    await insightsStore.fetchYoutubeLinks()
   } else if (insightsStore.error) {
     snackbar.error(insightsStore.error)
   }
@@ -43,7 +48,7 @@ const handleUnlinkYoutube = async () => {
   busy.value = false
   if (ok) {
     snackbar.info('YouTube channel unlinked')
-    await channelsStore.fetchChannel(props.channel.id)
+    await insightsStore.fetchYoutubeLinks()
   } else if (insightsStore.error) {
     snackbar.error(insightsStore.error)
   }
@@ -69,7 +74,7 @@ const handleSyncYoutube = async () => {
         <div class="text-lg font-semibold">YouTube Connection</div>
         <div class="mt-1 text-sm text-muted-foreground">
           {{
-            channel.youtubeLinked
+            isLinked
               ? 'Connected to YouTube. Sync metrics or unlink this channel.'
               : 'Connect OAuth to sync channel and video analytics from YouTube.'
           }}
@@ -77,7 +82,7 @@ const handleSyncYoutube = async () => {
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <Button
-          v-if="!channel.youtubeLinked"
+          v-if="!isLinked"
           type="button"
           :disabled="busy"
           @click="handleLinkYoutube"

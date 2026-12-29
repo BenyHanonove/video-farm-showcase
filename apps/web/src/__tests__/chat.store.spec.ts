@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { CHAT_POLL_MS, ChatStore } from '@shared/composables/chat.store'
 import { chatProvider } from '@shared/providers/chat.provider'
 import chatRepositories from '@shared/repository/chat.repository'
-import { pitchesApi, productionApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 import type { IChatMessage, IChatSubject, IChatThread } from '@shared/types/IChat.types'
 
 const ok = <T>(data: T, statusCode = 200) => ({ success: true, message: 'OK', statusCode, data })
@@ -203,8 +203,8 @@ describe('ChatStore', () => {
 
   it('calls the chat routes of each service', async () => {
     const response = { status: 200, data: { message: 'OK', data: null } }
-    const read = vi.spyOn(pitchesApi, 'get').mockResolvedValue(response)
-    const post = vi.spyOn(productionApi, 'post').mockResolvedValue(response)
+    const read = vi.spyOn(apiClient, 'get').mockResolvedValue(response)
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue(response)
     await chatRepositories.pitches.thread('/pitches/p1')
     await chatRepositories.production.send('/videos/v1', { text: 'x', target: 'video' })
     await chatRepositories.production.change('/videos/v1', 'm1', 'apply')

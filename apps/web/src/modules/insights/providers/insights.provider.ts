@@ -6,6 +6,7 @@ import type {
   IInsightsSummary,
   IVideoMetric,
   IYoutubeLinkResponse,
+  IYoutubeLinksResponse,
 } from '@insights/types/IInsights.types'
 
 class InsightsProvider extends BaseProvider {
@@ -19,6 +20,10 @@ class InsightsProvider extends BaseProvider {
 
   getVideoMetrics(videoId: string, from?: string, to?: string): Promise<IProviderResult<IVideoMetric[]>> {
     return this.safeCall(insightsRepository.getVideoMetrics(videoId, from, to), StatusCodes.OK)
+  }
+
+  listYoutubeLinks(): Promise<IProviderResult<IYoutubeLinksResponse>> {
+    return this.safeCall(insightsRepository.listYoutubeLinks(), StatusCodes.OK)
   }
 
   linkYoutube(channelId: string): Promise<IProviderResult<IYoutubeLinkResponse>> {

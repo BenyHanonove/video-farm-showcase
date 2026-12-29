@@ -1,19 +1,28 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { Badge } from '@ui/badge'
 import BibleEditorCard from '@channels/components/BibleEditorCard.vue'
 import ChannelModelsPanel from '@channels/components/ChannelModelsPanel.vue'
 import ChannelSettingsPanel from '@channels/components/ChannelSettingsPanel.vue'
 import type { IChannel } from '@channels/types/IChannel.types'
+import { InsightsStore } from '@insights/composables/insights.store'
 import YoutubeCard from '@insights/components/YoutubeCard.vue'
 
 const props = defineProps<{
   channel: IChannel
 }>()
 
+const insightsStore = InsightsStore()
+
+onMounted(() => {
+  if (!insightsStore.youtubeLinksLoaded) {
+    void insightsStore.fetchYoutubeLinks()
+  }
+})
+
 const bibleDone = computed(() => props.channel.bibleStatus === 'approved')
-const artStyleDone = computed(() => Boolean(props.channel.defaultArtStyleId))
-const youtubeDone = computed(() => props.channel.youtubeLinked)
+const artStyleDone = computed(() => Boolean(props.channel.artStyleId))
+const youtubeDone = computed(() => insightsStore.isChannelLinked(props.channel.id))
 const detailsDone = computed(() => Boolean(props.channel.name.trim() && props.channel.nicheSeed.trim()))
 </script>
 

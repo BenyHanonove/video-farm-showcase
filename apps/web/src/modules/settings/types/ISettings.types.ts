@@ -16,9 +16,7 @@ export interface IUserSettings {
   textModelId?: string
   imageModelId?: string
   speechModelId?: string
-  speechVoice?: string
   videoModelId?: string
-  hasOpenRouterKey: boolean
   updatedAt?: number
 }
 
@@ -27,7 +25,6 @@ export interface ISelectUserModelsRequest {
   imageModelId?: string
   speechModelId?: string
   videoModelId?: string
-  speechVoice?: string
 }
 
 export interface ICatalogModel {

@@ -36,7 +36,7 @@ const makeChannel = (over: Partial<IChannel> = {}): IChannel => ({
   language: 'en',
   status: 'active',
   bibleStatus: 'ready',
-  youtubeLinked: false,
+  artStyleId: 's1',
   createdAt: 1,
   timestamp: 1,
   ...over,
@@ -149,9 +149,7 @@ describe('navigation', () => {
       textModelId: 't',
       imageModelId: 'i',
       speechModelId: 's',
-      speechVoice: 'v',
       videoModelId: 'vid',
-      hasOpenRouterKey: false,
     }
     const driveStore = DriveStore()
     vi.spyOn(driveStore, 'fetchStatus').mockResolvedValue(undefined)

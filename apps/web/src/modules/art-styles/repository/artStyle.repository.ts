@@ -1,4 +1,4 @@
-import { channelsApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse } from '@shared/types/IApiResponse.types'
 import type {
@@ -10,7 +10,7 @@ import type {
 // Art styles live in the channels service
 class ArtStyleRepository extends BaseRepository {
   constructor() {
-    super(channelsApi)
+    super(apiClient)
   }
 
   list(): Promise<IApiResponse<IArtStyle[]>> {

@@ -19,15 +19,6 @@ export const MODEL_STEPS = [
 
 export type ModelStep = (typeof MODEL_STEPS)[number]
 
-export interface IChannelBibleArtStyle {
-  name: string
-  description: string
-  basePrompt: string
-  negativePrompt: string
-  palette: string[]
-  aspectRatio: '16:9' | '9:16' | '1:1'
-}
-
 export interface IChannelBibleMotif {
   name: string
   description: string
@@ -35,7 +26,6 @@ export interface IChannelBibleMotif {
 }
 
 export interface IChannelBibleNarrator {
-  voiceId: string
   style: string
   pace: 'slow' | 'normal' | 'fast'
 }
@@ -50,7 +40,6 @@ export interface IChannelBible {
   angle: string
   audience: string
   tone: string
-  artStyle: IChannelBibleArtStyle
   motifs: IChannelBibleMotif[]
   narrator: IChannelBibleNarrator
   hookPatterns: string[]
@@ -77,8 +66,8 @@ export interface IChannel {
   bibleError?: string
   bible?: IChannelBible
   bibleRevisions?: IBibleRevision[]
-  youtubeLinked: boolean
-  defaultArtStyleId?: string
+  artStyleId: string
+  voiceId?: string
   createdAt: number
   timestamp: number
 }
@@ -87,13 +76,16 @@ export interface ICreateChannelRequest {
   name: string
   nicheSeed: string
   language: string
+  artStyleId: string
+  voiceId?: string
 }
 
-// A null defaultArtStyleId clears it
+// Partial update; artStyleId can be changed but not cleared
 export interface IUpdateChannelRequest {
   name?: string
   nicheSeed?: string
-  defaultArtStyleId?: string | null
+  artStyleId?: string
+  voiceId?: string
   timestamp: number
 }
 

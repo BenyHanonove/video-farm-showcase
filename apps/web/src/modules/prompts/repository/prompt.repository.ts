@@ -1,4 +1,4 @@
-import { channelsApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse } from '@shared/types/IApiResponse.types'
 import type { IPrompt, ISavePromptRequest, PromptKey } from '@prompts/types/IPrompt.types'
@@ -6,7 +6,7 @@ import type { IPrompt, ISavePromptRequest, PromptKey } from '@prompts/types/IPro
 // Prompts live in the channels service
 class PromptRepository extends BaseRepository {
   constructor() {
-    super(channelsApi)
+    super(apiClient)
   }
 
   list(): Promise<IApiResponse<IPrompt[]>> {

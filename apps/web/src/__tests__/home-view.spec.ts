@@ -34,7 +34,7 @@ const makeChannel = (over: Partial<IChannel> = {}): IChannel => ({
   language: 'en',
   status: 'active',
   bibleStatus: 'ready',
-  youtubeLinked: false,
+  artStyleId: 's1',
   createdAt: 1,
   timestamp: 1,
   ...over,

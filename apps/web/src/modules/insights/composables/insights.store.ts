@@ -5,12 +5,15 @@ import type {
   IChannelMetric,
   IInsightsSummary,
   IVideoMetric,
+  IYoutubeLinkSummary,
 } from '@insights/types/IInsights.types'
 
 export const InsightsStore = defineStore('insights', () => {
   const summary = ref<IInsightsSummary | null>(null)
   const channelMetrics = ref<IChannelMetric[]>([])
   const videoMetrics = ref<IVideoMetric[]>([])
+  const youtubeLinks = ref<IYoutubeLinkSummary[]>([])
+  const youtubeLinksLoaded = ref(false)
   const loading = ref(false)
   const loadingChannelMetrics = ref(false)
   const error = ref<string | null>(null)
@@ -24,6 +27,10 @@ export const InsightsStore = defineStore('insights', () => {
     if (!summary.value) return 0
     return Object.values(summary.value.channels).reduce((sum, c) => sum + c.estimatedRevenueUsd, 0)
   })
+
+  const linkedChannelIds = computed(() => new Set(youtubeLinks.value.map((l) => l.channelId)))
+  const linkedCount = computed(() => linkedChannelIds.value.size)
+  const isChannelLinked = (channelId: string) => linkedChannelIds.value.has(channelId)
 
   const fetchSummary = async (days = 28, channelIds?: string[]) => {
     loading.value = true
@@ -64,6 +71,18 @@ export const InsightsStore = defineStore('insights', () => {
     return true
   }
 
+  const fetchYoutubeLinks = async () => {
+    error.value = null
+    const res = await insightsProvider.listYoutubeLinks()
+    if (!res.success || !res.data) {
+      error.value = res.message
+      return false
+    }
+    youtubeLinks.value = res.data.items
+    youtubeLinksLoaded.value = true
+    return true
+  }
+
   const linkYoutube = async (channelId: string) => {
     error.value = null
     const res = await insightsProvider.linkYoutube(channelId)
@@ -98,6 +117,11 @@ export const InsightsStore = defineStore('insights', () => {
     summary,
     channelMetrics,
     videoMetrics,
+    youtubeLinks,
+    youtubeLinksLoaded,
+    linkedChannelIds,
+    linkedCount,
+    isChannelLinked,
     totalViews,
     totalRevenueUsd,
     loading,
@@ -106,6 +130,7 @@ export const InsightsStore = defineStore('insights', () => {
     fetchSummary,
     fetchChannelMetrics,
     fetchVideoMetrics,
+    fetchYoutubeLinks,
     linkYoutube,
     unlinkYoutube,
     syncYoutube,

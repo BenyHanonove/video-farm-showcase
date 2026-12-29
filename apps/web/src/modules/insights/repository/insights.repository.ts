@@ -1,4 +1,4 @@
-import { insightsApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse } from '@shared/types/IApiResponse.types'
 import type {
@@ -6,11 +6,12 @@ import type {
   IInsightsSummary,
   IVideoMetric,
   IYoutubeLinkResponse,
+  IYoutubeLinksResponse,
 } from '@insights/types/IInsights.types'
 
 class InsightsRepository extends BaseRepository {
   constructor() {
-    super(insightsApi)
+    super(apiClient)
   }
 
   getSummary(days = 28, channelIds?: string[]): Promise<IApiResponse<IInsightsSummary>> {
@@ -30,6 +31,10 @@ class InsightsRepository extends BaseRepository {
 
   getVideoMetrics(videoId: string, from?: string, to?: string): Promise<IApiResponse<IVideoMetric[]>> {
     return this.get<IVideoMetric[]>(`/videos/${videoId}/metrics`, [], { from, to })
+  }
+
+  listYoutubeLinks(): Promise<IApiResponse<IYoutubeLinksResponse>> {
+    return this.get<IYoutubeLinksResponse>('/youtube/links', { items: [] })
   }
 
   linkYoutube(channelId: string): Promise<IApiResponse<IYoutubeLinkResponse>> {

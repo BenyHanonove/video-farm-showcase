@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { Palette, Plus } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@ui/alert'
+import { Badge } from '@ui/badge'
 import { Button } from '@ui/button'
 import { Card } from '@ui/card'
 import {
@@ -67,10 +68,24 @@ onMounted(artStylesStore.fetchStyles)
 
   <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2">
     <Card v-for="style in artStylesStore.styles" :key="style.id" class="flex h-full flex-col p-4">
-      <div class="mb-2 text-base font-semibold">{{ style.name }}</div>
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <div class="text-base font-semibold">{{ style.name }}</div>
+        <Badge variant="outline" class="font-mono text-[11px]">{{ style.aspectRatio }}</Badge>
+      </div>
       <div class="mb-2 text-sm">{{ style.basePrompt }}</div>
       <div v-if="style.negativePrompt" class="mb-2 text-sm text-muted-foreground">
         Avoid: {{ style.negativePrompt }}
+      </div>
+      <div v-if="style.palette.length > 0" class="mb-2 flex flex-wrap gap-1">
+        <Badge
+          v-for="hex in style.palette"
+          :key="hex"
+          variant="outline"
+          class="gap-1.5 font-mono text-[11px]"
+        >
+          <span class="size-2.5 rounded-full border border-border" :style="{ backgroundColor: hex }" />
+          {{ hex }}
+        </Badge>
       </div>
       <div class="mt-auto flex justify-end gap-2 pt-2">
         <Button type="button" variant="ghost" size="sm" @click="openDialog(style)">Edit</Button>

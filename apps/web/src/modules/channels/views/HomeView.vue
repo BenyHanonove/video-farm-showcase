@@ -200,6 +200,7 @@ onMounted(() => {
         Spend: {{ formatUsd(productionStore.costs?.totalUsd) }}
       </RouterLink>
       <span> · Views (28 days): {{ formatNumber(insightsStore.totalViews) }}</span>
+      <span> · Linked channels: {{ insightsStore.linkedCount }}</span>
     </div>
   </template>
 

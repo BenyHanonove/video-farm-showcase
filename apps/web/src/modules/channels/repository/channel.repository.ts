@@ -1,4 +1,4 @@
-import { channelsApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse } from '@shared/types/IApiResponse.types'
 import type {
@@ -14,7 +14,7 @@ import type {
 
 class ChannelRepository extends BaseRepository {
   constructor() {
-    super(channelsApi)
+    super(apiClient)
   }
 
   list(archived = false): Promise<IApiResponse<IChannel[]>> {
