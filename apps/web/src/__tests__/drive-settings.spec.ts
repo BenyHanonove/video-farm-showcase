@@ -244,3 +244,63 @@ describe('Google Drive card', () => {
     expect(wrapper.text()).toContain('Not connected')
   })
 })
+
+describe('setup guide', () => {
+  const choose = async (wrapper: Awaited<ReturnType<typeof render>>['wrapper'], content: object | string) => {
+    const text = typeof content === 'string' ? content : JSON.stringify(content)
+    // jsdom's File has no text(), which every browser the dashboard runs in does
+    const file = Object.assign(new File([text], 'client.json'), { text: async () => text })
+    wrapper.findComponent({ name: 'VFileInput' }).vm.$emit('update:modelValue', file)
+    await vi.waitFor(() => expect(wrapper.text()).toMatch(/Key file loaded|not a|Desktop/))
+  }
+  const value = (wrapper: Awaited<ReturnType<typeof render>>['wrapper'], name: string) =>
+    (wrapper.find(`input[name="${name}"]`).element as HTMLInputElement).value
+
+  it('is shown with the Google links until a client is stored', async () => {
+    status(unlinked)
+    const { wrapper } = await render()
+    const links = wrapper.findAll('a').map((a) => a.attributes('href'))
+    expect(links).toEqual([
+      'https://console.cloud.google.com/apis/library/drive.googleapis.com',
+      'https://console.cloud.google.com/auth/audience',
+      'https://console.cloud.google.com/auth/clients',
+    ])
+  })
+
+  it('is hidden once connected', async () => {
+    status(linked)
+    const { wrapper } = await render()
+    expect(wrapper.findAll('a')).toHaveLength(0)
+  })
+
+  it('copies the redirect address', async () => {
+    status(unlinked)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const { button } = await render()
+    await button('Copy address')!.trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(REDIRECT)
+  })
+
+  it('fills both fields from the downloaded key file', async () => {
+    status(unlinked)
+    const { wrapper, button } = await render()
+    await choose(wrapper, { web: { client_id: CLIENT_ID, client_secret: CLIENT_VALUE, redirect_uris: [REDIRECT] } })
+    expect(value(wrapper, 'drive-client-id')).toBe(CLIENT_ID)
+    expect(value(wrapper, 'drive-client-secret')).toBe(CLIENT_VALUE)
+    expect(button('Connect')!.attributes('disabled')).toBeUndefined()
+  })
+
+  it.each([
+    [{ installed: { client_id: CLIENT_ID, client_secret: CLIENT_VALUE } }, 'Desktop'],
+    ['not json', 'not a Google client key file'],
+    [{ web: { client_id: CLIENT_ID } }, 'not a Google client key file'],
+  ])('refuses another file and leaves the fields empty (%#)', async (content, reason) => {
+    status(unlinked)
+    const { wrapper } = await render()
+    await choose(wrapper, content)
+    expect(wrapper.text()).toContain(reason)
+    expect(value(wrapper, 'drive-client-id')).toBe('')
+  })
+})
