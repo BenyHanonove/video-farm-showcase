@@ -4,6 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { Plus, Settings, TrendingUp, Video, Wand2 } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@ui/alert'
 import { Button } from '@ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@ui/select'
 import { Skeleton } from '@ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@ui/tabs'
 import ChannelSetupTab from '@channels/components/ChannelSetupTab.vue'
@@ -16,7 +23,12 @@ import PitchCreateDialog from '@pitches/components/PitchCreateDialog.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
 
 type ChannelTab = 'videos' | 'setup' | 'analytics'
-const VALID_TABS = new Set<ChannelTab>(['videos', 'setup', 'analytics'])
+const CHANNEL_TABS: readonly { value: ChannelTab; label: string }[] = [
+  { value: 'videos', label: 'Videos' },
+  { value: 'setup', label: 'Setup' },
+  { value: 'analytics', label: 'Analytics' },
+]
+const VALID_TABS = new Set<ChannelTab>(CHANNEL_TABS.map((t) => t.value))
 
 const route = useRoute()
 const router = useRouter()
@@ -34,7 +46,7 @@ const activeTab = computed<ChannelTab>(() => {
   return VALID_TABS.has(raw as ChannelTab) ? (raw as ChannelTab) : 'videos'
 })
 
-const setActiveTab = (value: string | number) => {
+const setActiveTab = (value: unknown) => {
   if (typeof value !== 'string' || !VALID_TABS.has(value as ChannelTab)) return
   const next = value as ChannelTab
   router.replace({
@@ -130,32 +142,47 @@ onMounted(loadChannel)
   </template>
 
   <template v-else-if="channel">
-    <Tabs :model-value="activeTab" @update:model-value="setActiveTab">
-      <TabsList class="mb-4 h-auto flex-wrap">
-        <TabsTrigger value="videos" class="gap-1.5">
-          <Video class="size-4" />
-          Videos
-        </TabsTrigger>
-        <TabsTrigger value="setup" class="gap-1.5">
-          <Settings class="size-4" />
-          Setup
-        </TabsTrigger>
-        <TabsTrigger value="analytics" class="gap-1.5">
-          <TrendingUp class="size-4" />
-          Analytics
-        </TabsTrigger>
-      </TabsList>
+    <div class="@container">
+      <div class="mb-4 @sm:hidden">
+        <Select :model-value="activeTab" @update:model-value="setActiveTab">
+          <SelectTrigger class="w-full" aria-label="Channel section">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="tab in CHANNEL_TABS" :key="tab.value" :value="tab.value">
+              {{ tab.label }}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
 
-      <TabsContent value="videos">
-        <ChannelWorkTab :channel="channel" />
-      </TabsContent>
-      <TabsContent value="setup">
-        <ChannelSetupTab :channel="channel" />
-      </TabsContent>
-      <TabsContent value="analytics">
-        <ChannelAnalyticsTab :channel="channel" />
-      </TabsContent>
-    </Tabs>
+      <Tabs :model-value="activeTab" @update:model-value="setActiveTab">
+        <TabsList class="mb-4 hidden @sm:inline-flex">
+          <TabsTrigger value="videos" class="gap-1.5">
+            <Video class="size-4" />
+            Videos
+          </TabsTrigger>
+          <TabsTrigger value="setup" class="gap-1.5">
+            <Settings class="size-4" />
+            Setup
+          </TabsTrigger>
+          <TabsTrigger value="analytics" class="gap-1.5">
+            <TrendingUp class="size-4" />
+            Analytics
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="videos">
+          <ChannelWorkTab :channel="channel" />
+        </TabsContent>
+        <TabsContent value="setup">
+          <ChannelSetupTab :channel="channel" />
+        </TabsContent>
+        <TabsContent value="analytics">
+          <ChannelAnalyticsTab :channel="channel" />
+        </TabsContent>
+      </Tabs>
+    </div>
 
     <GeneratePitchesDialog
       v-model="generateDialog"
