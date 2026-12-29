@@ -13,6 +13,7 @@ import { ChannelsStore } from '@channels/composables/channels.store'
 import { ideaItem } from '@channels/utils/workflow.util'
 import PitchEditorDialog from '@pitches/components/PitchEditorDialog.vue'
 import { PitchesStore } from '@pitches/composables/pitches.store'
+import type { IVisuals } from '@pitches/types/IPitch.types'
 import { productionProvider } from '@production/providers/production.provider'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 import { usePolling } from '@shared/composables/usePolling.composable'
@@ -33,7 +34,14 @@ const editorOpen = ref(false)
 const commentText = ref('')
 const reason = ref('')
 const busy = ref(false)
+const visuals = ref<IVisuals>('images')
 const activeControlTab = ref<'revise' | 'note'>('revise')
+
+const visualsOptions: { value: IVisuals; label: string }[] = [
+  { value: 'images', label: 'Images' },
+  { value: 'mixed', label: 'Mixed' },
+  { value: 'clips', label: 'Clips' },
+]
 
 const revisionQuickPrompts = [
   { label: 'Sharper hook', prompt: 'Make the hook punchier and shorter' },
@@ -99,6 +107,7 @@ const load = async () => {
   hadPitch.value = false
   commentText.value = ''
   reason.value = ''
+  visuals.value = 'images'
   editorOpen.value = false
   activeControlTab.value = 'revise'
   const cId = channelId.value
@@ -142,6 +151,11 @@ const setActiveControlTab = (value: string | number) => {
   }
 }
 
+const setVisuals = (value: string | number) => {
+  const option = visualsOptions.find((o) => o.value === value)
+  if (option) visuals.value = option.value
+}
+
 const applyQuickPrompt = (prompt: string) => {
   commentText.value = prompt
 }
@@ -149,7 +163,12 @@ const applyQuickPrompt = (prompt: string) => {
 const handleApprove = async () => {
   if (!pitch.value || busy.value) return
   busy.value = true
-  const ok = await pitchesStore.approvePitch(pitch.value.id, pitch.value.timestamp, reason.value)
+  const ok = await pitchesStore.approvePitch(
+    pitch.value.id,
+    pitch.value.timestamp,
+    reason.value,
+    visuals.value,
+  )
   busy.value = false
   if (ok) {
     snackbar.success('Pitch approved — video production queued')
@@ -365,6 +384,23 @@ const handleComment = async () => {
         </div>
 
         <div class="flex flex-wrap items-center justify-end gap-2">
+          <div class="mr-auto flex flex-col items-start gap-1">
+            <Tabs :model-value="visuals" @update:model-value="setVisuals">
+              <TabsList aria-label="What the video shows">
+                <TabsTrigger
+                  v-for="option in visualsOptions"
+                  :key="option.value"
+                  :value="option.value"
+                  :disabled="busy"
+                >
+                  {{ option.label }}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <span v-if="visuals !== 'images'" class="text-xs text-muted-foreground">
+              Clips cost more. Uses the video model from Settings.
+            </span>
+          </div>
           <Button
             type="button"
             variant="outline"
