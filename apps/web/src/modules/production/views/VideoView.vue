@@ -47,7 +47,6 @@ const changeText = ref('')
 const changeScope = ref<ChangeScope>('metadata')
 const resumeFrom = ref<ResumableStep | undefined>(undefined)
 const busy = ref(false)
-const actionsExpanded = ref(false)
 
 const video = computed(() => {
   if (notFound.value) return null
@@ -260,7 +259,41 @@ const handleRetry = async () => {
 
           <v-col cols="12" lg="5" class="d-flex flex-column ga-3">
             <v-card class="pa-4" border>
-              <div class="text-subtitle-2 font-weight-bold mb-3">Decision</div>
+              <div class="d-flex align-center justify-space-between mb-3">
+                <div class="text-subtitle-2 font-weight-bold">Decision</div>
+                <v-menu
+                  v-if="video.package?.videoUrl || video.drive?.webViewLink"
+                  location="bottom end"
+                >
+                  <template #activator="{ props: menuProps }">
+                    <v-btn
+                      v-bind="menuProps"
+                      icon="mdi-dots-vertical"
+                      variant="text"
+                      size="x-small"
+                      aria-label="More actions"
+                    />
+                  </template>
+                  <v-list density="compact" min-width="180">
+                    <v-list-item
+                      v-if="video.package?.videoUrl"
+                      :href="video.package.videoUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      prepend-icon="mdi-open-in-new"
+                      title="Open Video URL"
+                    />
+                    <v-list-item
+                      v-if="video.drive?.webViewLink"
+                      :href="video.drive.webViewLink"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      prepend-icon="mdi-google-drive"
+                      title="Open in Drive"
+                    />
+                  </v-list>
+                </v-menu>
+              </div>
               <v-text-field
                 v-model="note"
                 label="Note (optional)"
@@ -325,51 +358,6 @@ const handleRetry = async () => {
               >
                 Request changes
               </v-btn>
-            </v-card>
-
-            <v-card
-              v-if="video.package?.videoUrl || video.drive?.webViewLink"
-              border
-              class="overflow-hidden"
-            >
-              <v-btn
-                variant="text"
-                block
-                class="justify-space-between px-4 text-none"
-                height="44"
-                :append-icon="actionsExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-                @click="actionsExpanded = !actionsExpanded"
-              >
-                <span class="text-subtitle-2 font-weight-bold">Actions</span>
-              </v-btn>
-              <v-expand-transition>
-                <div v-show="actionsExpanded" class="px-4 pb-4 pt-1 d-flex flex-column ga-2">
-                  <v-btn
-                    v-if="video.package?.videoUrl"
-                    :href="video.package.videoUrl"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    variant="outlined"
-                    size="small"
-                    block
-                    prepend-icon="mdi-open-in-new"
-                  >
-                    Open Video URL
-                  </v-btn>
-                  <v-btn
-                    v-if="video.drive?.webViewLink"
-                    :href="video.drive.webViewLink"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    variant="outlined"
-                    size="small"
-                    block
-                    prepend-icon="mdi-google-drive"
-                  >
-                    Open in Drive
-                  </v-btn>
-                </div>
-              </v-expand-transition>
             </v-card>
           </v-col>
         </v-row>
