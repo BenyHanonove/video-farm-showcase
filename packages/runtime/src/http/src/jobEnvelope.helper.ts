@@ -1,8 +1,9 @@
 // Shared JSON and request context contracts
-import type { JsonObject, JsonValue, RequestContext, Stage } from "@vf/shared";
+import type { JsonObject, JsonValue, RequestContext, ServiceName, Stage } from "@vf/shared";
 
 // Supported service names for EventBridge job envelopes
-export type JobServiceName = "channels" | "pitches" | "insights" | "production";
+// "production" and "insights" stay until those services are renamed to videos and youtube
+export type JobServiceName = Exclude<ServiceName, "core"> | "production" | "insights";
 
 // Validated job envelope ready for application-layer invocation
 export interface JobEnvelope {

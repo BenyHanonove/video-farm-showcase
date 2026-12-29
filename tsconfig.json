@@ -14,6 +14,12 @@
       "@vf/pitches/*": ["./services/pitches/*.ts"],
       "@vf/production/*": ["./services/production/*.ts"],
       "@vf/insights/*": ["./services/insights/*.ts"],
+      "@vf/account/*": ["./services/account/*.ts"],
+      "@vf/ai/*": ["./services/ai/*.ts"],
+      "@vf/styles/*": ["./services/styles/*.ts"],
+      "@vf/videos/*": ["./services/videos/*.ts"],
+      "@vf/render/*": ["./services/render/*.ts"],
+      "@vf/youtube/*": ["./services/youtube/*.ts"],
       "@vf/scripts/*": ["./scripts/*.ts"]
     }
   },
