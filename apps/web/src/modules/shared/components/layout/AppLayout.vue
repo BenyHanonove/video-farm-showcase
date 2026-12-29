@@ -21,22 +21,15 @@ router.onError(() => {
 })
 
 const navItems = [
-  { title: 'Dashboard', icon: 'mdi-view-dashboard-outline', to: '/dashboard' },
+  { title: 'Home', icon: 'mdi-home-outline', to: '/dashboard' },
   { title: 'Channels', icon: 'mdi-television-classic', to: '/dashboard/channels' },
-  { title: 'Archived', icon: 'mdi-archive-outline', to: '/dashboard/archived-channels' },
-  { title: 'Art Styles', icon: 'mdi-palette-outline', to: '/dashboard/art-styles' },
-  { title: 'Prompts', icon: 'mdi-text-box-edit-outline', to: '/dashboard/prompts' },
-  { title: 'Pitches', icon: 'mdi-lightbulb-outline', to: '/dashboard/pitches' },
-  { title: 'Videos', icon: 'mdi-movie-open-outline', to: '/dashboard/videos' },
-  { title: 'Operations', icon: 'mdi-server-network', to: '/dashboard/operations' },
-  { title: 'Insights', icon: 'mdi-chart-line', to: '/dashboard/insights' },
   { title: 'Settings', icon: 'mdi-cog-outline', to: '/dashboard/settings' },
 ]
 
 const currentPageTitle = computed(() => {
   if (route.meta.title) return route.meta.title
   const match = navItems.find((item) => item.to === route.path)
-  return match?.title ?? 'Dashboard'
+  return match?.title ?? 'Home'
 })
 
 const userInitial = computed(() => {
@@ -94,8 +87,6 @@ const handleLogout = async () => {
     <v-divider vertical inset class="mx-2 d-none d-sm-block" />
 
     <div class="d-flex align-center text-truncate">
-      <span class="text-body-2 text-medium-emphasis d-none d-sm-inline">Console</span>
-      <span class="text-body-2 text-disabled mx-2 d-none d-sm-inline">/</span>
       <span class="text-subtitle-2 font-weight-semibold text-truncate">
         {{ currentPageTitle }}
       </span>

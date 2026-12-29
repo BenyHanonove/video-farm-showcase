@@ -3,9 +3,7 @@ import type { RouteRecordRaw } from 'vue-router'
 const productionRoutes: RouteRecordRaw[] = [
   {
     path: '/dashboard/videos',
-    name: 'videos-list',
-    component: () => import('@production/views/VideosView.vue'),
-    meta: { title: 'Videos' },
+    redirect: '/dashboard',
   },
   {
     path: '/dashboard/channels/:id/videos/:videoId',
@@ -22,9 +20,7 @@ const productionRoutes: RouteRecordRaw[] = [
   },
   {
     path: '/dashboard/operations',
-    name: 'operations',
-    component: () => import('@production/views/OperationsView.vue'),
-    meta: { title: 'Operations' },
+    redirect: '/dashboard/settings?tab=usage',
   },
 ]
 

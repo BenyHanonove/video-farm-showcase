@@ -50,21 +50,24 @@ onMounted(() => {
 </script>
 
 <template>
-  <PageHeader title="Operations" subtitle="Render fleet queue status and production spend breakdown">
-    <template #actions>
-      <v-select
-        v-model="selectedChannelId"
-        :items="channelsStore.channels"
-        item-title="name"
-        item-value="id"
-        label="Channel"
-        density="compact"
-        clearable
-        min-width="220"
-        @update:model-value="load"
-      />
-    </template>
-  </PageHeader>
+  <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-4">
+    <div class="text-body-2 text-medium-emphasis">
+      Render fleet queue status and production spend breakdown
+    </div>
+    <v-select
+      v-model="selectedChannelId"
+      :items="channelsStore.channels"
+      item-title="name"
+      item-value="id"
+      label="Channel"
+      density="compact"
+      clearable
+      hide-details
+      min-width="220"
+      max-width="320"
+      @update:model-value="load"
+    />
+  </div>
 
   <v-progress-linear v-if="isLoading" indeterminate color="primary" class="mb-4" />
 
@@ -72,7 +75,6 @@ onMounted(() => {
     {{ productionStore.error }}
   </v-alert>
 
-  <!-- 4 KPI Cards -->
   <v-row align="stretch" class="mb-4">
     <template v-if="isLoading && !productionStore.costs && !productionStore.renderFleet">
       <v-col v-for="n in 4" :key="n" cols="12" sm="6" md="3">
@@ -123,7 +125,6 @@ onMounted(() => {
     </template>
   </v-row>
 
-  <!-- Equal-height 2-col Spend Breakdown -->
   <v-row align="stretch">
     <v-col cols="12" lg="6">
       <v-card class="pa-4 d-flex flex-column" height="100%">

@@ -29,11 +29,12 @@ onMounted(artStylesStore.fetchStyles)
 </script>
 
 <template>
-  <PageHeader title="Art Styles" subtitle="Reusable image styles. A channel's default replaces its bible art style.">
-    <template #actions>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="openDialog(null)">New Style</v-btn>
-    </template>
-  </PageHeader>
+  <div class="d-flex align-center justify-space-between ga-3 mb-4">
+    <div class="text-body-2 text-medium-emphasis">
+      Reusable image styles. A channel's default replaces its bible art style.
+    </div>
+    <v-btn color="primary" prepend-icon="mdi-plus" @click="openDialog(null)">New Style</v-btn>
+  </div>
 
   <v-progress-linear v-if="artStylesStore.loading" indeterminate color="primary" class="mb-4" />
 

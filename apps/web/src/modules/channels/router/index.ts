@@ -15,9 +15,7 @@ const channelRoutes: RouteRecordRaw[] = [
   },
   {
     path: '/dashboard/archived-channels',
-    name: 'channels-archived',
-    component: () => import('@channels/views/ArchivedChannelsView.vue'),
-    meta: { title: 'Archived Channels' },
+    redirect: '/dashboard/channels?filter=archived',
   },
   {
     path: '/dashboard/channels/:id',

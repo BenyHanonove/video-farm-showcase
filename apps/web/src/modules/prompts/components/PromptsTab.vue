@@ -51,8 +51,6 @@ onMounted(promptsStore.fetchPrompts)
 </script>
 
 <template>
-  <PageHeader title="Prompts" subtitle="Instructions for each AI step. Changes apply to the next call." />
-
   <v-progress-linear v-if="promptsStore.loading" indeterminate color="primary" class="mb-4" />
 
   <v-alert v-if="promptsStore.error" type="error" variant="tonal" class="mb-4">
