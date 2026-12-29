@@ -43,3 +43,21 @@ export function finalVideoKey(channelId: string, videoId: string): string {
 export function executionArnOf(stateMachineArn: string, videoId: string, attempt: number): string {
   return `${stateMachineArn.replace(":stateMachine:", ":execution:")}:${videoId}-${attempt}`;
 }
+
+// Longest title used in a file name
+const MAX_NAME_CHARS = 100;
+
+// A title as a file or folder name, in any language; the fallback when nothing usable is left
+export function videoFileName(title: string | undefined, fallback: string): string {
+  const cleaned = (title ?? "").replace(/[\p{Cc}/\\:*?"<>|]+/gu, " ").replace(/\s+/g, " ");
+  const capped = Array.from(cleaned.trim()).slice(0, MAX_NAME_CHARS).join("");
+  // No leading or trailing dots and spaces: file systems hide or reject them
+  return capped.replace(/^[. ]+|[. ]+$/g, "") || fallback;
+}
+
+// Content-Disposition that names a saved file and still lets the browser play it
+export function attachmentName(fileName: string): string {
+  const ascii = fileName.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  const encoded = encodeURIComponent(fileName).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `inline; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
