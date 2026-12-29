@@ -3,8 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { AcceptableValue } from 'reka-ui'
 import {
-  ArrowLeft,
   CheckCircle2,
+  Download,
   ExternalLink,
   HardDrive,
   Loader2,
@@ -27,7 +27,6 @@ import { Input } from '@ui/input'
 import { Progress } from '@ui/progress'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui/select'
 import StageHeader from '@channels/components/StageHeader.vue'
-import { ChannelsStore } from '@channels/composables/channels.store'
 import { videoItem } from '@channels/utils/workflow.util'
 import { PitchesStore } from '@pitches/composables/pitches.store'
 import PublishStep from '@production/components/PublishStep.vue'
@@ -52,7 +51,6 @@ import { formatDateTime } from '@shared/utils/formatters.util'
 
 const route = useRoute()
 const router = useRouter()
-const channelsStore = ChannelsStore()
 const pitchesStore = PitchesStore()
 const productionStore = ProductionStore()
 const scriptStore = ScriptStore()
@@ -62,9 +60,6 @@ const NO_RESUME_STEP = '__none__'
 
 const isLegacyRoute = computed(() => route.name === 'video-legacy')
 const videoId = computed(() => String(route.params.videoId ?? route.params.id ?? ''))
-const channelId = computed(() =>
-  isLegacyRoute.value ? (video.value?.channelId ?? '') : String(route.params.id ?? video.value?.channelId ?? ''),
-)
 
 const loaded = ref(false)
 const notFound = ref(false)
@@ -109,7 +104,6 @@ const pitch = computed(() => {
 })
 
 const item = computed(() => (video.value ? videoItem(video.value, pitch.value) : null))
-const channelName = computed(() => channelsStore.get(channelId.value)?.name ?? '')
 
 const isActive = computed(() => Boolean(video.value && ACTIVE_VIDEO_STATUSES.has(video.value.status)))
 const canChat = computed(
@@ -157,10 +151,6 @@ const load = async () => {
 
   if (isLegacyRoute.value) {
     await router.replace({ name: 'video', params: { id: fetched.channelId, videoId: fetched.id } })
-  }
-
-  if (!channelsStore.get(fetched.channelId)) {
-    void channelsStore.fetchChannel(fetched.channelId)
   }
 
   if (!fetched.package?.title && fetched.pitchId && !pitchesStore.pitches.some((p) => p.id === fetched.pitchId)) {
@@ -249,29 +239,13 @@ const handleRetry = async () => {
 
     <Card v-if="loaded && (notFound || !video)" class="p-6">
       <h1 class="mb-2 text-lg font-bold">Not found</h1>
-      <p class="mb-4 text-sm text-muted-foreground">
+      <p class="text-sm text-muted-foreground">
         This video could not be found.
       </p>
-      <RouterLink
-        v-if="channelId"
-        :to="{ name: 'channel-detail', params: { id: channelId } }"
-        class="inline-flex items-center gap-1 text-sm text-primary no-underline hover:underline"
-      >
-        <ArrowLeft class="size-[18px]" />
-        <span>Back to {{ channelName || 'channel' }}</span>
-      </RouterLink>
-      <RouterLink
-        v-else
-        :to="{ name: 'channels-list' }"
-        class="inline-flex items-center gap-1 text-sm text-primary no-underline hover:underline"
-      >
-        <ArrowLeft class="size-[18px]" />
-        <span>Back to channels</span>
-      </RouterLink>
     </Card>
 
     <template v-else-if="video && item">
-      <StageHeader :item="item" :channel-name="channelName">
+      <StageHeader :item="item">
         <template #actions>
           <Button
             v-if="canChat"
@@ -307,7 +281,7 @@ const handleRetry = async () => {
             <Card class="p-4">
               <div class="mb-3 flex items-center justify-between">
                 <div class="text-sm font-bold">Decision</div>
-                <DropdownMenu v-if="video.package?.videoUrl || video.drive?.webViewLink">
+                <DropdownMenu v-if="video.package?.videoUrl || video.package?.thumbUrl || video.drive?.webViewLink">
                   <DropdownMenuTrigger as-child>
                     <Button
                       type="button"
@@ -328,6 +302,17 @@ const handleRetry = async () => {
                       >
                         <ExternalLink class="size-4" />
                         <span>Open Video URL</span>
+                      </a>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem v-if="video.package?.thumbUrl" as-child>
+                      <a
+                        :href="video.package.thumbUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        download
+                      >
+                        <Download class="size-4" />
+                        <span>Download Thumbnail</span>
                       </a>
                     </DropdownMenuItem>
                     <DropdownMenuItem v-if="video.drive?.webViewLink" as-child>
@@ -355,7 +340,7 @@ const handleRetry = async () => {
                   type="button"
                   variant="outline"
                   size="sm"
-                  class="border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive"
+                  class="border-destructive/40 bg-destructive/10 text-destructive-text hover:bg-destructive/15 hover:text-destructive-text"
                   :disabled="busy"
                   @click="handleReject"
                 >
@@ -401,7 +386,7 @@ const handleRetry = async () => {
                 type="button"
                 variant="outline"
                 size="sm"
-                class="w-full border-warning/30 bg-warning/10 text-warning hover:bg-warning/20 hover:text-warning"
+                class="w-full border-warning/40 bg-warning/10 text-warning-text hover:bg-warning/20 hover:text-warning-text disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                 :disabled="busy || !changeText.trim()"
                 @click="handleChanges"
               >

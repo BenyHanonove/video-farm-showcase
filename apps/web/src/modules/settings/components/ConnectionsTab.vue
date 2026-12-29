@@ -7,7 +7,6 @@ import { Button } from '@ui/button'
 import { Card } from '@ui/card'
 import { FormField } from '@ui/form-field'
 import { Input } from '@ui/input'
-import { Progress } from '@ui/progress'
 import { Skeleton } from '@ui/skeleton'
 import GoogleDriveCard from '@settings/components/GoogleDriveCard.vue'
 import { SettingsStore } from '@settings/composables/settings.store'
@@ -47,8 +46,6 @@ onMounted(() => {
 </script>
 
 <template>
-  <Progress v-if="settingsStore.loading" class="mb-4" />
-
   <Alert v-if="settingsStore.error" variant="destructive" class="mb-4">
     <AlertDescription>{{ settingsStore.error }}</AlertDescription>
   </Alert>

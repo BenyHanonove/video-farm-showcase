@@ -9,7 +9,6 @@ import { Card } from '@ui/card'
 import { FormField } from '@ui/form-field'
 import { Input } from '@ui/input'
 import { Label } from '@ui/label'
-import { Progress } from '@ui/progress'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui/select'
 import { Separator } from '@ui/separator'
 import { Skeleton } from '@ui/skeleton'
@@ -103,8 +102,6 @@ onMounted(() => {
 </script>
 
 <template>
-  <Progress v-if="settingsStore.loading" class="mb-4" />
-
   <Alert v-if="settingsStore.error" variant="destructive" class="mb-4">
     <AlertDescription>{{ settingsStore.error }}</AlertDescription>
   </Alert>

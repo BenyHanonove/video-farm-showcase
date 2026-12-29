@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, CheckCircle2, Loader2, Pencil, XCircle } from 'lucide-vue-next'
+import { CheckCircle2, Loader2, Pencil, XCircle } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@ui/alert'
 import { Button } from '@ui/button'
 import { Card } from '@ui/card'
@@ -9,7 +9,6 @@ import { Input } from '@ui/input'
 import { Progress } from '@ui/progress'
 import { Tabs, TabsList, TabsTrigger } from '@ui/tabs'
 import StageHeader from '@channels/components/StageHeader.vue'
-import { ChannelsStore } from '@channels/composables/channels.store'
 import { ideaItem } from '@channels/utils/workflow.util'
 import PitchEditorDialog from '@pitches/components/PitchEditorDialog.vue'
 import { PitchesStore } from '@pitches/composables/pitches.store'
@@ -20,7 +19,6 @@ import { usePolling } from '@shared/composables/usePolling.composable'
 const route = useRoute()
 const router = useRouter()
 const pitchesStore = PitchesStore()
-const channelsStore = ChannelsStore()
 const snackbar = SnackbarStore()
 
 const channelId = computed(() => String(route.params.id ?? ''))
@@ -47,8 +45,6 @@ const pitch = computed(() => {
 })
 
 const item = computed(() => (pitch.value ? ideaItem(pitch.value) : null))
-
-const channelName = computed(() => channelsStore.get(channelId.value)?.name ?? '')
 
 const canDecide = computed(() => pitch.value?.status === 'pending_review')
 const canEdit = computed(
@@ -101,11 +97,7 @@ const load = async () => {
   reason.value = ''
   editorOpen.value = false
   activeControlTab.value = 'revise'
-  const cId = channelId.value
   const pId = pitchId.value
-  if (cId && !channelsStore.get(cId)) {
-    void channelsStore.fetchChannel(cId)
-  }
   const fetched = await pitchesStore.fetchPitch(pId)
   if (pId !== pitchId.value) return
   loaded.value = true
@@ -199,20 +191,13 @@ const handleComment = async () => {
 
     <Card v-if="loaded && (notFound || !pitch)" class="p-6">
       <h1 class="mb-2 text-lg font-bold">Not found</h1>
-      <p class="mb-4 text-sm text-muted-foreground">
+      <p class="text-sm text-muted-foreground">
         This idea could not be found.
       </p>
-      <RouterLink
-        :to="{ name: 'channel-detail', params: { id: channelId } }"
-        class="inline-flex items-center gap-1 text-sm text-primary no-underline hover:underline"
-      >
-        <ArrowLeft class="size-4" />
-        <span>Back to {{ channelName || 'channel' }}</span>
-      </RouterLink>
     </Card>
 
     <template v-else-if="pitch && item">
-      <StageHeader :item="item" :channel-name="channelName">
+      <StageHeader :item="item">
         <template v-if="canEdit" #actions>
           <Button type="button" variant="outline" @click="editorOpen = true">
             <Pencil class="size-4" />

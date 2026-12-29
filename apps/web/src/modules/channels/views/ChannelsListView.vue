@@ -7,7 +7,6 @@ import { Badge } from '@ui/badge'
 import { Button } from '@ui/button'
 import { Card } from '@ui/card'
 import { Input } from '@ui/input'
-import { Progress } from '@ui/progress'
 import { Separator } from '@ui/separator'
 import { Skeleton } from '@ui/skeleton'
 import CreateChannelDialog from '@channels/components/CreateChannelDialog.vue'
@@ -108,8 +107,6 @@ onMounted(() => {
       </Button>
     </template>
   </PageHeader>
-
-  <Progress v-if="channelsStore.loading" class="mb-4" />
 
   <Alert v-if="channelsStore.error" variant="destructive" class="mb-4">
     <AlertDescription>{{ channelsStore.error }}</AlertDescription>

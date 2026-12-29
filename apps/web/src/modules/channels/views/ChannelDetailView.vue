@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { Plus, Settings, TrendingUp, Video, Wand2 } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@ui/alert'
 import { Button } from '@ui/button'
-import { Progress } from '@ui/progress'
 import { Skeleton } from '@ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@ui/tabs'
 import ChannelSetupTab from '@channels/components/ChannelSetupTab.vue'
@@ -110,19 +109,23 @@ onMounted(loadChannel)
     </template>
   </PageHeader>
 
-  <Progress
-    v-if="channelsStore.loadingDetail || channelsStore.loadingModels"
-    class="mb-4"
-  />
-
   <Alert v-if="channelsStore.error" variant="destructive" class="mb-4">
     <AlertDescription>{{ channelsStore.error }}</AlertDescription>
   </Alert>
 
   <template v-if="channelsStore.loadingDetail && !channel">
-    <div class="flex flex-col gap-3">
-      <Skeleton class="h-10 w-64 rounded-lg" />
-      <Skeleton class="h-44 w-full rounded-xl" />
+    <div class="space-y-4">
+      <div class="flex gap-2">
+        <Skeleton class="h-9 w-24 rounded-md" />
+        <Skeleton class="h-9 w-24 rounded-md" />
+        <Skeleton class="h-9 w-24 rounded-md" />
+      </div>
+      <div class="rounded-lg border bg-card p-4 space-y-3">
+        <div v-for="n in 4" :key="n" class="flex items-center gap-3">
+          <Skeleton class="h-4 flex-1" />
+          <Skeleton class="h-6 w-20 rounded-md" />
+        </div>
+      </div>
     </div>
   </template>
 

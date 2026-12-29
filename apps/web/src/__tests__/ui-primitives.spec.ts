@@ -46,10 +46,10 @@ describe('UI primitives', () => {
     }> = [
       { variant: 'default', expectedClass: 'text-primary' },
       { variant: 'secondary', expectedClass: 'text-secondary' },
-      { variant: 'success', expectedClass: 'text-success' },
-      { variant: 'warning', expectedClass: 'text-warning' },
-      { variant: 'info', expectedClass: 'text-info' },
-      { variant: 'destructive', expectedClass: 'text-destructive' },
+      { variant: 'success', expectedClass: 'text-success-text' },
+      { variant: 'warning', expectedClass: 'text-warning-text' },
+      { variant: 'info', expectedClass: 'text-info-text' },
+      { variant: 'destructive', expectedClass: 'text-destructive-text' },
       { variant: 'muted', expectedClass: 'text-muted-foreground' },
       { variant: 'outline', expectedClass: 'bg-transparent' },
     ]
@@ -135,7 +135,7 @@ describe('UI primitives', () => {
       const undefinedWrapper = mount(Progress)
 
       expect(nullWrapper.find('.indeterminate').exists()).toBe(true)
-      expect(nullWrapper.find('.indeterminate').classes()).toContain('animate-pulse')
+      expect(nullWrapper.find('.indeterminate').classes()).toContain('vf-progress-indeterminate')
       expect(undefinedWrapper.find('.indeterminate').exists()).toBe(true)
     })
   })

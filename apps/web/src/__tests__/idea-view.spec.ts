@@ -132,7 +132,7 @@ describe('IdeaView', () => {
     expect(button('Reject')).toBeDefined()
     expect(button('Revise')).toBeDefined()
     expect(button('Edit')).toBeDefined()
-    expect(wrapper.find('a[href="/dashboard/channels/c1"]').exists()).toBe(true)
+    expect(wrapper.find('a[href="/dashboard/channels/c1"]').exists()).toBe(false)
   })
 
   it('offers approve only while the idea waits', async () => {
@@ -172,13 +172,12 @@ describe('IdeaView', () => {
     expect(router.currentRoute.value.params).toEqual({ id: 'c1', videoId: 'v42' })
   })
 
-  it('says not found for an unknown idea and links back to the channel', async () => {
+  it('says not found for an unknown idea', async () => {
     vi.spyOn(pitchProvider, 'getById').mockResolvedValue(fail('Not found', 404))
     const { wrapper } = await mountView('/dashboard/channels/c1/ideas/missing')
 
     expect(wrapper.text()).toContain('Not found')
-    const back = wrapper.find('a[href="/dashboard/channels/c1"]')
-    expect(back.exists()).toBe(true)
+    expect(wrapper.find('a[href="/dashboard/channels/c1"]').exists()).toBe(false)
   })
 
   it('redirects to the channel when the idea is deleted', async () => {

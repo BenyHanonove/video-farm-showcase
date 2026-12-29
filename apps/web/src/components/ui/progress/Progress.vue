@@ -43,7 +43,7 @@ const percentage = computed(() => {
       :class="
         cn(
           'h-full rounded-full bg-primary transition-all duration-300',
-          isIndeterminate && 'indeterminate w-1/2 animate-pulse',
+          isIndeterminate && 'indeterminate vf-progress-indeterminate',
         )
       "
       :style="isIndeterminate ? undefined : { width: `${percentage}%` }"

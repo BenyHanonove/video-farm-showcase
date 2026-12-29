@@ -24,12 +24,16 @@
   --surface-subtle-foreground: #1F1724;
   --destructive: #DC2626;
   --destructive-foreground: #FFFFFF;
+  --destructive-text: #B91C1C;
   --warning: #D97706;
   --warning-foreground: #FFFFFF;
+  --warning-text: #92400E;
   --info: #2563EB;
   --info-foreground: #FFFFFF;
+  --info-text: #1D4ED8;
   --success: #059669;
   --success-foreground: #FFFFFF;
+  --success-text: #065F46;
   --border: #E4DCEB;
   --input: #DDD3E6;
   --ring: #9D174D;
@@ -57,12 +61,16 @@
     --surface-subtle-foreground: #FAF5FF;
     --destructive: #FB7185;
     --destructive-foreground: #0E0B10;
+    --destructive-text: #FB7185;
     --warning: #FBBF24;
     --warning-foreground: #0E0B10;
+    --warning-text: #FBBF24;
     --info: #60A5FA;
     --info-foreground: #0E0B10;
+    --info-text: #60A5FA;
     --success: #34D399;
     --success-foreground: #0E0B10;
+    --success-text: #34D399;
     --border: #2E2436;
     --input: #362A40;
     --ring: #DB2777;
@@ -88,12 +96,16 @@
   --surface-subtle-foreground: #FAF5FF;
   --destructive: #FB7185;
   --destructive-foreground: #0E0B10;
+  --destructive-text: #FB7185;
   --warning: #FBBF24;
   --warning-foreground: #0E0B10;
+  --warning-text: #FBBF24;
   --info: #60A5FA;
   --info-foreground: #0E0B10;
+  --info-text: #60A5FA;
   --success: #34D399;
   --success-foreground: #0E0B10;
+  --success-text: #34D399;
   --border: #2E2436;
   --input: #362A40;
   --ring: #DB2777;
@@ -118,12 +130,16 @@
   --color-surface-subtle-foreground: var(--surface-subtle-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-text: var(--destructive-text);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
+  --color-warning-text: var(--warning-text);
   --color-info: var(--info);
   --color-info-foreground: var(--info-foreground);
+  --color-info-text: var(--info-text);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
+  --color-success-text: var(--success-text);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -141,5 +157,56 @@
 
   body {
     @apply bg-background text-foreground antialiased;
+  }
+}
+
+/* Smooth shimmer sweep for Skeleton loaders and sliding indeterminate Progress bar */
+@keyframes vf-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes vf-progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.vf-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: color-mix(in srgb, var(--foreground) 7%, var(--card));
+}
+
+.vf-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--foreground) 9%, transparent) 50%,
+    transparent 100%
+  );
+  animation: vf-shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vf-progress-indeterminate {
+  width: 35%;
+  animation: vf-progress-indeterminate 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vf-skeleton::after,
+  .vf-progress-indeterminate {
+    animation: none;
   }
 }

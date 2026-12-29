@@ -3,7 +3,6 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { Alert, AlertDescription } from '@ui/alert'
 import { Button } from '@ui/button'
 import { Card } from '@ui/card'
-import { Progress } from '@ui/progress'
 import { Separator } from '@ui/separator'
 import { Skeleton } from '@ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@ui/table'
@@ -89,8 +88,6 @@ onMounted(loadAll)
         </Button>
       </div>
     </div>
-
-    <Progress v-if="insightsStore.loading || insightsStore.loadingChannelMetrics" />
 
     <Alert v-if="insightsStore.error" variant="destructive">
       <AlertDescription>{{ insightsStore.error }}</AlertDescription>

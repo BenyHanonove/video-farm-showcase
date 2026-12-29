@@ -6,7 +6,6 @@ import { Alert } from '@ui/alert'
 import { Badge } from '@ui/badge'
 import { Button } from '@ui/button'
 import { Card } from '@ui/card'
-import { Progress } from '@ui/progress'
 import CreateChannelDialog from '@channels/components/CreateChannelDialog.vue'
 import WorkRow from '@channels/components/WorkRow.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
@@ -123,8 +122,6 @@ onMounted(() => {
 
   <template v-else>
     <PageHeader title="Home" subtitle="What needs your attention right now" />
-
-    <Progress v-if="workStore.loading" class="mb-4" />
 
     <section class="mb-8">
       <h2 class="mb-3 text-lg font-bold">Waiting for you ({{ waitingCount }})</h2>
