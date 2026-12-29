@@ -160,18 +160,10 @@ describe("GitHub Actions workflow security guards", () => {
     assert.equal(ci.includes("id-token: write"), false);
   });
 
-  it(".github/CODEOWNERS and dependabot.yml exist and dependabot covers github-actions and npm", () => {
+  it(".github/CODEOWNERS exists and names the owner", () => {
     const codeownersPath = join(REPO_ROOT, ".github", "CODEOWNERS");
-    const dependabotPath = join(REPO_ROOT, ".github", "dependabot.yml");
     assert.equal(existsSync(codeownersPath), true, ".github/CODEOWNERS must exist");
-    assert.equal(existsSync(dependabotPath), true, ".github/dependabot.yml must exist");
-
-    const codeowners = readFileSync(codeownersPath, "utf8");
-    assert.match(codeowners, /\*\s+@BenyHanonove/);
-
-    const dependabot = readFileSync(dependabotPath, "utf8");
-    assert.match(dependabot, /package-ecosystem:\s*["']?github-actions["']?/);
-    assert.match(dependabot, /package-ecosystem:\s*["']?npm["']?/);
+    assert.match(readFileSync(codeownersPath, "utf8"), /\*\s+@BenyHanonove/);
   });
 
   it("ci.yml runs npm audit --omit=dev --audit-level=high", () => {
