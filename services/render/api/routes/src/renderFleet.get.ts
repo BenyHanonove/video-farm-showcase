@@ -9,7 +9,7 @@ export const renderFleetGetRoute: RouteDefinition = {
   method: "GET",
   path: "/render/fleet",
   async handler({ invoker, ctx }) {
-    const res = await invoker.call("application", "videos.query.fleet", {}, ctx!);
+    const res = await invoker.call("application", "render.query.fleet", {}, ctx!);
     if (!res.ok) return layerErrorToHttp(res);
 
     return toHttpResponse(StatusCodes.OK, "Render fleet status retrieved", res.data);

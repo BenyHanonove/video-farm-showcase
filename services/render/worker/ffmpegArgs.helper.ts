@@ -1,5 +1,5 @@
 // Audio mix and loudness filters, and motion names
-import { audioInputs, outputAudioGraph, type Loudness } from "@vf/videos/worker/audioMix.helper";
+import { audioInputs, outputAudioGraph, type Loudness } from "@vf/render/worker/audioMix.helper";
 import type { Motion } from "@vf/videos/domain/motion.domain";
 
 // Maximum length for rendered overlay captions (in Unicode code points)

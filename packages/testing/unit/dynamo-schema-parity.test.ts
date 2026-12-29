@@ -19,11 +19,8 @@ import { AiSelectionTableSchema } from "@vf/ai/domain/user/user.schema";
 import { ChannelTableSchema } from "@vf/channels/domain/channel/channel.schema";
 import { ArtStyleTableSchema as StylesStyleTableSchema } from "@vf/styles/domain/artStyle/artStyle.schema";
 import { PitchChatTableSchema, PitchTableSchema } from "@vf/pitches/domain/pitches.contract";
-import {
-  RenderJobTableSchema,
-  VideoChatTableSchema,
-  VideoTableSchema,
-} from "@vf/videos/domain/videos.contract";
+import { VideoChatTableSchema, VideoTableSchema } from "@vf/videos/domain/videos.contract";
+import { RenderJobTableSchema } from "@vf/render/domain/render.contract";
 import {
   ChannelMetricDailyTableSchema,
   OAuthStateTableSchema,
@@ -61,7 +58,7 @@ const INFRA_FILES = [
   "services/channels/infra/tables.infrastructure.ts",
   "services/pitches/infra/tables.infrastructure.ts",
   "services/videos/infra/tables.infrastructure.ts",
-  "services/videos/infra/render.infrastructure.ts",
+  "services/render/infra/tables.infrastructure.ts",
   "services/insights/infra/tables.infrastructure.ts",
 ] as const;
 

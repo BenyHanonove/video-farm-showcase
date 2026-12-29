@@ -3,26 +3,23 @@ import * as aws from "@pulumi/aws";
 import type { Output } from "@pulumi/pulumi";
 
 // Shared stage type, ARN builders and cross-service function naming
-import { buildDynamoTableArn, buildLambdaFunctionArn, buildSsmParameterArn, type Stage } from "@vf/shared";
+import { buildLambdaFunctionArn, buildSsmParameterArn, type Stage } from "@vf/shared";
 import { serviceFunctionName } from "@vf/runtime";
-
-// Render fleet output contract
-import type { RenderResources } from "@vf/videos/infra/render.infrastructure";
 
 export interface VideosInfraConfig {
   assetsBucket: string;
   eventBusName: string;
   eventBusArn: string;
+  stateMachineArn: Output<string> | string;
 }
 
-// Provision the 4 layer Lambdas for videos with strict IAM boundaries and cross-service invoke grants
+// Provision the 4 layer Lambdas plus internal render endpoint for videos with strict IAM boundaries
 export function createVideosLayers(
   stage: Stage,
   accountId: string,
   videoTable: aws.dynamodb.Table,
   videoChatTable: aws.dynamodb.Table,
   config: VideosInfraConfig,
-  renderResources: RenderResources,
   alertsTopicArn?: Output<string> | string,
 ) {
   const region = aws.getRegionOutput().region;
@@ -45,12 +42,6 @@ export function createVideosLayers(
     buildLambdaFunctionArn(r, accountId, serviceFunctionName(stage, "pitches", "internal")),
   );
 
-  const renderJobTableArn =
-    renderResources.jobTableArn ??
-    $util
-      .all([region, renderResources.jobTableName])
-      .apply(([r, name]) => buildDynamoTableArn(r, accountId, name));
-
   const capParamArn = region.apply((r) =>
     buildSsmParameterArn(r, accountId, `/vf/${stage}/limits/video-max-usd*`),
   );
@@ -66,7 +57,7 @@ export function createVideosLayers(
     memory: "256 MB",
   });
 
-  // Infrastructure adapter: own tables and bucket, render job/queue, cross-service invokes, SFN, EventBridge
+  // Infrastructure adapter: own tables and bucket, cross-service invokes, SFN, EventBridge
   const infraFn = new sst.aws.Function("VideosInfrastructure", {
     handler: "infrastructure/index.handler",
     timeout: "540 seconds",
@@ -76,23 +67,17 @@ export function createVideosLayers(
       VIDEO_CHAT_TABLE_NAME: videoChatTable.name,
       ASSETS_BUCKET: config.assetsBucket,
       EVENT_BUS_NAME: config.eventBusName,
-      BUILD_STATE_MACHINE_ARN: renderResources.stateMachineArn,
-      RENDER_JOB_TABLE_NAME: renderResources.jobTableName,
-      RENDER_QUEUE_URL: renderResources.queueUrl,
+      BUILD_STATE_MACHINE_ARN: config.stateMachineArn,
       STAGE: stage,
     },
     permissions: [
       {
         actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:Scan"],
-        resources: [videoTable.arn, $util.interpolate`${videoTable.arn}/index/*`, renderJobTableArn],
+        resources: [videoTable.arn, $util.interpolate`${videoTable.arn}/index/*`],
       },
       {
         actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"],
         resources: [videoChatTable.arn],
-      },
-      {
-        actions: ["sqs:GetQueueAttributes"],
-        resources: [renderResources.queueArn],
       },
       {
         actions: ["lambda:InvokeFunction"],
@@ -117,12 +102,42 @@ export function createVideosLayers(
       },
       {
         actions: ["states:StartExecution"],
-        resources: [renderResources.stateMachineArn],
+        resources: [config.stateMachineArn],
       },
       {
         actions: ["events:PutEvents"],
         resources: [config.eventBusArn],
         conditions: [{ test: "StringEquals", variable: "events:source", values: ["vf.videos"] }],
+      },
+    ],
+  });
+
+  // Internal endpoint invoked only by the render worker machine (presigned GET/PUT URLs)
+  const renderFn = new sst.aws.Function("VideosRender", {
+    handler: "internal/render.handler.handler",
+    timeout: "30 seconds",
+    memory: "256 MB",
+    environment: {
+      VIDEO_TABLE_NAME: videoTable.name,
+      ASSETS_BUCKET: config.assetsBucket,
+    },
+    permissions: [
+      {
+        actions: ["dynamodb:GetItem"],
+        resources: [videoTable.arn],
+      },
+      {
+        actions: ["s3:GetObject"],
+        resources: [`arn:aws:s3:::${config.assetsBucket}/work/*`],
+      },
+      {
+        actions: ["s3:PutObject"],
+        resources: [`arn:aws:s3:::${config.assetsBucket}/videos/*`],
+      },
+      {
+        actions: ["s3:ListBucket"],
+        resources: [`arn:aws:s3:::${config.assetsBucket}`],
+        conditions: [{ test: "StringLike", variable: "s3:prefix", values: ["work/*"] }],
       },
     ],
   });
@@ -166,6 +181,7 @@ export function createVideosLayers(
   const layerFns = [
     ["Domain", domainFn],
     ["Infrastructure", infraFn],
+    ["Render", renderFn],
     ["Application", appFn],
     ["Api", apiFn],
   ] as const;
@@ -201,10 +217,10 @@ export function createVideosLayers(
     });
   }
 
-  return { domainFn, infraFn, appFn, apiFn };
+  return { domainFn, infraFn, renderFn, appFn, apiFn };
 }
 
-// Errors > 0 alarm for an ops Lambda (render machine, DLQ handler, reconciler)
+// Errors > 0 alarm for an ops Lambda (reconciler)
 export function createOpsLambdaAlarm(
   stage: Stage,
   slug: string,

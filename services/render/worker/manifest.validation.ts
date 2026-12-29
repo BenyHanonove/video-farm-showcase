@@ -2,9 +2,9 @@
 import type { JsonValue } from "@vf/shared";
 
 // Domain key rules, motion names and overlay text sanitizer
-import { isSafeId, workKey } from "@vf/videos/domain/keys.domain";
-import { parseMotion, type Motion } from "@vf/videos/domain/motion.domain";
-import { sanitizeOverlayText } from "@vf/videos/worker/ffmpegArgs.helper";
+import { isSafeId, workKey } from "@vf/render/domain/keys.domain";
+import { parseMotion, type Motion } from "@vf/render/domain/motion.domain";
+import { sanitizeOverlayText } from "@vf/render/worker/ffmpegArgs.helper";
 
 export const MAX_SCENES = 120;
 export const MAX_MEDIA_BYTES = 25 * 1024 * 1024;

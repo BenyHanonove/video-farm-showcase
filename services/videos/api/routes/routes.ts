@@ -4,7 +4,6 @@ import type { RouteDefinition } from "@vf/runtime";
 // Individual production HTTP routes
 import { healthGetRoute } from "@vf/videos/api/routes/src/health.get";
 import { costsGetRoute } from "@vf/videos/api/routes/src/costs.get";
-import { renderFleetGetRoute } from "@vf/videos/api/routes/src/renderFleet.get";
 import { videoGetRoute } from "@vf/videos/api/routes/src/video.get";
 import { videoApprovePostRoute } from "@vf/videos/api/routes/src/videoApprove.post";
 import { videoArchivePostRoute } from "@vf/videos/api/routes/src/videoArchive.post";
@@ -28,7 +27,6 @@ export const productionRoutes: readonly RouteDefinition[] = [
   healthGetRoute,
   videosGetRoute,
   costsGetRoute,
-  renderFleetGetRoute,
   videoRetryPostRoute,
   videoApprovePostRoute,
   videoChangesPostRoute,

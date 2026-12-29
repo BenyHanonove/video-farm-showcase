@@ -94,39 +94,36 @@ describe("infra hardcoded region and coupling guards", () => {
     assert.deepEqual(offenders, [], `Found hardcoded eu-west-1 in: ${offenders.join(", ")}`);
   });
 
-  it("render.infrastructure.ts exports RenderResources and returns renderResources without dead ssmParams entries", () => {
+  it("render.infrastructure.ts owns the render fleet in services/render without dead ssmParams entries", () => {
     const src = readFileSync(
-      join(REPO_ROOT, "services/videos/infra/render.infrastructure.ts"),
+      join(REPO_ROOT, "services/render/infra/render.infrastructure.ts"),
       "utf8",
     );
-    assert.match(src, /export interface RenderResources/);
-    assert.match(src, /renderResources\b/);
-    for (const key of ["queueUrl", "queueArn", "dlqArn", "jobTableName", "stateMachineArn"]) {
-      assert.match(src, new RegExp(`\\b${key}\\b`), `renderResources missing ${key}`);
-    }
+    assert.match(src, /vf-\$\{stage\}-render-worker-role/);
+    assert.match(src, /\/vf\/\$\{stage\}\/render\/ami-id/);
+    assert.match(src, /videosRenderFnArn/);
     assert.equal(src.includes("ssmParams.slice("), false, "dead sliced ssmParams entries must be removed");
     assert.equal(src.includes("if (name === renderAmiParamName) continue;"), false, "dead render-ami-id loop skip must be removed");
   });
 
-  it("layers.infrastructure.ts consumes renderResources and uses Pulumi region output", () => {
+  it("videos layers.infrastructure.ts is decoupled from renderResources and uses Pulumi region output", () => {
     const src = readFileSync(
       join(REPO_ROOT, "services/videos/infra/layers.infrastructure.ts"),
       "utf8",
     );
     assert.match(src, /aws\.getRegionOutput\(/);
-    assert.match(src, /renderResources\.queueUrl/);
-    assert.match(src, /renderResources\.queueArn/);
-    assert.match(src, /renderResources\.jobTableName/);
-    assert.match(src, /renderResources\.stateMachineArn/);
+    assert.equal(src.includes("renderResources"), false, "videos layers must not depend on renderResources");
+    assert.equal(src.includes("RENDER_JOB_TABLE_NAME"), false, "videos layers must not reference RENDER_JOB_TABLE_NAME");
+    assert.equal(src.includes("RENDER_QUEUE_URL"), false, "videos layers must not reference RENDER_QUEUE_URL");
     assert.equal(src.includes("https://sqs."), false, "must not string-build SQS queue URL");
     assert.equal(src.includes("arn:aws:states:"), false, "must not string-build SFN ARN");
     assert.equal(src.includes("arn:aws:sqs:"), false, "must not string-build SQS ARN");
   });
 
-  it("services/videos/sst.config.ts wires renderResources from render fleet into videos layers", () => {
+  it("services/videos/sst.config.ts passes renderRequestArn to createBuildWorkflow", () => {
     const src = readFileSync(join(REPO_ROOT, "services/videos/sst.config.ts"), "utf8");
-    assert.match(src, /\brenderResources\b/);
-    assert.match(src, /createVideosLayers\([\s\S]*renderResources/);
+    assert.match(src, /\brenderRequestArn\b/);
+    assert.match(src, /createBuildWorkflow\([\s\S]*renderRequestArn/);
   });
 
   it("every aws.iam.Role in infra sets permissionsBoundary", () => {
@@ -206,7 +203,7 @@ describe("infra hardcoded region and coupling guards", () => {
       .map((svc) => join(servicesDir, svc, "sst.config.ts"))
       .filter((p) => existsSync(p))
       .sort();
-    assert.equal(sstFiles.length, 8, "expected eight services/*/sst.config.ts files");
+    assert.equal(sstFiles.length, 9, "expected nine services/*/sst.config.ts files");
 
     for (const file of sstFiles) {
       const rel = file.slice(REPO_ROOT.length + 1);
@@ -357,8 +354,8 @@ describe("videos S3 wiring", () => {
     assert.equal(src.includes("/pitches/*"), false);
   });
 
-  it("render role may read work/*", () => {
-    assert.ok(read("services/videos/infra/render.infrastructure.ts").includes("/work/*"));
+  it("render worker role has no access to videos work/* prefix", () => {
+    assert.equal(read("services/render/infra/workerPolicy.infrastructure.ts").includes("/work/*"), false);
   });
 });
 
@@ -410,10 +407,12 @@ describe("script approval switch and email", () => {
 });
 
 describe("ops Lambda alarms (H5 T12)", () => {
-  it("sst.config.ts defines an errors alarm for render machine, DLQ handler and reconciler", () => {
-    const text = readFileSync(join(REPO_ROOT, "services/videos/sst.config.ts"), "utf8");
-    for (const slug of ["render-machine", "render-dlq-handler", "build-reconciler"]) {
-      assert.match(text, new RegExp(`createOpsLambdaAlarm\\(stage, "${slug}"`), slug);
+  it("videos defines reconciler alarm and render defines alarms for machine, request and DLQ handler", () => {
+    const videosSst = readFileSync(join(REPO_ROOT, "services/videos/sst.config.ts"), "utf8");
+    assert.match(videosSst, /createOpsLambdaAlarm\(stage, "build-reconciler"/);
+    const renderSst = readFileSync(join(REPO_ROOT, "services/render/sst.config.ts"), "utf8");
+    for (const label of ["Machine", "Request", "DlqHandler"]) {
+      assert.match(renderSst, new RegExp(`\\["${label}"`), label);
     }
   });
 });
@@ -428,15 +427,17 @@ describe("videos shared API attachment", () => {
 
 describe("fleet IAM least-privilege guards (H6 T5)", () => {
   it("worker policy, render machine, and infra Lambda enforce strict scoping", () => {
-    const render = readFileSync(join(REPO_ROOT, "services/videos/infra/render.infrastructure.ts"), "utf8");
-    assert.match(render, /export function buildWorkerPolicy/);
-    assert.equal(render.includes('"dynamodb:PutItem"'), false);
-    assert.match(render, /videos\/\*\/\*\/render\/\*/);
-    assert.match(render, /s3:AbortMultipartUpload/);
-    assert.match(render, /Resource:\s*"\*"/);
+    const policy = readFileSync(join(REPO_ROOT, "services/render/infra/workerPolicy.infrastructure.ts"), "utf8");
+    assert.match(policy, /export function buildWorkerPolicy/);
+    assert.equal(policy.includes('"dynamodb:PutItem"'), false);
+    assert.equal(policy.includes("s3:PutObject"), false);
+    assert.match(policy, /lambda:InvokeFunction/);
+    assert.match(policy, /Resource:\s*"\*"/);
+
+    const render = readFileSync(join(REPO_ROOT, "services/render/infra/render.infrastructure.ts"), "utf8");
     assert.match(render, /"maxReceiveCount":\s*5|maxReceiveCount:\s*5/);
 
-    const sst = readFileSync(join(REPO_ROOT, "services/videos/sst.config.ts"), "utf8");
+    const sst = readFileSync(join(REPO_ROOT, "services/render/sst.config.ts"), "utf8");
     assert.match(sst, /ec2:ResourceTag\/vf:stage/);
     assert.match(sst, /aws:RequestTag\/vf:stage/);
     assert.match(sst, /ec2:InstanceType/);
@@ -448,7 +449,7 @@ describe("fleet IAM least-privilege guards (H6 T5)", () => {
 
 describe("render worker network, bootstrap and AMI recipe (H6 T6)", () => {
   it("configures egress-only SG, userData, encrypted gp3 volume, and IMDS hop limit 1", () => {
-    const render = readFileSync(join(REPO_ROOT, "services/videos/infra/render.infrastructure.ts"), "utf8");
+    const render = readFileSync(join(REPO_ROOT, "services/render/infra/render.infrastructure.ts"), "utf8");
     assert.match(render, /securityGroups/);
     assert.match(render, /userData/);
     assert.match(render, /httpPutResponseHopLimit:\s*1/);
@@ -479,10 +480,10 @@ describe("render worker network, bootstrap and AMI recipe (H6 T6)", () => {
 describe("single render machine wiring", () => {
   const read = (rel: string) => readFileSync(join(REPO_ROOT, rel), "utf8");
 
-  it("sst.config.ts has the render machine lambda and no scaler, reaper or spot", () => {
-    const sst = read("services/videos/sst.config.ts");
-    assert.match(sst, /createOpsLambdaAlarm\(stage, "render-machine"/);
+  it("sst.config.ts has the render machine and request lambdas and no scaler, reaper or spot", () => {
+    const sst = read("services/render/sst.config.ts");
     assert.match(sst, /handler: "infrastructure\/jobs\/renderMachine\.job\.handler"/);
+    assert.match(sst, /handler: "request\/request\.handler\.handler"/);
     assert.match(sst, /LAUNCH_TEMPLATE_VERSION: launchTemplate\.latestVersion/);
     assert.match(sst, /ec2:StartInstances/);
     assert.match(sst, /attachRenderMachineStoppedRule\(stage, renderMachineFn\)/);
@@ -492,7 +493,7 @@ describe("single render machine wiring", () => {
   });
 
   it("render.infrastructure.ts stops on shutdown, listens for stops and has no timer", () => {
-    const render = read("services/videos/infra/render.infrastructure.ts");
+    const render = read("services/render/infra/render.infrastructure.ts");
     assert.match(render, /instanceInitiatedShutdownBehavior: "stop"/);
     assert.match(render, /"EC2 Instance State-change Notification"/);
     assert.match(render, /state: \["stopped"\]/);
@@ -502,9 +503,9 @@ describe("single render machine wiring", () => {
     }
   });
 
-  it("the workflow role may invoke both lambdas", () => {
+  it("the workflow role may invoke videos api and render-request", () => {
     const workflow = read("services/videos/infra/workflow.infrastructure.ts");
-    assert.match(workflow, /Resource: \[apiArn, machineArn\]/);
+    assert.match(workflow, /Resource: \[apiArn, requestArn\]/);
   });
 });
 

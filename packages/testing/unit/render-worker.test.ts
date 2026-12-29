@@ -7,10 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Worker ffmpeg and audio helpers under test
-import { measureAudio } from "@vf/videos/worker/audioMix.helper";
-import { fetchMusic } from "@vf/videos/worker/music.helper";
-import { buildJoinArgs, buildLastFrameArgs, buildSegmentArgs } from "@vf/videos/worker/ffmpegArgs.helper";
-import { probeDurationSec, runFfmpeg } from "@vf/videos/worker/worker.handler";
+import { measureAudio } from "@vf/render/worker/audioMix.helper";
+import { fetchMusic } from "@vf/render/worker/music.helper";
+import { buildJoinArgs, buildLastFrameArgs, buildSegmentArgs } from "@vf/render/worker/ffmpegArgs.helper";
+import { probeDurationSec, runFfmpeg } from "@vf/render/worker/worker.handler";
 
 function hasFfmpeg(): boolean {
   try {

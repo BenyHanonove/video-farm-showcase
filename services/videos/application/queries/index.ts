@@ -3,7 +3,6 @@ import type { Invoker, LayerRegistry } from "@vf/shared";
 
 // Query handlers
 import { getCostsQuery } from "@vf/videos/application/queries/costs/costs.get";
-import { getFleetQuery } from "@vf/videos/application/queries/fleet/fleet.get";
 import { getVideoQuery } from "@vf/videos/application/queries/video/video.get";
 import { getVideoScriptQuery } from "@vf/videos/application/queries/video/video.script";
 import { listVideosQuery } from "@vf/videos/application/queries/video/videos.list";
@@ -19,6 +18,5 @@ export function productionQueries(invoker: Invoker): LayerRegistry {
     "videos.query.getChat": (payload, ctx) => getVideoChatQuery(invoker, payload as { id: string }, ctx),
     "videos.query.costs": (payload, ctx) =>
       getCostsQuery(invoker, (payload ?? {}) as { channelId?: string; from?: number; to?: number }, ctx),
-    "videos.query.fleet": (_payload, ctx) => getFleetQuery(invoker, ctx),
   };
 }

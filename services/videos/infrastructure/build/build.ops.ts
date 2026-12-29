@@ -1,6 +1,3 @@
-// Node built-in crypto for deterministic render job IDs
-import { createHash } from "node:crypto";
-
 // External AWS SDK clients
 import { GetCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
@@ -51,7 +48,7 @@ import {
   type RawScene,
   type VideoPackage,
 } from "@vf/videos/domain/video.domain";
-import { RenderJobTableSchema, VideoTableSchema } from "@vf/videos/domain/videos.contract";
+import { VideoTableSchema } from "@vf/videos/domain/videos.contract";
 import { executionArnOf, finalVideoKey, thumbKey as thumbObjectKey, workKey, type WorkFile } from "@vf/videos/domain/keys.domain";
 import { chapterPlan, chapterStamps, cutText, MAX_VIDEO_MINUTES, sameWords } from "@vf/videos/domain/narration.domain";
 import { PAUSE_SEC } from "@vf/videos/domain/sound.domain";
@@ -80,7 +77,6 @@ export interface BuildDeps {
   assetsBucket: string;
   busName: string;
   stateMachineArn: string;
-  renderJobTable?: string;
   providersFactory?: typeof createProviders;
 }
 
@@ -1096,7 +1092,6 @@ export async function buildCheckArtifacts(
 
 // Assumed OpenRouter speech MP3 bitrate used to estimate clip duration from object size (verified in H6)
 export const MP3_BITRATE_BPS = 128_000;
-const RENDER_JOB_TTL_SECONDS = 24 * 60 * 60;
 
 // Narration length estimated from the MP3 object size; the fallback when the object is absent or empty
 async function narrationDurationSec(deps: Pick<BuildDeps, "s3" | "assetsBucket">, audioKey: string, fallback: number): Promise<number> {
@@ -1157,39 +1152,6 @@ export async function buildSaveManifest(
   );
   if (!updRes.ok) return updRes;
   return ok({ manifestKey: key });
-}
-
-// Step 8a: idempotently create queued RenderJob item before Step Functions dispatches SQS waitForTaskToken message
-export async function buildEnqueueRender(
-  deps: Pick<BuildDeps, "doc" | "renderJobTable">,
-  input: { channelId: string; videoId: string; attempt?: number },
-): Promise<LayerResponse<{ jobId: string; manifestKey: string }>> {
-  if (!deps.renderJobTable) {
-    return err("Upstream", "RENDER_JOB_TABLE_NAME is not configured");
-  }
-  const attempt = input.attempt ?? 1;
-  const jobId = createHash("sha256").update(`${input.videoId}:${attempt}`).digest("hex").slice(0, 26).toUpperCase();
-  const manifestKey = workKey(input.channelId, input.videoId, "manifest.json");
-  const outputKey = finalVideoKey(input.channelId, input.videoId);
-  const nowMs = Date.now();
-  const renderJobWrite = new DynamoWriteModel(deps.doc, deps.renderJobTable, RenderJobTableSchema);
-  const putRes = await renderJobWrite.put(
-    {
-      id: jobId,
-      videoId: input.videoId,
-      channelId: input.channelId,
-      status: "queued",
-      attempts: 0,
-      manifestKey,
-      outputKey,
-      attempt,
-      enqueuedAt: nowMs,
-      expiresAt: Math.floor(nowMs / 1000) + RENDER_JOB_TTL_SECONDS,
-    },
-    { conditionExpression: "attribute_not_exists(id)" },
-  );
-  if (!putRes.ok && putRes.error.type !== "Conflict") return putRes;
-  return ok({ jobId, manifestKey });
 }
 
 // Smallest plausible rendered mp4 and the body marker of the retired stub renderer

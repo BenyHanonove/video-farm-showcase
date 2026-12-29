@@ -16,8 +16,8 @@ import { buildFinalize } from "@vf/videos/infrastructure/build/build.ops";
 import { buildPlanScenesDraft } from "@vf/videos/infrastructure/build/scenes.ops";
 import { buildScript } from "@vf/videos/infrastructure/build/script.ops";
 import { DEFAULT_LAMBDA_TIMEOUT_SECONDS } from "@vf/videos/infra/workflow.infrastructure";
-import { buildSegmentArgs } from "@vf/videos/worker/ffmpegArgs.helper";
-import { imageFileName } from "@vf/videos/worker/manifest.validation";
+import { buildSegmentArgs } from "@vf/render/worker/ffmpegArgs.helper";
+import { imageFileName } from "@vf/render/worker/manifest.validation";
 
 // Build-step fakes
 import { CHANNEL, VIDEO, makeBuildWorld } from "@vf/testing/unit/support/buildWorld.helper";
@@ -60,8 +60,15 @@ describe("API waits for background work", () => {
   it("keeps every wait longer than the Lambda below it", () => {
     for (const svc of ["channels", "pitches", "videos"]) {
       const src = readFileSync(`services/${svc}/infra/layers.infrastructure.ts`, "utf8");
-      const seconds = [...src.matchAll(/timeout: "(\d+) seconds"/g)].map((m) => Number(m[1]));
-      const [, infra, app, api] = seconds as [number, number, number, number];
+      const timeoutOf = (label: string): number => {
+        const re = new RegExp(`new sst\\.aws\\.Function\\("[^"]*${label}"[\\s\\S]*?timeout: "(\\d+) seconds"`);
+        const match = re.exec(src);
+        assert.ok(match, `${svc} ${label} timeout`);
+        return Number(match[1]);
+      };
+      const infra = timeoutOf("Infrastructure");
+      const app = timeoutOf("Application");
+      const api = timeoutOf("Api");
       // infrastructure holds two full text calls (one re-ask)
       assert.ok(infra > 2 * 240, `${svc} infra`);
       assert.ok(DEFAULT_ATTEMPT_TIMEOUT_MS > infra * 1000, `${svc} application wait`);

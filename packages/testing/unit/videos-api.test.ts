@@ -10,10 +10,10 @@ import { EnvKey, err, ok, type Invoker, type JsonValue, type LayerResponse } fro
 
 // DTO contracts under test
 import {
-  RenderJobTableSchema,
   VideoDtoSchema,
   VideoTableSchema,
 } from "@vf/videos/domain/videos.contract";
+import { RenderJobTableSchema } from "@vf/render/domain/render.contract";
 
 // Load API composition root with explicit STAGE (fail-closed cold start)
 const prevStage = process.env[EnvKey.Stage];

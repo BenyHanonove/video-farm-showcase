@@ -317,6 +317,29 @@ export function createAlarms(stage: Stage) { return stage; }`,
       [],
     );
   });
+
+  it("rejects videos infrastructure Lambda invoking render-request (state machine only)", () => {
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        "services/videos/infra/layers.infrastructure.ts",
+        `import * as aws from "@pulumi/aws";
+import { buildLambdaFunctionArn, type Stage } from "@vf/shared";
+import { serviceFunctionName } from "@vf/runtime";
+export function make(stage: Stage, accountId: string) {
+  const region = aws.getRegionOutput().region;
+  const renderRequestArn = region.apply((r) => buildLambdaFunctionArn(r, accountId, serviceFunctionName(stage, "render", "request")));
+  return new sst.aws.Function("VideosInfrastructure", {
+    handler: "infrastructure/index.handler",
+    permissions: [{ actions: ["lambda:InvokeFunction"], resources: [renderRequestArn] }],
+  });
+}`,
+      );
+      const violations = checkIacIam(dir);
+      assert.equal(violations.length, 1);
+      assert.match(violations[0]!, /VideosInfrastructure/);
+    });
+  });
 });
 
 describe("layer-check CQRS rules", () => {

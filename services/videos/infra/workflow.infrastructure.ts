@@ -118,8 +118,7 @@ export interface StateMachineDefinition {
 
 export interface StepArns {
   apiArn: string;
-  renderMachineArn: string;
-  renderQueueUrl: string;
+  renderRequestArn: string;
   // Topic of the "script ready" email
   alertsTopicArn?: string;
   stage: Stage;
@@ -165,7 +164,7 @@ export const SNS_RETRY: RetryRule = {
 
 // Pure builder for the Step Functions ASL definition (unit-testable without Pulumi)
 export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinition {
-  const { apiArn, renderMachineArn, renderQueueUrl, stage } = arns;
+  const { apiArn, renderRequestArn, stage } = arns;
   const taskTimeoutSeconds = (arns.lambdaTimeoutSeconds ?? DEFAULT_LAMBDA_TIMEOUT_SECONDS) + 30;
   const workflowTimeoutSeconds = arns.workflowTimeoutSeconds ?? WORKFLOW_TIMEOUT_SECONDS;
 
@@ -220,7 +219,7 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
           resumeChoice("assets", "ListScenes"),
           resumeChoice("finalize", "Finalize"),
           resumeChoice("manifest", "BuildManifest"),
-          resumeChoice("render", "PrepareRender"),
+          resumeChoice("render", "Render"),
         ],
         Default: "LoadContext",
       },
@@ -319,46 +318,39 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
         Next: "Finalize",
       },
       Finalize: makeTask("Finalize", "finalize", "videos.step.finalize", "BuildManifest"),
-      BuildManifest: makeTask("BuildManifest", "manifest", "videos.step.buildManifest", "PrepareRender"),
-      PrepareRender: {
-        ...makeTask("PrepareRender", "render", "videos.step.enqueueRender", "StartMachine"),
-        ResultSelector: {
-          "jobId.$": "$.data.jobId",
-          "manifestKey.$": "$.data.manifestKey",
-        },
-        ResultPath: "$.render",
-      },
-      StartMachine: {
+      BuildManifest: makeTask("BuildManifest", "manifest", "videos.step.buildManifest", "Render"),
+      Render: {
         Type: "Task",
-        Resource: renderMachineArn,
-        TimeoutSeconds: 90,
-        Parameters: { source: "workflow" },
+        Resource: "arn:aws:states:::lambda:invoke.waitForTaskToken",
+        TimeoutSeconds: RENDER_TIMEOUT_SECONDS,
+        Parameters: {
+          FunctionName: renderRequestArn,
+          Payload: {
+            op: "render.request",
+            payload: {
+              "jobId.$": "$.videoId",
+              "videoId.$": "$.videoId",
+              "channelId.$": "$.channelId",
+              "ownerId.$": "$.ownerId",
+              "attempt.$": "$.attempt",
+              "manifestKey.$": "States.Format('work/{}/{}/manifest.json', $.channelId, $.videoId)",
+              "taskToken.$": "$$.Task.Token",
+            },
+            ctx: {
+              "requestId.$": "$$.Execution.Name",
+              "ownerId.$": "$.ownerId",
+              stage,
+            },
+          },
+        },
         ResultPath: null,
         Retry: [
           // A missing image or the kill switch will not fix itself
           { ErrorEquals: ["ConfigError"], IntervalSeconds: 1, MaxAttempts: 0, BackoffRate: 1, JitterStrategy: "FULL" },
           LAMBDA_RETRY,
-          // Anything else, such as a machine that is still stopping, is worth another try
+          // A machine that is still stopping is worth another try
           { ErrorEquals: ["States.ALL"], IntervalSeconds: 60, MaxAttempts: 5, BackoffRate: 2, JitterStrategy: "FULL" },
         ],
-        Catch: [{ ErrorEquals: ["States.ALL"], ResultPath: "$.error", Next: failedFor("StartMachine", "render") }],
-        Next: "Render",
-      },
-      Render: {
-        Type: "Task",
-        Resource: "arn:aws:states:::sqs:sendMessage.waitForTaskToken",
-        TimeoutSeconds: RENDER_TIMEOUT_SECONDS,
-        Parameters: {
-          QueueUrl: renderQueueUrl,
-          MessageBody: {
-            "taskToken.$": "$$.Task.Token",
-            "jobId.$": "$.render.jobId",
-            "videoId.$": "$.videoId",
-            "manifestKey.$": "$.render.manifestKey",
-          },
-        },
-        ResultPath: null,
-        Retry: [SQS_RETRY],
         Catch: [
           {
             ErrorEquals: ["States.ALL"],
@@ -471,13 +463,12 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
 // Structural reference for the SST Function ARN (Output<string>) so this module type-checks outside SST globals
 type FunctionArn = aws.sfn.StateMachine["arn"];
 
-// Provision Step Functions build-video state machine (steps 1-7 + prepareRender + SQS waitForTaskToken Render + markReady + archive + markFailed)
+// Provision Step Functions build-video state machine (steps 1-7 + lambda waitForTaskToken Render + markReady + archive + markFailed)
 export function createBuildWorkflow(
   stage: Stage,
   apiFn: { arn: FunctionArn },
-  renderMachineFn: { arn: FunctionArn },
+  renderRequestArn: FunctionArn | string,
   reconcilerFn?: { arn: FunctionArn },
-  renderQueue?: { url: FunctionArn; arn: FunctionArn },
   alertsTopicArn?: FunctionArn | string,
 ) {
   const caller = aws.getCallerIdentityOutput({});
@@ -498,20 +489,21 @@ export function createBuildWorkflow(
     }),
   });
 
-  const lambdaArns = apiFn.arn.apply((apiArn) =>
-    renderMachineFn.arn.apply((machineArn) => ({ apiArn, machineArn })),
-  );
+  const lambdaArns = all([apiFn.arn, renderRequestArn]).apply(([apiArn, requestArn]) => ({
+    apiArn,
+    requestArn,
+  }));
 
   const invokePolicy = new aws.iam.RolePolicy("BuildWorkflowInvokeApi", {
     role: role.id,
-    policy: lambdaArns.apply(({ apiArn, machineArn }) =>
+    policy: lambdaArns.apply(({ apiArn, requestArn }) =>
       JSON.stringify({
         Version: "2012-10-17",
         Statement: [
           {
             Effect: "Allow",
             Action: ["lambda:InvokeFunction"],
-            Resource: [apiArn, machineArn],
+            Resource: [apiArn, requestArn],
           },
         ],
       }),
@@ -546,24 +538,6 @@ export function createBuildWorkflow(
     }),
   });
 
-  const sqsPolicy = renderQueue
-    ? new aws.iam.RolePolicy("BuildWorkflowSendRenderQueue", {
-        role: role.id,
-        policy: renderQueue.arn.apply((arn) =>
-          JSON.stringify({
-            Version: "2012-10-17",
-            Statement: [
-              {
-                Effect: "Allow",
-                Action: ["sqs:SendMessage"],
-                Resource: arn,
-              },
-            ],
-          }),
-        ),
-      })
-    : undefined;
-
   // Lets the workflow send the "script ready" email
   const notifyPolicy = alertsTopicArn
     ? new aws.iam.RolePolicy("BuildWorkflowNotify", {
@@ -577,21 +551,18 @@ export function createBuildWorkflow(
       })
     : undefined;
 
-  const build = (arns: { apiArn: string; machineArn: string }, renderQueueUrl: string, topicArn: string) =>
+  const build = (arns: { apiArn: string; requestArn: string }, topicArn: string) =>
     JSON.stringify(
       buildStateMachineDefinition({
         apiArn: arns.apiArn,
-        renderMachineArn: arns.machineArn,
-        renderQueueUrl,
+        renderRequestArn: arns.requestArn,
         alertsTopicArn: topicArn,
         stage,
       }),
     );
-  const definition = all([lambdaArns, renderQueue?.url ?? "", alertsTopicArn ?? ""]).apply(([arns, url, topicArn]) =>
-    build(arns, url, topicArn),
-  );
+  const definition = all([lambdaArns, alertsTopicArn ?? ""]).apply(([arns, topicArn]) => build(arns, topicArn));
 
-  const dependsOn = [invokePolicy, loggingPolicy, ...(sqsPolicy ? [sqsPolicy] : []), ...(notifyPolicy ? [notifyPolicy] : [])];
+  const dependsOn = [invokePolicy, loggingPolicy, ...(notifyPolicy ? [notifyPolicy] : [])];
 
   const stateMachine = new aws.sfn.StateMachine("BuildVideoStateMachine", {
     name: stage === "live" ? "vf-build-video" : "vf-dev-build-video",

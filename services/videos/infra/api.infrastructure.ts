@@ -25,7 +25,6 @@ const PROTECTED_ROUTES = [
   "POST /videos/{id}/chat/{messageId}/apply",
   "POST /videos/{id}/chat/{messageId}/undo",
   "GET /costs",
-  "GET /render/fleet",
 ] as const;
 
 const PUBLIC_ROUTES = ["GET /videos/health"] as const;

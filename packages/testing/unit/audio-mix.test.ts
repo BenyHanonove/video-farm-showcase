@@ -3,9 +3,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Audio mix helpers under test
-import { buildMeasureArgs, measureAudio, parseLoudness } from "@vf/videos/worker/audioMix.helper";
-import { pickMusicKey } from "@vf/videos/worker/music.helper";
-import { buildJoinArgs } from "@vf/videos/worker/ffmpegArgs.helper";
+import { buildMeasureArgs, measureAudio, parseLoudness } from "@vf/render/worker/audioMix.helper";
+import { pickMusicKey } from "@vf/render/worker/music.helper";
+import { buildJoinArgs } from "@vf/render/worker/ffmpegArgs.helper";
 
 const LOUDNESS = { inputI: -23.5, inputTp: -6.2, inputLra: 3.1, inputThresh: -33.7, targetOffset: 0.2 };
 

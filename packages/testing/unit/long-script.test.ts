@@ -527,7 +527,7 @@ describe("script step loop", () => {
   });
 
   it("the workflow repeats Script while it is pending", () => {
-    const def = buildStateMachineDefinition({ apiArn: "a", renderMachineArn: "m", renderQueueUrl: "q", stage: "dev" });
+    const def = buildStateMachineDefinition({ apiArn: "a", renderRequestArn: "r", stage: "dev" });
     const state = def.States.Script;
     assert.ok(state?.Type === "Task");
     assert.equal(state.Next, "ScriptMore");
@@ -705,7 +705,7 @@ describe("pictures per chapter", () => {
   });
 
   it("the workflow repeats PlanScenes while it is pending", () => {
-    const def = buildStateMachineDefinition({ apiArn: "a", renderMachineArn: "m", renderQueueUrl: "q", stage: "dev" });
+    const def = buildStateMachineDefinition({ apiArn: "a", renderRequestArn: "r", stage: "dev" });
     const state = def.States.PlanScenes;
     assert.ok(state?.Type === "Task");
     assert.equal(state.Next, "ScenesMore");

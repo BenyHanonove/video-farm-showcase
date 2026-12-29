@@ -27,7 +27,7 @@ import {
 import { sceneAssetKey } from "@vf/videos/infrastructure/build/assetKeys.helper";
 import { mp3DurationSec } from "@vf/videos/infrastructure/build/mp3.helper";
 import { buildManifest } from "@vf/videos/domain/video.domain";
-import { validateManifest } from "@vf/videos/worker/manifest.validation";
+import { validateManifest } from "@vf/render/worker/manifest.validation";
 import { createQueuedVideo } from "@vf/videos/infrastructure/video/write.repository";
 import { CHANNEL, VIDEO, makeBuildWorld } from "@vf/testing/unit/support/buildWorld.helper";
 

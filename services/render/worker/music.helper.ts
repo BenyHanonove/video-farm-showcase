@@ -7,7 +7,7 @@ import { GetObjectCommand, ListObjectsV2Command, type S3Client } from "@aws-sdk/
 
 // Shared logger and the MP3 check
 import { logger } from "@vf/shared";
-import { MAX_MEDIA_BYTES, sniffAudio } from "@vf/videos/worker/manifest.validation";
+import { MAX_MEDIA_BYTES, sniffAudio } from "@vf/render/worker/manifest.validation";
 
 const MUSIC_PREFIX = "music/";
 const MUSIC_KEY_RE = /^music\/[^/]+\.mp3$/i;

@@ -11,7 +11,6 @@ import { GetParameterCommand } from "@aws-sdk/client-ssm";
 // Videos infrastructure under test
 import {
   assertWithinCap,
-  buildEnqueueRender,
   buildListScenes,
   buildLoadManifestInputs,
   buildSceneAssets,
@@ -510,39 +509,5 @@ describe("production minors: manifest duration and stable render jobs (H5 T14)",
     if (!res.ok) return;
     assert.equal(res.data.scenes[0]?.durationSec, 10);
     assert.equal(res.data.scenes[1]?.durationSec, 8);
-  });
-
-  it("buildEnqueueRender uses a deterministic id, attribute_not_exists, tolerates Conflict, and sets expiresAt", async () => {
-    const puts: Array<{ item: JsonObject; condition?: string }> = [];
-    let call = 0;
-    const fakeDoc = {
-      async send(cmd: { input?: { Item?: JsonObject; ConditionExpression?: string } }) {
-        call += 1;
-        puts.push({ item: cmd.input?.Item ?? {}, condition: cmd.input?.ConditionExpression });
-        if (call === 2) {
-          const e = new Error("exists");
-          e.name = "ConditionalCheckFailedException";
-          throw e;
-        }
-        return {};
-      },
-    };
-    const first = await buildEnqueueRender(
-      { doc: fakeDoc as never, renderJobTable: "VF-Dev-RenderJob" },
-      { channelId: "ch-1", videoId: "vid-1", attempt: 2 },
-    );
-    const second = await buildEnqueueRender(
-      { doc: fakeDoc as never, renderJobTable: "VF-Dev-RenderJob" },
-      { channelId: "ch-1", videoId: "vid-1", attempt: 2 },
-    );
-    assert.equal(first.ok, true);
-    assert.equal(second.ok, true);
-    if (!first.ok || !second.ok) return;
-    assert.equal(first.data.jobId, second.data.jobId);
-    assert.equal(first.data.jobId.length, 26);
-    assert.equal(puts[0]?.condition, "attribute_not_exists(id)");
-    assert.equal(puts[1]?.condition, "attribute_not_exists(id)");
-    assert.equal(typeof puts[0]?.item.expiresAt, "number");
-    assert.ok(Number(puts[0]?.item.expiresAt) > Math.floor(Date.now() / 1000));
   });
 });

@@ -19,7 +19,7 @@ import {
   type AllowedInstanceType,
   type MachineAction,
   type RenderMachine,
-} from "@vf/videos/infrastructure/fleet/fleet.ops";
+} from "@vf/render/infrastructure/fleet/fleet.ops";
 
 // Restarts allowed per window before a crash-looping machine is left stopped
 export const RESTART_LIMIT = 4;
@@ -184,6 +184,50 @@ async function readOptionalParam(ssm: SSMClient, name: string): Promise<string |
   }
 }
 
+// Build RenderMachineDeps from AWS clients and stage configuration (shared with render.request)
+export function loadRenderMachineDeps(input: {
+  stage: Stage;
+  queueUrl: string;
+  launchTemplateId: string;
+  launchTemplateVersion: string;
+  ec2?: EC2Client;
+  sqs?: SQSClient;
+  ssm?: SSMClient;
+}): RenderMachineDeps {
+  const ec2 = input.ec2 ?? new EC2Client({});
+  const sqs = input.sqs ?? new SQSClient({});
+  const ssm = input.ssm ?? new SSMClient({});
+  return {
+    listMachines: () => findRenderMachines(ec2, { stage: input.stage }),
+    getQueueCounts: () => getRenderQueueCounts(sqs, input.queueUrl),
+    getSettings: async () => {
+      const [amiId, maxInstances, rawInstanceType] = await Promise.all([
+        readOptionalParam(ssm, `/vf/${input.stage}/render/ami-id`),
+        readOptionalParam(ssm, `/vf/${input.stage}/render/max-instances`),
+        readOptionalParam(ssm, `/vf/${input.stage}/render/instance-type`),
+      ]);
+      const instanceType = validateInstanceType(rawInstanceType);
+      return {
+        amiId: amiId ?? "unconfigured",
+        maxInstances: parseNonNegativeInt(maxInstances, 1),
+        ...(instanceType ? { instanceType } : {}),
+      };
+    },
+    launchTemplateVersion: input.launchTemplateVersion,
+    create: (req) =>
+      createRenderMachine(ec2, {
+        ...req,
+        launchTemplateId: input.launchTemplateId,
+        launchTemplateVersion: input.launchTemplateVersion,
+        stage: input.stage,
+        nowMs: Date.now(),
+      }),
+    start: (instanceId) => startRenderMachine(ec2, instanceId),
+    terminate: (instanceId) => terminateRenderMachine(ec2, instanceId),
+    setTag: (instanceId, key, value) => tagRenderMachine(ec2, instanceId, key, value),
+  };
+}
+
 let cachedDeps: RenderMachineDeps | undefined;
 
 function getDefaultDeps(): RenderMachineDeps {
@@ -195,39 +239,12 @@ function getDefaultDeps(): RenderMachineDeps {
     [EnvKey.Stage]: { required: true },
   });
   const stage: Stage = requireStage(config[EnvKey.Stage]);
-  const ec2 = new EC2Client({});
-  const sqs = new SQSClient({});
-  const ssm = new SSMClient({});
-
-  cachedDeps = {
-    listMachines: () => findRenderMachines(ec2, { stage }),
-    getQueueCounts: () => getRenderQueueCounts(sqs, config[EnvKey.RenderQueueUrl]),
-    getSettings: async () => {
-      const [amiId, maxInstances, rawInstanceType] = await Promise.all([
-        readOptionalParam(ssm, `/vf/${stage}/production/render-ami-id`),
-        readOptionalParam(ssm, `/vf/${stage}/render/max-instances`),
-        readOptionalParam(ssm, `/vf/${stage}/render/instance-type`),
-      ]);
-      const instanceType = validateInstanceType(rawInstanceType);
-      return {
-        amiId: amiId ?? "unconfigured",
-        maxInstances: parseNonNegativeInt(maxInstances, 1),
-        ...(instanceType ? { instanceType } : {}),
-      };
-    },
+  cachedDeps = loadRenderMachineDeps({
+    stage,
+    queueUrl: config[EnvKey.RenderQueueUrl],
+    launchTemplateId: config[EnvKey.LaunchTemplateId],
     launchTemplateVersion: config[EnvKey.LaunchTemplateVersion],
-    create: (input) =>
-      createRenderMachine(ec2, {
-        ...input,
-        launchTemplateId: config[EnvKey.LaunchTemplateId],
-        launchTemplateVersion: config[EnvKey.LaunchTemplateVersion],
-        stage,
-        nowMs: Date.now(),
-      }),
-    start: (instanceId) => startRenderMachine(ec2, instanceId),
-    terminate: (instanceId) => terminateRenderMachine(ec2, instanceId),
-    setTag: (instanceId, key, value) => tagRenderMachine(ec2, instanceId, key, value),
-  };
+  });
   return cachedDeps;
 }
 

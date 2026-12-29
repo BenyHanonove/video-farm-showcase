@@ -8,7 +8,6 @@ import type { BuildInput } from "@vf/videos/application/types/videos.types";
 import { stepArchive } from "@vf/videos/application/steps/archive.step";
 import { stepAwaitScript } from "@vf/videos/application/steps/awaitScript.step";
 import { stepBuildManifest } from "@vf/videos/application/steps/buildManifest.step";
-import { stepEnqueueRender } from "@vf/videos/application/steps/enqueueRender.step";
 import { stepFinalize } from "@vf/videos/application/steps/finalize.step";
 import { stepListScenes } from "@vf/videos/application/steps/listScenes.step";
 import { stepLoadContext } from "@vf/videos/application/steps/loadContext.step";
@@ -32,7 +31,6 @@ export function productionSteps(invoker: Invoker): LayerRegistry {
       stepSceneAssets(invoker, payload as BuildInput & { no: number }, ctx),
     "videos.step.finalize": (payload, ctx) => stepFinalize(invoker, payload as BuildInput, ctx),
     "videos.step.buildManifest": (payload, ctx) => stepBuildManifest(invoker, payload as BuildInput, ctx),
-    "videos.step.enqueueRender": (payload, ctx) => stepEnqueueRender(invoker, payload as BuildInput, ctx),
     "videos.step.markReady": (payload, ctx) => stepMarkReady(invoker, payload as BuildInput, ctx),
     "videos.step.archive": (payload, ctx) => stepArchive(invoker, payload as BuildInput, ctx),
     "videos.step.markFailed": (payload, ctx) =>

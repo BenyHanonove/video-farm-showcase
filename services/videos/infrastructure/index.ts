@@ -5,7 +5,6 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { LambdaClient } from "@aws-sdk/client-lambda";
 import { S3Client } from "@aws-sdk/client-s3";
 import { SFNClient } from "@aws-sdk/client-sfn";
-import { SQSClient } from "@aws-sdk/client-sqs";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and JSON types
@@ -47,7 +46,6 @@ import {
   assertWithinCap,
   buildCheckArtifacts,
   verifyPitchApproved,
-  buildEnqueueRender,
   buildFinalize,
   buildLoadContext,
   buildListScenes,
@@ -77,12 +75,7 @@ import {
   startChatTurn,
   type TurnKey,
 } from "@vf/videos/infrastructure/videoChat/write.repository";
-import { getFleetStatus } from "@vf/videos/infrastructure/fleet/fleet.ops";
 import { archiveVideo, type DriveDeps } from "@vf/videos/infrastructure/drive/drive.ops";
-
-const sqs = new SQSClient({});
-const renderJobTable = process.env[EnvKey.RenderJobTableName] ?? "";
-const renderQueueUrl = process.env[EnvKey.RenderQueueUrl] ?? "";
 
 const videoChatTable = process.env[EnvKey.VideoChatTableName] ?? "";
 
@@ -104,7 +97,6 @@ const deps: Omit<BuildDeps, "ownerId"> = {
   assetsBucket: process.env[EnvKey.AssetsBucket] ?? "",
   busName: process.env[EnvKey.EventBusName] ?? "",
   stateMachineArn: process.env[EnvKey.BuildStateMachineArn] ?? "",
-  renderJobTable,
 };
 
 const driveDeps: DriveDeps = {
@@ -177,8 +169,6 @@ export const handler = createLayerHandler({
   "build.loadManifestInputs": (payload, ctx) => buildLoadManifestInputs(depsFor(ctx), payload as { channelId: string; videoId: string }),
   "build.saveManifest": (payload, ctx) =>
     buildSaveManifest(depsFor(ctx), payload as { channelId: string; videoId: string; manifest: { totalDurationSec: number } }),
-  "build.enqueueRender": (payload) =>
-    buildEnqueueRender(deps, payload as { channelId: string; videoId: string; attempt?: number }),
   "pitchRead.verifyApproved": (payload, ctx) =>
     verifyPitchApproved(depsFor(ctx), payload as { channelId: string; pitchId: string }, ctx),
   "build.checkArtifacts": (payload) =>
@@ -195,7 +185,6 @@ export const handler = createLayerHandler({
     const p = payload as { detailType: string; detail: JsonValue };
     return publishProductionEvent(deps.events, deps.busName, p.detailType, p.detail);
   },
-  "fleet.status": () => getFleetStatus(deps.doc, sqs, renderJobTable, renderQueueUrl),
   "videoRepo.approve": (payload, ctx) =>
     approveVideo(deps.doc, deps.doc, deps.videoTable, payload as { id: string; timestamp: number }, ctx),
   "videoRepo.addComment": (payload, ctx) =>

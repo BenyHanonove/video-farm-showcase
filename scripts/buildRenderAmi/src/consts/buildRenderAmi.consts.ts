@@ -7,6 +7,6 @@ export function buildRenderAmiGuide(stage: "dev" | "live"): string[] {
     "2. Wait until the instance stops by itself. If it keeps running, setup failed: check the system log, then terminate it.",
     "3. Actions -> Image and templates -> Create image, name vf-render-1. When available, terminate the instance.",
     "4. Store the image id:",
-    `   aws ssm put-parameter --region eu-west-1 --name /vf/${stage}/production/render-ami-id --type String --overwrite --value ami-XXXXXXXXXXXXXXXXX`,
+    `   aws ssm put-parameter --region eu-west-1 --name /vf/${stage}/render/ami-id --type String --overwrite --value ami-XXXXXXXXXXXXXXXXX`,
   ];
 }

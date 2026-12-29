@@ -12,8 +12,8 @@ import {
   sniffAudio,
   sniffImage,
   validateManifest,
-} from "@vf/videos/worker/manifest.validation";
-import { parseRenderMessage } from "@vf/videos/worker/workerLoop.worker";
+} from "@vf/render/worker/manifest.validation";
+import { parseRenderMessage } from "@vf/render/worker/workerLoop.worker";
 
 const VALID_CH = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const VALID_VID = "01ARZ3NDEKTSV4RRFFQ69G5FB0";

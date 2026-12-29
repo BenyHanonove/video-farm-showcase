@@ -1,6 +1,6 @@
 /// <reference path="./.sst/platform/config.d.ts" />
 
-// Videos microservice SST app (build workflow and single render machine until render is carved out)
+// Videos microservice SST app (build workflow; rendering lives in services/render)
 export default $config({
   app(input) {
     return {
@@ -25,12 +25,12 @@ export default $config({
     const isLive = stage === "live";
 
     const aws = await import("@pulumi/aws");
-    const { buildStateMachineArn } = await import("@vf/shared");
+    const { buildLambdaFunctionArn, buildStateMachineArn } = await import("@vf/shared");
+    const { serviceFunctionName } = await import("@vf/runtime");
     const { createServiceAssetsBucket } = await import("@vf/runtime/infra/index");
     const { createVideosTables } = await import("@vf/videos/infra/tables.infrastructure");
     const { createOpsLambdaAlarm, createVideosLayers } = await import("@vf/videos/infra/layers.infrastructure");
     const { createBuildWorkflow } = await import("@vf/videos/infra/workflow.infrastructure");
-    const { attachRenderMachineStoppedRule, createRenderFleetInfrastructure } = await import("@vf/videos/infra/render.infrastructure");
     const { createVideosApi } = await import("@vf/videos/infra/api.infrastructure");
 
     const accountId = (await aws.getCallerIdentity({})).accountId;
@@ -80,15 +80,12 @@ export default $config({
       accountId,
       isLive ? "vf-build-video" : "vf-dev-build-video",
     );
-    const { dlqHandler, renderJobTable, renderQueue, workerRole, launchTemplate, renderResources } =
-      createRenderFleetInfrastructure(
-        stage,
-        isLive,
-        assetsBucket,
-        stateMachineArn,
-        alertsTopicArn,
-        videoTable.arn,
-      );
+    const renderRequestArn = buildLambdaFunctionArn(
+      region,
+      accountId,
+      serviceFunctionName(stage, "render", "request"),
+    );
+
     const { apiFn } = createVideosLayers(
       stage,
       accountId,
@@ -98,10 +95,11 @@ export default $config({
         assetsBucket,
         eventBusName,
         eventBusArn,
+        stateMachineArn,
       },
-      renderResources,
       alertsTopicArn,
     );
+
     const reconcilerFn = new sst.aws.Function("BuildReconciler", {
       handler: "infrastructure/jobs/reconciler.job.handler",
       timeout: "60 seconds",
@@ -126,118 +124,12 @@ export default $config({
       ],
     });
     createOpsLambdaAlarm(stage, "build-reconciler", "BuildReconciler", reconcilerFn, alertsTopicArn);
-    createOpsLambdaAlarm(stage, "render-dlq-handler", "RenderDlqHandler", dlqHandler, alertsTopicArn);
-    // Creates, starts and replaces the one render machine
-    const renderMachineFn = new sst.aws.Function("RenderMachine", {
-      handler: "infrastructure/jobs/renderMachine.job.handler",
-      timeout: "60 seconds",
-      memory: "256 MB",
-      environment: {
-        RENDER_QUEUE_URL: renderQueue.url,
-        LAUNCH_TEMPLATE_ID: launchTemplate.id,
-        LAUNCH_TEMPLATE_VERSION: launchTemplate.latestVersion.apply(String),
-        STAGE: stage,
-      },
-      permissions: [
-        {
-          actions: ["sqs:GetQueueAttributes"],
-          resources: [renderQueue.arn],
-        },
-        {
-          actions: ["ec2:DescribeInstances"],
-          resources: ["*"],
-        },
-        {
-          actions: ["ec2:RunInstances"],
-          resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
-          conditions: [
-            {
-              test: "StringEquals",
-              variable: "ec2:InstanceType",
-              values: ["c7g.xlarge", "c7g.2xlarge"],
-            },
-            {
-              test: "StringEquals",
-              variable: "aws:RequestTag/vf:stage",
-              values: [stage],
-            },
-            {
-              test: "StringEquals",
-              variable: "aws:RequestTag/vf:role",
-              values: ["render-worker"],
-            },
-          ],
-        },
-        {
-          actions: ["ec2:RunInstances"],
-          resources: [
-            launchTemplate.arn,
-            `arn:aws:ec2:${region}:${accountId}:subnet/*`,
-            `arn:aws:ec2:${region}:${accountId}:network-interface/*`,
-            `arn:aws:ec2:${region}:${accountId}:security-group/*`,
-            `arn:aws:ec2:${region}:${accountId}:volume/*`,
-            `arn:aws:ec2:${region}::image/*`,
-          ],
-        },
-        {
-          actions: ["ec2:CreateTags"],
-          resources: [
-            `arn:aws:ec2:${region}:${accountId}:instance/*`,
-            `arn:aws:ec2:${region}:${accountId}:volume/*`,
-          ],
-          conditions: [
-            {
-              test: "StringEquals",
-              variable: "ec2:CreateAction",
-              values: ["RunInstances"],
-            },
-          ],
-        },
-        {
-          // Only this stage's render machine can be started, replaced or tagged
-          actions: ["ec2:StartInstances", "ec2:TerminateInstances", "ec2:CreateTags"],
-          resources: [`arn:aws:ec2:${region}:${accountId}:instance/*`],
-          conditions: [
-            {
-              test: "StringEquals",
-              variable: "ec2:ResourceTag/vf:role",
-              values: ["render-worker"],
-            },
-            {
-              test: "StringEquals",
-              variable: "ec2:ResourceTag/vf:stage",
-              values: [stage],
-            },
-          ],
-        },
-        {
-          actions: ["iam:PassRole"],
-          resources: [workerRole.arn],
-          conditions: [
-            {
-              test: "StringEquals",
-              variable: "iam:PassedToService",
-              values: ["ec2.amazonaws.com"],
-            },
-          ],
-        },
-        {
-          actions: ["ssm:GetParameter"],
-          resources: [
-            `arn:aws:ssm:${region}:${accountId}:parameter/vf/${stage}/videos/render-ami-id`,
-            `arn:aws:ssm:${region}:${accountId}:parameter/vf/${stage}/render/*`,
-          ],
-        },
-      ],
-    });
-    createOpsLambdaAlarm(stage, "render-machine", "RenderMachine", renderMachineFn, alertsTopicArn);
-    attachRenderMachineStoppedRule(stage, renderMachineFn);
+
     const { stateMachine } = createBuildWorkflow(
       stage,
       apiFn,
-      renderMachineFn,
+      renderRequestArn,
       reconcilerFn,
-      renderQueue,
       alertsTopicArn,
     );
     createVideosApi(stage, apiFn, { apiId, authorizerId, executionArn }, eventBusName);
@@ -245,8 +137,6 @@ export default $config({
     return {
       assetsBucket: assetsBucketResource.bucket,
       videoTableName: videoTable.name,
-      renderJobTableName: renderJobTable.name,
-      renderQueueUrl: renderQueue.url,
       stateMachineArn: stateMachine.arn,
     };
   },

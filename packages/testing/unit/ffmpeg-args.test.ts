@@ -10,7 +10,7 @@ import {
   buildLastFrameArgs,
   buildSegmentArgs,
   sanitizeOverlayText,
-} from "@vf/videos/worker/ffmpegArgs.helper";
+} from "@vf/render/worker/ffmpegArgs.helper";
 
 // Motion names
 import { MOTIONS, type Motion } from "@vf/videos/domain/motion.domain";

@@ -13,7 +13,7 @@ import { ARCHIVE_CALLS_PER_JOB, MAX_ARCHIVE_ROUNDS, MAX_ARCHIVE_STEP_ROUNDS } fr
 import { runArchiveVideoJob } from "@vf/videos/application/jobs/video/video.archive.job";
 import { stepArchive } from "@vf/videos/application/steps/archive.step";
 import { getCostsQuery } from "@vf/videos/application/queries/costs/costs.get";
-import { getFleetQuery } from "@vf/videos/application/queries/fleet/fleet.get";
+import { getFleetQuery } from "@vf/render/application/queries/fleet/fleet.get";
 import { getVideoQuery } from "@vf/videos/application/queries/video/video.get";
 import { listVideosQuery } from "@vf/videos/application/queries/video/videos.list";
 

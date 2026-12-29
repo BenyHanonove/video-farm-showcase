@@ -47,8 +47,8 @@ export function classifyFile(relPath: string): ServiceLayerInfo | null {
   if (p.startsWith("packages/runtime/")) return { service: null, layer: "runtime" };
   if (p.startsWith("packages/providers/")) return { service: null, layer: "providers" };
 
-  // Functions for other services: internal/ holds composition roots only, anything else stays unclassified
-  const internalMatch = p.match(/^services\/([^/]+)\/internal\/[^/]+\.handler\.ts$/);
+  // Functions for other services: internal/ and request/ hold composition roots only, anything else stays unclassified
+  const internalMatch = p.match(/^services\/([^/]+)\/(?:internal|request)\/[^/]+\.handler\.ts$/);
   if (internalMatch) return { service: internalMatch[1]!, layer: "main" };
 
   const svcMatch = p.match(/^services\/([^/]+)\/(domain|application|infrastructure|api)\/(.+)$/);
@@ -360,7 +360,12 @@ function isListedServiceTarget(resource: ts.Expression, sf: ts.SourceFile, servi
   const target =
     /^region\.apply\(\(r\)=>buildLambdaFunctionArn\(r,accountId,serviceFunctionName\(stage,"([a-z]+)","([a-z]+)"\)\)\)$/.exec(text);
   const listed = SERVICE_CALLS.some(
-    (call) => call.owner === target?.[1] && call.fn === target[2] && call.callers.some((caller) => caller === service),
+    (call) =>
+      call.owner === target?.[1] &&
+      call.fn === target[2] &&
+      call.callers.some((caller) => caller === service) &&
+      // Only the videos state machine may invoke render-request, never a videos Lambda
+      !(call.owner === "render" && call.fn === "request"),
   );
   // The names in that text must be the real helpers and values, not look-alikes from this file
   return (

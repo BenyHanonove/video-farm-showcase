@@ -2,92 +2,31 @@
 import * as aws from "@pulumi/aws";
 import type { Output } from "@pulumi/pulumi";
 
-// Shared stage type, ARN builders, and worker userData builder
-import { buildDynamoTableArn, type Stage } from "@vf/shared";
-import { buildUserData } from "@vf/videos/infra/renderUserData.infrastructure";
+// Shared stage type, ARN builder, and service function naming
+import { buildLambdaFunctionArn, type Stage } from "@vf/shared";
+import { serviceFunctionName } from "@vf/runtime";
 
-/** Resolved render fleet outputs consumed by production layers and workflow wiring. */
-export interface RenderResources {
-  queueUrl: Output<string> | string;
-  queueArn: Output<string> | string;
-  dlqArn: Output<string> | string;
-  jobTableName: Output<string> | string;
-  jobTableArn?: Output<string> | string;
-  stateMachineArn: Output<string> | string;
-}
+// Render worker policy and userData builders
+import { buildWorkerPolicy } from "@vf/render/infra/workerPolicy.infrastructure";
+import { buildUserData } from "@vf/render/infra/renderUserData.infrastructure";
 
-// Build the least-privilege IAM policy document for EC2 render workers
-export function buildWorkerPolicy(
-  bucket: string,
-  queueArn: string,
-  jobTableArn: string,
-  videoTableArn: string,
-) {
-  return {
-    Version: "2012-10-17" as const,
-    Statement: [
-      {
-        Effect: "Allow" as const,
-        Action: ["s3:GetObject"],
-        Resource: [`arn:aws:s3:::${bucket}/work/*`, `arn:aws:s3:::${bucket}/worker/*`, `arn:aws:s3:::${bucket}/music/*`],
-      },
-      {
-        // Background music: only the music folder may be listed
-        Effect: "Allow" as const,
-        Action: ["s3:ListBucket"],
-        Resource: `arn:aws:s3:::${bucket}`,
-        Condition: { StringEquals: { "s3:prefix": "music/" } },
-      },
-      {
-        Effect: "Allow" as const,
-        Action: ["s3:PutObject", "s3:AbortMultipartUpload"],
-        Resource: `arn:aws:s3:::${bucket}/videos/*/*/render/*`,
-      },
-      {
-        Effect: "Allow" as const,
-        Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"],
-        Resource: queueArn,
-      },
-      {
-        Effect: "Allow" as const,
-        Action: ["dynamodb:GetItem", "dynamodb:UpdateItem"],
-        Resource: jobTableArn,
-      },
-      {
-        Effect: "Allow" as const,
-        Action: ["dynamodb:GetItem"],
-        Resource: videoTableArn,
-      },
-      {
-        Effect: "Allow" as const,
-        Action: ["states:SendTaskSuccess", "states:SendTaskFailure", "states:SendTaskHeartbeat"],
-        // Safe whether or not Step Functions supports resource-level scoping; verified by verify:fleet-iam
-        Resource: "*",
-      },
-    ],
-  };
-}
+export { buildWorkerPolicy };
 
-// Provision RenderJob table, SQS queue + DLQ, worker IAM profile, launch template, alarms, and SSM config
+// Provision SQS queue + DLQ, worker IAM profile, launch template, alarms, DLQ consumer, and SSM config
 export function createRenderFleetInfrastructure(
   stage: Stage,
-  isLive: boolean,
-  assetsBucket: string,
+  accountId: string,
+  renderBucket: string,
+  renderJobTable: aws.dynamodb.Table,
   stateMachineArn: Output<string> | string,
   alertsTopicArn?: Output<string> | string,
-  videoTableArn?: Output<string> | string,
 ) {
-  const renderJobTable = new aws.dynamodb.Table("RenderJobTable", {
-    name: isLive ? "VF-RenderJob" : "VF-Dev-RenderJob",
-    billingMode: "PAY_PER_REQUEST",
-    hashKey: "id",
-    attributes: [{ name: "id", type: "S" }],
-    ttl: { attributeName: "expiresAt", enabled: true },
-    deletionProtectionEnabled: isLive,
-    pointInTimeRecovery: { enabled: isLive },
-  });
+  const region = aws.getRegionOutput().region;
+  const videosRenderFnArn = region.apply((r) =>
+    buildLambdaFunctionArn(r, accountId, serviceFunctionName(stage, "videos", "render")),
+  );
 
-  // SQS DLQ + render queue (3 receives before DLQ)
+  // SQS DLQ + render queue (5 receives before DLQ)
   const dlq = new aws.sqs.Queue("RenderDlq", {
     name: `vf-${stage}-render-dlq`,
     messageRetentionSeconds: 1209600,
@@ -102,13 +41,10 @@ export function createRenderFleetInfrastructure(
     ),
   });
 
-  // Least-privilege IAM role for EC2 render workers (no OpenRouter/Google credentials)
-  const caller = aws.getCallerIdentityOutput({});
+  // Least-privilege IAM role for EC2 render workers
   const workerRole = new aws.iam.Role("RenderWorkerRole", {
     name: `vf-${stage}-render-worker-role`,
-    permissionsBoundary: caller.accountId.apply(
-      (id) => `arn:aws:iam::${id}:policy/vf-boundary-videos`,
-    ),
+    permissionsBoundary: `arn:aws:iam::${accountId}:policy/vf-boundary-render`,
     assumeRolePolicy: JSON.stringify({
       Version: "2012-10-17",
       Statement: [
@@ -121,19 +57,12 @@ export function createRenderFleetInfrastructure(
     }),
   });
 
-  const region = aws.getRegionOutput().region;
-  const resolvedVideoTableArn =
-    videoTableArn ??
-    $util
-      .all([region, caller.accountId])
-      .apply(([r, a]) => buildDynamoTableArn(r, a, isLive ? "VF-Videos-Video" : "VF-Dev-Videos-Video"));
-
   new aws.iam.RolePolicy("RenderWorkerPolicy", {
     role: workerRole.id,
     policy: $util
-      .all([renderQueue.arn, renderJobTable.arn, resolvedVideoTableArn])
-      .apply(([queueArn, jobTableArn, vTableArn]) =>
-        JSON.stringify(buildWorkerPolicy(assetsBucket, queueArn, jobTableArn, vTableArn)),
+      .all([renderQueue.arn, renderJobTable.arn, videosRenderFnArn])
+      .apply(([queueArn, jobTableArn, fnArn]) =>
+        JSON.stringify(buildWorkerPolicy(renderBucket, queueArn, jobTableArn, fnArn)),
       ),
   });
 
@@ -142,15 +71,15 @@ export function createRenderFleetInfrastructure(
     role: workerRole.name,
   });
 
-  // SSM parameter holding the built worker AMI ID (initialized to "unconfigured" so safe launch refuses until built)
-  const renderAmiParamName = `/vf/${stage}/videos/render-ami-id`;
+  // SSM parameter holding the built worker AMI ID under /vf/<stage>/render/ami-id
+  const renderAmiParamName = `/vf/${stage}/render/ami-id`;
   new aws.ssm.Parameter(
     `Ssm${renderAmiParamName.replace(/[^a-zA-Z0-9]/g, "")}`,
     { name: renderAmiParamName, type: "String", value: "unconfigured", overwrite: true },
     { ignoreChanges: ["value"] },
   );
 
-  // Egress-only security group in the default VPC (no ingress; public IP required since default VPC has no NAT)
+  // Egress-only security group in the default VPC
   const defaultVpc = aws.ec2.getVpcOutput({ default: true });
   const workerSecurityGroup = new aws.ec2.SecurityGroup("RenderWorkerSecurityGroup", {
     name: `vf-${stage}-render-worker`,
@@ -168,7 +97,6 @@ export function createRenderFleetInfrastructure(
     },
   });
 
-  const videoTableName = isLive ? "VF-Videos-Video" : "VF-Dev-Videos-Video";
   const workerUserData = $util
     .all([region, renderQueue.url, renderJobTable.name])
     .apply(([r, qUrl, jTable]) =>
@@ -177,15 +105,14 @@ export function createRenderFleetInfrastructure(
           stage,
           region: r,
           queueUrl: qUrl,
-          bucket: assetsBucket,
+          bucket: renderBucket,
           jobTable: jTable,
-          videoTable: videoTableName,
         }),
         "utf8",
       ).toString("base64"),
     );
 
-  // EC2 LaunchTemplate without imageId so initial pre-AMI deploys succeed; the render machine lambda supplies ImageId from SSM
+  // EC2 LaunchTemplate without imageId so initial pre-AMI deploys succeed
   const launchTemplate = new aws.ec2.LaunchTemplate("RenderWorkerLaunchTemplate", {
     name: `vf-${stage}-render-worker`,
     updateDefaultVersion: true,
@@ -293,14 +220,8 @@ export function createRenderFleetInfrastructure(
     [`/vf/${stage}/render/instance-type`, "c7g.xlarge", true],
   ];
 
-  new aws.ssm.Parameter("SsmRenderJobTableName", {
-    name: `/vf/${stage}/videos/tables/render-job/name`,
-    type: "String",
-    value: renderJobTable.name,
-    overwrite: true,
-  });
   new aws.ssm.Parameter("SsmRenderQueueUrl", {
-    name: `/vf/${stage}/videos/render-queue-url`,
+    name: `/vf/${stage}/render/queue-url`,
     type: "String",
     value: renderQueue.url,
     overwrite: true,
@@ -315,22 +236,13 @@ export function createRenderFleetInfrastructure(
     );
   }
 
-  const renderResources: RenderResources = {
-    queueUrl: renderQueue.url,
-    queueArn: renderQueue.arn,
-    dlqArn: dlq.arn,
-    jobTableName: renderJobTable.name,
-    jobTableArn: renderJobTable.arn,
-    stateMachineArn,
-  };
-
-  return { dlqHandler, renderJobTable, renderQueue, dlq, workerRole, workerProfile, launchTemplate, renderResources };
+  return { dlqHandler, renderQueue, dlq, workerRole, workerProfile, launchTemplate };
 }
 
 // Structural reference for SST Function ARN so this module avoids ambient sst globals
 type FunctionArn = aws.lambda.Permission["function"];
 
-// Invoke the render machine lambda whenever an instance stops (it ignores instances that are not its own)
+// Invoke the render machine lambda whenever an instance stops
 export function attachRenderMachineStoppedRule(
   stage: Stage,
   machineFn: { arn: FunctionArn },
