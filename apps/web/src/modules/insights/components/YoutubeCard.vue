@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { Loader2, RefreshCw, Unlink, Youtube } from 'lucide-vue-next'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import type { IChannel } from '@channels/types/IChannel.types'
 import { InsightsStore } from '@insights/composables/insights.store'
@@ -60,11 +63,11 @@ const handleSyncYoutube = async () => {
 </script>
 
 <template>
-  <v-card class="pa-4">
-    <div class="d-flex flex-wrap align-center justify-space-between ga-3">
+  <Card class="p-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <div class="text-h6 font-weight-bold">YouTube Connection</div>
-        <div class="text-body-2 text-medium-emphasis mt-1">
+        <div class="text-lg font-semibold">YouTube Connection</div>
+        <div class="mt-1 text-sm text-muted-foreground">
           {{
             channel.youtubeLinked
               ? 'Connected to YouTube. Sync metrics or unlink this channel.'
@@ -72,37 +75,40 @@ const handleSyncYoutube = async () => {
           }}
         </div>
       </div>
-      <div class="d-flex flex-wrap align-center ga-2">
-        <v-btn
+      <div class="flex flex-wrap items-center gap-2">
+        <Button
           v-if="!channel.youtubeLinked"
-          color="primary"
-          prepend-icon="mdi-youtube"
-          :loading="busy"
+          type="button"
+          :disabled="busy"
           @click="handleLinkYoutube"
         >
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
+          <Youtube v-else class="size-4" />
           Link YouTube
-        </v-btn>
+        </Button>
         <template v-else>
-          <v-btn
-            color="secondary"
-            variant="tonal"
-            prepend-icon="mdi-sync"
-            :loading="busy"
+          <Button
+            type="button"
+            variant="secondary"
+            :disabled="busy"
             @click="handleSyncYoutube"
           >
+            <Loader2 v-if="busy" class="size-4 animate-spin" />
+            <RefreshCw v-else class="size-4" />
             Sync Now
-          </v-btn>
-          <v-btn
-            color="error"
-            variant="tonal"
-            prepend-icon="mdi-link-off"
-            :loading="busy"
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            :disabled="busy"
             @click="handleUnlinkYoutube"
           >
+            <Loader2 v-if="busy" class="size-4 animate-spin" />
+            <Unlink v-else class="size-4" />
             Unlink
-          </v-btn>
+          </Button>
         </template>
       </div>
     </div>
-  </v-card>
+  </Card>
 </template>

@@ -1,5 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Loader2 } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ui/dialog'
+import { FormField } from '@ui/form-field'
+import { Input } from '@ui/input'
+import { Progress } from '@ui/progress'
 import PitchFields from '@pitches/components/PitchFields.vue'
 import { PitchesStore } from '@pitches/composables/pitches.store'
 import type { IPitch } from '@pitches/types/IPitch.types'
@@ -125,36 +132,50 @@ const handleDelete = async () => {
 </script>
 
 <template>
-  <v-dialog v-model="model" max-width="720" scrollable>
-    <v-card v-if="pitch" class="pa-2">
-      <v-progress-linear v-if="working || pitchesStore.loadingDetail" indeterminate color="primary" />
-      <v-card-title class="d-flex align-center justify-space-between">
-        <span class="text-h6 font-weight-bold">Edit Pitch</span>
+  <Dialog v-model:open="model">
+    <DialogContent
+      v-if="pitch"
+      :aria-describedby="undefined"
+      class="flex max-h-[90vh] flex-col sm:max-w-[720px]"
+    >
+      <Progress v-if="working || pitchesStore.loadingDetail" />
+      <DialogHeader class="flex-row items-center justify-between gap-2 space-y-0 pr-8">
+        <DialogTitle>Edit Pitch</DialogTitle>
         <StatusChip :status="pitch.status" />
-      </v-card-title>
+      </DialogHeader>
 
-      <v-card-text>
-        <v-alert v-if="working" type="info" variant="tonal" class="mb-4">
-          The AI is working on this pitch. It can be edited when it returns to review.
-        </v-alert>
+      <div class="space-y-4 overflow-y-auto pr-1">
+        <Alert v-if="working" variant="info">
+          <AlertDescription>
+            The AI is working on this pitch. It can be edited when it returns to review.
+          </AlertDescription>
+        </Alert>
 
-        <v-img
+        <img
           v-if="pitch.conceptThumbUrl"
           :src="pitch.conceptThumbUrl"
-          max-height="260"
-          cover
-          rounded="lg"
-          class="mb-4"
+          :alt="pitch.title"
+          class="max-h-[260px] w-full rounded-lg object-cover"
         />
-        <v-alert v-else-if="!pitch.conceptThumbKey" type="warning" variant="tonal" class="mb-4">
-          No thumbnail yet. A pitch cannot be approved without one.
-        </v-alert>
+        <Alert v-else-if="!pitch.conceptThumbKey" variant="warning">
+          <AlertDescription>
+            No thumbnail yet. A pitch cannot be approved without one.
+          </AlertDescription>
+        </Alert>
 
-        <div class="d-flex ga-2 mb-4">
-          <v-text-field v-model="note" label="Thumbnail note (optional)" maxlength="500" class="flex-grow-1" />
-          <v-btn color="secondary" :loading="working" :disabled="!editable || busy" @click="handleThumbnail">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <FormField label="Thumbnail note (optional)" html-for="pitch-thumb-note" class="flex-1">
+            <Input id="pitch-thumb-note" v-model="note" maxlength="500" />
+          </FormField>
+          <Button
+            type="button"
+            variant="secondary"
+            :disabled="!editable || busy"
+            @click="handleThumbnail"
+          >
+            <Loader2 v-if="working" class="size-4 animate-spin" />
             New thumbnail
-          </v-btn>
+          </Button>
         </div>
 
         <PitchFields v-model="form" :disabled="!editable" />
@@ -167,36 +188,44 @@ const handleDelete = async () => {
           :can-apply="editable"
           :on-changed="chatChanged"
         />
-      </v-card-text>
+      </div>
 
-      <v-card-actions class="px-4 pb-4">
-        <v-btn color="error" variant="text" :disabled="!editable || busy" @click="confirmDelete = true">
+      <DialogFooter class="items-center">
+        <Button
+          type="button"
+          variant="ghost"
+          class="text-destructive hover:text-destructive sm:mr-auto"
+          :disabled="!editable || busy"
+          @click="confirmDelete = true"
+        >
           Delete
-        </v-btn>
-        <span v-if="editable && problem" class="text-caption text-error">{{ problem }}</span>
-        <v-spacer />
-        <v-btn variant="text" @click="model = false">Close</v-btn>
-        <v-btn
-          color="primary"
-          :loading="busy"
-          :disabled="!editable || !patch || Boolean(problem)"
+        </Button>
+        <span v-if="editable && problem" class="text-xs text-destructive">{{ problem }}</span>
+        <Button type="button" variant="ghost" @click="model = false">Close</Button>
+        <Button
+          type="button"
+          :disabled="busy || !editable || !patch || Boolean(problem)"
           @click="handleSave"
         >
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
           Save
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 
-  <v-dialog v-model="confirmDelete" max-width="440">
-    <v-card class="pa-2">
-      <v-card-title class="text-h6 font-weight-bold">Delete pitch?</v-card-title>
-      <v-card-text>"{{ pitch?.title }}" is removed from the list. This cannot be undone here.</v-card-text>
-      <v-card-actions class="px-4 pb-4">
-        <v-spacer />
-        <v-btn variant="text" @click="confirmDelete = false">Cancel</v-btn>
-        <v-btn color="error" @click="handleDelete">Delete pitch</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <Dialog v-model:open="confirmDelete">
+    <DialogContent :aria-describedby="undefined" class="sm:max-w-[440px]">
+      <DialogHeader>
+        <DialogTitle>Delete pitch?</DialogTitle>
+      </DialogHeader>
+      <p class="text-sm text-muted-foreground">
+        "{{ pitch?.title }}" is removed from the list. This cannot be undone here.
+      </p>
+      <DialogFooter>
+        <Button type="button" variant="ghost" @click="confirmDelete = false">Cancel</Button>
+        <Button type="button" variant="destructive" @click="handleDelete">Delete pitch</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

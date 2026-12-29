@@ -162,7 +162,6 @@ describe('Channel Setup and Analytics tabs', () => {
 
     const unlinked = mount(YoutubeCard, {
       props: { channel: makeChannel({ youtubeLinked: false }) },
-      global: { plugins: [createVuetify()] },
     })
     const unlinkedButtons = unlinked.findAll('button').map((b) => b.text().trim())
     expect(unlinkedButtons).toContain('Link YouTube')
@@ -175,7 +174,6 @@ describe('Channel Setup and Analytics tabs', () => {
 
     const linked = mount(YoutubeCard, {
       props: { channel: makeChannel({ youtubeLinked: true }) },
-      global: { plugins: [createVuetify()] },
     })
     const linkedButtons = linked.findAll('button').map((b) => b.text().trim())
     expect(linkedButtons).not.toContain('Link YouTube')
@@ -232,7 +230,6 @@ describe('Channel Setup and Analytics tabs', () => {
 
     const wrapper = mount(ChannelAnalyticsTab, {
       props: { channel: makeChannel({ id: 'c1' }) },
-      global: { plugins: [createVuetify()] },
     })
     await flushPromises()
 
@@ -255,8 +252,8 @@ describe('Channel Setup and Analytics tabs', () => {
     expect(text).not.toContain('unknown-vid-999')
     expect(text).not.toContain('other-channel-vid')
 
-    // Clicking 90d chip refreshes summary with 90
-    const chip90 = wrapper.findAll('.v-chip').find((c) => c.text().trim() === '90d')
+    // Clicking 90d window button refreshes summary with 90
+    const chip90 = wrapper.findAll('button').find((c) => c.text().trim() === '90d')
     expect(chip90).toBeTruthy()
     await chip90!.trigger('click')
     await flushPromises()

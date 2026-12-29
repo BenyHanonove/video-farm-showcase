@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import IdeaView from '@pitches/views/IdeaView.vue'
 import { pitchProvider } from '@pitches/providers/pitch.provider'
@@ -93,9 +92,9 @@ const mountView = async (path = '/dashboard/channels/c1/ideas/p1') => {
   const wrapper = mount(IdeaView, {
     attachTo: document.body,
     global: {
-      plugins: [createVuetify(), router],
+      plugins: [router],
       stubs: {
-        VDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
+        VIcon: true,
         StatusChip: true,
         PitchEditorDialog: {
           props: ['modelValue', 'pitch'],
@@ -202,7 +201,7 @@ describe('IdeaView', () => {
     const { wrapper } = await mountView('/dashboard/channels/c1/ideas/missing')
 
     expect(wrapper.text()).toContain('Not found')
-    expect(wrapper.find('.idea-view > .v-progress-linear').exists()).toBe(false)
+    expect(wrapper.find('.idea-view > [role="progressbar"]').exists()).toBe(false)
     getById.mockClear()
     await vi.advanceTimersByTimeAsync(10_000)
     expect(getById).not.toHaveBeenCalled()
