@@ -58,7 +58,7 @@ See [docs/RENDER-FLEET.md](RENDER-FLEET.md) for how the single render machine st
 
 The owner links, replaces and unlinks Drive on the dashboard's Settings page (setup: [README](../README.md)).
 
-- **`Google Drive link expired. Connect it again in the dashboard Settings.`** in the production logs: Google no longer accepts the stored token. Press **Replace** on the Google Drive card, then run **Archive to Drive** for the videos that were missed. If it happens every 7 days, the OAuth consent screen is still in testing mode.
+- **`Google Drive link expired. Connect it again in the dashboard Settings.`** in the `videos` logs: Google no longer accepts the stored token. Press **Replace** on the Google Drive card, then run **Archive to Drive** for the videos that were missed. If it happens every 7 days, the OAuth consent screen is still in testing mode.
 - **Google shows `redirect_uri_mismatch`:** the redirect URI on the card is not registered in the OAuth client.
 - **`This Google Drive link was already used or has expired`:** a started link works once and for 10 minutes. Press **Connect** again.
 - **`Could not store` or `Could not delete the Google Drive link`:** the permissions boundary is probably out of date. Run `scripts/bootstrapCi/index.ts`.
@@ -82,7 +82,7 @@ Both calls must return `200`, and the second must show `configured: true`. An ac
 
 **Common cases.**
 - A step or `GET /channels/{id}/models` fails with `Selected model "..." is missing from your catalog or disabled`: re-enable it with `POST /models/catalog`, or select another with `PUT /me/models`.
-- A `voice` step fails after changing the speech model: the model probably does not support the channel's `voiceId` (default `onyx`). Change the voice in the bible or select another model.
+- A `voice` step fails after changing the speech model: the model probably does not support the channel's `voiceId` (default `onyx`). Change the channel's voice (`PATCH /channels/{id}`, `voiceId`) or select another model.
 - A replaced or compromised user key: revoke it at OpenRouter, then `PUT` the new one. Warm Lambdas may use the old one for up to 5 minutes.
 - `GET /models` and the channel override do not list image-only or speech models (this predates the catalog); add those through `POST /models/catalog`.
 
@@ -134,10 +134,20 @@ Both calls must return `200`, and the second must show `configured: true`. An ac
    ```bash
    npm run bootstrap:ci
    ```
-   This updates `vf-ci-bootstrap` and `vf-ci-boundaries` so the deploy roles attach only the 9 per-service boundaries (`vf-boundary-<svc>`) and drop legacy `production` and `vf-ci-permissions-boundary` permissions. CloudFormation automatically deletes the old `vf-ci-permissions-boundary` managed policy during this update once it is detached from all roles (no need to treat a 404 on manual deletion as an error).
+   This updates `vf-ci-bootstrap` and `vf-ci-boundaries` so the deploy roles attach only the 9 per-service boundaries (`vf-boundary-<svc>`) and drop legacy `production` and `vf-ci-permissions-boundary` permissions. CloudFormation also tries to delete the old `vf-ci-permissions-boundary` policy here, but the `core`, `channels` and `pitches` roles still use it until step 4, so the deletion will probably fail and leave the policy behind. The update itself still finishes; step 4 removes the leftover.
 
 4. **Merge to `main` and deploy**
    - Merging to `main` triggers `deploy.yml` (`bootstrap-ci` → `deploy-dev` → `deploy-live`), deploying all 9 services in order (`core account ai styles channels pitches videos render youtube`) behind the single HTTP API (`/vf/<stage>/api/url`).
+   - After **both** stages are deployed, check whether the old boundary policy is still there and used by nothing:
+     ```bash
+     aws iam get-policy --policy-arn arn:aws:iam::<account-id>:policy/vf-ci-permissions-boundary
+     aws iam list-entities-for-policy --policy-usage-filter PermissionsBoundary \
+       --policy-arn arn:aws:iam::<account-id>:policy/vf-ci-permissions-boundary
+     ```
+     `NoSuchEntity` from the first command means it is already gone. If the second lists no roles, delete the policy by hand with your admin profile (first delete its non-default versions with `aws iam delete-policy-version`, if there are any). If it still lists roles, they belong to a stack that was not redeployed or removed: fix that first.
+     ```bash
+     aws iam delete-policy --policy-arn arn:aws:iam::<account-id>:policy/vf-ci-permissions-boundary
+     ```
 
 5. **Verify IAM isolation**
    ```bash
