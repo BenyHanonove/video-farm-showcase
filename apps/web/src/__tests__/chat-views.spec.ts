@@ -80,7 +80,6 @@ describe('ChatPanel', () => {
     mount(ChatPanel, {
       attachTo: document.body,
       props: { api: 'production', path: '/videos/v1', target: 'video', canApply: true, onChanged: vi.fn(), ...props },
-      global: global(),
     })
 
   it('shows what a proposal replaces and applies it on a click', async () => {

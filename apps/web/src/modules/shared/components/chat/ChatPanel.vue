@@ -1,5 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { Loader2 } from 'lucide-vue-next'
+import { cn } from '@lib/utils'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { FormField } from '@ui/form-field'
+import { Progress } from '@ui/progress'
+import { Textarea } from '@ui/textarea'
 import { ChatStore } from '@shared/composables/chat.store'
 import type { ChatApi, ChatTarget, IChatChange, IChatMessage } from '@shared/types/IChat.types'
 
@@ -48,7 +56,8 @@ watch(
 )
 onBeforeUnmount(() => chat.close(opened))
 
-const canSend = () => Boolean(draft.value.trim()) && !chat.loading && !chat.busy && !chat.pending && !props.sendBlocked
+const canSend = () =>
+  Boolean(draft.value.trim()) && !chat.loading && !chat.busy && !chat.pending && !props.sendBlocked
 
 const send = async () => {
   if (!canSend()) return
@@ -67,82 +76,100 @@ const action = (message: IChatMessage) => {
 
 <template>
   <div>
-    <div class="text-subtitle-1 font-weight-bold mb-2">Chat with the AI</div>
-    <v-progress-linear v-if="chat.loading" indeterminate color="primary" class="mb-2" />
+    <div class="mb-2 text-base font-bold">Chat with the AI</div>
+    <Progress v-if="chat.loading" class="mb-2 h-1" />
 
-    <v-card
+    <Card
       v-for="message in chat.messages"
       :key="message.id"
-      :variant="message.role === 'owner' ? 'tonal' : 'outlined'"
-      :color="message.failed ? 'error' : undefined"
-      class="pa-3 mb-2"
+      :class="
+        cn(
+          'mb-2 p-3 shadow-none',
+          message.role === 'owner' ? 'bg-muted/60' : 'bg-card',
+          message.failed && 'border-destructive/50 bg-destructive/10 text-destructive',
+        )
+      "
     >
-      <div class="text-caption text-medium-emphasis">
-        {{ message.role === 'owner' ? 'You' : 'AI' }}<span v-if="message.target !== 'pitch'">, {{ message.target }}</span>
+      <div class="text-xs text-muted-foreground">
+        {{ message.role === 'owner' ? 'You' : 'AI'
+        }}<span v-if="message.target !== 'pitch'">, {{ message.target }}</span>
       </div>
-      <div class="chat-text">{{ message.text }}</div>
+      <div class="chat-text text-sm">{{ message.text }}</div>
 
       <div v-for="(value, name) in message.proposal" :key="name" class="mt-2">
-        <div class="text-caption font-weight-bold">{{ fieldLabel(String(name)) }}</div>
-        <div class="chat-text text-medium-emphasis text-decoration-line-through">
+        <div class="text-xs font-bold">{{ fieldLabel(String(name)) }}</div>
+        <div class="chat-text text-sm text-muted-foreground line-through">
           {{ message.before?.[name] || '(empty)' }}
         </div>
-        <div class="chat-text">{{ value || '(empty)' }}</div>
+        <div class="chat-text text-sm">{{ value || '(empty)' }}</div>
       </div>
 
-      <div v-if="message.proposal" class="d-flex align-center ga-2 mt-2">
-        <span v-if="message.revertedAt" class="text-caption">Undone</span>
-        <span v-else-if="message.appliedAt" class="text-caption text-success">Applied</span>
-        <v-spacer />
-        <span v-if="action(message) === 'elsewhere'" class="text-caption text-medium-emphasis">
+      <div v-if="message.proposal" class="mt-2 flex items-center gap-2">
+        <span v-if="message.revertedAt" class="text-xs text-muted-foreground">Undone</span>
+        <span v-else-if="message.appliedAt" class="text-xs text-success">Applied</span>
+        <div class="flex-1" />
+        <span v-if="action(message) === 'elsewhere'" class="text-xs text-muted-foreground">
           Apply it from the video chat on the Videos page.
         </span>
-        <v-btn
+        <Button
           v-if="action(message) === 'apply'"
-          size="small"
-          color="primary"
+          size="sm"
           :disabled="chat.busy || chat.drawing || Boolean(applyBlocked)"
           @click="chat.apply(message.id)"
         >
           Apply
-        </v-btn>
-        <v-btn
+        </Button>
+        <Button
           v-else-if="action(message) === 'undo'"
-          size="small"
-          variant="tonal"
+          size="sm"
+          variant="secondary"
           :disabled="chat.busy || chat.drawing || Boolean(applyBlocked)"
           @click="chat.undo(message.id)"
         >
           Undo
-        </v-btn>
+        </Button>
       </div>
-    </v-card>
+    </Card>
 
-    <div v-if="chat.pending" class="text-body-2 text-medium-emphasis mb-2">
-      <v-progress-circular indeterminate size="14" width="2" class="mr-2" />The AI is answering
+    <div v-if="chat.pending" class="mb-2 flex items-center gap-2 text-sm text-muted-foreground">
+      <Loader2 class="size-3.5 animate-spin" />
+      <span>The AI is answering</span>
     </div>
-    <v-alert v-else-if="chat.messages[chat.messages.length - 1]?.role === 'owner'" type="warning" variant="tonal" class="mb-2">
-      No answer arrived. Send your message again.
-    </v-alert>
-    <v-alert v-if="chat.drawing" type="info" variant="tonal" class="mb-2">
-      The video is being changed. This can take a minute.
-    </v-alert>
-    <v-alert v-if="chat.error" type="error" variant="tonal" class="mb-2">{{ chat.error }}</v-alert>
-    <div v-if="applyBlocked" class="text-caption text-warning mb-2">{{ applyBlocked }}</div>
+    <Alert
+      v-else-if="chat.messages[chat.messages.length - 1]?.role === 'owner'"
+      variant="warning"
+      class="mb-2"
+    >
+      <AlertDescription>No answer arrived. Send your message again.</AlertDescription>
+    </Alert>
+    <Alert v-if="chat.drawing" variant="info" class="mb-2">
+      <AlertDescription>The video is being changed. This can take a minute.</AlertDescription>
+    </Alert>
+    <Alert v-if="chat.error" variant="destructive" class="mb-2">
+      <AlertDescription>{{ chat.error }}</AlertDescription>
+    </Alert>
+    <div v-if="applyBlocked" class="mb-2 text-xs text-warning">{{ applyBlocked }}</div>
 
-    <div class="d-flex ga-2 align-start">
-      <v-textarea
-        v-model="draft"
+    <div class="flex items-start gap-2">
+      <FormField
         label="Ask a question or ask for a change"
-        rows="2"
-        auto-grow
-        maxlength="4000"
-        :disabled="Boolean(sendBlocked)"
+        html-for="chat-draft"
         :hint="sendBlocked"
-        persistent-hint
-        class="flex-grow-1"
-      />
-      <v-btn color="secondary" :loading="chat.busy" :disabled="!canSend()" @click="send">Send</v-btn>
+        class="flex-1"
+      >
+        <Textarea
+          id="chat-draft"
+          v-model="draft"
+          rows="2"
+          maxlength="4000"
+          :disabled="Boolean(sendBlocked)"
+          class="min-h-[60px]"
+        />
+      </FormField>
+      <Button variant="secondary" :disabled="!canSend()" class="mt-5" @click="send">
+        <Loader2 v-if="chat.busy" class="size-4 animate-spin" />
+        Send
+      </Button>
     </div>
   </div>
 </template>

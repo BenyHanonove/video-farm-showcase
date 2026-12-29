@@ -1,6 +1,27 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import {
+  ChevronDown,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  PlaySquare,
+  Settings,
+  Tv,
+} from 'lucide-vue-next'
+import { Avatar, AvatarFallback } from '@ui/avatar'
+import { Badge } from '@ui/badge'
+import { Button } from '@ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@ui/dropdown-menu'
+import { Progress } from '@ui/progress'
+import { Separator } from '@ui/separator'
 import { env } from '@env'
 import { AuthStore } from '@auth/composables/auth.store'
 
@@ -21,9 +42,9 @@ router.onError(() => {
 })
 
 const navItems = [
-  { title: 'Home', icon: 'mdi-home-outline', to: '/dashboard' },
-  { title: 'Channels', icon: 'mdi-television-classic', to: '/dashboard/channels' },
-  { title: 'Settings', icon: 'mdi-cog-outline', to: '/dashboard/settings' },
+  { title: 'Home', icon: LayoutDashboard, to: '/dashboard' },
+  { title: 'Channels', icon: Tv, to: '/dashboard/channels' },
+  { title: 'Settings', icon: Settings, to: '/dashboard/settings' },
 ]
 
 const currentPageTitle = computed(() => {
@@ -44,121 +65,102 @@ const handleLogout = async () => {
 </script>
 
 <template>
-  <v-navigation-drawer v-model="drawer" width="240">
-    <div class="px-4 d-flex align-center ga-2" style="height: 56px">
-      <v-icon icon="mdi-play-box" color="primary" size="20" class="flex-shrink-0" />
-      <span class="text-subtitle-2 font-weight-bold text-truncate">Video Farm</span>
-      <v-chip
-        size="x-small"
-        color="secondary"
-        variant="tonal"
-        class="text-uppercase font-weight-medium flex-shrink-0"
-      >
-        {{ env.stage }}
-      </v-chip>
-    </div>
+  <div class="flex min-h-screen bg-background text-foreground">
+    <aside
+      v-if="drawer"
+      class="flex w-60 shrink-0 flex-col border-r bg-card"
+      aria-label="Primary navigation"
+    >
+      <div class="flex h-14 items-center gap-2 px-4">
+        <PlaySquare class="size-5 shrink-0 text-primary" />
+        <span class="truncate text-sm font-bold">Video Farm</span>
+        <Badge variant="secondary" class="shrink-0 uppercase">
+          {{ env.stage }}
+        </Badge>
+      </div>
 
-    <v-divider />
+      <Separator />
 
-    <v-list density="comfortable" nav class="pa-2">
-      <v-list-item
-        v-for="item in navItems"
-        :key="item.to"
-        :to="item.to"
-        :prepend-icon="item.icon"
-        :title="item.title"
-        exact
-        rounded="lg"
-        color="primary"
-      />
-    </v-list>
-  </v-navigation-drawer>
-
-  <v-app-bar flat border="b" height="56" class="px-2">
-    <v-btn
-      icon="mdi-menu"
-      variant="text"
-      size="small"
-      class="text-medium-emphasis"
-      aria-label="Toggle navigation"
-      @click="drawer = !drawer"
-    />
-
-    <v-divider vertical inset class="mx-2 d-none d-sm-block" />
-
-    <div class="d-flex align-center text-truncate">
-      <span class="text-subtitle-2 font-weight-semibold text-truncate">
-        {{ currentPageTitle }}
-      </span>
-    </div>
-
-    <v-spacer />
-
-    <v-menu location="bottom end" :offset="8">
-      <template #activator="{ props }">
-        <v-btn
-          v-bind="props"
-          variant="outlined"
-          rounded="pill"
-          size="small"
-          class="pl-1 pr-2 text-none border-opacity-25"
-          color="grey-lighten-1"
+      <nav class="flex flex-1 flex-col gap-1 p-2">
+        <RouterLink
+          v-for="item in navItems"
+          :key="item.to"
+          :to="item.to"
+          exact-active-class="bg-primary/15 font-medium text-primary"
+          class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
-          <v-avatar
-            color="primary"
-            variant="tonal"
-            size="24"
-            class="mr-sm-2 text-caption font-weight-bold"
-          >
-            {{ userInitial }}
-          </v-avatar>
-          <span
-            v-if="authStore.email"
-            class="text-body-2 text-high-emphasis font-weight-medium d-none d-sm-inline mr-1 text-truncate"
-            style="max-width: 180px"
-          >
-            {{ authStore.email }}
+          <component :is="item.icon" class="size-4 shrink-0" />
+          <span class="truncate">{{ item.title }}</span>
+        </RouterLink>
+      </nav>
+    </aside>
+
+    <div class="flex min-w-0 flex-1 flex-col">
+      <header class="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-card px-4">
+        <Button
+          variant="ghost"
+          size="icon"
+          class="h-8 w-8 text-muted-foreground"
+          aria-label="Toggle navigation"
+          @click="drawer = !drawer"
+        >
+          <Menu class="size-4" />
+        </Button>
+
+        <Separator orientation="vertical" class="mx-1 hidden h-5 sm:block" />
+
+        <div class="min-w-0 flex-1">
+          <span class="block truncate text-sm font-semibold">
+            {{ currentPageTitle }}
           </span>
-          <v-icon icon="mdi-chevron-down" size="16" class="text-medium-emphasis" />
-        </v-btn>
-      </template>
-
-      <v-card min-width="220" rounded="lg" border elevation="4">
-        <div v-if="authStore.email" class="px-3 py-2.5">
-          <div class="text-body-2 font-weight-medium text-truncate">{{ authStore.email }}</div>
-          <div class="text-caption text-medium-emphasis">Signed in</div>
         </div>
-        <v-divider v-if="authStore.email" />
-        <v-list density="compact" nav class="pa-1.5">
-          <v-list-item
-            prepend-icon="mdi-cog-outline"
-            title="Settings"
-            to="/dashboard/settings"
-            rounded="lg"
-          />
-          <v-list-item
-            prepend-icon="mdi-logout"
-            title="Sign out"
-            base-color="error"
-            rounded="lg"
-            @click="handleLogout"
-          />
-        </v-list>
-      </v-card>
-    </v-menu>
 
-    <v-progress-linear
-      v-if="isNavigating"
-      indeterminate
-      color="primary"
-      location="bottom"
-      absolute
-    />
-  </v-app-bar>
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button variant="outline" size="sm" class="h-8 gap-2 rounded-full pl-1 pr-2.5">
+              <Avatar class="h-6 w-6">
+                <AvatarFallback class="bg-primary/15 text-xs font-bold text-primary">
+                  {{ userInitial }}
+                </AvatarFallback>
+              </Avatar>
+              <span
+                v-if="authStore.email"
+                class="hidden max-w-[180px] truncate text-sm font-medium sm:inline"
+              >
+                {{ authStore.email }}
+              </span>
+              <ChevronDown class="size-4 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
 
-  <v-main>
-    <v-container fluid class="pa-6">
-      <slot />
-    </v-container>
-  </v-main>
+          <DropdownMenuContent align="end" class="w-56">
+            <template v-if="authStore.email">
+              <div class="px-2.5 py-2">
+                <div class="truncate text-sm font-medium">{{ authStore.email }}</div>
+                <div class="text-xs text-muted-foreground">Signed in</div>
+              </div>
+              <DropdownMenuSeparator />
+            </template>
+            <DropdownMenuItem @select="void router.push('/dashboard/settings')">
+              <Settings class="size-4 text-muted-foreground" />
+              <span>Settings</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem class="text-destructive focus:text-destructive" @select="handleLogout">
+              <LogOut class="size-4" />
+              <span>Sign out</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <Progress
+          v-if="isNavigating"
+          class="absolute inset-x-0 bottom-0 h-0.5 rounded-none"
+        />
+      </header>
+
+      <main class="flex-1 min-w-0 p-6">
+        <slot />
+      </main>
+    </div>
+  </div>
 </template>
