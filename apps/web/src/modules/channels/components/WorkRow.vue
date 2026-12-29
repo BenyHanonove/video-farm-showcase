@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { Badge, type BadgeVariants } from '@ui/badge'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { Checkbox } from '@ui/checkbox'
 import { ACTION_LABELS, bucketOf, type IWorkItem, type StageBucket } from '@channels/utils/workflow.util'
 
 const props = withDefaults(
@@ -23,14 +27,16 @@ const emit = defineEmits<{
 
 const router = useRouter()
 
-const STAGE_META: Record<StageBucket, { label: string; color: string }> = {
-  idea: { label: 'Idea', color: 'info' },
-  script: { label: 'Script', color: 'secondary' },
-  building: { label: 'Building', color: 'primary' },
-  review: { label: 'Review', color: 'warning' },
-  publish: { label: 'Publish', color: 'warning' },
-  published: { label: 'Published', color: 'success' },
-  stopped: { label: 'Stopped', color: 'error' },
+type BadgeVariant = NonNullable<BadgeVariants['variant']>
+
+const STAGE_META: Record<StageBucket, { label: string; variant: BadgeVariant }> = {
+  idea: { label: 'Idea', variant: 'info' },
+  script: { label: 'Script', variant: 'secondary' },
+  building: { label: 'Building', variant: 'default' },
+  review: { label: 'Review', variant: 'warning' },
+  publish: { label: 'Publish', variant: 'warning' },
+  published: { label: 'Published', variant: 'success' },
+  stopped: { label: 'Stopped', variant: 'destructive' },
 }
 
 const bucket = computed(() => bucketOf(props.item))
@@ -52,72 +58,52 @@ const openItem = () => {
   }
 }
 
-const onToggleSelected = (event: Event) => {
-  const input = event.target as HTMLInputElement
-  emit('update:selected', input.checked)
+const onToggleSelected = (value: boolean | 'indeterminate') => {
+  emit('update:selected', value === true)
 }
 </script>
 
 <template>
-  <v-card
+  <Card
     :data-work-key="item.key"
-    variant="outlined"
-    class="work-row pa-3 d-flex align-center ga-3"
+    class="flex cursor-pointer items-center gap-3 p-3 shadow-none transition-colors hover:border-primary"
     @click="openItem"
   >
-    <input
+    <Checkbox
       v-if="selectable"
-      type="checkbox"
-      :checked="selected"
+      :model-value="selected"
       :aria-label="`Select ${item.title}`"
-      class="work-row-checkbox flex-shrink-0"
+      class="shrink-0"
       @click.stop
-      @change="onToggleSelected"
+      @update:model-value="onToggleSelected"
     />
 
-    <div class="min-w-0 flex-grow-1">
-      <div class="d-flex flex-wrap align-center ga-2">
-        <span class="text-body-1 font-weight-medium text-high-emphasis text-truncate">
+    <div class="min-w-0 flex-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="truncate text-base font-medium text-foreground">
           {{ item.title }}
         </span>
-        <span v-if="channelName" class="text-caption text-medium-emphasis">
+        <span v-if="channelName" class="text-xs text-muted-foreground">
           {{ channelName }}
         </span>
       </div>
-      <div class="text-body-2 text-medium-emphasis text-truncate mt-1">
+      <div class="mt-1 truncate text-sm text-muted-foreground">
         {{ subtitle }}
       </div>
     </div>
 
-    <div class="d-flex align-center ga-2 flex-shrink-0">
-      <v-chip :color="stageMeta.color" size="small" variant="tonal" class="font-weight-medium">
+    <div class="flex shrink-0 items-center gap-2">
+      <Badge :variant="stageMeta.variant">
         {{ stageMeta.label }}
-      </v-chip>
-      <v-btn
-        :color="item.nextAction ? 'primary' : undefined"
-        :variant="item.nextAction ? 'tonal' : 'text'"
-        size="small"
+      </Badge>
+      <Button
+        type="button"
+        :variant="item.nextAction ? 'secondary' : 'ghost'"
+        size="sm"
         @click.stop="openItem"
       >
         {{ actionLabel }}
-      </v-btn>
+      </Button>
     </div>
-  </v-card>
+  </Card>
 </template>
-
-<style scoped>
-.work-row {
-  cursor: pointer;
-  transition: border-color 0.15s ease;
-}
-
-.work-row:hover {
-  border-color: rgb(var(--v-theme-primary));
-}
-
-.work-row-checkbox {
-  width: 18px;
-  height: 18px;
-  cursor: pointer;
-}
-</style>

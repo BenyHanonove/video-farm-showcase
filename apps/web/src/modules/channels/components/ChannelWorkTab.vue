@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { type LocationQueryValue, useRoute, useRouter } from 'vue-router'
+import { Loader2 } from 'lucide-vue-next'
+import { Alert } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Skeleton } from '@ui/skeleton'
 import StageBar, { type StageFilter } from '@channels/components/StageBar.vue'
 import WorkRow from '@channels/components/WorkRow.vue'
 import { WorkStore } from '@channels/composables/work.store'
@@ -30,7 +34,7 @@ const VALID_STAGES = new Set<StageBucket>([
   'stopped',
 ])
 
-const parseStage = (raw: unknown): StageFilter => {
+const parseStage = (raw: LocationQueryValue | LocationQueryValue[] | undefined): StageFilter => {
   const value = typeof raw === 'string' ? raw : ''
   return VALID_STAGES.has(value as StageBucket) ? (value as StageBucket) : 'all'
 }
@@ -135,66 +139,63 @@ onMounted(load)
 
 <template>
   <div>
-    <v-alert
-      v-if="channel.bibleStatus !== 'approved'"
-      type="info"
-      variant="tonal"
-      class="mb-4"
-    >
-      <div class="d-flex flex-wrap align-center justify-space-between ga-3">
+    <Alert v-if="channel.bibleStatus !== 'approved'" variant="info" class="mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <span>Next: finish the channel setup</span>
-        <v-btn color="info" variant="flat" size="small" @click="goToSetup">
-          Go to setup
-        </v-btn>
+        <Button type="button" size="sm" @click="goToSetup">Go to setup</Button>
       </div>
-    </v-alert>
+    </Alert>
 
-    <v-alert v-if="workStore.error" type="error" variant="tonal" class="mb-4">
-      <div class="d-flex flex-wrap align-center justify-space-between ga-3">
+    <Alert v-if="workStore.error" variant="destructive" class="mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <span>{{ workStore.error }}</span>
-        <v-btn color="error" variant="outlined" size="small" @click="load">
-          Retry
-        </v-btn>
+        <Button type="button" variant="outline" size="sm" @click="load">Retry</Button>
       </div>
-    </v-alert>
+    </Alert>
 
     <StageBar v-model="activeStage" :items="workStore.channelItems" />
 
     <div
       v-if="activeStage === 'idea' && selectedIds.length > 0"
-      class="d-flex flex-wrap align-center ga-2 mb-3 pa-2 rounded bg-surface-variant"
+      class="mb-3 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/60 p-2"
     >
-      <span class="text-body-2 font-weight-medium mr-2">{{ selectedIds.length }} selected</span>
-      <v-btn
-        color="success"
-        variant="flat"
-        size="small"
-        :loading="batchSubmitting"
+      <span class="mr-2 text-sm font-medium">{{ selectedIds.length }} selected</span>
+      <Button
+        type="button"
+        size="sm"
+        class="bg-success text-success-foreground hover:bg-success/90"
+        :disabled="batchSubmitting"
         @click="runBatch('approve')"
       >
+        <Loader2 v-if="batchSubmitting" class="size-3.5 animate-spin" />
         Approve selected
-      </v-btn>
-      <v-btn
-        color="error"
-        variant="outlined"
-        size="small"
-        :loading="batchSubmitting"
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        class="border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive"
+        :disabled="batchSubmitting"
         @click="runBatch('reject')"
       >
+        <Loader2 v-if="batchSubmitting" class="size-3.5 animate-spin" />
         Reject selected
-      </v-btn>
-      <v-btn variant="text" size="small" @click="selectedIds = []">Clear</v-btn>
+      </Button>
+      <Button type="button" variant="ghost" size="sm" @click="selectedIds = []">Clear</Button>
     </div>
 
-    <div v-if="workStore.loading && workStore.channelItems.length === 0" class="d-flex flex-column ga-2">
-      <v-skeleton-loader v-for="n in 3" :key="n" type="list-item-two-line" class="rounded-lg" />
+    <div v-if="workStore.loading && workStore.channelItems.length === 0" class="flex flex-col gap-2">
+      <Skeleton v-for="n in 3" :key="n" class="h-16 w-full rounded-lg" />
     </div>
 
-    <div v-else-if="!workStore.error && filteredItems.length === 0" class="text-body-2 text-medium-emphasis py-8 text-center">
+    <div
+      v-else-if="!workStore.error && filteredItems.length === 0"
+      class="py-8 text-center text-sm text-muted-foreground"
+    >
       No items in this stage yet.
     </div>
 
-    <div v-else class="d-flex flex-column ga-2">
+    <div v-else class="flex flex-col gap-2">
       <WorkRow
         v-for="item in filteredItems"
         :key="item.key"

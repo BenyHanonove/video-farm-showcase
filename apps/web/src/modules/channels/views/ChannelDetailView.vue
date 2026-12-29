@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChannelsStore } from '@channels/composables/channels.store'
-import { WorkStore } from '@channels/composables/work.store'
+import { Plus, Settings, TrendingUp, Video, Wand2 } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Progress } from '@ui/progress'
+import { Skeleton } from '@ui/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@ui/tabs'
 import ChannelSetupTab from '@channels/components/ChannelSetupTab.vue'
 import ChannelWorkTab from '@channels/components/ChannelWorkTab.vue'
+import { ChannelsStore } from '@channels/composables/channels.store'
+import { WorkStore } from '@channels/composables/work.store'
 import ChannelAnalyticsTab from '@insights/components/ChannelAnalyticsTab.vue'
 import GeneratePitchesDialog from '@pitches/components/GeneratePitchesDialog.vue'
 import PitchCreateDialog from '@pitches/components/PitchCreateDialog.vue'
@@ -24,21 +30,22 @@ const createDialog = ref(false)
 const channelId = computed(() => String(route.params.id ?? ''))
 const channel = computed(() => channelsStore.selectedChannel)
 
-const activeTab = computed<ChannelTab>({
-  get: () => {
-    const raw = typeof route.query.tab === 'string' ? route.query.tab : ''
-    return VALID_TABS.has(raw as ChannelTab) ? (raw as ChannelTab) : 'videos'
-  },
-  set: (next) => {
-    router.replace({
-      query: {
-        ...route.query,
-        tab: next === 'videos' ? undefined : next,
-        ...(next !== 'videos' ? { stage: undefined } : {}),
-      },
-    })
-  },
+const activeTab = computed<ChannelTab>(() => {
+  const raw = typeof route.query.tab === 'string' ? route.query.tab : ''
+  return VALID_TABS.has(raw as ChannelTab) ? (raw as ChannelTab) : 'videos'
 })
+
+const setActiveTab = (value: string | number) => {
+  if (typeof value !== 'string' || !VALID_TABS.has(value as ChannelTab)) return
+  const next = value as ChannelTab
+  router.replace({
+    query: {
+      ...route.query,
+      tab: next === 'videos' ? undefined : next,
+      ...(next !== 'videos' ? { stage: undefined } : {}),
+    },
+  })
+}
 
 const poller = usePolling(async () => {
   const updated = await channelsStore.fetchChannel(channelId.value)
@@ -83,58 +90,69 @@ onMounted(loadChannel)
     :subtitle="channel?.nicheSeed"
   >
     <template #actions>
-      <v-btn
+      <Button
         v-if="channel && channel.bibleStatus === 'approved'"
-        color="primary"
-        prepend-icon="mdi-auto-fix"
+        type="button"
         @click="generateDialog = true"
       >
+        <Wand2 class="size-4" />
         New ideas
-      </v-btn>
-      <v-btn
+      </Button>
+      <Button
         v-if="channel"
-        variant="outlined"
-        prepend-icon="mdi-plus"
+        type="button"
+        variant="outline"
         @click="createDialog = true"
       >
+        <Plus class="size-4" />
         Write my own
-      </v-btn>
+      </Button>
     </template>
   </PageHeader>
 
-  <v-progress-linear
+  <Progress
     v-if="channelsStore.loadingDetail || channelsStore.loadingModels"
-    indeterminate
-    color="primary"
     class="mb-4"
   />
 
-  <v-alert v-if="channelsStore.error" type="error" variant="tonal" class="mb-4">
-    {{ channelsStore.error }}
-  </v-alert>
+  <Alert v-if="channelsStore.error" variant="destructive" class="mb-4">
+    <AlertDescription>{{ channelsStore.error }}</AlertDescription>
+  </Alert>
 
   <template v-if="channelsStore.loadingDetail && !channel">
-    <v-skeleton-loader type="card, article" class="rounded-lg" />
+    <div class="flex flex-col gap-3">
+      <Skeleton class="h-10 w-64 rounded-lg" />
+      <Skeleton class="h-44 w-full rounded-xl" />
+    </div>
   </template>
 
   <template v-else-if="channel">
-    <v-tabs v-model="activeTab" color="primary" class="mb-4">
-      <v-tab value="videos" prepend-icon="mdi-video-outline">Videos</v-tab>
-      <v-tab value="setup" prepend-icon="mdi-cog-outline">Setup</v-tab>
-      <v-tab value="analytics" prepend-icon="mdi-chart-line">Analytics</v-tab>
-    </v-tabs>
+    <Tabs :model-value="activeTab" @update:model-value="setActiveTab">
+      <TabsList class="mb-4 h-auto flex-wrap">
+        <TabsTrigger value="videos" class="gap-1.5">
+          <Video class="size-4" />
+          Videos
+        </TabsTrigger>
+        <TabsTrigger value="setup" class="gap-1.5">
+          <Settings class="size-4" />
+          Setup
+        </TabsTrigger>
+        <TabsTrigger value="analytics" class="gap-1.5">
+          <TrendingUp class="size-4" />
+          Analytics
+        </TabsTrigger>
+      </TabsList>
 
-    <v-window v-model="activeTab">
-      <v-window-item value="videos">
+      <TabsContent value="videos">
         <ChannelWorkTab :channel="channel" />
-      </v-window-item>
-      <v-window-item value="setup">
+      </TabsContent>
+      <TabsContent value="setup">
         <ChannelSetupTab :channel="channel" />
-      </v-window-item>
-      <v-window-item value="analytics">
+      </TabsContent>
+      <TabsContent value="analytics">
         <ChannelAnalyticsTab :channel="channel" />
-      </v-window-item>
-    </v-window>
+      </TabsContent>
+    </Tabs>
 
     <GeneratePitchesDialog
       v-model="generateDialog"

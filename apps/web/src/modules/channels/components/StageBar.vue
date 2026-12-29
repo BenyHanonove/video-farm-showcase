@@ -40,19 +40,24 @@ const counts = computed<Record<StageFilter, number>>(() => {
 </script>
 
 <template>
-  <div class="d-flex flex-wrap align-center ga-2 mb-4" role="tablist" aria-label="Filter by stage">
-    <v-chip
+  <div class="mb-4 flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter by stage">
+    <button
       v-for="chip in STAGE_CHIPS"
       :key="chip.key"
+      type="button"
+      role="tab"
+      :aria-selected="selected === chip.key"
       :data-stage-chip="chip.key"
-      :color="selected === chip.key ? 'primary' : undefined"
-      :variant="selected === chip.key ? 'flat' : 'tonal'"
-      size="small"
-      class="font-weight-medium"
+      :class="[
+        'inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+        selected === chip.key
+          ? 'bg-primary text-primary-foreground shadow-xs'
+          : 'bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+      ]"
       @click="selected = chip.key"
     >
-      {{ chip.label }}
-      <span class="ml-1 opacity-75">{{ counts[chip.key] }}</span>
-    </v-chip>
+      <span>{{ chip.label }}</span>
+      <span class="opacity-75">{{ counts[chip.key] }}</span>
+    </button>
   </div>
 </template>

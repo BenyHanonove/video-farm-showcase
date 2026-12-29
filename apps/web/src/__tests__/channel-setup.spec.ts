@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChannelSetupTab from '@channels/components/ChannelSetupTab.vue'
 import { channelProvider } from '@channels/providers/channel.provider'
@@ -94,10 +93,9 @@ describe('Channel Setup and Analytics tabs', () => {
         }),
       },
       global: {
-        plugins: [createVuetify(), router],
+        plugins: [router],
         stubs: {
           StatusChip: true,
-          VDialog: { template: '<div><slot /></div>' },
         },
       },
     })
@@ -133,10 +131,9 @@ describe('Channel Setup and Analytics tabs', () => {
         }),
       },
       global: {
-        plugins: [createVuetify(), router],
+        plugins: [router],
         stubs: {
           StatusChip: true,
-          VDialog: { template: '<div><slot /></div>' },
         },
       },
     })

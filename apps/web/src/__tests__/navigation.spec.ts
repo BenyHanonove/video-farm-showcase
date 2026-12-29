@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import AppLayout from '@shared/components/layout/AppLayout.vue'
 import ChannelsListView from '@channels/views/ChannelsListView.vue'
@@ -42,8 +41,6 @@ const makeChannel = (over: Partial<IChannel> = {}): IChannel => ({
   timestamp: 1,
   ...over,
 })
-
-const makeVuetify = () => createVuetify()
 
 const stubShared = {
   PageHeader: {
@@ -161,7 +158,7 @@ describe('navigation', () => {
 
     const wrapper = mount(SettingsView, {
       global: {
-        plugins: [makeVuetify(), testRouter],
+        plugins: [testRouter],
         stubs: stubShared,
       },
     })
@@ -204,7 +201,7 @@ describe('navigation', () => {
 
     const wrapper = mount(ChannelsListView, {
       global: {
-        plugins: [makeVuetify(), testRouter],
+        plugins: [testRouter],
         stubs: stubShared,
       },
     })

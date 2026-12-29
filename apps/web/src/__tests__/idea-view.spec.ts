@@ -94,7 +94,6 @@ const mountView = async (path = '/dashboard/channels/c1/ideas/p1') => {
     global: {
       plugins: [router],
       stubs: {
-        VIcon: true,
         StatusChip: true,
         PitchEditorDialog: {
           props: ['modelValue', 'pitch'],

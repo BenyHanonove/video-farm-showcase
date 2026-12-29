@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ArrowLeft } from 'lucide-vue-next'
 import type { IWorkItem, Stage } from '@channels/utils/workflow.util'
 
 const props = defineProps<{
@@ -38,30 +39,30 @@ const stageMarker = (state: 'done' | 'current' | 'error' | 'upcoming'): string =
   <header class="stage-header mb-6">
     <RouterLink
       :to="{ name: 'channel-detail', params: { id: item.channelId } }"
-      class="stage-back text-body-2 text-medium-emphasis text-decoration-none d-inline-flex align-center ga-1 mb-3"
+      class="stage-back mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground no-underline hover:underline"
     >
-      <v-icon icon="mdi-arrow-left" size="18" />
+      <ArrowLeft class="size-[18px]" />
       <span>{{ channelName || 'Channel' }}</span>
     </RouterLink>
 
-    <div class="d-flex flex-wrap align-start justify-space-between ga-4">
-      <div class="min-w-0 flex-grow-1">
-        <h1 class="text-h5 font-weight-bold text-high-emphasis stage-title">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div class="min-w-0 flex-1">
+        <h1 class="stage-title text-2xl font-bold text-foreground">
           {{ item.title }}
         </h1>
 
-        <nav class="stage-line d-flex flex-wrap align-center ga-2 mt-3" aria-label="Progress">
+        <nav class="stage-line mt-3 flex flex-wrap items-center gap-2" aria-label="Progress">
           <template v-for="(stage, idx) in STAGES" :key="stage.key">
-            <span v-if="idx > 0" class="text-medium-emphasis" aria-hidden="true">─</span>
+            <span v-if="idx > 0" class="text-muted-foreground" aria-hidden="true">─</span>
             <span
-              class="d-inline-flex align-center ga-1 text-body-2"
+              class="inline-flex items-center gap-1 text-sm"
               :data-stage="stage.key"
               :data-state="stageState(idx)"
               :class="{
-                'text-success font-weight-medium': stageState(idx) === 'done',
-                'text-primary font-weight-bold': stageState(idx) === 'current',
-                'text-error font-weight-bold': stageState(idx) === 'error',
-                'text-medium-emphasis': stageState(idx) === 'upcoming',
+                'font-medium text-success': stageState(idx) === 'done',
+                'font-bold text-primary': stageState(idx) === 'current',
+                'font-bold text-destructive': stageState(idx) === 'error',
+                'text-muted-foreground': stageState(idx) === 'upcoming',
               }"
             >
               <span aria-hidden="true">{{ stageMarker(stageState(idx)) }}</span>
@@ -70,12 +71,12 @@ const stageMarker = (state: 'done' | 'current' | 'error' | 'upcoming'): string =
           </template>
         </nav>
 
-        <p class="text-body-2 text-high-emphasis mt-3 mb-0">
-          <span class="font-weight-medium">Now:</span> {{ item.now }}
+        <p class="mt-3 mb-0 text-sm text-foreground">
+          <span class="font-medium">Now:</span> {{ item.now }}
         </p>
       </div>
 
-      <div v-if="$slots.actions" class="d-flex flex-wrap align-center ga-2 flex-shrink-0">
+      <div v-if="$slots.actions" class="flex shrink-0 flex-wrap items-center gap-2">
         <slot name="actions" />
       </div>
     </div>
@@ -86,9 +87,5 @@ const stageMarker = (state: 'done' | 'current' | 'error' | 'upcoming'): string =
 .stage-title {
   line-height: 1.3;
   word-break: break-word;
-}
-
-.stage-back:hover {
-  text-decoration: underline !important;
 }
 </style>

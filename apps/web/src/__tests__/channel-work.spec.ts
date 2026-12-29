@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChannelDetailView from '@channels/views/ChannelDetailView.vue'
 import { channelProvider } from '@channels/providers/channel.provider'
@@ -101,7 +100,7 @@ const mountChannel = async (
   const wrapper = mount(ChannelDetailView, {
     attachTo: document.body,
     global: {
-      plugins: [createVuetify(), router],
+      plugins: [router],
       stubs: {
         PageHeader: {
           props: ['title', 'subtitle'],
@@ -118,7 +117,6 @@ const mountChannel = async (
           props: ['modelValue', 'defaultChannelId'],
           template: '<div data-test="create-dialog" :data-channel-id="defaultChannelId" />',
         },
-        VDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
       },
     },
   })
@@ -196,11 +194,11 @@ describe('ChannelDetailView Videos tab', () => {
     const row2 = wrapper.find('[data-work-key="idea:p2"]')
     const row3 = wrapper.find('[data-work-key="idea:p3"]')
 
-    expect(row1.find('input[type="checkbox"]').exists()).toBe(true)
-    expect(row2.find('input[type="checkbox"]').exists()).toBe(true)
-    expect(row3.find('input[type="checkbox"]').exists()).toBe(false)
+    expect(row1.find('[role="checkbox"]').exists()).toBe(true)
+    expect(row2.find('[role="checkbox"]').exists()).toBe(true)
+    expect(row3.find('[role="checkbox"]').exists()).toBe(false)
 
-    await row1.find('input[type="checkbox"]').setValue(true)
+    await row1.find('[role="checkbox"]').trigger('click')
     await flushPromises()
 
     const approveBtn = wrapper.findAll('button').find((b) => b.text().includes('Approve'))
@@ -243,7 +241,7 @@ describe('ChannelDetailView Videos tab', () => {
     const wrapper = mount(ChannelDetailView, {
       attachTo: document.body,
       global: {
-        plugins: [createVuetify(), router],
+        plugins: [router],
         stubs: {
           PageHeader: { template: '<header><slot name="actions" /></header>' },
           BibleEditorCard: true,
@@ -251,7 +249,6 @@ describe('ChannelDetailView Videos tab', () => {
           ChannelSettingsPanel: true,
           GeneratePitchesDialog: true,
           PitchCreateDialog: true,
-          VDialog: true,
         },
       },
     })
