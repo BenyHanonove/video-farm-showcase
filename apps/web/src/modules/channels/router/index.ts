@@ -2,6 +2,12 @@ import type { RouteRecordRaw } from 'vue-router'
 
 const channelRoutes: RouteRecordRaw[] = [
   {
+    path: '/dashboard',
+    name: 'dashboard-home',
+    component: () => import('@channels/views/HomeView.vue'),
+    meta: { title: 'Home' },
+  },
+  {
     path: '/dashboard/channels',
     name: 'channels-list',
     component: () => import('@channels/views/ChannelsListView.vue'),
