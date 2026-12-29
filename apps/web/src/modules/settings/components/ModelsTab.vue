@@ -52,6 +52,45 @@ const filteredCatalog = computed(() => {
   return settingsStore.catalog.filter((m) => m.capability === capabilityFilter.value)
 })
 
+const catalogOptionsFor = (capability: ModelCapability, currentValue: string) => {
+  const options = settingsStore.catalog
+    .filter((m) => m.capability === capability && m.enabled)
+    .map((m) => ({
+      modelId: m.modelId,
+      label: m.name && m.name !== m.modelId ? m.name : m.modelId,
+      subtitle: m.name && m.name !== m.modelId ? m.modelId : '',
+      isCurrentFallback: false,
+    }))
+
+  const trimmed = currentValue.trim()
+  if (trimmed && !options.some((o) => o.modelId === trimmed)) {
+    const existing = settingsStore.catalog.find((m) => m.modelId === trimmed)
+    options.unshift({
+      modelId: trimmed,
+      label: existing?.name && existing.name !== trimmed ? existing.name : trimmed,
+      subtitle: existing ? (existing.enabled ? 'Different capability' : 'Disabled in catalog') : 'Current',
+      isCurrentFallback: true,
+    })
+  }
+
+  return options
+}
+
+const textModelOptions = computed(() => catalogOptionsFor('text', textModelId.value))
+const imageModelOptions = computed(() => catalogOptionsFor('image', imageModelId.value))
+const speechModelOptions = computed(() => catalogOptionsFor('speech', speechModelId.value))
+const videoModelOptions = computed(() => catalogOptionsFor('video', videoModelId.value))
+
+type ModelField = 'text' | 'image' | 'speech' | 'video'
+
+const setDefaultModel = (field: ModelField, value: AcceptableValue) => {
+  if (typeof value !== 'string') return
+  if (field === 'text') textModelId.value = value
+  else if (field === 'image') imageModelId.value = value
+  else if (field === 'speech') speechModelId.value = value
+  else videoModelId.value = value
+}
+
 const setCatalogCapability = (value: AcceptableValue) => {
   if (typeof value === 'string' && MODEL_CAPABILITIES.includes(value as ModelCapability)) {
     catalogCapability.value = value as ModelCapability
@@ -124,20 +163,96 @@ onMounted(() => {
           </div>
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <FormField label="Text Model ID" html-for="default-text-model">
-            <Input id="default-text-model" v-model="textModelId" />
+          <FormField label="Text Model" html-for="default-text-model">
+            <Select
+              :model-value="textModelId"
+              :disabled="textModelOptions.length === 0"
+              @update:model-value="(v) => setDefaultModel('text', v)"
+            >
+              <SelectTrigger id="default-text-model">
+                <SelectValue placeholder="No enabled text models" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="opt in textModelOptions" :key="opt.modelId" :value="opt.modelId">
+                  <div class="flex flex-col">
+                    <span>{{ opt.label }}</span>
+                    <span v-if="opt.subtitle" class="font-mono text-xs text-muted-foreground">
+                      {{ opt.subtitle }}
+                    </span>
+                  </div>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </FormField>
-          <FormField label="Image Model ID" html-for="default-image-model">
-            <Input id="default-image-model" v-model="imageModelId" />
+
+          <FormField label="Image Model" html-for="default-image-model">
+            <Select
+              :model-value="imageModelId"
+              :disabled="imageModelOptions.length === 0"
+              @update:model-value="(v) => setDefaultModel('image', v)"
+            >
+              <SelectTrigger id="default-image-model">
+                <SelectValue placeholder="No enabled image models" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="opt in imageModelOptions" :key="opt.modelId" :value="opt.modelId">
+                  <div class="flex flex-col">
+                    <span>{{ opt.label }}</span>
+                    <span v-if="opt.subtitle" class="font-mono text-xs text-muted-foreground">
+                      {{ opt.subtitle }}
+                    </span>
+                  </div>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </FormField>
-          <FormField label="Speech Model ID" html-for="default-speech-model">
-            <Input id="default-speech-model" v-model="speechModelId" />
+
+          <FormField label="Speech Model" html-for="default-speech-model">
+            <Select
+              :model-value="speechModelId"
+              :disabled="speechModelOptions.length === 0"
+              @update:model-value="(v) => setDefaultModel('speech', v)"
+            >
+              <SelectTrigger id="default-speech-model">
+                <SelectValue placeholder="No enabled speech models" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="opt in speechModelOptions" :key="opt.modelId" :value="opt.modelId">
+                  <div class="flex flex-col">
+                    <span>{{ opt.label }}</span>
+                    <span v-if="opt.subtitle" class="font-mono text-xs text-muted-foreground">
+                      {{ opt.subtitle }}
+                    </span>
+                  </div>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </FormField>
+
           <FormField label="Speech Voice" html-for="default-speech-voice">
             <Input id="default-speech-voice" v-model="speechVoice" />
           </FormField>
-          <FormField label="Video Clip Model ID" html-for="default-video-model" class="sm:col-span-2">
-            <Input id="default-video-model" v-model="videoModelId" />
+
+          <FormField label="Video Clip Model" html-for="default-video-model" class="sm:col-span-2">
+            <Select
+              :model-value="videoModelId"
+              :disabled="videoModelOptions.length === 0"
+              @update:model-value="(v) => setDefaultModel('video', v)"
+            >
+              <SelectTrigger id="default-video-model">
+                <SelectValue placeholder="No enabled video models" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem v-for="opt in videoModelOptions" :key="opt.modelId" :value="opt.modelId">
+                  <div class="flex flex-col">
+                    <span>{{ opt.label }}</span>
+                    <span v-if="opt.subtitle" class="font-mono text-xs text-muted-foreground">
+                      {{ opt.subtitle }}
+                    </span>
+                  </div>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </FormField>
         </div>
       </div>
