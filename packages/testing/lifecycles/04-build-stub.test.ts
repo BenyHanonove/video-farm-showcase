@@ -70,12 +70,12 @@ describe("lifecycle 04: production build workflow up to render stub (dev)", { sk
     if (STAGE !== "dev") throw new Error("Lifecycle tests may only run against dev.");
     userPoolId = await getParam("/vf/dev/cognito/user-pool-id");
     clientId = await getParam("/vf/dev/cognito/client-id");
-    channelsUrl = (await getParam("/vf/dev/channels/api-url")).replace(/\/$/, "");
-    pitchesUrl = (await getParam("/vf/dev/pitches/api-url")).replace(/\/$/, "");
-    prodUrl = (await getParam("/vf/dev/production/api-url")).replace(/\/$/, "");
-    channelTable = await getParam("/vf/dev/channels/tables/channel/name");
-    pitchTable = await getParam("/vf/dev/pitches/tables/pitch/name");
-    videoTable = await getParam("/vf/dev/production/tables/video/name");
+    channelsUrl = (await getParam("/vf/dev/api/url")).replace(/\/$/, "");
+    pitchesUrl = channelsUrl;
+    prodUrl = channelsUrl;
+    channelTable = "VF-Dev-Channels-Channel";
+    pitchTable = "VF-Dev-Pitches-Pitch";
+    videoTable = await getParam("/vf/dev/videos/tables/video/name");
     assetsBucket = await getParam("/vf/dev/assets/bucket");
     originalAllowedEmails = await getParam("/vf/dev/auth/allowed-emails");
 
@@ -192,11 +192,20 @@ describe("lifecycle 04: production build workflow up to render stub (dev)", { sk
       "content-type": "application/json",
     };
 
+    // 0. Create an art style (required by CreateChannelRequest)
+    const styleRes = await fetch(`${channelsUrl}/art-styles`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: `Build Style ${randomBytes(4).toString("hex")}`, basePrompt: "clean documentary illustration" }),
+    });
+    assert.equal(styleRes.status, 201);
+    const styleId = ((await styleRes.json()) as { data: { id: string } }).data.id;
+
     // 1. Create and activate channel
     const chRes = await fetch(`${channelsUrl}/channels`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ name: "Build Lab", nicheSeed: "lost spacecraft" }),
+      body: JSON.stringify({ name: "Build Lab", nicheSeed: "lost spacecraft", artStyleId: styleId }),
     });
     assert.equal(chRes.status, 201);
     channelId = ((await chRes.json()) as { data: { id: string } }).data.id;

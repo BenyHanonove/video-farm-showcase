@@ -6,8 +6,7 @@ const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const GITHUB_NUMERIC_ID_PATTERN = /^\d+$/;
 const AWS_ACCOUNT_ID_PATTERN = /^\d{12}$/;
 
-// CI permissions boundary and role name constants (decision D3)
-export const BOUNDARY_POLICY_NAME = "vf-ci-permissions-boundary";
+// CI role name constants (decision D3)
 export const CI_ROLE_NAMES = { dev: "gha-vf-dev", live: "gha-vf-live" } as const;
 export const BOOTSTRAP_ROLE_NAME = "gha-vf-bootstrap";
 
@@ -15,8 +14,8 @@ export const BOOTSTRAP_ROLE_NAME = "gha-vf-bootstrap";
 export type CiEnvironment = "dev" | "production";
 export type CiStage = "dev" | "live";
 
-// Every deployed SST app; production stays until legacy references are retired
-const DEPLOYED_SERVICES = [...SERVICE_NAMES, "production"] as const;
+// The nine deployed SST apps
+const DEPLOYED_SERVICES = SERVICE_NAMES;
 
 // Strict IAM policy JSON shapes (JsonObject-compatible without unknown/any)
 export type IamConditionMap = {
@@ -134,12 +133,6 @@ export function formatRepoSubjectPrefix(
   return `repo:${owner}@${validOwnerId}/${name}@${validRepoId}`;
 }
 
-// Construct the permissions boundary managed policy ARN for the target account
-export function boundaryArn(accountId: string): string {
-  const validAccountId = assertValidAccountId(accountId);
-  return `arn:aws:iam::${validAccountId}:policy/${BOUNDARY_POLICY_NAME}`;
-}
-
 // ARN of one service's own permissions boundary
 export function serviceBoundaryArn(accountId: string, service: ServiceName): string {
   return `arn:aws:iam::${assertValidAccountId(accountId)}:policy/vf-boundary-${service}`;
@@ -253,141 +246,11 @@ export function buildBootstrapRoleStatements(
       Resource: [
         `arn:aws:iam::${acct}:role/gha-vf-*`,
         `arn:aws:iam::${acct}:policy/gha-vf-*`,
-        boundaryArn(acct),
         `arn:aws:iam::${acct}:policy/vf-boundary-*`,
         `arn:aws:iam::${acct}:oidc-provider/token.actions.githubusercontent.com`,
       ],
     },
   ];
-}
-
-// Build the permissions boundary attached to every workload role created by CI
-export function buildPermissionsBoundary(accountId: string, region: string): IamPolicyDocument {
-  const acct = assertValidAccountId(accountId);
-  const workerRoleArn = `arn:aws:iam::${acct}:role/vf-*-render-worker-role`;
-
-  return {
-    Version: "2012-10-17",
-    Statement: [
-      {
-        Sid: "AllowRuntimeDataAndMessaging",
-        Effect: "Allow",
-        Action: [
-          "dynamodb:GetItem",
-          "dynamodb:PutItem",
-          "dynamodb:UpdateItem",
-          "dynamodb:DeleteItem",
-          "dynamodb:Query",
-          "dynamodb:Scan",
-          "dynamodb:BatchGetItem",
-          "dynamodb:BatchWriteItem",
-          "dynamodb:ConditionCheckItem",
-          "s3:GetObject",
-          "s3:PutObject",
-          "s3:DeleteObject",
-          "s3:ListBucket",
-          "s3:AbortMultipartUpload",
-          "sqs:SendMessage",
-          "sqs:ReceiveMessage",
-          "sqs:DeleteMessage",
-          "sqs:ChangeMessageVisibility",
-          "sqs:GetQueueAttributes",
-          "sns:Publish",
-          "events:PutEvents",
-          "states:StartExecution",
-          "states:DescribeExecution",
-          "lambda:InvokeFunction",
-          "ssm:GetParameter",
-          "ssm:GetParameters",
-          "ssm:GetParametersByPath",
-        ],
-        Resource: [
-          `arn:aws:dynamodb:${region}:${acct}:table/VF-*`,
-          `arn:aws:dynamodb:${region}:${acct}:table/VF-*/index/*`,
-          `arn:aws:s3:::vf-*-assets-${acct}`,
-          `arn:aws:s3:::vf-*-assets-${acct}/*`,
-          `arn:aws:sqs:${region}:${acct}:vf-*`,
-          `arn:aws:sns:${region}:${acct}:vf-*`,
-          `arn:aws:events:${region}:${acct}:event-bus/vf-*`,
-          `arn:aws:states:${region}:${acct}:stateMachine:vf-*`,
-          `arn:aws:states:${region}:${acct}:execution:vf-*:*`,
-          `arn:aws:lambda:${region}:${acct}:function:vf-*`,
-          `arn:aws:ssm:${region}:${acct}:parameter/vf/*`,
-        ],
-      },
-      // User-owned keys and Drive credentials: workload roles only, never the deploy roles
-      {
-        Sid: "AllowRuntimeUserSecrets",
-        Effect: "Allow",
-        Action: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"],
-        Resource: [`arn:aws:ssm:${region}:${acct}:parameter/vf-secrets/*`],
-      },
-      {
-        Sid: "AllowRuntimeLogsMetricsAndFleet",
-        Effect: "Allow",
-        Action: [
-          "logs:CreateLogGroup",
-          "logs:CreateLogStream",
-          "logs:PutLogEvents",
-          "logs:CreateLogDelivery",
-          "logs:GetLogDelivery",
-          "logs:UpdateLogDelivery",
-          "logs:DeleteLogDelivery",
-          "logs:ListLogDeliveries",
-          "logs:PutResourcePolicy",
-          "logs:DescribeResourcePolicies",
-          "logs:DescribeLogGroups",
-          "cloudwatch:PutMetricData",
-          "cloudwatch:GetMetricStatistics",
-          "states:SendTaskSuccess",
-          "states:SendTaskFailure",
-          "states:SendTaskHeartbeat",
-          "ec2:DescribeInstances",
-          "ec2:RunInstances",
-          "ec2:StartInstances",
-          "ec2:TerminateInstances",
-          "ec2:CreateTags",
-        ],
-        Resource: "*",
-      },
-      {
-        Sid: "AllowWorkerPassRole",
-        Effect: "Allow",
-        Action: ["iam:PassRole"],
-        Resource: [workerRoleArn],
-        Condition: {
-          StringEquals: {
-            "iam:PassedToService": "ec2.amazonaws.com",
-          },
-        },
-      },
-      {
-        Sid: "DenyIamExceptWorkerPassRole",
-        Effect: "Deny",
-        Action: ["iam:*"],
-        NotResource: workerRoleArn,
-      },
-      {
-        Sid: "DenyWorkerRoleMutation",
-        Effect: "Deny",
-        Action: [
-          "iam:PutRolePolicy",
-          "iam:AttachRolePolicy",
-          "iam:UpdateAssumeRolePolicy",
-          "iam:DeleteRolePermissionsBoundary",
-          "iam:PutRolePermissionsBoundary",
-          "iam:DeleteRole",
-        ],
-        Resource: workerRoleArn,
-      },
-      {
-        Sid: "DenyOrgAndAccount",
-        Effect: "Deny",
-        Action: ["organizations:*", "account:*"],
-        Resource: "*",
-      },
-    ],
-  };
 }
 
 // Build stage-scoped, least-privilege IAM deploy policy statements for CI roles
@@ -397,8 +260,8 @@ export function buildDeployStatements(
   stage: CiStage,
 ): IamPolicyStatement[] {
   const acct = assertValidAccountId(accountId);
-  // The old shared boundary stays attachable until no service uses it
-  const boundaries = [boundaryArn(acct), ...SERVICE_NAMES.map((svc) => serviceBoundaryArn(acct, svc))];
+  // Each service role may only carry its own per-service permissions boundary
+  const boundaries = SERVICE_NAMES.map((svc) => serviceBoundaryArn(acct, svc));
   const isDev = stage === "dev";
 
   const lambdaArns = isDev
@@ -968,12 +831,12 @@ export function buildDeployStatements(
         },
       },
     },
-    // Explicit Deny protecting CI roles and the permissions boundary policies (F01)
+    // Explicit Deny protecting CI roles and the per-service permissions boundary policies (F01)
     {
       Sid: "ProtectCiRolesAndBoundary",
       Effect: "Deny",
       Action: ["iam:*"],
-      Resource: [`arn:aws:iam::${acct}:role/gha-vf-*`, boundaryArn(acct), `arn:aws:iam::${acct}:policy/vf-boundary-*`],
+      Resource: [`arn:aws:iam::${acct}:role/gha-vf-*`, `arn:aws:iam::${acct}:policy/vf-boundary-*`],
     },
     // Explicit Deny preventing removal of permissions boundaries on any role (F01)
     {

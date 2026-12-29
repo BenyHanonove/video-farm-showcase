@@ -1,16 +1,19 @@
 # Video Farm — Architecture Diagrams
 
-Human-readable workflow diagrams for the Video Farm monorepo and its 5 SST microservices.
+Human-readable workflow diagrams for the Video Farm monorepo and its 9 SST microservices sharing one HTTP API (`/vf/<stage>/api/url`).
 
 ## Service Index
 
 | Diagram | Service | Responsibility |
 | --- | --- | --- |
-| [core.md](./core.md) | `vf-core` | Shared Cognito auth, S3 assets bucket, EventBridge bus, SNS alerts, budgets, SSM defaults |
-| [channels.md](./channels.md) | `vf-channels` | Channels CRUD, async AI channel bible generation/revision, per-step model settings |
+| [core.md](./core.md) | `vf-core` | Shared Cognito auth, HTTP API + JWT authorizer, EventBridge bus, SNS alerts, budgets, SSM defaults |
+| — | `vf-account` | User settings, OpenRouter key (`/vf-secrets/...`), Google Drive link & archive |
+| — | `vf-ai` | Model catalog, user/channel model overrides, custom prompts, AI generation |
+| — | `vf-styles` | Reusable art styles library (`artStyleId` required on channels) |
+| [channels.md](./channels.md) | `vf-channels` | Channels CRUD, async AI channel bible generation/revision |
 | [pitches.md](./pitches.md) | `vf-pitches` | AI pitch generation, comment revision loop, batch decisions, `pitch.approved` trigger |
-| [production.md](./production.md) | `vf-production` | Step Functions video build pipeline, EC2 FFmpeg render fleet, SQS/DLQ, human review loop |
-| [insights.md](./insights.md) | `vf-insights` | YouTube OAuth link/callback, ownership checks, paginated analytics queries |
+| [production.md](./production.md) | `vf-videos` + `vf-render` | Step Functions video build pipeline (`videos`), EC2 FFmpeg render fleet (`render`), SQS/DLQ, human review loop |
+| [insights.md](./insights.md) | `vf-youtube` | YouTube OAuth link/callback, ownership checks, paginated analytics queries |
 
 ---
 
@@ -20,31 +23,35 @@ Human-readable workflow diagrams for the Video Farm monorepo and its 5 SST micro
 flowchart LR
     User(["Admin User\n(Cognito JWT)"])
 
-    subgraph Services["Feature Microservices (Separate SST Apps + HTTP APIs)"]
+    subgraph Services["Feature Microservices (Separate SST Apps, One Shared HTTP API)"]
         direction TB
+        Ac["vf-account"]
+        Ai["vf-ai"]
+        St["vf-styles"]
         Ch["vf-channels"]
         Pi["vf-pitches"]
-        Pr["vf-production"]
-        In["vf-insights"]
+        Vi["vf-videos"]
+        Re["vf-render"]
+        Yt["vf-youtube"]
     end
 
     subgraph Shared["vf-core (Shared AWS Foundation)"]
         direction TB
         Auth["Cognito + auth-guard"]
+        Api["Shared HTTP API (/vf/stage/api/url)"]
         Bus["EventBridge Bus"]
-        S3[("S3 Assets Bucket")]
         SSM["SSM Parameter Store"]
         Alerts["SNS vf-alerts"]
     end
 
     User --> Auth
-    User --> Ch & Pi & Pr & In
+    User --> Api --> Ac & Ai & St & Ch & Pi & Vi & Re & Yt
 
     Ch -- "channel.bible.approved" --> Bus
     Pi -- "pitch.approved" --> Bus
-    Bus -- "triggers build" --> Pr
-    Pr -- "video.* events" --> Bus
-    Pr <--> S3
+    Bus -- "triggers build" --> Vi
+    Vi -- "render job" --> Re
+    Vi -- "video.* events" --> Bus
     Services -. "reads config & ARNs" .-> SSM
     Services -. "CloudWatch alarms" .-> Alerts
 
@@ -52,15 +59,15 @@ flowchart LR
     classDef svc fill:#1f2937,stroke:#34d399,color:#fff
     classDef core fill:#312e81,stroke:#a78bfa,color:#fff
     class User user
-    class Ch,Pi,Pr,In svc
-    class Auth,Bus,S3,SSM,Alerts core
+    class Ac,Ai,St,Ch,Pi,Vi,Re,Yt svc
+    class Auth,Api,Bus,SSM,Alerts core
 ```
 
 ---
 
 ## 2. Standard 4-Layer + CQRS Architecture
 
-Every feature service (`channels`, `pitches`, `production`, `insights`) follows the same 4-layer Lambda isolation enforced by `npm run layer-check`:
+Every feature service (`account`, `ai`, `styles`, `channels`, `pitches`, `videos`, `render`, `youtube`) follows the same 4-layer Lambda isolation enforced by `npm run layer-check` (cross-service calls go through `SERVICE_CALLS` and `internal/index.ts`):
 
 ```mermaid
 flowchart LR

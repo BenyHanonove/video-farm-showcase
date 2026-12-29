@@ -40,6 +40,7 @@ let assetsBucket = "";
 let adminToken = "";
 let adminSub = "";
 let channelId = "";
+let styleId = "";
 let originalAllowedEmails = "unconfigured@example.com";
 const createdThumbKeys: string[] = [];
 
@@ -66,10 +67,10 @@ describe("lifecycle 03: pitch loop (dev)", () => {
     if (STAGE !== "dev") throw new Error("Lifecycle tests may only run against dev.");
     userPoolId = await getParam("/vf/dev/cognito/user-pool-id");
     clientId = await getParam("/vf/dev/cognito/client-id");
-    channelsUrl = (await getParam("/vf/dev/channels/api-url")).replace(/\/$/, "");
-    pitchesUrl = (await getParam("/vf/dev/pitches/api-url")).replace(/\/$/, "");
-    channelTableName = await getParam("/vf/dev/channels/tables/channel/name");
-    pitchTableName = await getParam("/vf/dev/pitches/tables/pitch/name");
+    channelsUrl = (await getParam("/vf/dev/api/url")).replace(/\/$/, "");
+    pitchesUrl = channelsUrl;
+    channelTableName = "VF-Dev-Channels-Channel";
+    pitchTableName = "VF-Dev-Pitches-Pitch";
     assetsBucket = await getParam("/vf/dev/assets/bucket");
     originalAllowedEmails = await getParam("/vf/dev/auth/allowed-emails");
 
@@ -178,11 +179,20 @@ describe("lifecycle 03: pitch loop (dev)", () => {
       "content-type": "application/json",
     };
 
+    // 0. Create an art style (required by CreateChannelRequest)
+    const styleRes = await fetch(`${channelsUrl}/art-styles`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ name: `Pitch Style ${randomBytes(4).toString("hex")}`, basePrompt: "clean documentary illustration" }),
+    });
+    assert.equal(styleRes.status, 201);
+    styleId = ((await styleRes.json()) as { data: { id: string } }).data.id;
+
     // 1. Create and activate channel via bible approve
     const chRes = await fetch(`${channelsUrl}/channels`, {
       method: "POST",
       headers: authHeaders,
-      body: JSON.stringify({ name: "Pitch Lab", nicheSeed: "space mysteries" }),
+      body: JSON.stringify({ name: "Pitch Lab", nicheSeed: "space mysteries", artStyleId: styleId }),
     });
     assert.equal(chRes.status, 201);
     channelId = ((await chRes.json()) as { data: { id: string } }).data.id;

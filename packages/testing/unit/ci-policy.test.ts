@@ -8,16 +8,13 @@ import { fileURLToPath } from "node:url";
 // CI IAM policy and input validation helpers under test
 import {
   BOOTSTRAP_ROLE_NAME,
-  BOUNDARY_POLICY_NAME,
   CI_ROLE_NAMES,
   assertValidAccountId,
   assertValidGitHubNumericId,
   assertValidRepo,
-  boundaryArn,
   buildBootstrapRoleStatements,
   buildBootstrapTrustPolicy,
   buildDeployStatements,
-  buildPermissionsBoundary,
   buildTrustPolicy,
   formatRepoSubjectPrefix,
   isStackNotFoundError,
@@ -33,12 +30,11 @@ const REPO_ROOT = join(__dirname, "..", "..", "..");
 const ACCOUNT_ID = "123456789012";
 const REGION = "eu-west-1";
 
-// The nine services, plus production until legacy references are retired
-const DEPLOYED_SERVICES = [...SERVICE_NAMES, "production"];
-const ALL_BOUNDARY_ARNS = [
-  boundaryArn(ACCOUNT_ID),
-  ...SERVICE_NAMES.map((svc) => `arn:aws:iam::${ACCOUNT_ID}:policy/vf-boundary-${svc}`),
-];
+// The nine services and their per-service permissions boundaries
+const DEPLOYED_SERVICES = SERVICE_NAMES;
+const ALL_BOUNDARY_ARNS = SERVICE_NAMES.map(
+  (svc) => `arn:aws:iam::${ACCOUNT_ID}:policy/vf-boundary-${svc}`,
+);
 
 const FORBIDDEN_WILDCARD_ACTIONS = new Set([
   "*",
@@ -195,13 +191,8 @@ describe("CI trust policy builder", () => {
 });
 
 describe("CI deploy policy and permissions boundary", () => {
-  it("exports expected role names and boundary ARN helper", () => {
-    assert.equal(BOUNDARY_POLICY_NAME, "vf-ci-permissions-boundary");
+  it("exports expected role names", () => {
     assert.deepEqual(CI_ROLE_NAMES, { dev: "gha-vf-dev", live: "gha-vf-live" });
-    assert.equal(
-      boundaryArn(ACCOUNT_ID),
-      `arn:aws:iam::${ACCOUNT_ID}:policy/vf-ci-permissions-boundary`,
-    );
   });
 
   for (const stage of ["dev", "live"] as const) {
@@ -261,7 +252,6 @@ describe("CI deploy policy and permissions boundary", () => {
         const protectsBoundary = denies.some(
           (s) =>
             toList(s.Action).includes("iam:*") &&
-            toList(s.Resource).includes(boundaryArn(ACCOUNT_ID)) &&
             toList(s.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:policy/vf-boundary-*`),
         );
         const deniesBoundaryRemoval = denies.some(
@@ -535,8 +525,8 @@ describe("CI deploy policy and permissions boundary", () => {
       );
       if (stage === "dev") {
         assert.ok(
-          toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-production-dev-*`),
-          "dev ScopedIamRoleTagging must cover vf-production-dev-*",
+          toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-render-dev-*`),
+          "dev ScopedIamRoleTagging must cover vf-render-dev-*",
         );
         assert.equal(
           toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-*`),
@@ -596,62 +586,7 @@ describe("CI deploy policy and permissions boundary", () => {
     assert.ok(liveMessaging.includes(`arn:aws:events:${REGION}:${ACCOUNT_ID}:rule/vf-*/*`));
   });
 
-  it("boundary lets the render worker list and read the assets bucket for music", () => {
-    const data = buildPermissionsBoundary(ACCOUNT_ID, REGION).Statement.find((s) => s.Sid === "AllowRuntimeDataAndMessaging");
-    for (const action of ["s3:ListBucket", "s3:GetObject"]) assert.ok(toList(data?.Action).includes(action), action);
-    assert.ok(toList(data?.Resource).includes(`arn:aws:s3:::vf-*-assets-${ACCOUNT_ID}`));
-    assert.equal(data?.Condition, undefined);
-  });
-
-  it("boundary has no Secrets Manager access, because no Lambda uses it", () => {
-    assert.equal(JSON.stringify(buildPermissionsBoundary(ACCOUNT_ID, REGION)).includes("secretsmanager"), false);
-  });
-
-  it("boundary denies iam except worker PassRole", () => {
-    const boundary = buildPermissionsBoundary(ACCOUNT_ID, REGION);
-    assert.equal(boundary.Version, "2012-10-17");
-
-    const allows = boundary.Statement.filter((s) => s.Effect === "Allow");
-    const denies = boundary.Statement.filter((s) => s.Effect === "Deny");
-
-    const iamAllows = allows.filter((s) => toList(s.Action).some((a) => a.startsWith("iam:")));
-    assert.equal(iamAllows.length, 1, "boundary should only allow one scoped iam:PassRole statement");
-    assert.deepEqual(toList(iamAllows[0]!.Action), ["iam:PassRole"]);
-    assert.deepEqual(toList(iamAllows[0]!.Resource), [
-      `arn:aws:iam::${ACCOUNT_ID}:role/vf-*-render-worker-role`,
-    ]);
-
-    const deniesIam = denies.some((s) => toList(s.Action).includes("iam:*"));
-    const deniesOrg = denies.some(
-      (s) => toList(s.Action).includes("organizations:*") && toList(s.Action).includes("account:*"),
-    );
-    assert.equal(deniesIam, true, "boundary must deny iam:* outside worker PassRole");
-    assert.equal(deniesOrg, true, "boundary must deny organizations:* and account:*");
-  });
-
-  it("boundary allows the render machine to start instances", () => {
-    const fleet = buildPermissionsBoundary(ACCOUNT_ID, REGION).Statement.find((s) => s.Sid === "AllowRuntimeLogsMetricsAndFleet");
-    assert.ok(fleet);
-    assert.deepEqual(
-      toList(fleet.Action).filter((a) => a.startsWith("ec2:")),
-      ["ec2:DescribeInstances", "ec2:RunInstances", "ec2:StartInstances", "ec2:TerminateInstances", "ec2:CreateTags"],
-    );
-  });
-
-  it("boundary allows vf-secrets and deploy statements never mention it", () => {
-    const userSecrets = buildPermissionsBoundary(ACCOUNT_ID, REGION).Statement.filter((s) =>
-      JSON.stringify(s).includes("vf-secrets"),
-    );
-    assert.deepEqual(userSecrets, [
-      {
-        Sid: "AllowRuntimeUserSecrets",
-        Effect: "Allow",
-        Action: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"],
-        Resource: [`arn:aws:ssm:${REGION}:${ACCOUNT_ID}:parameter/vf-secrets/*`],
-      },
-    ]);
-
-    // Neither by name nor through a wildcard SSM resource
+  it("deploy statements never mention vf-secrets by name or wildcard", () => {
     for (const stage of ["dev", "live"] as const) {
       const deploy = buildDeployStatements(ACCOUNT_ID, REGION, stage);
       assert.equal(JSON.stringify(deploy).includes("vf-secrets"), false);

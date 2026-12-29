@@ -10,14 +10,12 @@ import {
 } from "@vf/scripts/bootstrapCi/src/consts/bootstrapCi.consts";
 import {
   BOOTSTRAP_ROLE_NAME,
-  BOUNDARY_POLICY_NAME,
   CI_ROLE_NAMES,
   assertValidAccountId,
   assertValidRepo,
   buildBootstrapRoleStatements,
   buildBootstrapTrustPolicy,
   buildDeployStatements,
-  buildPermissionsBoundary,
   buildTrustPolicy,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 import { buildServiceBoundary } from "@vf/scripts/bootstrapCi/src/serviceBoundary.utils";
@@ -68,14 +66,6 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
   const bootstrapManagedRefs = bootstrapChunks.map((_, i) => ({ Ref: `BootstrapPolicy${i + 1}` }));
 
   const resources: Record<string, JsonObject> = {
-    CiPermissionsBoundary: {
-      Type: "AWS::IAM::ManagedPolicy",
-      Properties: {
-        ManagedPolicyName: BOUNDARY_POLICY_NAME,
-        Description: "Permissions boundary required on all workload IAM roles created by Video Farm CI",
-        PolicyDocument: buildPermissionsBoundary(accountId, REGION),
-      },
-    },
     DevDeployRole: {
       Type: "AWS::IAM::Role",
       Properties: {
@@ -184,7 +174,6 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
       DevRoleArn: { Value: { "Fn::GetAtt": ["DevDeployRole", "Arn"] } },
       LiveRoleArn: { Value: { "Fn::GetAtt": ["LiveDeployRole", "Arn"] } },
       BootstrapRoleArn: { Value: { "Fn::GetAtt": ["BootstrapRole", "Arn"] } },
-      BoundaryPolicyArn: { Value: { Ref: "CiPermissionsBoundary" } },
     },
   };
 }

@@ -27,10 +27,10 @@ const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }));
 
 const adminEmail = `e2e-ins-${randomBytes(4).toString("hex")}@example.com`;
 const ephemeralPassword = `Vf!${randomBytes(12).toString("hex")}9A`;
-// Created in before(): insights rejects channels the caller does not own
+// Created in before(): youtube rejects channels the caller does not own
 let testChannelId = "";
 
-let insightsUrl = "";
+let apiUrl = "";
 let userPoolId = "";
 let clientId = "";
 let adminToken = "";
@@ -42,12 +42,12 @@ async function getParam(name: string): Promise<string> {
   return res.Parameter.Value;
 }
 
-describe("lifecycle 06: insights OAuth link, fixture sync, and summary (dev)", () => {
+describe("lifecycle 06: youtube OAuth link, fixture sync, and summary (dev)", () => {
   before(async () => {
     if (STAGE !== "dev") throw new Error("Lifecycle tests may only run against dev.");
     userPoolId = await getParam("/vf/dev/cognito/user-pool-id");
     clientId = await getParam("/vf/dev/cognito/client-id");
-    insightsUrl = (await getParam("/vf/dev/insights/api-url")).replace(/\/$/, "");
+    apiUrl = (await getParam("/vf/dev/api/url")).replace(/\/$/, "");
     originalAllowedEmails = await getParam("/vf/dev/auth/allowed-emails");
 
     await ssm.send(
@@ -96,40 +96,47 @@ describe("lifecycle 06: insights OAuth link, fixture sync, and summary (dev)", (
     adminToken = auth.AuthenticationResult?.AccessToken ?? "";
     if (!adminToken) throw new Error("Failed to obtain admin access token");
 
-    const channelsUrl = (await getParam("/vf/dev/channels/api-url")).replace(/\/$/, "");
-    const chRes = await fetch(`${channelsUrl}/channels`, {
+    const styleRes = await fetch(`${apiUrl}/art-styles`, {
       method: "POST",
       headers: { Authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ name: `Insights Lab ${randomBytes(4).toString("hex")}`, nicheSeed: "deep sea" }),
+      body: JSON.stringify({ name: `Youtube Style ${randomBytes(4).toString("hex")}`, basePrompt: "clean documentary illustration" }),
+    });
+    assert.equal(styleRes.status, 201);
+    const styleId = ((await styleRes.json()) as { data: { id: string } }).data.id;
+
+    const chRes = await fetch(`${apiUrl}/channels`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: `Insights Lab ${randomBytes(4).toString("hex")}`, nicheSeed: "deep sea", artStyleId: styleId }),
     });
     assert.equal(chRes.status, 201);
     testChannelId = ((await chRes.json()) as { data: { id: string } }).data.id;
   });
 
   after(async () => {
-    // Clean up test rows in insights tables
+    // Clean up test rows in youtube tables
     const chRows = await doc.send(
       new QueryCommand({
-        TableName: "VF-Dev-ChannelMetricDaily",
+        TableName: "VF-Dev-Youtube-ChannelMetric",
         KeyConditionExpression: "channelId = :cid",
         ExpressionAttributeValues: { ":cid": testChannelId },
       }),
     );
     for (const item of chRows.Items ?? []) {
-      await doc.send(new DeleteCommand({ TableName: "VF-Dev-ChannelMetricDaily", Key: { channelId: testChannelId, date: item.date as string } }));
+      await doc.send(new DeleteCommand({ TableName: "VF-Dev-Youtube-ChannelMetric", Key: { channelId: testChannelId, date: item.date as string } }));
     }
     const vidRows = await doc.send(
       new QueryCommand({
-        TableName: "VF-Dev-VideoMetricDaily",
+        TableName: "VF-Dev-Youtube-VideoMetric",
         KeyConditionExpression: "channelVideo = :cv",
         ExpressionAttributeValues: { ":cv": `${testChannelId}#fixture-video-1` },
       }),
     );
     for (const item of vidRows.Items ?? []) {
-      await doc.send(new DeleteCommand({ TableName: "VF-Dev-VideoMetricDaily", Key: { channelVideo: item.channelVideo as string, date: item.date as string } }));
+      await doc.send(new DeleteCommand({ TableName: "VF-Dev-Youtube-VideoMetric", Key: { channelVideo: item.channelVideo as string, date: item.date as string } }));
     }
     try {
-      await doc.send(new DeleteCommand({ TableName: "VF-Dev-YoutubeLink", Key: { channelId: testChannelId } }));
+      await doc.send(new DeleteCommand({ TableName: "VF-Dev-Youtube-Link", Key: { channelId: testChannelId } }));
       await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: adminEmail }));
     } catch {
       // Ignore cleanup failure
@@ -148,37 +155,37 @@ describe("lifecycle 06: insights OAuth link, fixture sync, and summary (dev)", (
     const headers = { Authorization: `Bearer ${adminToken}` };
 
     // 1. Unauthenticated summary returns 401
-    assert.equal((await fetch(`${insightsUrl}/insights/summary`)).status, 401);
+    assert.equal((await fetch(`${apiUrl}/insights/summary`)).status, 401);
 
     // 2. Start OAuth link -> returns consent URL with random state
-    const linkRes = await fetch(`${insightsUrl}/channels/${testChannelId}/youtube/link`, { method: "POST", headers });
+    const linkRes = await fetch(`${apiUrl}/channels/${testChannelId}/youtube/link`, { method: "POST", headers });
     assert.equal(linkRes.status, 200);
     const linkBody = (await linkRes.json()) as { data: { url: string } };
     const state = new URL(linkBody.data.url).searchParams.get("state");
     assert.ok(state);
 
     // 3. Public callback consumes single-use state (200 first time, 400 on replay)
-    const cb1 = await fetch(`${insightsUrl}/youtube/oauth/callback?code=fake&state=${state}`);
+    const cb1 = await fetch(`${apiUrl}/youtube/oauth/callback?code=fake&state=${state}`);
     assert.equal(cb1.status, 200);
-    const cb2 = await fetch(`${insightsUrl}/youtube/oauth/callback?code=fake&state=${state}`);
+    const cb2 = await fetch(`${apiUrl}/youtube/oauth/callback?code=fake&state=${state}`);
     assert.equal(cb2.status, 400);
 
     // 4. Fixture sync writes daily channel & video metrics
-    const syncRes = await fetch(`${insightsUrl}/channels/${testChannelId}/youtube/sync`, { method: "POST", headers });
+    const syncRes = await fetch(`${apiUrl}/channels/${testChannelId}/youtube/sync`, { method: "POST", headers });
     assert.equal(syncRes.status, 202);
 
     // 5. Query channel metrics, video metrics, and summary
-    const chMetrics = (await (await fetch(`${insightsUrl}/channels/${testChannelId}/metrics`, { headers })).json()) as { data: Array<{ views: number }> };
+    const chMetrics = (await (await fetch(`${apiUrl}/channels/${testChannelId}/metrics`, { headers })).json()) as { data: Array<{ views: number }> };
     assert.equal(chMetrics.data.length, 1);
     assert.equal(chMetrics.data[0]!.views, 420);
 
-    const summary = (await (await fetch(`${insightsUrl}/insights/summary?days=28`, { headers })).json()) as {
+    const summary = (await (await fetch(`${apiUrl}/insights/summary?days=28`, { headers })).json()) as {
       data: { channels: Record<string, { views: number }>; leaderboard: Array<{ videoId: string }> };
     };
     assert.equal(summary.data.channels[testChannelId]!.views, 420);
     assert.ok(summary.data.leaderboard.some((v) => v.videoId === "fixture-video-1"));
 
     // 6. Unlink returns 200
-    assert.equal((await fetch(`${insightsUrl}/channels/${testChannelId}/youtube/link`, { method: "DELETE", headers })).status, 200);
+    assert.equal((await fetch(`${apiUrl}/channels/${testChannelId}/youtube/link`, { method: "DELETE", headers })).status, 200);
   });
 });

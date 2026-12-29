@@ -10,7 +10,7 @@ Each stage has at most one render machine (on demand, about $0.155 an hour; its 
 2. **EC2 "stopped" notification** (EventBridge). If a job is still waiting or in flight, and the settings allow it, start the machine again.
 
 - **Idle stop:** after 15 minutes with no job the worker exits and the machine stops (it is not terminated).
-- **Restart limit:** the "stopped" path restarts at most 4 times in an hour. After that the machine stays off and the Lambda errors (alarm `vf-<stage>-production-render-machine-errors`). The count is a tag on the machine, so replacing the machine resets it.
+- **Restart limit:** the "stopped" path restarts at most 4 times in an hour. After that the machine stays off and the Lambda errors (alarm `vf-<stage>-render-machine-errors`). The count is a tag on the machine, so replacing the machine resets it.
 - **8 hour limit:** systemd stops the worker after 8 hours of running and the machine shuts down. A frozen operating system is not covered.
 - **Failed boot:** the machine shuts down after 5 minutes.
 - **Replacement:** if the image ID or launch template version differs from the machine's tags, the stopped machine is terminated and a new one is created at its next start.
@@ -62,8 +62,8 @@ One track is picked per video from its id (retries pick the same one), looped to
 |---|---|---|
 | `vf-<stage>-render-dlq-visible` | >= 1 message in `vf-<stage>-render-dlq` | Inspect DLQ message and `RenderDlqHandler` logs; fix root cause before retrying the video build. |
 | `vf-<stage>-render-stuck` | Oldest SQS message > 30 minutes | Can fire while jobs simply wait in line. Check that the machine is running and working, and check `render/max-instances`. |
-| `vf-<stage>-production-render-machine-errors` | `RenderMachine` Lambda error | Read its logs: restart limit, missing image, kill switch, machine still stopping, or an AWS refusal. On a restart loop, check the machine's system log (exit code `78` = invalid `/etc/vf-worker.env`). |
-| `vf-<stage>-production-render-dlq-handler-errors` | `RenderDlqHandler` Lambda error | Read its logs. |
+| `vf-<stage>-render-machine-errors` | `RenderMachine` Lambda error | Read its logs: restart limit, missing image, kill switch, machine still stopping, or an AWS refusal. On a restart loop, check the machine's system log (exit code `78` = invalid `/etc/vf-worker.env`). |
+| `vf-<stage>-render-dlq-handler-errors` | `RenderDlqHandler` Lambda error | Read its logs. |
 
 ## Settings
 
@@ -72,7 +72,7 @@ Under `/vf/<stage>/render/`:
 - `max-instances` (default `1`): the kill switch. `0` blocks every start; any positive whole number allows the one machine. A malformed value counts as `0`.
 - `instance-type` (default `c7g.xlarge`; `c7g.xlarge` or `c7g.2xlarge`). A change applies when the machine is next replaced.
 
-The image ID is in `/vf/<stage>/production/render-ami-id`. Storing a new one needs no redeploy.
+The image ID is in `/vf/<stage>/render/ami-id`. Storing a new one needs no redeploy.
 
 The kill switch does not stop a running machine, which keeps taking jobs. Stop it by hand:
 
@@ -94,7 +94,7 @@ Build the AMI once (and again only when `setup.sh` changes):
 1. EC2, Launch instance: Amazon Linux 2023 arm64, `c7g.medium`, default VPC, no key pair, "User data" = contents of `scripts/buildRenderAmi/setup.sh`.
 2. Wait until the instance stops by itself. If it keeps running, setup failed: read the system log for `VF SETUP FAILED`, then terminate the instance.
 3. Create an image from the stopped instance; when it is `available`, terminate the instance.
-4. Store the AMI ID per stage: `aws ssm put-parameter --region eu-west-1 --name /vf/<stage>/production/render-ami-id --type String --overwrite --value ami-...`
+4. Store the AMI ID per stage: `aws ssm put-parameter --region eu-west-1 --name /vf/<stage>/render/ami-id --type String --overwrite --value ami-...`
 
 `npx tsx scripts/buildRenderAmi/index.ts --stage <dev|live>` prints the same steps.
 

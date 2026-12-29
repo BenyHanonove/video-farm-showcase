@@ -70,12 +70,12 @@ describe("lifecycle 05: video review loop (dev)", { skip }, () => {
     if (STAGE !== "dev") throw new Error("Lifecycle tests may only run against dev.");
     userPoolId = await getParam("/vf/dev/cognito/user-pool-id");
     clientId = await getParam("/vf/dev/cognito/client-id");
-    channelsUrl = (await getParam("/vf/dev/channels/api-url")).replace(/\/$/, "");
-    pitchesUrl = (await getParam("/vf/dev/pitches/api-url")).replace(/\/$/, "");
-    prodUrl = (await getParam("/vf/dev/production/api-url")).replace(/\/$/, "");
-    channelTable = await getParam("/vf/dev/channels/tables/channel/name");
-    pitchTable = await getParam("/vf/dev/pitches/tables/pitch/name");
-    videoTable = await getParam("/vf/dev/production/tables/video/name");
+    channelsUrl = (await getParam("/vf/dev/api/url")).replace(/\/$/, "");
+    pitchesUrl = channelsUrl;
+    prodUrl = channelsUrl;
+    channelTable = "VF-Dev-Channels-Channel";
+    pitchTable = "VF-Dev-Pitches-Pitch";
+    videoTable = await getParam("/vf/dev/videos/tables/video/name");
     assetsBucket = await getParam("/vf/dev/assets/bucket");
     originalAllowedEmails = await getParam("/vf/dev/auth/allowed-emails");
 
@@ -186,11 +186,20 @@ describe("lifecycle 05: video review loop (dev)", { skip }, () => {
   it("handles changes(metadata), stale 409, approve, and mark-published", async () => {
     const headers = { Authorization: `Bearer ${adminToken}`, "content-type": "application/json" };
 
+    // 0. Create an art style (required by CreateChannelRequest)
+    const styleRes = await fetch(`${channelsUrl}/art-styles`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: `Review Style ${randomBytes(4).toString("hex")}`, basePrompt: "clean documentary illustration" }),
+    });
+    assert.equal(styleRes.status, 201);
+    const styleId = ((await styleRes.json()) as { data: { id: string } }).data.id;
+
     // 1. Create channel, approve bible, generate & approve pitch
     const chRes = await fetch(`${channelsUrl}/channels`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ name: "Review Lab", nicheSeed: "deep sea" }),
+      body: JSON.stringify({ name: "Review Lab", nicheSeed: "deep sea", artStyleId: styleId }),
     });
     channelId = ((await chRes.json()) as { data: { id: string } }).data.id;
     await fetch(`${channelsUrl}/channels/${channelId}/bible/generate`, { method: "POST", headers, body: "{}" });

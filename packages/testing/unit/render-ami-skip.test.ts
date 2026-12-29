@@ -4,7 +4,7 @@ import { renderSkipReason } from "@vf/testing/lifecycles/renderAmi.helper";
 
 describe("renderSkipReason", () => {
   it("skips render lifecycles while no AMI is configured", () => {
-    assert.match(String(renderSkipReason("unconfigured")), /render-ami-id/);
+    assert.match(String(renderSkipReason("unconfigured")), /\/vf\/dev\/render\/ami-id/);
   });
 
   it("runs them once an AMI id is set", () => {

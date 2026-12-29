@@ -1,6 +1,8 @@
-# `vf-production` Service Workflow
+# `vf-videos` and `vf-render` Service Workflows
 
-`services/production` builds videos end-to-end via Step Functions, renders them one at a time on a single stop/start EC2 FFmpeg machine, and manages the human review loop.
+> Split in the 9-service refactor: `services/videos` owns the Step Functions build pipeline, cost tracking, and video review loop; `services/render` owns the EC2 FFmpeg render machine, SQS/DLQ, and worker bundle.
+
+Previously `services/production` built videos end-to-end via Step Functions, rendered them one at a time on a single stop/start EC2 FFmpeg machine, and managed the human review loop.
 
 ## 1. Entry Points, CQRS & Jobs
 

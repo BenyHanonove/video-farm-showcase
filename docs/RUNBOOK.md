@@ -4,14 +4,14 @@
 
 1. Inspect video state and failure details:
    ```bash
-   npx tsx packages/testing/cli/vf.ts call GET /videos/<videoId> --stage <dev|live> --service production
+   npx tsx packages/testing/cli/vf.cli.ts call GET /videos/<videoId> --stage <dev|live>
    ```
 2. Inspect the Step Functions execution in `eu-west-1`:
    - State machine: `vf-build-video` (`live`) / `vf-dev-build-video` (`dev`).
-3. Inspect CloudWatch logs for the failing layer Lambda (`vf-[dev-]production-<layer>`).
+3. Inspect CloudWatch logs for the failing layer Lambda (`vf-[dev-]videos-<layer>` or `vf-[dev-]render-<layer>`).
 4. Once root cause is fixed, retry the build:
    ```bash
-   npx tsx packages/testing/cli/vf.ts call POST /videos/<videoId>/retry --stage <dev|live> --service production
+   npx tsx packages/testing/cli/vf.cli.ts call POST /videos/<videoId>/retry --stage <dev|live>
    ```
    - `retry` starts a new attempt (`<videoId>-<attempt>`) and passes `resumeFrom` when `failure.step` is one of `research`, `script`, `planScenes`, `assets`, `finalize`, `manifest`, or `render`. A `reconciler` failure (for example a workflow timeout) resumes from `assets` when the scene list exists.
    - Any missing or unrecognized `resumeFrom` is routed by `ResumeRouter` to `LoadContext`.
@@ -19,13 +19,13 @@
 
 ## Script Approval
 
-With `/vf/<stage>/production/script-approval` set to `on` (the default on `live`), a build stops as `awaiting_script_approval` before any image or audio is paid for and an email goes to the alerts topic. `off` (the default on `dev`, needed by its end-to-end tests) or a missing parameter lets builds run through. A deploy keeps the value you set.
+With `/vf/<stage>/videos/script-approval` set to `on` (the default on `live`), a build stops as `awaiting_script_approval` before any image or audio is paid for and an email goes to the alerts topic. `off` (the default on `dev`, needed by its end-to-end tests) or a missing parameter lets builds run through. A deploy keeps the value you set.
 
 ## Video Spend Cap
 
 A build stops with a `Policy` error when the video's recorded spend reaches the cap: $8, or $20 for clips and mixed. An SSM value in `/vf/<stage>/limits/video-max-usd` (or `video-max-usd-clips`) overrides the default, so an older value stays in effect until you change or delete it. The cap counts the video's whole history.
 
-Costs marked `estimated` were not reported by the provider. Voice is estimated at $20 per 1M characters; the warning `OpenRouter speech cost unknown` in the production logs says why the lookup failed.
+Costs marked `estimated` were not reported by the provider. Voice is estimated at $20 per 1M characters; the warning `OpenRouter speech cost unknown` in the `ai`/`videos` logs says why the lookup failed.
 
 ## Stuck Render Machine or Queue Backlog
 
@@ -35,7 +35,7 @@ See [docs/RENDER-FLEET.md](RENDER-FLEET.md) for how the single render machine st
 
 1. Check queue depth:
    ```bash
-   npx tsx packages/testing/cli/vf.ts call GET /render/fleet --stage <dev|live> --service production
+   npx tsx packages/testing/cli/vf.cli.ts call GET /render/fleet --stage <dev|live>
    ```
    (For the machine's state, use `aws ec2 describe-instances` below.)
 2. If alarm `vf-<stage>-render-stuck` fires (message age > 30 minutes) or `vf-<stage>-render-dlq-visible` fires:
@@ -67,14 +67,14 @@ The owner links, replaces and unlinks Drive on the dashboard's Settings page (se
 
 See [04 Data](superpowers/specs/video-farm/04-data-and-events.md) and [05 API](superpowers/specs/video-farm/05-api-and-pipelines.md) for the tables, routes and resolution order.
 
-**Deploy order.** The permissions boundary must be applied first (the `bootstrap-ci` job does this; before a manual deploy run `scripts/bootstrapCi/index.ts`, see [CI-IAM](CI-IAM.md)). `channels` must be deployed before `pitches` and `production`, which read its new SSM parameters.
+**Deploy order.** The permissions boundaries must be applied first (the `bootstrap-ci` job does this; before a manual deploy run `scripts/bootstrapCi/index.ts`, see [CI-IAM](CI-IAM.md)). Services deploy in order: `core account ai styles channels pitches videos render youtube` (all share `/vf/<stage>/api/url`).
 
 **Verify on `dev` after the boundary is applied.** KMS access for `SecureString` under the boundary is not verified yet, so save a key and read it back (`read -rs` keeps the key out of shell history):
 
 ```bash
 read -rs OPENROUTER_KEY
-npm run vf -- call PUT /me/openrouter-key "{\"apiKey\":\"$OPENROUTER_KEY\"}" --stage dev --service channels
-npm run vf -- call GET /me/openrouter-key --stage dev --service channels
+npm run vf -- call PUT /me/openrouter-key "{\"apiKey\":\"$OPENROUTER_KEY\"}" --stage dev
+npm run vf -- call GET /me/openrouter-key --stage dev
 unset OPENROUTER_KEY
 ```
 
@@ -112,6 +112,55 @@ Both calls must return `200`, and the second must show `configured: true`. An ac
    - Infrastructure Lambdas read `/vf/<stage>/openrouter/api-key` at runtime with an in-memory cache; once the old key is revoked at OpenRouter, any cached value fails immediately.
 4. **Halt EC2 render launches** if active abuse is suspected by setting `/vf/<stage>/render/max-instances` to `0` (see the kill switch in the [render guide](RENDER-FLEET.md#settings)). This does not stop a running machine: stop it by hand.
 5. **Re-enable access only after recovery**: reset the owner's password via `AdminSetUserPassword`, re-enable the user (`AdminEnableUser`), re-enroll TOTP MFA (`scripts/enrollMfa/index.ts --stage live`), and restore `/vf/<stage>/auth/allowed-emails`.
+
+## Cutover to the Nine-Service Split
+
+> [!WARNING]
+> Deleting the old `live` tables and stacks **permanently deletes** existing `live` channel, pitch, video, and settings data. Confirm you accept losing that data before running any removal command.
+
+> [!NOTE]
+> Online SST v4 documentation could not be fetched while writing this section. **Verify the exact `sst remove` flags and retained/protected resource behavior against the current SST v4 documentation** before executing against `live`.
+
+### Steps
+
+1. **Accept data loss (owner confirmation)**
+   - Confirm that deleting the current `live` channel, pitch, video, and settings data is accepted. It cannot be undone.
+
+2. **Remove the old `insights` and `production` stacks and their protected, retained `live` tables**
+   - Old `live` stacks have protection and `removal: "retain"` enabled. Temporarily disable `protect` (and `deletionProtectionEnabled` on DynamoDB tables if enabled in AWS) before removing the stacks.
+   - Verify the exact command flags against current SST v4 docs first, then from each legacy app directory run `npx sst remove --stage <dev|live>` *(unverified flag/behavior against current SST v4 docs — check docs before running on `live`)*.
+   - In AWS DynamoDB (`eu-west-1`), disable deletion protection on any retained old `live` tables (`VF-*` tables belonging to the old `channels`, `pitches`, `production`, and `insights` apps) and delete them explicitly once the stacks are gone.
+   - Remove the old shared `vf-ci-permissions-boundary` managed policy only after confirming no IAM role still has it attached.
+
+3. **Run the CI bootstrap**
+   ```bash
+   npm run bootstrap:ci
+   ```
+   This updates `vf-ci-bootstrap` and `vf-ci-boundaries` so the deploy roles attach only the 9 per-service boundaries (`vf-boundary-<svc>`) and drop legacy `production` and `vf-ci-permissions-boundary` permissions.
+
+4. **Merge to `main` and deploy**
+   - Merging to `main` triggers `deploy.yml` (`bootstrap-ci` → `deploy-dev` → `deploy-live`), deploying all 9 services in order (`core account ai styles channels pitches videos render youtube`) behind the single HTTP API (`/vf/<stage>/api/url`).
+
+5. **Verify IAM isolation**
+   ```bash
+   npm run verify:service-iam -- --stage dev
+   npm run verify:fleet-iam -- --stage dev
+   ```
+   Repeat for `live` as needed. Confirm no service role reaches another service's tables, bucket, queues, or parameters.
+
+6. **Re-configure user data and secrets**
+   - Re-enter your OpenRouter API key (`PUT /me/openrouter-key`).
+   - Re-link Google Drive on the dashboard Settings page.
+   - Re-create model catalog entries and selections (`POST /models/catalog`, `PUT /me/models`).
+   - Re-create art styles (`POST /art-styles`) before re-creating channels (`POST /channels`, which now requires `artStyleId`).
+
+7. **Re-configure render AMI, background music, and YouTube redirect URI**
+   - Store the render worker AMI ID under the **new** SSM path:
+     ```bash
+     aws ssm put-parameter --region eu-west-1 --name /vf/<stage>/render/ami-id --type String --overwrite --value ami-...
+     ```
+   - Re-upload licensed background music MP3 files to `music/` in the `render` service's assets bucket (`vf-<stage>-render-assets-<account-id>`).
+   - Fetch the single API URL from `/vf/<stage>/api/url` and update the authorized redirect URI in Google Cloud Console to `<api-url>/youtube/oauth/callback`.
 
 ## Rollback
 

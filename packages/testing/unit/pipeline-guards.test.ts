@@ -153,8 +153,8 @@ describe("bootstrap-ci template", () => {
     assert.match(text, /gha-vf-dev/);
     assert.match(text, /gha-vf-live/);
     assert.match(text, /GitHubOidcProvider/);
-    assert.equal("CiPermissionsBoundary" in template.Resources, true);
-    assert.equal("BoundaryPolicyArn" in template.Outputs, true);
+    assert.equal("CiPermissionsBoundary" in template.Resources, false);
+    assert.equal("BoundaryPolicyArn" in template.Outputs, false);
   });
 
   it("omits OIDC provider when reusing an existing one", () => {

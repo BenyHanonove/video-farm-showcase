@@ -1,6 +1,6 @@
 # `vf-pitches` Service Workflow
 
-`services/pitches` generates video pitch cards (title, brief, concept thumbnail), supports owner revisions and batch actions, and emits `pitch.approved` to start production.
+`services/pitches` generates video pitch cards (title, brief, concept thumbnail), supports owner revisions and batch actions, and emits `pitch.approved` to start video builds in `vf-videos`.
 
 ## 1. Synchronous Request Flow (CQRS)
 
@@ -16,14 +16,14 @@ flowchart LR
 
     R & W --> DB[("DynamoDB\nPitch Table + byStatus GSI")]
     C -- "pitch.approve" --> EB["EventBridge\npitch.approved"]
-    EB -. "starts build" .-> Prod["vf-production"]
+    EB -. "starts build" .-> Videos["vf-videos"]
 
     classDef api fill:#1e3a5f,stroke:#60a5fa,color:#fff
     classDef app fill:#065f46,stroke:#34d399,color:#fff
     classDef inf fill:#78350f,stroke:#fbbf24,color:#fff
     class Admin,API api
     class Q,C app
-    class R,W,DB,EB,Prod inf
+    class R,W,DB,EB,Videos inf
 ```
 
 ---

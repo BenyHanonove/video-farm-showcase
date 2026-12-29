@@ -135,12 +135,12 @@ describe("permissions boundary per service", () => {
     assert.deepEqual(pass?.Condition, { StringEquals: { "iam:PassedToService": "ec2.amazonaws.com" } });
   });
 
-  it("the bootstrap stacks create each boundary, and deploy roles may attach only these and the old one", () => {
+  it("the bootstrap stacks create each per-service boundary, and deploy roles may attach only these", () => {
     const template = buildBootstrapTemplate({ repo: "owner/repo", accountId: ACCOUNT_ID, createOidcProvider: false });
     const names = Object.values({ ...template.Resources, ...buildBoundariesTemplate(ACCOUNT_ID).Resources })
       .map((r) => r.Properties as { ManagedPolicyName?: string; PolicyDocument?: object })
       .filter((p) => /boundary/.test(p.ManagedPolicyName ?? ""));
-    const expected = ["vf-ci-permissions-boundary", ...SERVICE_NAMES.map((s) => `vf-boundary-${s}`)];
+    const expected = SERVICE_NAMES.map((s) => `vf-boundary-${s}`);
     assert.deepEqual(names.map((p) => p.ManagedPolicyName), expected);
     for (const service of SERVICE_NAMES) {
       const created = names.find((p) => p.ManagedPolicyName === `vf-boundary-${service}`);
