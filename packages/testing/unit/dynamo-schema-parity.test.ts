@@ -8,17 +8,15 @@ import path from "node:path";
 import ts from "typescript";
 
 // Shared DynamoDB schema types
-import { ModelCatalogTableSchema, PromptTableSchema, UserSettingsTableSchema, type GsiDefinition } from "@vf/shared";
+import type { GsiDefinition } from "@vf/shared";
 
-// All 21 declarative DynamoDB table schemas across the 7 services
+// All 16 declarative DynamoDB table schemas across the 7 services
 import { AccountSettingsTableSchema } from "@vf/account/domain/user/user.schema";
 import { AiCatalogTableSchema } from "@vf/ai/domain/catalog/catalog.schema";
 import { AiChannelModelTableSchema } from "@vf/ai/domain/model/model.schema";
 import { AiPromptTableSchema } from "@vf/ai/domain/prompt/prompt.schema";
 import { AiSelectionTableSchema } from "@vf/ai/domain/user/user.schema";
 import { ChannelTableSchema } from "@vf/channels/domain/channel/channel.schema";
-import { ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
-import { ArtStyleTableSchema } from "@vf/channels/domain/artStyle/artStyleTable.schema";
 import { ArtStyleTableSchema as StylesStyleTableSchema } from "@vf/styles/domain/artStyle/artStyle.schema";
 import { PitchChatTableSchema, PitchTableSchema } from "@vf/pitches/domain/pitches.contract";
 import {
@@ -74,7 +72,6 @@ const ALL_TABLE_SCHEMAS: readonly SchemaLike[] = [
   AiChannelModelTableSchema,
   AiPromptTableSchema,
   ChannelTableSchema,
-  ModelSettingTableSchema,
   PitchTableSchema,
   VideoTableSchema,
   RenderJobTableSchema,
@@ -82,11 +79,7 @@ const ALL_TABLE_SCHEMAS: readonly SchemaLike[] = [
   OAuthStateTableSchema,
   ChannelMetricDailyTableSchema,
   VideoMetricDailyTableSchema,
-  ModelCatalogTableSchema,
-  UserSettingsTableSchema,
-  ArtStyleTableSchema,
   StylesStyleTableSchema,
-  PromptTableSchema,
   PitchChatTableSchema,
   VideoChatTableSchema,
 ];
@@ -325,9 +318,9 @@ function assertSchemaIacParity(
 }
 
 describe("DynamoDB ORM schema vs IaC parity", () => {
-  it("extracts all 21 DynamoDB tables from the 8 infra files", () => {
+  it("extracts all 16 DynamoDB tables from the 8 infra files", () => {
     const iacTables = loadAllIacTables();
-    assert.equal(iacTables.length, 21);
+    assert.equal(iacTables.length, 16);
     assert.deepStrictEqual(
       iacTables.map((t) => t.logicalName).sort(),
       [
@@ -336,18 +329,13 @@ describe("DynamoDB ORM schema vs IaC parity", () => {
         "AiChannelModel",
         "AiPrompt",
         "AiSelection",
-        "ArtStyle",
-        "Channel",
         "ChannelMetricDaily",
-        "ModelCatalog",
-        "ModelSetting",
+        "ChannelsChannel",
         "OAuthState",
         "Pitch",
         "PitchChat",
-        "Prompt",
         "RenderJob",
         "StylesStyle",
-        "UserSettings",
         "Video",
         "VideoChat",
         "VideoMetricDaily",
@@ -356,7 +344,7 @@ describe("DynamoDB ORM schema vs IaC parity", () => {
     );
   });
 
-  it("matches all 20 DynamoTableSchema definitions 1-to-1 with IaC", () => {
+  it("matches all 16 DynamoTableSchema definitions 1-to-1 with IaC", () => {
     const iacTables = loadAllIacTables();
     assertSchemaIacParity(iacTables, ALL_TABLE_SCHEMAS);
   });
@@ -369,10 +357,10 @@ describe("DynamoDB ORM schema vs IaC parity", () => {
         assertSchemaIacParity(
           iacTables,
           ALL_TABLE_SCHEMAS.map((s) =>
-            s.logicalName === "Channel" ? { ...s, hashKey: "wrongKey" } : s,
+            s.logicalName === "ChannelsChannel" ? { ...s, hashKey: "wrongKey" } : s,
           ),
         ),
-      /Schema mismatch for DynamoDB table "Channel"/,
+      /Schema mismatch for DynamoDB table "ChannelsChannel"/,
     );
 
     assert.throws(

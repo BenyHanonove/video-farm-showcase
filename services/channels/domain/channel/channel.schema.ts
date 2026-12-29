@@ -23,6 +23,8 @@ export const ChannelStatusSchema = z.enum(["draft", "active", "paused", "archive
 const ChannelNameSchema = z.string().trim().min(1, "Channel name is required").max(100, "Channel name must be at most 100 characters");
 const NicheSeedSchema = z.string().trim().min(1, "Channel nicheSeed is required").max(500, "Channel nicheSeed must be at most 500 characters");
 
+const VoiceIdSchema = z.string().trim().min(1).max(64, "voiceId must be at most 64 characters");
+
 // Inbound request DTO schemas (strict to reject unexpected fields)
 export const CreateChannelRequestSchema = z
   .object({
@@ -35,22 +37,32 @@ export const CreateChannelRequestSchema = z
       .max(16)
       .regex(/^[a-z]{2}(-[A-Z]{2})?$/, "language must be a valid ISO code like 'en' or 'en-US'")
       .default("en"),
+    artStyleId: UlidSchema,
+    voiceId: VoiceIdSchema.optional(),
   })
   .strict();
 
-// Partial update; a null defaultArtStyleId clears it
+// Partial update; the art style can be changed but not cleared
 export const UpdateChannelRequestSchema = z
   .object({
     name: ChannelNameSchema.optional(),
     nicheSeed: NicheSeedSchema.optional(),
-    defaultArtStyleId: UlidSchema.nullable().optional(),
+    artStyleId: UlidSchema.optional(),
+    voiceId: VoiceIdSchema.optional(),
     timestamp: TimestampSchema,
   })
   .strict()
-  .refine((v) => v.name !== undefined || v.nicheSeed !== undefined || v.defaultArtStyleId !== undefined, "Nothing to update");
+  .refine(
+    (v) => [v.name, v.nicheSeed, v.artStyleId, v.voiceId].some((field) => field !== undefined),
+    "Nothing to update",
+  );
 
 // Body of the pause, resume, archive and unarchive actions
 export const ChannelStatusRequestSchema = z.object({ timestamp: TimestampSchema }).strict();
+
+// Payloads of the ops other services call
+export const GetChannelRequestSchema = z.object({ id: UlidSchema }).strict();
+export const CountByArtStyleRequestSchema = z.object({ artStyleId: UlidSchema }).strict();
 
 // Outbound public DTO schema (strict; excludes storage-only owner and lastEditor)
 export const ChannelDtoSchema = z
@@ -64,8 +76,8 @@ export const ChannelDtoSchema = z
     bibleError: z.string().max(1000).optional(),
     bible: ChannelBibleSchema.optional(),
     bibleRevisions: z.array(BibleRevisionSchema).optional(),
-    youtubeLinked: z.boolean(),
-    defaultArtStyleId: UlidSchema.optional(),
+    artStyleId: UlidSchema,
+    voiceId: VoiceIdSchema.optional(),
     createdAt: TimestampSchema,
     timestamp: TimestampSchema,
   })
@@ -79,7 +91,7 @@ export const ChannelRecordSchema = ChannelDtoSchema.extend({
 
 // Declarative DynamoDB table schema
 export const ChannelTableSchema = defineDynamoTable({
-  logicalName: "Channel",
+  logicalName: "ChannelsChannel",
   hashKey: "owner",
   rangeKey: "id",
   recordSchema: ChannelRecordSchema,

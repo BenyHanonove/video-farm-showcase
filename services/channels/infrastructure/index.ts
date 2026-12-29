@@ -2,27 +2,18 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
-import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelStep, type ModelStepConfig, type PromptKey, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelStepConfig, type RequestContext, type Stage } from "@vf/shared";
 
-// Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
-import {
-  createCachedReader,
-  createLayerHandler,
-  createSsmSecureReader,
-  resolvePrompt,
-  resolveProviderKey,
-  type DynamoReadClient,
-  type DynamoWriteClient,
-} from "@vf/runtime";
+// Runtime layer handler wrapper and CQRS DynamoDB client interfaces
+import { createLayerHandler, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
 
 // Domain types
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto, ChannelStatusAction, UpdateChannelInput, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
 
-// Infrastructure CQRS read/write repositories and AI operations
+// Infrastructure CQRS read/write repositories, AI operations and calls to other services
 import {
   getChannel,
   listChannels,
@@ -36,36 +27,25 @@ import {
   setChannelStatus,
   updateChannel,
 } from "@vf/channels/infrastructure/channel/write.repository";
-import { resolveModelStep } from "@vf/channels/infrastructure/model/read.repository";
 import {
   aiGenerateBible,
   aiReviseBible,
   publishChannelEvent,
 } from "@vf/channels/infrastructure/ai/ai.ops";
+import { fetchOpenRouterKey, resolveBibleStep } from "@vf/channels/infrastructure/ai/upstream.ops";
 import { getOwnedStyle } from "@vf/channels/infrastructure/style/style.ops";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const readClient = doc as object as DynamoReadClient;
 const writeClient = doc as object as DynamoWriteClient;
-const ssm = new SSMClient({});
 const events = new EventBridgeClient({});
 
-const channelTable = process.env[EnvKey.ChannelTableName] ?? "";
-const modelTable = process.env[EnvKey.ModelTableName] ?? "";
-const catalogTable = process.env[EnvKey.ModelCatalogTableName] ?? "";
-const userSettingsTable = process.env[EnvKey.UserSettingsTableName] ?? "";
-const userTables = { settings: userSettingsTable, catalog: catalogTable };
-const promptTable = process.env[EnvKey.PromptTableName] ?? "";
+const channelTable = process.env[EnvKey.ChannelsChannelTableName] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
-const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
-// Key resolver for the calling user (own key, else the stage key)
-const keyResolverFor = (ctx: RequestContext) => (provider: ProviderName) =>
-  resolveProviderKey(provider, stage, cachedSecretReader, ctx.ownerId);
-// The calling user's own instructions for a prompt
-const instructionsFor = (ctx: RequestContext, key: PromptKey) =>
-  resolvePrompt({ client: readClient, table: promptTable }, ctx.ownerId, key);
+// Key of the calling user, fetched only when a paid model runs
+const keyResolverFor = (ctx: RequestContext) => () => fetchOpenRouterKey(undefined, stage, ctx);
 
 // Composition root for vf-[dev-]channels-infrastructure
 export const handler = createLayerHandler({
@@ -105,25 +85,16 @@ export const handler = createLayerHandler({
   "channelRepo.markBibleFailed": (payload, ctx) =>
     markBibleFailed(writeClient, channelTable, payload as { id: string; message: string }, ctx),
   "styleRead.get": (payload, ctx) => getOwnedStyle(undefined, stage, (payload as { id: string }).id, ctx),
-  // Leftover: the bible jobs still resolve their model and prompt here, until they ask the ai service
-  "modelRepo.resolveStep": (payload, ctx) => {
-    const p = payload as { channelId: string; step: ModelStep };
-    return resolveModelStep(readClient, ssm, modelTable, stage, p.channelId, p.step, ctx, userTables);
-  },
-  "ai.generateBible": async (payload, ctx) =>
+  "aiRead.resolveStep": (payload, ctx) =>
+    resolveBibleStep(undefined, stage, payload as { channelId: string; promptKey: "bible" | "bibleRevision" }, ctx),
+  "ai.generateBible": (payload, ctx) =>
     aiGenerateBible(
-      {
-        ...(payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig }),
-        instructions: await instructionsFor(ctx, "bible"),
-      },
+      payload as { channel: ChannelDto; hint?: string; setting: ModelStepConfig; instructions?: string },
       keyResolverFor(ctx),
     ),
-  "ai.reviseBible": async (payload, ctx) =>
+  "ai.reviseBible": (payload, ctx) =>
     aiReviseBible(
-      {
-        ...(payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig }),
-        instructions: await instructionsFor(ctx, "bibleRevision"),
-      },
+      payload as { currentBible: ChannelBible; comment: string; setting: ModelStepConfig; instructions?: string },
       keyResolverFor(ctx),
     ),
   "events.publish": (payload) => {

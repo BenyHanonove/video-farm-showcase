@@ -72,7 +72,7 @@ describe("buildCorsConfiguration", () => {
   });
 });
 
-// Minimal shapes of what the four API builders need and what Pulumi registers
+// Minimal shapes of what the three API builders need and what Pulumi registers
 interface RegisteredResource {
   type: string;
   name: string;
@@ -91,7 +91,6 @@ interface FakeFunction {
 type CreateApi = (stage: "dev" | "live", fn: FakeFunction, pool: string, client: string, bus: string) => object;
 
 const SERVICES = [
-  { svc: "channels", exportName: "createChannelsApi", logicalName: "ChannelsHttpApi" },
   { svc: "pitches", exportName: "createPitchesApi", logicalName: "PitchesHttpApi" },
   { svc: "production", exportName: "createProductionApi", logicalName: "ProductionHttpApi" },
   { svc: "insights", exportName: "createInsightsApi", logicalName: "InsightsHttpApi" },
@@ -99,7 +98,7 @@ const SERVICES = [
 const API_TYPE = "aws:apigatewayv2/api:Api";
 const ROUTE_TYPE = "aws:apigatewayv2/route:Route";
 
-describe("CORS on the four APIs", () => {
+describe("CORS on the three APIs that are not shared yet", () => {
   const previous = process.env[EnvKey.WebOrigins];
   let registered: RegisteredResource[] = [];
 

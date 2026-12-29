@@ -12,6 +12,7 @@ import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 import { listChannels } from "@vf/channels/infrastructure/channel/read.repository";
 import {
   approveBible,
+  putChannel,
   saveBible,
   setBibleGenerating,
   setChannelStatus,
@@ -21,6 +22,7 @@ import { canChannelTransition } from "@vf/channels/domain/channel/channel.rules"
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 
 const VALID_CHANNEL_ID = "01J00000000000000000000001";
+const OTHER_STYLE_ID = "01J00000000000000000000008";
 
 const ctx: RequestContext = {
   requestId: "req-1",
@@ -33,16 +35,8 @@ const validBible: ChannelBible = {
   angle: "Forensic mission storytelling",
   audience: "Curious adults",
   tone: "Calm",
-  artStyle: {
-    name: "Retro Space Oil",
-    description: "Painterly",
-    basePrompt: "cinematic retro oil painting",
-    negativePrompt: "watermark",
-    palette: ["#0b132b", "#e0fbfc"],
-    aspectRatio: "16:9",
-  },
   motifs: [],
-  narrator: { voiceId: "onyx", style: "measured", pace: "normal" },
+  narrator: { style: "measured", pace: "normal" },
   hookPatterns: ["h1", "h2", "h3", "h4", "h5"],
   titleRules: ["Under 70 chars"],
   thumbnailRules: ["Max 5 words"],
@@ -59,7 +53,7 @@ function sampleChannelRecord(bibleStatus: string, status = "draft") {
     nicheSeed: "space",
     status,
     bibleStatus,
-    youtubeLinked: false,
+    artStyleId: "01J00000000000000000000009",
     createdAt: 1000,
     timestamp: 2000,
     lastEditor: "api" as const,
@@ -262,11 +256,28 @@ describe("channel update", () => {
     assert.equal(!gone.ok && gone.error.type, "NotFound");
   });
 
-  it("removes the default art style when it is set to null", async () => {
-    const { sent, readClient, writeClient } = fakeClients({ ...sampleChannelRecord("none") });
-    const res = await updateChannel(writeClient, readClient, "VF-Channel", { id: VALID_CHANNEL_ID, defaultArtStyleId: null, timestamp: 2000 }, ctx);
-    assert.equal(res.ok, true);
-    assert.match(sent[0]!.UpdateExpression ?? "", /REMOVE defaultArtStyleId/);
+  it("sets the art style and the voice", async () => {
+    const { sent, readClient, writeClient } = fakeClients(sampleChannelRecord("none"));
+    const input = { id: VALID_CHANNEL_ID, artStyleId: OTHER_STYLE_ID, voiceId: "nova", timestamp: 2000 };
+    const res = await updateChannel(writeClient, readClient, "VF-Channel", input, ctx);
+    assert.match(sent[0]!.UpdateExpression ?? "", /artStyleId = :style, voiceId = :voice/);
+    assert.equal(sent[0]!.ExpressionAttributeValues?.[":style"], OTHER_STYLE_ID);
+    assert.deepEqual(res.ok && [res.data.artStyleId, res.data.voiceId], [OTHER_STYLE_ID, "nova"]);
+  });
+});
+
+describe("channel create", () => {
+  const input = { name: "Lost Probes", nicheSeed: "space", language: "en", artStyleId: OTHER_STYLE_ID, nameKey: "name#lost probes" };
+
+  it("stores the art style, and the voice only when it is given", async () => {
+    const { sent, writeClient } = fakeClients(undefined);
+    const plain = await putChannel(writeClient, "VF-Channel", input, ctx);
+    const voiced = await putChannel(writeClient, "VF-Channel", { ...input, voiceId: "nova" }, ctx);
+    assert.equal(plain.ok && plain.data.artStyleId, OTHER_STYLE_ID);
+    assert.equal(plain.ok && "voiceId" in plain.data, false);
+    assert.equal(sent[0]!.TransactItems![1]!.Put?.Item.artStyleId, OTHER_STYLE_ID);
+    assert.equal("voiceId" in sent[0]!.TransactItems![1]!.Put!.Item, false);
+    assert.equal(voiced.ok && voiced.data.voiceId, "nova");
   });
 });
 

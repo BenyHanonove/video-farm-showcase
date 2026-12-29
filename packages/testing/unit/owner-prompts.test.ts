@@ -158,11 +158,10 @@ describe("prompt repositories", () => {
   });
 });
 
-// Real composition roots with a faked table and fetch
-describe("channels and pitches send the owner's instructions", () => {
+// Real composition root with a faked table and fetch
+describe("pitches send the owner's instructions", () => {
   type LayerHandler = (event: JsonObject) => Promise<LayerResponse<object | string | number | boolean | null | void | undefined>>;
   const sent: string[] = [];
-  let channels: LayerHandler;
   let pitches: LayerHandler;
   const env = { [EnvKey.Stage]: "dev", [EnvKey.PromptTableName]: TABLE, [EnvKey.UserSettingsTableName]: "settings", [EnvKey.ModelCatalogTableName]: "catalog" };
   const savedEnv = Object.keys(env).map((key) => [key, process.env[key]] as const);
@@ -176,7 +175,6 @@ describe("channels and pitches send the owner's instructions", () => {
       sent.push(req.messages[0]!.content);
       return complete.call(this, req);
     });
-    channels = (await import("@vf/channels/infrastructure/index")).handler as object as LayerHandler;
     pitches = (await import("@vf/pitches/infrastructure/index")).handler as object as LayerHandler;
   });
 
@@ -191,8 +189,6 @@ describe("channels and pitches send the owner's instructions", () => {
   const setting = { provider: "mock", model: "mock", params: {} };
   const brief = { hook: "h", story: "s", angle: "a", ending: "e" };
   const cases: Array<[PromptKey, () => LayerHandler, string, JsonObject]> = [
-    ["bible", () => channels, "ai.generateBible", { channel: { id: CHANNEL, name: "n", nicheSeed: "x", language: "en" }, setting }],
-    ["bibleRevision", () => channels, "ai.reviseBible", { currentBible: {}, comment: "c", setting }],
     ["pitch", () => pitches, "ai.generatePitches", { bible: {}, existingTopics: [], count: 1, setting }],
     ["pitchRevision", () => pitches, "ai.revisePitch", { title: "t", brief, comment: "c", setting }],
     ["chat", () => pitches, "ai.chatPitch", { state: "s", fields: [], messages: [{ id: VIDEO, role: "owner", target: "pitch", text: "Why?", createdAt: 1 }], setting }],

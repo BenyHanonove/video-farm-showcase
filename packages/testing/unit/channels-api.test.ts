@@ -26,7 +26,7 @@ const validChannelDto = {
   nicheSeed: "probes",
   status: "draft" as const,
   bibleStatus: "none" as const,
-  youtubeLinked: false,
+  artStyleId: "01J00000000000000000000009",
   createdAt: 1000,
   timestamp: 1000,
 };
@@ -36,16 +36,8 @@ const validBible = {
   angle: "Forensic mission breakdowns",
   audience: "Curious adults",
   tone: "Calm and suspenseful",
-  artStyle: {
-    name: "Retro Space Oil",
-    description: "Painterly deep space",
-    basePrompt: "cinematic retro oil painting",
-    negativePrompt: "watermark, text",
-    palette: ["#0b132b", "#e0fbfc"],
-    aspectRatio: "16:9" as const,
-  },
   motifs: [{ name: "Signal wave", description: "Fading radio arc", promptSnippet: "glowing radio wave" }],
-  narrator: { voiceId: "onyx", style: "measured", pace: "normal" as const },
+  narrator: { style: "measured", pace: "normal" as const },
   hookPatterns: ["h1", "h2", "h3", "h4", "h5"],
   titleRules: ["Under 70 chars"],
   thumbnailRules: ["Max 5 words"],
@@ -94,7 +86,7 @@ function makeEvent(
 const adminClaims = { sub: "owner-1", "cognito:groups": ["ADMIN"] };
 
 describe("channels API layer", () => {
-  it("returns 200 on public GET /health without invoking application", async () => {
+  it("returns 200 on public GET /channels/health without invoking application", async () => {
     let called = false;
     const invoker: Invoker = {
       async call() {
@@ -103,7 +95,7 @@ describe("channels API layer", () => {
       },
     };
     const handler = createChannelsApiHandler(invoker, "dev");
-    const res = await handler(makeEvent("GET", "/health"));
+    const res = await handler(makeEvent("GET", "/channels/health"));
     assert.equal(res.statusCode, 200);
     assert.equal(called, false);
   });
@@ -185,10 +177,10 @@ describe("channels API layer", () => {
     };
     const handler = createChannelsApiHandler(invoker, "dev");
 
-    const created = await handler(makeEvent("POST", "/channels", { claims: adminClaims, body: { name: "Space", nicheSeed: "probes" } }));
+    const created = await handler(makeEvent("POST", "/channels", { claims: adminClaims, body: { name: "Space", nicheSeed: "probes", artStyleId: "01J00000000000000000000009" } }));
     assert.equal(created.statusCode, 201);
 
-    const dup = await handler(makeEvent("POST", "/channels", { claims: adminClaims, body: { name: "Dup", nicheSeed: "probes" } }));
+    const dup = await handler(makeEvent("POST", "/channels", { claims: adminClaims, body: { name: "Dup", nicheSeed: "probes", artStyleId: "01J00000000000000000000009" } }));
     assert.equal(dup.statusCode, 409);
 
     const listed = await handler(makeEvent("GET", "/channels", { claims: adminClaims }));
@@ -365,7 +357,7 @@ describe("channel lifecycle routes", () => {
     const calls: Array<{ op: string; payload: object }> = [];
     const handler = createChannelsApiHandler(recording(calls), "dev");
     const patch = await handler(
-      makeEvent("PATCH", `/channels/${VALID_ULID}`, { claims: adminClaims, body: { name: " New ", defaultArtStyleId: null, timestamp: 5 } }),
+      makeEvent("PATCH", `/channels/${VALID_ULID}`, { claims: adminClaims, body: { name: " New ", artStyleId: "01J00000000000000000000009", timestamp: 5 } }),
     );
     assert.equal(patch.statusCode, 200);
     for (const action of ["pause", "resume", "archive", "unarchive"]) {
@@ -379,18 +371,40 @@ describe("channel lifecycle routes", () => {
       "channels.command.archive",
       "channels.command.unarchive",
     ]);
-    assert.deepEqual(calls[0]!.payload, { id: VALID_ULID, name: "New", defaultArtStyleId: null, timestamp: 5 });
+    assert.deepEqual(calls[0]!.payload, { id: VALID_ULID, name: "New", artStyleId: "01J00000000000000000000009", timestamp: 5 });
     assert.deepEqual(calls[1]!.payload, { id: VALID_ULID, timestamp: 5 });
   });
 
   it("rejects a PATCH with nothing to change, unknown fields or no timestamp", async () => {
     const calls: Array<{ op: string; payload: object }> = [];
     const handler = createChannelsApiHandler(recording(calls), "dev");
-    for (const body of [{ timestamp: 5 }, { name: "x", status: "active", timestamp: 5 }, { name: "x" }]) {
+    const bodies = [
+      { timestamp: 5 },
+      { name: "x", status: "active", timestamp: 5 },
+      { name: "x" },
+      // The style can be changed but never cleared, and the old field is gone
+      { artStyleId: null, timestamp: 5 },
+      { defaultArtStyleId: "01J00000000000000000000009", timestamp: 5 },
+      { voiceId: " ", timestamp: 5 },
+    ];
+    for (const body of bodies) {
       const res = await handler(makeEvent("PATCH", `/channels/${VALID_ULID}`, { claims: adminClaims, body }));
       assert.equal(res.statusCode, 400);
     }
     assert.equal(calls.length, 0);
+  });
+
+  it("creates only with an art style, and accepts a voice", async () => {
+    const calls: Array<{ op: string; payload: object }> = [];
+    const handler = createChannelsApiHandler(recording(calls), "dev");
+    const post = async (body: JsonValue) => (await handler(makeEvent("POST", "/channels", { claims: adminClaims, body }))).statusCode;
+    const base = { name: "Space", nicheSeed: "probes" };
+    assert.equal(await post(base), 400);
+    assert.equal(await post({ ...base, artStyleId: "not-a-ulid" }), 400);
+    assert.equal(calls.length, 0);
+    const full = { ...base, artStyleId: "01J00000000000000000000009", voiceId: "nova" };
+    assert.equal(await post(full), 201);
+    assert.deepEqual(calls[0], { op: "channels.command.create", payload: { ...full, language: "en" } });
   });
 
   it("passes ?archived=true to the list query", async () => {

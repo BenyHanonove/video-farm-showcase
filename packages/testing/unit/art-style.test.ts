@@ -5,11 +5,8 @@ import assert from "node:assert/strict";
 // External AWS SDK client types
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 
-// Shared layer contracts
-import { err, type Invoker, type RequestContext } from "@vf/shared";
-
-// Channel command that accepts a default style
-import { updateChannelCommand } from "@vf/channels/application/commands/channel/channel.update";
+// Shared layer contract
+import type { RequestContext } from "@vf/shared";
 
 // Pitches upstream channel read
 import { readChannelUpstream } from "@vf/pitches/infrastructure/ai/ai.ops";
@@ -20,20 +17,6 @@ import { CHANNEL, VIDEO, makeBuildWorld, picturesFor, planAllScenes } from "@vf/
 
 const STYLE_ID = "01J00000000000000000000009";
 const ctx: RequestContext = { requestId: "req-1", ownerId: "owner-1", stage: "dev" };
-describe("a channel's default style", () => {
-  it("is refused before touching the channel when it is not the caller's", async () => {
-    const calls: string[] = [];
-    const invoker: Invoker = {
-      async call(_target, op) {
-        calls.push(op);
-        return err("NotFound", "no style") as never;
-      },
-    };
-    const res = await updateChannelCommand(invoker, { id: CHANNEL, defaultArtStyleId: STYLE_ID, timestamp: 1 }, ctx);
-    assert.equal(!res.ok && res.error.type, "NotFound");
-    assert.deepEqual(calls, ["styleRead.get"]);
-  });
-});
 
 describe("the channel's default style replaces the bible's", () => {
   const style = { basePrompt: "bold woodcut print" };

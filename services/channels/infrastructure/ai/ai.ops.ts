@@ -2,7 +2,7 @@
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
 // Shared helpers, provider factory, and prompt templates
-import { ConfigError, err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStepConfig, type ProviderName } from "@vf/shared";
+import { err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStepConfig, type OpenRouterKeyContract, type ProviderName } from "@vf/shared";
 import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
@@ -18,24 +18,18 @@ import { validateBible } from "@vf/channels/domain/bible/bible.rules";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
-export type ProviderKeyResolver = (provider: ProviderName) => Promise<string | undefined>;
+export type ProviderKeyResolver = () => Promise<LayerResponse<OpenRouterKeyContract>>;
 export type ProviderFactory = (provider: ProviderName, apiKey?: string) => ProviderBundle;
 
-// Resolve OpenRouter API key via SSM reader seam and instantiate providers
+// Instantiate providers; only a paid provider asks for the key
 async function loadProviders(
   provider: ProviderName,
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory,
 ): Promise<LayerResponse<ProviderBundle>> {
-  try {
-    const apiKey = provider === "mock" ? undefined : await resolveKey(provider);
-    return ok(factory(provider, apiKey));
-  } catch (error) {
-    if (error instanceof ConfigError) {
-      return err("Upstream", "OpenRouter API key is not configured for this stage");
-    }
-    throw error;
-  }
+  if (provider === "mock") return ok(factory(provider));
+  const key = await resolveKey();
+  return key.ok ? ok(factory(provider, key.data.apiKey)) : key;
 }
 
 // Complete a chat prompt, parse and validate JSON, and re-ask once on failure
@@ -92,7 +86,7 @@ async function completeValidated<T>(
 // Generate a channel bible using the resolved provider and model
 export async function aiGenerateBible(
   input: {
-    channel: ChannelDto;
+    channel: Pick<ChannelDto, "name" | "nicheSeed" | "language">;
     hint?: string;
     setting: ModelStepConfig;
     instructions?: string;

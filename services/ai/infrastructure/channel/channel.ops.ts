@@ -4,6 +4,9 @@ import { ChannelContractSchema, type ChannelContract, type LayerResponse, type R
 // Runtime client for other services
 import { callService, type LambdaSendClient } from "@vf/runtime";
 
+// Three attempts of this length stay inside the 25 s infrastructure Lambda
+const ATTEMPT_TIMEOUT_MS = 6_000;
+
 // The caller's channel from the channels service, or its NotFound
 export async function getOwnedChannel(
   client: LambdaSendClient | undefined,
@@ -11,5 +14,6 @@ export async function getOwnedChannel(
   id: string,
   ctx: RequestContext,
 ): Promise<LayerResponse<ChannelContract>> {
-  return callService(client, { owner: "channels", fn: "internal", stage }, "channel.get", { id }, ctx, ChannelContractSchema);
+  const target = { owner: "channels", fn: "internal", stage, attemptTimeoutMs: ATTEMPT_TIMEOUT_MS } as const;
+  return callService(client, target, "channel.get", { id }, ctx, ChannelContractSchema);
 }

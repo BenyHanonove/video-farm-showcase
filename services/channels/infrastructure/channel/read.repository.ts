@@ -1,5 +1,5 @@
 // Shared response helpers and request context
-import { err, ok, type LayerResponse, type RequestContext } from "@vf/shared";
+import { err, ok, type ChannelCountContract, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Runtime CQRS read model enforcing ChannelTableSchema validation on reads
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
@@ -49,22 +49,21 @@ function toChannelListDto(record: ChannelRecordContract): ChannelDto {
     status: dto.status,
     bibleStatus: dto.bibleStatus,
     ...(dto.bibleError ? { bibleError: dto.bibleError } : {}),
-    youtubeLinked: dto.youtubeLinked,
-    ...(dto.defaultArtStyleId ? { defaultArtStyleId: dto.defaultArtStyleId } : {}),
+    artStyleId: dto.artStyleId,
+    ...(dto.voiceId ? { voiceId: dto.voiceId } : {}),
     createdAt: dto.createdAt,
     timestamp: dto.timestamp,
   };
 }
 
-// Query all channel items for the owner with pagination and lightweight projection (no bible/bibleRevisions)
-export async function listChannels(
+// Every channel of the owner, page by page, without the heavy bible fields
+async function queryOwnChannels(
   client: DynamoReadClient,
   tableName: string,
   ctx: RequestContext,
-  opts: { archived?: boolean } = {},
-): Promise<LayerResponse<ChannelDto[]>> {
+): Promise<LayerResponse<ChannelRecordContract[]>> {
   const model = new DynamoReadModel(client, tableName, ChannelTableSchema);
-  const items: ChannelDto[] = [];
+  const items: ChannelRecordContract[] = [];
   let lastKey: Record<string, string | number> | undefined;
 
   do {
@@ -72,7 +71,7 @@ export async function listChannels(
       // name# guard rows sort after every ULID, and DynamoDB rejects filters on key attributes
       KeyConditionExpression: "#owner = :owner AND #id < :namePrefix",
       ProjectionExpression:
-        "#owner, #id, #name, #language, nicheSeed, #status, bibleStatus, bibleError, youtubeLinked, defaultArtStyleId, createdAt, #ts, lastEditor",
+        "#owner, #id, #name, #language, nicheSeed, #status, bibleStatus, bibleError, artStyleId, voiceId, createdAt, #ts, lastEditor",
       ExpressionAttributeNames: {
         "#owner": "owner",
         "#id": "id",
@@ -88,11 +87,34 @@ export async function listChannels(
       ...(lastKey ? { ExclusiveStartKey: lastKey } : {}),
     });
     if (!res.ok) return res;
-    // Either the archived channels or the others, never mixed
-    const wanted = res.data.items.filter((item) => (item.status === "archived") === (opts.archived ?? false));
-    items.push(...wanted.map(toChannelListDto));
+    items.push(...res.data.items);
     lastKey = res.data.lastEvaluatedKey;
   } while (lastKey);
 
   return ok(items);
+}
+
+// List either the archived channels or the others, never mixed
+export async function listChannels(
+  client: DynamoReadClient,
+  tableName: string,
+  ctx: RequestContext,
+  opts: { archived?: boolean } = {},
+): Promise<LayerResponse<ChannelDto[]>> {
+  const all = await queryOwnChannels(client, tableName, ctx);
+  if (!all.ok) return all;
+  const wanted = all.data.filter((item) => (item.status === "archived") === (opts.archived ?? false));
+  return ok(wanted.map(toChannelListDto));
+}
+
+// How many of the owner's channels use an art style; archived ones count, because they can come back
+export async function countByArtStyle(
+  client: DynamoReadClient,
+  tableName: string,
+  artStyleId: string,
+  ctx: RequestContext,
+): Promise<LayerResponse<ChannelCountContract>> {
+  const all = await queryOwnChannels(client, tableName, ctx);
+  if (!all.ok) return all;
+  return ok({ count: all.data.filter((item) => item.artStyleId === artStyleId).length });
 }

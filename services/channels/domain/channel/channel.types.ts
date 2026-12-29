@@ -22,8 +22,8 @@ export interface ChannelRecord {
   bibleError?: string;
   bible?: ChannelBible;
   bibleRevisions?: BibleRevision[];
-  youtubeLinked: boolean;
-  defaultArtStyleId?: string;
+  artStyleId: string;
+  voiceId?: string;
   createdAt: number;
   timestamp: number;
   lastEditor: LastEditor;
@@ -40,8 +40,8 @@ export interface ChannelDto {
   bibleError?: string;
   bible?: ChannelBible;
   bibleRevisions?: BibleRevision[];
-  youtubeLinked: boolean;
-  defaultArtStyleId?: string;
+  artStyleId: string;
+  voiceId?: string;
   createdAt: number;
   timestamp: number;
 }
@@ -50,12 +50,16 @@ export interface CreateChannelInput {
   name?: JsonValue;
   nicheSeed?: JsonValue;
   language?: JsonValue;
+  artStyleId?: JsonValue;
+  voiceId?: JsonValue;
 }
 
 export interface ValidatedCreateChannel {
   name: string;
   nicheSeed: string;
   language: string;
+  artStyleId: string;
+  voiceId?: string;
   nameKey: string;
 }
 
@@ -63,6 +67,7 @@ export interface UpdateChannelInput {
   id: string;
   name?: string;
   nicheSeed?: string;
-  defaultArtStyleId?: string | null;
+  artStyleId?: string;
+  voiceId?: string;
   timestamp: number;
 }

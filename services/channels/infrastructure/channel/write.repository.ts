@@ -36,7 +36,8 @@ export async function putChannel(
     nicheSeed: input.nicheSeed,
     status: "draft",
     bibleStatus: "none",
-    youtubeLinked: false,
+    artStyleId: input.artStyleId,
+    ...(input.voiceId ? { voiceId: input.voiceId } : {}),
     createdAt: now,
     timestamp: now,
     lastEditor: "api",
@@ -296,18 +297,22 @@ export async function updateChannel(
     values[":niche"] = input.nicheSeed;
     next.nicheSeed = input.nicheSeed;
   }
-  if (typeof input.defaultArtStyleId === "string") {
-    sets.push("defaultArtStyleId = :style");
-    values[":style"] = input.defaultArtStyleId;
-    next.defaultArtStyleId = input.defaultArtStyleId;
+  if (input.artStyleId !== undefined) {
+    sets.push("artStyleId = :style");
+    values[":style"] = input.artStyleId;
+    next.artStyleId = input.artStyleId;
   }
-  if (input.defaultArtStyleId === null) delete next.defaultArtStyleId;
+  if (input.voiceId !== undefined) {
+    sets.push("voiceId = :voice");
+    values[":voice"] = input.voiceId;
+    next.voiceId = input.voiceId;
+  }
 
   const validated = ChannelTableSchema.recordSchema.safeParse(next);
   if (!validated.success) return err("Validation", "Invalid channel record");
 
   const update = {
-    UpdateExpression: `SET ${sets.join(", ")}${input.defaultArtStyleId === null ? " REMOVE defaultArtStyleId" : ""}`,
+    UpdateExpression: `SET ${sets.join(", ")}`,
     ConditionExpression: "#ts = :expectedTs",
     ExpressionAttributeNames: names,
     ExpressionAttributeValues: values,

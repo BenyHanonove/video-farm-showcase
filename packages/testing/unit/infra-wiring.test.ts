@@ -156,7 +156,7 @@ describe("infra hardcoded region and coupling guards", () => {
         `services/${svc}/sst.config.ts must attach permissionsBoundary via $transform`,
       );
       // The split services have their own boundary; the others move to theirs when they are split
-      const policy = ["core", "account", "ai", "styles"].includes(svc) ? `vf-boundary-${svc}` : "vf-ci-permissions-boundary";
+      const policy = ["core", "account", "ai", "styles", "channels"].includes(svc) ? `vf-boundary-${svc}` : "vf-ci-permissions-boundary";
       assert.ok(src.includes(`:policy/${policy}\``), `services/${svc}/sst.config.ts must reference ${policy}`);
     }
   });
@@ -258,23 +258,8 @@ describe("infra hardcoded region and coupling guards", () => {
     assert.deepEqual(offenders, [], `Found fail-open STAGE ternary in: ${offenders.join(", ")}`);
   });
 
-  it("channels and pitches infrastructure Lambdas may read only the OpenRouter key parameters", () => {
-    for (const svc of ["channels", "pitches"]) {
-      const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
-      const src = readFileSync(file, "utf8");
-      assert.match(src, /openRouterKeyParam\(/, `services/${svc}/infra/layers.infrastructure.ts must wire openRouterKeyParam`);
-    }
-
-    // Leftover of the moved key and Drive code; it goes away with the channels split
-    const channels = readFileSync(join(REPO_ROOT, "services/channels/infra/layers.infrastructure.ts"), "utf8");
-    const ssmStatements = channels.match(/actions: \["ssm:[^}]*\}/g)?.map((s) => s.replace(/\s+/g, " "));
-    assert.deepEqual(ssmStatements, [
-      'actions: ["ssm:GetParameter"], resources: [defaultsParamArn, openRouterKeyArn], }',
-      'actions: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], resources: userSecretArns, }',
-    ]);
-    assert.match(channels, /userSecretArns = \["openrouter-key", "google-drive", "google-drive-pending"\]\.map\(\(name\) =>\s*region\.apply\(\(r\) => buildSsmParameterArn\(r, accountId, `\/vf-secrets\/\$\{stage\}\/users\/\*\/\$\{name\}`\)\)/);
-    assert.equal(channels.match(/vf-secrets/g)?.length, 1);
-    assert.ok(channels.indexOf("resources: userSecretArns") < channels.indexOf('new sst.aws.Function("ChannelsApplication"'));
+  it("the pitches infrastructure Lambda is wired to the OpenRouter key parameter", () => {
+    assert.match(readFileSync(join(REPO_ROOT, "services/pitches/infra/layers.infrastructure.ts"), "utf8"), /openRouterKeyParam\(/);
   });
 
   it("the account infrastructure Lambda gets its settings table and the three named user secrets, nothing else", () => {
@@ -374,8 +359,8 @@ describe("infra hardcoded region and coupling guards", () => {
     }
   });
 
-  it("channels and pitches api infra configure default route throttling and access logs (F45)", () => {
-    for (const svc of ["channels", "pitches"]) {
+  it("pitches api infra configures default route throttling and access logs (F45)", () => {
+    for (const svc of ["pitches"]) {
       const file = join(REPO_ROOT, "services", svc, "infra", "api.infrastructure.ts");
       const src = readFileSync(file, "utf8");
       assert.match(src, /throttlingBurstLimit/, `services/${svc}/infra/api.infrastructure.ts missing throttlingBurstLimit`);
@@ -559,21 +544,13 @@ describe("single render machine wiring", () => {
 describe("data model tables", () => {
   const read = (svc: string) => readFileSync(join(REPO_ROOT, "services", svc, "infra", "tables.infrastructure.ts"), "utf8");
   it("new tables are stage-named and protected on live", () => {
-    for (const [svc, name] of [["channels", "ArtStyle"], ["channels", "Prompt"], ["pitches", "PitchChat"], ["production", "VideoChat"]] as const) {
+    for (const [svc, name] of [["channels", "Channels-Channel"], ["pitches", "PitchChat"], ["production", "VideoChat"]] as const) {
       const src = read(svc);
       assert.match(src, new RegExp(`isLive \\? "VF-${name}" : "VF-Dev-${name}"`));
-      const block = src.slice(src.indexOf(`"${name}Table"`)).split("});")[0] ?? "";
+      const block = src.slice(src.indexOf(`"${name.replace("-", "")}Table"`)).split("});")[0] ?? "";
       assert.match(block, /billingMode: "PAY_PER_REQUEST"/, name);
       assert.match(block, /deletionProtectionEnabled: isLive/, name);
       assert.match(block, /pointInTimeRecovery: \{ enabled: isLive \}/, name);
-    }
-  });
-
-  it("channels publishes the art style and prompt table identifiers to SSM", () => {
-    for (const table of ["art-style", "prompt"]) {
-      for (const attr of ["name", "arn"]) {
-        assert.ok(read("channels").includes(`/vf/\${stage}/channels/tables/${table}/${attr}\``), `${table}/${attr}`);
-      }
     }
   });
 });
@@ -581,10 +558,7 @@ describe("data model tables", () => {
 describe("art style wiring", () => {
   const read = (path: string) => readFileSync(join(REPO_ROOT, "services", path), "utf8");
 
-  it("channels, pitches and production get the art style table with matching IAM", () => {
-    const channels = read("channels/infra/layers.infrastructure.ts").replace(/\s+/g, " ");
-    assert.match(channels, /ART_STYLE_TABLE_NAME: artStyleTable\.name/);
-    assert.match(channels, /"dynamodb:DeleteItem"\], resources: \[channelTable\.arn, artStyleTable\.arn, promptTable\.arn\]/);
+  it("pitches and production get the art style table with matching IAM", () => {
     for (const svc of ["pitches", "production"]) {
       const layers = read(`${svc}/infra/layers.infrastructure.ts`).replace(/\s+/g, " ");
       assert.match(layers, /ART_STYLE_TABLE_NAME: upstream\.artStyleTableName/, svc);
@@ -636,12 +610,7 @@ describe("video chat wiring", () => {
 describe("owner prompt wiring", () => {
   const read = (path: string) => readFileSync(join(REPO_ROOT, "services", path), "utf8");
 
-  it("channels may write and delete prompts; pitches and production may only read one", () => {
-    const channels = read("channels/infra/layers.infrastructure.ts").replace(/\s+/g, " ");
-    assert.match(channels, /PROMPT_TABLE_NAME: promptTable\.name/);
-    assert.match(channels, /"dynamodb:Query", \], resources: \[[^\]]*promptTable\.arn/);
-    assert.match(channels, /actions: \["dynamodb:DeleteItem"\], resources: \[[^\]]*promptTable\.arn/);
-    assert.match(read("channels/sst.config.ts"), /createChannelsLayers\([^;]*artStyleTable, promptTable,/);
+  it("pitches and production may only read one prompt", () => {
     for (const svc of ["pitches", "production"]) {
       const layers = read(`${svc}/infra/layers.infrastructure.ts`).replace(/\s+/g, " ");
       assert.match(layers, /PROMPT_TABLE_NAME: upstream\.promptTableName/, svc);
@@ -653,7 +622,7 @@ describe("owner prompt wiring", () => {
   });
 
   it("every prompt route is protected", () => {
-    const api = read("channels/infra/api.infrastructure.ts");
+    const api = read("ai/infra/api.infrastructure.ts");
     const routes = api.slice(0, api.indexOf("as const"));
     for (const route of ["GET /prompts", "PUT /prompts/{key}", "DELETE /prompts/{key}"]) assert.ok(routes.includes(`"${route}"`), route);
   });

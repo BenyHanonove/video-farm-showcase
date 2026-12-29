@@ -8,7 +8,6 @@ import { normalizeChannelNameKey, toChannelDto, validateCreateChannel } from "@v
 import { type ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import { type ChannelRecord } from "@vf/channels/domain/channel/channel.types";
 import { ChannelDtoSchema, ChannelTableSchema, CreateChannelRequestSchema } from "@vf/channels/domain/channel/channel.schema";
-import { ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 import { listChannels } from "@vf/channels/infrastructure/channel/read.repository";
 
@@ -17,16 +16,8 @@ const validBible: ChannelBible = {
   angle: "Forensic mission breakdowns",
   audience: "Curious adults",
   tone: "Calm and suspenseful",
-  artStyle: {
-    name: "Retro Space Oil",
-    description: "Painterly deep space",
-    basePrompt: "cinematic retro oil painting",
-    negativePrompt: "watermark, text",
-    palette: ["#0b132b", "#e0fbfc"],
-    aspectRatio: "16:9",
-  },
   motifs: [{ name: "Signal wave", description: "Fading radio arc", promptSnippet: "glowing radio wave" }],
-  narrator: { voiceId: "onyx", style: "measured", pace: "normal" },
+  narrator: { style: "measured", pace: "normal" },
   hookPatterns: ["h1", "h2", "h3", "h4", "h5"],
   titleRules: ["Under 70 chars"],
   thumbnailRules: ["Max 5 words"],
@@ -35,6 +26,7 @@ const validBible: ChannelBible = {
 };
 
 const VALID_ULID = "01J00000000000000000000001";
+const STYLE_ID = "01J00000000000000000000009";
 
 describe("channels domain", () => {
   it("normalizes channel name keys for case-insensitive uniqueness", () => {
@@ -42,33 +34,43 @@ describe("channels domain", () => {
   });
 
   it("validates valid create input and defaults language to en", () => {
-    const res = validateCreateChannel({ name: "  Lost Probes ", nicheSeed: "deep space history" });
+    const res = validateCreateChannel({ name: "  Lost Probes ", nicheSeed: "deep space history", artStyleId: STYLE_ID });
     assert.equal(res.ok, true);
     if (res.ok) {
       assert.deepEqual(res.data, {
         name: "Lost Probes",
         nicheSeed: "deep space history",
         language: "en",
+        artStyleId: STYLE_ID,
         nameKey: "name#lost probes",
       });
     }
   });
 
+  it("requires an art style and keeps an optional voice", () => {
+    const base = { name: "Space", nicheSeed: "probes" };
+    const without = validateCreateChannel(base);
+    assert.equal(!without.ok && without.error.type, "Validation");
+    const voiced = validateCreateChannel({ ...base, artStyleId: STYLE_ID, voiceId: " nova " });
+    assert.equal(voiced.ok && voiced.data.voiceId, "nova");
+    assert.equal(validateCreateChannel({ ...base, artStyleId: STYLE_ID, voiceId: "v".repeat(65) }).ok, false);
+  });
+
   it("rejects empty name or nicheSeed", () => {
-    const bad1 = validateCreateChannel({ name: " ", nicheSeed: "space" });
+    const bad1 = validateCreateChannel({ name: " ", nicheSeed: "space", artStyleId: STYLE_ID });
     assert.equal(bad1.ok, false);
     if (!bad1.ok) assert.equal(bad1.error.type, "Validation");
 
-    const bad2 = validateCreateChannel({ name: "Space", nicheSeed: "" });
+    const bad2 = validateCreateChannel({ name: "Space", nicheSeed: "", artStyleId: STYLE_ID });
     assert.equal(bad2.ok, false);
     if (!bad2.ok) assert.equal(bad2.error.type, "Validation");
 
     // Name > 100 chars and nicheSeed > 500 chars rejected
-    const longName = validateCreateChannel({ name: "A".repeat(101), nicheSeed: "space" });
+    const longName = validateCreateChannel({ name: "A".repeat(101), nicheSeed: "space", artStyleId: STYLE_ID });
     assert.equal(longName.ok, false);
     if (!longName.ok) assert.equal(longName.error.type, "Validation");
 
-    const longSeed = validateCreateChannel({ name: "Space", nicheSeed: "s".repeat(501) });
+    const longSeed = validateCreateChannel({ name: "Space", nicheSeed: "s".repeat(501), artStyleId: STYLE_ID });
     assert.equal(longSeed.ok, false);
     if (!longSeed.ok) assert.equal(longSeed.error.type, "Validation");
   });
@@ -85,7 +87,7 @@ describe("channels domain", () => {
     if (!huge.ok) assert.equal(huge.error.type, "Validation");
   });
 
-  it("strictly validates ChannelBible bounds, strips unknown keys, and rejects invalid shapes", () => {
+  it("strictly validates ChannelBible bounds and rejects unknown keys and invalid shapes", () => {
     const invalidCases: Array<[string, object | null | Array<object>]> = [
       ["null", null],
       ["array", []],
@@ -94,11 +96,11 @@ describe("channels domain", () => {
       ["min > max", { ...validBible, length: { minMinutes: 20, maxMinutes: 5 } }],
       ["huge minutes", { ...validBible, length: { minMinutes: 1, maxMinutes: 1e9 } }],
       ["non-int minutes", { ...validBible, length: { minMinutes: 5.5, maxMinutes: 10 } }],
-      ["bad hex palette", { ...validBible, artStyle: { ...validBible.artStyle, palette: ["red"] } }],
-      ["empty palette", { ...validBible, artStyle: { ...validBible.artStyle, palette: [] } }],
+      ["an art style, which belongs to the styles service", { ...validBible, artStyle: { basePrompt: "oil" } }],
+      ["a voice, which belongs to the channel", { ...validBible, narrator: { ...validBible.narrator, voiceId: "onyx" } }],
+      ["an unknown key", { ...validBible, isAdmin: true }],
       ["31 bannedTopics", { ...validBible, bannedTopics: Array.from({ length: 31 }, (_, i) => `t${i}`) }],
       ["40000-char niche", { ...validBible, niche: "n".repeat(40_000) }],
-      ["bad aspect ratio", { ...validBible, artStyle: { ...validBible.artStyle, aspectRatio: "4:3" } }],
     ];
     for (const [label, input] of invalidCases) {
       const res = validateBible(input as never);
@@ -106,17 +108,8 @@ describe("channels domain", () => {
       if (!res.ok) assert.equal(res.error.type, "Validation");
     }
 
-    // Extra keys are stripped and valid bible round-trips
-    const withExtra = validateBible({ ...validBible, isAdmin: true } as never);
-    assert.equal(withExtra.ok, true);
-    if (withExtra.ok) {
-      assert.equal("isAdmin" in withExtra.data, false);
-      assert.deepEqual(withExtra.data, validBible);
-    }
-
-    // Supports 9:16 and 1:1 aspect ratios
-    assert.equal(validateBible({ ...validBible, artStyle: { ...validBible.artStyle, aspectRatio: "9:16" } }).ok, true);
-    assert.equal(validateBible({ ...validBible, artStyle: { ...validBible.artStyle, aspectRatio: "1:1" } }).ok, true);
+    const valid = validateBible(validBible);
+    assert.deepEqual(valid.ok && valid.data, validBible);
   });
 
   it("caps bible revisions to the last 10 entries", () => {
@@ -138,7 +131,7 @@ describe("channels domain", () => {
       nicheSeed: "space",
       status: "draft",
       bibleStatus: "none",
-      youtubeLinked: false,
+      artStyleId: STYLE_ID,
       createdAt: 1000,
       timestamp: 1000,
       lastEditor: "api",
@@ -152,21 +145,13 @@ describe("channels domain", () => {
 });
 
 describe("channels contracts & table schemas", () => {
-  it("defines ChannelTableSchema and ModelSettingTableSchema keys", () => {
-    assert.equal(ChannelTableSchema.logicalName, "Channel");
+  it("defines ChannelTableSchema keys", () => {
+    assert.equal(ChannelTableSchema.logicalName, "ChannelsChannel");
     assert.equal(ChannelTableSchema.hashKey, "owner");
     assert.equal(ChannelTableSchema.rangeKey, "id");
     assert.deepEqual(ChannelTableSchema.buildKey({ owner: "u1", id: VALID_ULID }), {
       owner: "u1",
       id: VALID_ULID,
-    });
-
-    assert.equal(ModelSettingTableSchema.logicalName, "ModelSetting");
-    assert.equal(ModelSettingTableSchema.hashKey, "channelId");
-    assert.equal(ModelSettingTableSchema.rangeKey, "step");
-    assert.deepEqual(ModelSettingTableSchema.buildKey({ channelId: VALID_ULID, step: "bible" }), {
-      channelId: VALID_ULID,
-      step: "bible",
     });
   });
 
@@ -175,6 +160,7 @@ describe("channels contracts & table schemas", () => {
       name: "Space",
       nicheSeed: "probes",
       language: "en",
+      artStyleId: STYLE_ID,
       owner: "should-not-pass",
     });
     assert.equal(extra.success, false);
@@ -183,6 +169,7 @@ describe("channels contracts & table schemas", () => {
       name: "Space",
       nicheSeed: "probes",
       language: "english-invalid-123",
+      artStyleId: STYLE_ID,
     });
     assert.equal(badLang.success, false);
   });
@@ -195,13 +182,17 @@ describe("channels contracts & table schemas", () => {
       nicheSeed: "space",
       status: "draft" as const,
       bibleStatus: "none" as const,
-      youtubeLinked: false,
+      artStyleId: STYLE_ID,
       createdAt: 1000,
       timestamp: 1000,
     };
     assert.equal(ChannelDtoSchema.safeParse(base).success, true);
     assert.equal(ChannelDtoSchema.safeParse({ ...base, owner: "leak" }).success, false);
     assert.equal(ChannelDtoSchema.safeParse({ ...base, lastEditor: "api" }).success, false);
+    assert.equal(ChannelDtoSchema.safeParse({ ...base, voiceId: "nova" }).success, true);
+    // Fields that moved to other services
+    assert.equal(ChannelDtoSchema.safeParse({ ...base, youtubeLinked: false }).success, false);
+    assert.equal(ChannelDtoSchema.safeParse({ ...base, defaultArtStyleId: STYLE_ID }).success, false);
   });
 
   it("channel-read-repo uses DynamoReadClient + DynamoReadModel and filters out name# guard items", async () => {
@@ -219,7 +210,7 @@ describe("channels contracts & table schemas", () => {
               nicheSeed: "space",
               status: "draft",
               bibleStatus: "none",
-              youtubeLinked: false,
+              artStyleId: STYLE_ID,
               createdAt: 1000,
               timestamp: 1000,
               lastEditor: "api",

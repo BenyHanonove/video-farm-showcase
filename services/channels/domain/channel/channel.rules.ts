@@ -1,5 +1,5 @@
-// Shared layer response helpers and DTO parser
-import { err, ok, parseInputDto, type JsonValue, type LayerResponse } from "@vf/shared";
+// Shared layer response helpers, DTO parser and the contract for other services
+import { err, ok, parseInputDto, type ChannelContract, type JsonValue, type LayerResponse } from "@vf/shared";
 
 // Channel schema and types
 import { CreateChannelRequestSchema } from "@vf/channels/domain/channel/channel.schema";
@@ -59,6 +59,8 @@ export function validateCreateChannel(input: JsonValue | object): LayerResponse<
     name: parsed.data.name,
     nicheSeed: parsed.data.nicheSeed,
     language: parsed.data.language,
+    artStyleId: parsed.data.artStyleId,
+    ...(parsed.data.voiceId ? { voiceId: parsed.data.voiceId } : {}),
     nameKey: normalizeChannelNameKey(parsed.data.name),
   });
 }
@@ -75,9 +77,23 @@ export function toChannelDto(record: Omit<ChannelRecord, "lastEditor"> & { lastE
     ...(record.bibleError ? { bibleError: record.bibleError } : {}),
     ...(record.bible ? { bible: record.bible } : {}),
     ...(record.bibleRevisions ? { bibleRevisions: record.bibleRevisions } : {}),
-    youtubeLinked: record.youtubeLinked,
-    ...(record.defaultArtStyleId ? { defaultArtStyleId: record.defaultArtStyleId } : {}),
+    artStyleId: record.artStyleId,
+    ...(record.voiceId ? { voiceId: record.voiceId } : {}),
     createdAt: record.createdAt,
     timestamp: record.timestamp,
+  };
+}
+
+// The part of a channel other services may see
+export function toChannelContract(channel: ChannelDto): ChannelContract {
+  return {
+    id: channel.id,
+    name: channel.name,
+    language: channel.language,
+    status: channel.status,
+    bibleStatus: channel.bibleStatus,
+    ...(channel.bible ? { bible: { ...channel.bible } } : {}),
+    artStyleId: channel.artStyleId,
+    ...(channel.voiceId ? { voiceId: channel.voiceId } : {}),
   };
 }

@@ -476,9 +476,11 @@ describe("prompts ask for the shape the parsers require", () => {
   };
 
   it("bible and bible revision name every schema key and limit", () => {
-    const parts = [...Object.keys(ChannelBibleSchema.shape), "basePrompt", "voiceId", "#RRGGBB", "at least 5"];
+    const parts = [...Object.keys(ChannelBibleSchema.shape), "at least 5"];
     assertIncludes(buildBiblePrompt({ name: "n", nicheSeed: "s", language: "en" })[0]!.content, parts);
     assertIncludes(buildBibleRevisionPrompt({ currentBibleJson: "{}", comment: "c" })[0]!.content, parts);
+    // The art style and the voice belong to other records
+    assert.doesNotMatch(buildBiblePrompt({ name: "n", nicheSeed: "s", language: "en" })[0]!.content, /artStyle|voiceId/);
   });
 
   it("pitch and metadata state the validated types and lengths", () => {

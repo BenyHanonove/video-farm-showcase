@@ -15,8 +15,7 @@ import { resolveUserModel, type DynamoReadClient } from "@vf/runtime";
 
 // Service resolvers under test
 import { ModelSettingDtoSchema } from "@vf/ai/domain/model/model.schema";
-import { listEffectiveModels, resolveModelStep as resolveAiModelStep } from "@vf/ai/infrastructure/model/read.repository";
-import { resolveModelStep } from "@vf/channels/infrastructure/model/read.repository";
+import { listEffectiveModels, resolveModelStep } from "@vf/ai/infrastructure/model/read.repository";
 import { resolveModelUpstream } from "@vf/pitches/infrastructure/ai/ai.ops";
 
 const CHANNEL = "01HZX3K5N8Q2R4T6V8W0Y1Z3A5";
@@ -137,12 +136,7 @@ const resolvers: Array<{ name: string; step: ModelStep; resolve: () => Promise<L
   {
     name: "resolveModelStep (ai)",
     step: "bible",
-    resolve: () => resolveAiModelStep(client, ssm, "models", "dev", CHANNEL, "bible", ctxOf("owner-a"), AI_TABLES),
-  },
-  {
-    name: "resolveModelStep (channels)",
-    step: "bible",
-    resolve: () => resolveModelStep(client, ssm, "models", "dev", CHANNEL, "bible", ctxOf("owner-a"), TABLES),
+    resolve: () => resolveModelStep(client, ssm, "models", "dev", CHANNEL, "bible", ctxOf("owner-a"), AI_TABLES),
   },
   {
     name: "resolveModelUpstream (pitches)",
@@ -218,7 +212,6 @@ describe("ai effective model list", () => {
 describe("selection and key reach the provider", () => {
   type LayerHandler = (event: JsonObject) => Promise<LayerResponse<object | string | number | boolean | null | void | undefined>>;
   const calls: Array<{ model: string; auth: string }> = [];
-  let channels: LayerHandler;
   let pitches: LayerHandler;
   let production: LayerHandler;
   const env = {
@@ -245,7 +238,6 @@ describe("selection and key reach the provider", () => {
         headers: { "content-type": "application/json" },
       });
     });
-    channels = (await import("@vf/channels/infrastructure/index")).handler as object as LayerHandler;
     pitches = (await import("@vf/pitches/infrastructure/index")).handler as object as LayerHandler;
     production = (await import("@vf/production/infrastructure/index")).handler as object as LayerHandler;
   });
@@ -272,21 +264,6 @@ describe("selection and key reach the provider", () => {
     assert.equal(res.ok, true);
     return (res.ok ? res.data : {}) as JsonObject;
   };
-
-  it("channels: selection reaches the provider with the user's key", async () => {
-    select("chan-user", "textModelId", "vendor/text");
-    giveKey("chan-user");
-    const setting = await resolveSetting(channels, "modelRepo.resolveStep", "bible", "chan-user");
-    const cases: Array<[string, JsonObject]> = [
-      ["ai.reviseBible", { currentBible: {}, comment: "c", setting }],
-      ["ai.generateBible", { channel: { id: CHANNEL, name: "n", nicheSeed: "x", language: "en" }, setting }],
-    ];
-    for (const [op, payload] of cases) {
-      calls.length = 0;
-      await channels({ op, payload, ctx: { ...ctxOf("chan-user") } });
-      assert.deepEqual(calls[0], { model: "vendor/text", auth: "Bearer chan-user-value" }, op);
-    }
-  });
 
   it("pitches: selection reaches the provider with the user's key", async () => {
     select("pitch-user", "textModelId", "vendor/text");

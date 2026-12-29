@@ -7,29 +7,19 @@ import { TimestampSchema } from "@vf/shared";
 // Allowed bible lifecycle statuses
 export const BibleStatusSchema = z.enum(["none", "generating", "ready", "approved", "failed"]);
 
-// Channel bible Zod schema per 04-data-and-events.md and H4 F34 bounds
-const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-
-export const ChannelBibleArtStyleSchema = z.object({
-  name: z.string().trim().max(600),
-  description: z.string().trim().max(600),
-  basePrompt: z.string().trim().min(1).max(600),
-  negativePrompt: z.string().trim().max(600),
-  palette: z.array(z.string().regex(HEX_COLOR_RE, "palette entries must be #RRGGBB hex colors")).min(1).max(8),
-  aspectRatio: z.enum(["16:9", "9:16", "1:1"]),
-});
-
+// Parts of the channel bible
 export const ChannelBibleMotifSchema = z.object({
   name: z.string().trim().max(200),
   description: z.string().trim().max(200),
   promptSnippet: z.string().trim().max(200),
 });
 
-export const ChannelBibleNarratorSchema = z.object({
-  voiceId: z.string().trim().min(1).max(64),
-  style: z.string().trim().max(200),
-  pace: z.enum(["slow", "normal", "fast"]),
-});
+export const ChannelBibleNarratorSchema = z
+  .object({
+    style: z.string().trim().max(200),
+    pace: z.enum(["slow", "normal", "fast"]),
+  })
+  .strict();
 
 export const ChannelBibleLengthSchema = z
   .object({
@@ -40,20 +30,22 @@ export const ChannelBibleLengthSchema = z
     message: "maxMinutes must be greater than or equal to minMinutes",
   });
 
-export const ChannelBibleSchema = z.object({
-  niche: z.string().trim().min(1).max(300),
-  angle: z.string().trim().min(1).max(300),
-  audience: z.string().trim().min(1).max(300),
-  tone: z.string().trim().min(1).max(300),
-  artStyle: ChannelBibleArtStyleSchema,
-  motifs: z.array(ChannelBibleMotifSchema).max(30),
-  narrator: ChannelBibleNarratorSchema,
-  hookPatterns: z.array(z.string().trim().max(200)).min(5, "Bible requires at least 5 hookPatterns").max(30),
-  titleRules: z.array(z.string().trim().max(200)).max(30),
-  thumbnailRules: z.array(z.string().trim().max(200)).max(30),
-  bannedTopics: z.array(z.string().trim().max(200)).max(30),
-  length: ChannelBibleLengthSchema,
-});
+// Strict, so the art style (styles service) and the voice (channel field) cannot come back into the bible
+export const ChannelBibleSchema = z
+  .object({
+    niche: z.string().trim().min(1).max(300),
+    angle: z.string().trim().min(1).max(300),
+    audience: z.string().trim().min(1).max(300),
+    tone: z.string().trim().min(1).max(300),
+    motifs: z.array(ChannelBibleMotifSchema).max(30),
+    narrator: ChannelBibleNarratorSchema,
+    hookPatterns: z.array(z.string().trim().max(200)).min(5, "Bible requires at least 5 hookPatterns").max(30),
+    titleRules: z.array(z.string().trim().max(200)).max(30),
+    thumbnailRules: z.array(z.string().trim().max(200)).max(30),
+    bannedTopics: z.array(z.string().trim().max(200)).max(30),
+    length: ChannelBibleLengthSchema,
+  })
+  .strict();
 
 export const BibleRevisionSchema = z.object({
   n: z.number().int().positive(),
