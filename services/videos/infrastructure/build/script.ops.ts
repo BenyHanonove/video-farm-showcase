@@ -227,8 +227,8 @@ async function savePart(
 }
 
 // The editor model; any reason it cannot be had is a reason to skip the editor, never to fail the build
-async function prepareEditor(run: Run, step: ModelStep): Promise<LayerResponse<Model>> {
-  return prepareStep(run.deps, run.video.channelId, step).catch((error: Error) => {
+async function prepareEditor(run: Run, step: ModelStep, ctx: RequestContext): Promise<LayerResponse<Model>> {
+  return prepareStep(run.deps, run.video.channelId, step, { ctx }).catch((error: Error) => {
     if (error.name !== "ParameterNotFound") throw error;
     return err("Upstream", `No model is set for step "${step}"`);
   });
@@ -279,7 +279,7 @@ export async function buildScript(
   input: Video & { attempt?: number },
   ctx: RequestContext,
 ): Promise<LayerResponse<ScriptResult>> {
-  const prep = await prepareStep(deps, input.channelId, "script");
+  const prep = await prepareStep(deps, input.channelId, "script", { ctx });
   if (!prep.ok) return prep;
   const writer = prep.data;
   const loaded = await loadChannelAndPitch(deps, input, ctx);
@@ -317,6 +317,8 @@ export async function buildScript(
   if (!saved) {
     const cap = await capCheck();
     if (!cap.ok) return cap;
+    const instructions = await instructionsFor(deps, { channelId: input.channelId, step: "script", promptKey: "outline" }, ctx);
+    if (!instructions.ok) return instructions;
     const messages = buildOutlinePrompt({
       title,
       researchJson: await readResearchNotes(deps, input),
@@ -325,7 +327,7 @@ export async function buildScript(
       feedback,
       ...voice,
       ...direction,
-      instructions: await instructionsFor(deps, "outline", ctx, input.channelId),
+      instructions: instructions.data,
     });
     const res = await askModel(run, writer, "outline", messages, (raw) => parseOutline(raw, plan.chapters, mock, bannedTopics));
     if (!res.ok) return askAgain(run, "outline", res);
@@ -356,20 +358,25 @@ export async function buildScript(
     const high = Math.floor(rules.maxWords * (1 - ASK_MARGIN));
     return Math.min(Math.max(plan.wordsPerChapter, low), high);
   };
-  const chapterMessages = async (index: number, previous: string, extra: { editorNotes?: string; draft?: string } = {}) =>
-    buildChapterPrompt({
-      outlineJson,
-      index,
-      words: askedWords(index),
-      previousEnd: lastWords(previous),
-      researchJson: await readResearchNotes(deps, input),
-      bannedTopics,
-      feedback,
-      ...voice,
-      ...direction,
-      ...extra,
-      instructions: await instructionsFor(deps, "chapter", ctx, input.channelId),
-    });
+  const chapterMessages = async (index: number, previous: string, extra: { editorNotes?: string; draft?: string } = {}) => {
+    const instructions = await instructionsFor(deps, { channelId: input.channelId, step: "script", promptKey: "chapter" }, ctx);
+    if (!instructions.ok) return instructions;
+    return ok(
+      buildChapterPrompt({
+        outlineJson,
+        index,
+        words: askedWords(index),
+        previousEnd: lastWords(previous),
+        researchJson: await readResearchNotes(deps, input),
+        bannedTopics,
+        feedback,
+        ...voice,
+        ...direction,
+        ...extra,
+        instructions: instructions.data,
+      }),
+    );
+  };
 
   // 2. Chapters, in order; one that breaks a changed rule is written again, unless its rewrite is fine
   const drafts: string[] = [];
@@ -384,7 +391,8 @@ export async function buildScript(
     const cap = await capCheck();
     if (!cap.ok) return cap;
     const messages = await chapterMessages(no, drafts[no - 2] ?? "");
-    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, rules));
+    if (!messages.ok) return messages;
+    const res = await askModel(run, writer, "chapter", messages.data, (raw) => parseChapter(raw, rules));
     if (!res.ok) return askAgain(run, name, res);
     await savePart(run, name, res.data.value, writer.setting, res.data.reply);
     return PENDING;
@@ -392,13 +400,15 @@ export async function buildScript(
 
   // 3. One editor pass, by the revision model
   if (!(await hasPart(run, "review"))) {
-    const editor = await prepareEditor(run, "revision");
+    const editor = await prepareEditor(run, "revision", ctx);
     if (!editor.ok) {
       await skipPart(run, "review", { weak: [] }, editor.error.message);
       return PENDING;
     }
     const cap = await capCheck();
     if (!cap.ok) return cap;
+    const instructions = await instructionsFor(deps, { channelId: input.channelId, step: "revision", promptKey: "review" }, ctx);
+    if (!instructions.ok) return instructions;
     const messages = buildReviewPrompt({
       title,
       outlineJson,
@@ -406,7 +416,7 @@ export async function buildScript(
       researchJson: await readResearchNotes(deps, input),
       bannedTopics,
       feedback,
-      instructions: await instructionsFor(deps, "review", ctx, input.channelId),
+      instructions: instructions.data,
     });
     const res = await askModel(run, editor.data, "review", messages, (raw) => parseReview(raw, count), true);
     if (res.ok) await savePart(run, "review", res.data.value, editor.data.setting, res.data.reply);
@@ -430,7 +440,8 @@ export async function buildScript(
     const cap = await capCheck();
     if (!cap.ok) return cap;
     const messages = await chapterMessages(chapter, texts[chapter - 2] ?? "", { editorNotes: notes, draft });
-    const res = await askModel(run, writer, "chapter", messages, (raw) => parseChapter(raw, rules), true);
+    if (!messages.ok) return messages;
+    const res = await askModel(run, writer, "chapter", messages.data, (raw) => parseChapter(raw, rules), true);
     if (res.ok) await savePart(run, name, res.data.value, writer.setting, res.data.reply);
     else await skipPart(run, name, { text: draft }, res.error.message);
     return PENDING;

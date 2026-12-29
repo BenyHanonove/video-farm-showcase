@@ -684,7 +684,8 @@ async function renderedWorld(options: BuildWorldOptions = {}) {
   };
   const world = makeBuildWorld({
     ...options,
-    bible: { tone: "calm", artStyle: style },
+    bible: { tone: "calm" },
+    style: options.style ?? style,
     s3: {
       [`${WORK}/script.json`]: JSON.stringify({ hook: "h", body: "b", revision: 0, chapters: scenes.map((s) => ({ title: `Part ${s.no}`, text: s.speech })) }),
       [`${WORK}/scenes.json`]: JSON.stringify(scenes),

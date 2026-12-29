@@ -68,7 +68,7 @@ export async function getPitch(
   ctx: RequestContext,
 ): Promise<LayerResponse<PitchContract>> {
   const target = { owner: "pitches", fn: "internal", stage, attemptTimeoutMs: INTERNAL_ATTEMPT_TIMEOUT_MS } as const;
-  return callService(client, target, "pitch.get", { channelId: input.channelId, id: input.id }, ctx, PitchContractSchema);
+  return callService(client, target, "pitch.get", { channelId: input.channelId, pitchId: input.id }, ctx, PitchContractSchema);
 }
 
 // The caller's OpenRouter API key from the account service (account caches it for 5 minutes)

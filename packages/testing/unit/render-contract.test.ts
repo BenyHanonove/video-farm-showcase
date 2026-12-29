@@ -10,7 +10,7 @@ import { handleRenderRequest, type RenderRequestDeps } from "@vf/render/request/
 import { buildWorkerPolicy } from "@vf/render/infra/workerPolicy.infrastructure";
 
 // New videos internal render handler under test
-import { handleVideosRenderOp, type VideosRenderDeps } from "@vf/videos/internal/render.handler";
+import { createSigningClient, handleVideosRenderOp, signUploadUrl, type VideosRenderDeps } from "@vf/videos/internal/render.handler";
 
 const CH = "01J00000000000000000000001";
 const VID = "01J00000000000000000000002";
@@ -242,6 +242,13 @@ describe("videos-render internal handler", () => {
         [audKey]: `https://signed.example/get/${audKey}`,
       },
     });
+  });
+
+  it("signs an upload URL without the checksum of an empty body", async () => {
+    const s3 = createSigningClient({ region: "eu-west-1", credentials: { accessKeyId: "test", secretAccessKey: "test" } });
+    const url = await signUploadUrl(s3, "bucket", `videos/${CH}/${VID}/render/final.mp4`);
+    assert.match(url, /X-Amz-Signature=/);
+    assert.doesNotMatch(url, /x-amz-checksum-|x-amz-sdk-checksum/i);
   });
 
   it("render.outputUrl only signs keys under videos/<channelId>/<videoId>/render/", async () => {

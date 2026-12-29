@@ -1,7 +1,7 @@
 // External AWS SDK clients and presigner
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, PutObjectCommand, S3Client, type S3ClientConfig } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { z } from "zod";
 
@@ -156,6 +156,18 @@ export async function handleVideosRenderOp(
   return err("Validation", `Unknown videos-render op: ${op}`);
 }
 
+// Client for presigned URLs; by default the SDK signs the checksum of an empty body into an upload URL, which the real file cannot match
+export function createSigningClient(config: S3ClientConfig = {}): S3Client {
+  return new S3Client({ requestChecksumCalculation: "WHEN_REQUIRED", ...config });
+}
+
+// Presigned PUT URL the render worker uploads the finished video to
+export function signUploadUrl(s3: S3Client, bucket: string, key: string): Promise<string> {
+  return getSignedUrl(s3, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: "video/mp4" }), {
+    expiresIn: SIGNED_URL_EXPIRES_SECONDS,
+  });
+}
+
 let cachedDeps: VideosRenderDeps | undefined;
 
 function getDefaultDeps(): VideosRenderDeps {
@@ -165,7 +177,7 @@ function getDefaultDeps(): VideosRenderDeps {
     [EnvKey.AssetsBucket]: { required: true },
   });
   const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-  const s3 = new S3Client({});
+  const s3 = createSigningClient();
   const bucket = config[EnvKey.AssetsBucket];
   const videoTable = config[EnvKey.VideoTableName];
 
@@ -199,10 +211,7 @@ function getDefaultDeps(): VideosRenderDeps {
       getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), {
         expiresIn: SIGNED_URL_EXPIRES_SECONDS,
       }),
-    signPut: (key) =>
-      getSignedUrl(s3, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: "video/mp4" }), {
-        expiresIn: SIGNED_URL_EXPIRES_SECONDS,
-      }),
+    signPut: (key) => signUploadUrl(s3, bucket, key),
   };
   return cachedDeps;
 }

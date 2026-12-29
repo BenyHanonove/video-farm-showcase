@@ -111,7 +111,7 @@ export async function buildChatThumbnail(
   // A repeated job finds its picture in place
   if (pkg.thumbNote === note) return ok({ thumbKey: pkg.thumbKey });
 
-  const prep = await prepareStep(deps, channelId, "thumbnail");
+  const prep = await prepareStep(deps, channelId, "thumbnail", { ctx });
   if (!prep.ok) return prep;
   const { setting, providers } = prep.data;
   const cap = await assertWithinCap(deps, channelId, videoId);

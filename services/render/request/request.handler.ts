@@ -40,7 +40,7 @@ function throwValidationError(message: string): never {
   throw error;
 }
 
-// Validate a render request, persist/overwrite Render-Job, enqueue SQS message, and start the render machine
+// Validate a render request, start the render machine, persist/overwrite Render-Job, and enqueue the SQS message
 export async function handleRenderRequest(
   rawPayload: JsonValue | object,
   deps: RenderRequestDeps,
@@ -54,6 +54,11 @@ export async function handleRenderRequest(
   if (req.manifestKey !== expectedManifestKey) {
     throwValidationError("manifestKey must match work/<channelId>/<videoId>/manifest.json");
   }
+
+  // Before anything is queued: a failure here makes Step Functions retry with a new token,
+  // and a message queued by the failed attempt would carry a dead one.
+  // A machine that idles out before the message arrives is started again by its "stopped" event
+  await deps.startMachine();
 
   const nowMs = deps.now();
   const outputKey = finalVideoKey(req.channelId, req.videoId);
@@ -81,9 +86,6 @@ export async function handleRenderRequest(
     attempt: req.attempt,
     manifestKey: req.manifestKey,
   });
-
-  // Errors from starting the machine must propagate so Step Functions retries
-  await deps.startMachine();
 
   return ok({ jobId: req.jobId, manifestKey: req.manifestKey });
 }

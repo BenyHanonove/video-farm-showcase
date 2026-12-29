@@ -592,7 +592,7 @@ describe("render worker message processing", () => {
       },
     };
 
-    const res = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-race", "worker-1");
+    const res = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-race", "worker-1", "tok-race");
     assert.deepEqual(res, { claimed: false, status: "running" });
     assert.equal(sentInputs.length, 2);
     const input = sentInputs[0] as { ConditionExpression?: string; UpdateExpression?: string; ExpressionAttributeValues?: JsonObject };
@@ -693,7 +693,7 @@ describe("render worker message processing", () => {
     };
 
     const workerADeps: WorkerDeps = {
-      markRunning: (jobId) => markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", jobId, "worker-A"),
+      markRunning: (jobId, taskToken) => markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", jobId, "worker-A", taskToken),
       releaseJob: async (jobId) => {
         events.push("release:worker-A");
         await releaseJobClaim(fakeDoc as never, "VF-Dev-RenderJob", jobId, "worker-A");
@@ -719,7 +719,7 @@ describe("render worker message processing", () => {
     assert.equal(state.workerId, undefined);
 
     // Worker B can now claim the released job
-    const workerBClaim = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-spot", "worker-B");
+    const workerBClaim = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-spot", "worker-B", "tok-spot");
     assert.equal(workerBClaim.claimed, true);
     assert.equal(state.status, "running");
     assert.equal(state.workerId, "worker-B");

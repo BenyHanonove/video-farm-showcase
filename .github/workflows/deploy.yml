@@ -91,7 +91,7 @@ jobs:
       - name: Publish render worker
         run: |
           npm run build:render-worker
-          bucket="$(aws ssm get-parameter --name /vf/dev/assets/bucket --query Parameter.Value --output text)"
+          bucket="$(aws ssm get-parameter --name /vf/dev/render/assets/bucket --query Parameter.Value --output text)"
           aws s3 cp dist/render-worker/main.mjs "s3://$bucket/worker/main.mjs"
       - run: npm run clean:dev && npm run seed:dev
       - run: npm run test:e2e -- --stage dev
@@ -127,5 +127,5 @@ jobs:
       - name: Publish render worker
         run: |
           npm run build:render-worker
-          bucket="$(aws ssm get-parameter --name /vf/live/assets/bucket --query Parameter.Value --output text)"
+          bucket="$(aws ssm get-parameter --name /vf/live/render/assets/bucket --query Parameter.Value --output text)"
           aws s3 cp dist/render-worker/main.mjs "s3://$bucket/worker/main.mjs"

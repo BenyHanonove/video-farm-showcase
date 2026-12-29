@@ -45,7 +45,6 @@ const BASE_CHANNEL = {
     titleRules: [],
     thumbnailRules: [],
     length: { minMinutes: 8, maxMinutes: 12 },
-    artStyle: { basePrompt: "fallback ink style", negativePrompt: "watermark" },
   },
 };
 
@@ -216,7 +215,7 @@ describe("videos upstream service isolation", () => {
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.type, "Conflict");
     assert.equal(calls[0]?.op, "pitch.get");
-    assert.deepEqual(calls[0]?.payload, { channelId: CHANNEL_ID, id: VIDEO_ID });
+    assert.deepEqual(calls[0]?.payload, { channelId: CHANNEL_ID, pitchId: VIDEO_ID });
     assert.ok(calls[0]?.fn.includes("pitches-internal"));
   });
 

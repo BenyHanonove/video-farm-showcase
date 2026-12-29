@@ -107,16 +107,15 @@ export async function s3ObjectExists(s3: S3Client, bucket: string, key: string):
 
 export type StepConfig = ModelStepConfig;
 
-// The run owner's own instructions for a prompt from the ai service
+// The run owner's own instructions for a prompt of a step; undefined when none are saved.
+// A failed lookup is an error, so that no paid call runs without the owner's prompt
 export async function instructionsFor(
-  deps: BuildDeps,
-  key: PromptKey,
-  ctx?: RequestContext,
-  channelId?: string,
-): Promise<string | undefined> {
-  const reqCtx: RequestContext = ctx ?? { requestId: `prompt-${key}`, ownerId: deps.ownerId, stage: deps.stage };
-  const res = await resolveAiStep(deps.lambda, deps.stage, { ...(channelId ? { channelId } : {}), step: "research", promptKey: key }, reqCtx);
-  return res.ok ? res.data.prompt : undefined;
+  deps: Pick<BuildDeps, "lambda" | "stage">,
+  input: { channelId: string; step: ModelStep; promptKey: PromptKey },
+  ctx: RequestContext,
+): Promise<LayerResponse<string | undefined>> {
+  const res = await resolveAiStep(deps.lambda, deps.stage, input, ctx);
+  return res.ok ? ok(res.data.prompt) : res;
 }
 
 // Resolve a step's model config (plus optional prompt) from ai.resolve and the caller's key from account
@@ -444,19 +443,16 @@ export async function loadChannelAndPitch(
   return ok({ channel: chRes.data, pitch: pitchRes.data });
 }
 
-// Picture style of a build: the channel's art style from styles, else the bible's when the style was deleted
+// Picture style of a build: the channel's art style from styles
 export async function resolveArtStyle(
   deps: Pick<BuildDeps, "lambda" | "stage">,
   channel: ChannelRecord,
   ctx: RequestContext,
 ): Promise<LayerResponse<{ basePrompt: string; negativePrompt: string }>> {
-  if (channel.artStyleId) {
-    const res = await getOwnedStyle(deps.lambda, deps.stage, channel.artStyleId, ctx);
-    if (res.ok) return ok({ basePrompt: res.data.basePrompt, negativePrompt: res.data.negativePrompt ?? "" });
-    if (res.error.type !== "NotFound") return res;
-  }
-  const artStyle = channel.bible?.artStyle as { basePrompt?: string; negativePrompt?: string } | undefined;
-  return ok({ basePrompt: artStyle?.basePrompt ?? "", negativePrompt: artStyle?.negativePrompt ?? "" });
+  const res = await getOwnedStyle(deps.lambda, deps.stage, channel.artStyleId, ctx);
+  if (res.ok) return ok({ basePrompt: res.data.basePrompt, negativePrompt: res.data.negativePrompt ?? "" });
+  // Pictures without any style would be paid for and useless
+  return res.error.type === "NotFound" ? err("Validation", "The channel's art style no longer exists. Select another one for the channel") : res;
 }
 
 export type VideoLength = { minMinutes: number; maxMinutes: number };
@@ -743,9 +739,9 @@ export async function buildSceneAssets(
   if (!scene) return err("NotFound", `Scene ${input.no} not found`);
 
   const isClip = scene.visual === "video";
-  const visualPrep = await prepareStep(deps, input.channelId, isClip ? "video" : "image");
+  const visualPrep = await prepareStep(deps, input.channelId, isClip ? "video" : "image", { ctx });
   if (!visualPrep.ok) return visualPrep;
-  const voicePrep = await prepareStep(deps, input.channelId, "voice");
+  const voicePrep = await prepareStep(deps, input.channelId, "voice", { ctx });
   if (!voicePrep.ok) return voicePrep;
   const { setting: visualSetting, providers: visualProviders } = visualPrep.data;
   const { setting: voiceSetting, providers: voiceProviders } = voicePrep.data;
@@ -949,8 +945,10 @@ export async function buildFinalize(
   const picture = await approvedPicture(deps, input, pitch);
   if (!picture.ok) return picture;
   // Checked before the paid metadata call
-  const thumbPrep = picture.data ? null : await prepareStep(deps, input.channelId, "thumbnail");
+  const thumbPrep = picture.data ? null : await prepareStep(deps, input.channelId, "thumbnail", { ctx });
   if (thumbPrep && !thumbPrep.ok) return thumbPrep;
+  const style = thumbPrep ? await resolveArtStyle(deps, channel, ctx) : null;
+  if (style && !style.ok) return style;
   const script = await getJson<{ hook: string; body: string; chapters?: Array<{ title: string }> }>(
     deps.s3,
     deps.assetsBucket,
@@ -978,11 +976,9 @@ export async function buildFinalize(
   if (!parsed.ok) return rejectReply(deps, input, "finalize", metaSetting, metaRes, parsed);
   let image = picture.data;
   let thumbUsage = { usd: 0, estimated: false };
-  if (thumbPrep) {
+  if (thumbPrep && style) {
     const thumbCap = await assertWithinCap(deps, input.channelId, input.videoId, { finalizing: true });
     if (!thumbCap.ok) return thumbCap;
-    const style = await resolveArtStyle(deps, channel, ctx);
-    if (!style.ok) return style;
     const { setting, providers } = thumbPrep.data;
     const thumb = await providers.image.generate({
       model: setting.model,
@@ -1182,7 +1178,7 @@ export async function buildVerifyRender(
   return ok({ bytes, contentType });
 }
 
-// Publish production event to EventBridge
+// Publish a videos event to EventBridge
 export async function publishProductionEvent(
   events: EventBridgeClient,
   busName: string,

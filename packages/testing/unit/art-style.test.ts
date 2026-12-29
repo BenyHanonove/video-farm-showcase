@@ -12,10 +12,10 @@ import { CHANNEL, VIDEO, makeBuildWorld, picturesFor, planAllScenes } from "@vf/
 const STYLE_ID = "01J00000000000000000000009";
 const ctx: RequestContext = { requestId: "req-1", ownerId: "owner-1", stage: "dev" };
 
-describe("the channel's default style replaces the bible's", () => {
-  const style = { basePrompt: "bold woodcut print" };
+describe("the channel's art style", () => {
+  const style = { basePrompt: "bold woodcut print", negativePrompt: "" };
 
-  function world(defaultArtStyleId: string | undefined, stored: typeof style | undefined) {
+  function world(defaultArtStyleId: string | undefined, stored: typeof style | null) {
     return makeBuildWorld({
       defaultArtStyleId,
       style: stored,
@@ -28,7 +28,7 @@ describe("the channel's default style replaces the bible's", () => {
     });
   }
 
-  it("uses the style in scene planning and the thumbnail, without the bible's negative prompt", async () => {
+  it("uses the style in scene planning and the thumbnail, with no negative prompt of its own", async () => {
     const w = world(STYLE_ID, style);
     const planned = await planAllScenes(w.deps, ctx);
     assert.equal(planned.ok, true);
@@ -40,10 +40,12 @@ describe("the channel's default style replaces the bible's", () => {
     assert.ok((w.images[0] ?? "").startsWith("bold woodcut print"));
   });
 
-  it("falls back to the bible when the style id no longer resolves", async () => {
-    const w = world(STYLE_ID, undefined);
-    const planned = await planAllScenes(w.deps, ctx);
-    assert.equal(planned.ok && !planned.data.pending && planned.data.basePrompt, "editorial ink illustration");
-    assert.equal(planned.ok && !planned.data.pending && planned.data.negativePrompt, "watermark");
+  it("fails scene planning and finalize before any paid call when the style no longer exists", async () => {
+    const w = world(STYLE_ID, null);
+    for (const res of [await planAllScenes(w.deps, ctx), await buildFinalize(w.deps, { channelId: CHANNEL, videoId: VIDEO }, ctx)]) {
+      assert.equal(res.ok, false);
+      if (!res.ok) assert.match(res.error.message, /art style no longer exists/);
+    }
+    assert.equal(w.prompts.length + w.images.length, 0);
   });
 });

@@ -200,6 +200,26 @@ describe("production sends the owner's instructions", () => {
     assertMine(w, "review", 1);
   });
 
+  it("a failing ai service stops the script step before the paid call", async () => {
+    // Everything written before the failing prompt is needed
+    for (const [failing, paid] of [["outline", 0], ["chapter", 1], ["review", 3]] as const) {
+      const w = makeBuildWorld({
+        ownerPrompts: mine, chat, failingPrompts: [failing],
+        s3: { [work("research.json")]: JSON.stringify({ title: "t", notes: "n" }) },
+      });
+      const res = await writeScript(w.deps, ctx);
+      assert.equal(res.ok ? "ok" : res.error.type, "Upstream", failing);
+      assert.equal(w.prompts.length, paid, failing);
+    }
+  });
+
+  it("reads each script prompt with the model step that uses it, and writes without own prompts", async () => {
+    const w = world({}, { "research.json": JSON.stringify({ title: "t", notes: "n" }) });
+    assert.equal((await writeScript(w.deps, ctx)).ok, true);
+    const steps = new Set(w.aiCalls.map((c) => `${c.step} ${c.promptKey ?? "-"}`));
+    assert.deepEqual([...steps].sort(), ["revision -", "revision review", "script -", "script chapter", "script outline"]);
+  });
+
   it("a prompt changed during a build leaves the saved parts alone", async () => {
     const stored: Record<string, string> = {};
     const w = world(stored, { "research.json": JSON.stringify({ title: "t", notes: "n" }) });

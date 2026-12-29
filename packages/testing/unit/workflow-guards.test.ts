@@ -130,7 +130,8 @@ describe("GitHub Actions workflow security guards", () => {
       const deploy = job.indexOf(`npm run deploy:stage -- --stage ${stage}`);
       const build = job.indexOf("npm run build:render-worker");
       assert.ok(deploy > 0 && build > deploy, `deploy-${stage} must build the worker after deploy`);
-      assert.ok(job.includes(`--name /vf/${stage}/assets/bucket`));
+      // The machine downloads the worker from the render service's own bucket
+      assert.ok(job.includes(`--name /vf/${stage}/render/assets/bucket `));
       assert.match(job, /aws s3 cp dist\/render-worker\/main\.mjs "s3:\/\/\$bucket\/worker\/main\.mjs"/);
     }
     assert.ok(jobs["deploy-dev"]!.indexOf("worker/main.mjs") < jobs["deploy-dev"]!.indexOf("npm run test:e2e"));

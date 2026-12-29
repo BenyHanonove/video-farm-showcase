@@ -22,14 +22,23 @@ export type ParseRenderMessageResult =
   | RenderQueueMessage
   | { invalid: true; reason: string };
 
+// Thrown when the job row carries a newer task token, so a newer message owns the job
+export class StaleTaskTokenError extends Error {
+  constructor(message = "render job was requested again with a new task token") {
+    super(message);
+    this.name = "StaleTaskTokenError";
+  }
+}
+
 export interface WorkerDeps {
-  markRunning(jobId: string): Promise<{ claimed: true; attempts?: number } | { claimed: false; status?: string }>;
+  // The claim and both results apply only while the row still has this message's token; `stale` says it does not
+  markRunning(jobId: string, taskToken: string): Promise<{ claimed: true; attempts?: number } | { claimed: false; status?: string }>;
   releaseJob?(jobId: string): Promise<void>;
   renewLease?(jobId: string): Promise<boolean>;
   getJobStatus?(jobId: string): Promise<string>;
   renderJob(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string>;
-  markDone(jobId: string, outputKey: string): Promise<void>;
-  markFailed(jobId: string, message: string): Promise<void>;
+  markDone(jobId: string, outputKey: string, taskToken: string): Promise<void>;
+  markFailed(jobId: string, message: string, taskToken: string): Promise<void>;
   sendTaskSuccess(taskToken: string, outputKey: string): Promise<void>;
   sendTaskFailure(taskToken: string, message: string): Promise<void>;
   sendHeartbeat(taskToken: string): Promise<void>;
@@ -97,6 +106,16 @@ export function parseRenderMessage(body: string): ParseRenderMessageResult {
   };
 }
 
+// Drop a message whose job now belongs to a newer message; its own token is dead and must not be answered
+async function dropStaleMessage(deps: WorkerDeps, msg: RenderQueueMessage): Promise<void> {
+  logger.warn("Render message carries a stale task token; leaving the job to the newer message", { jobId: msg.jobId });
+  try {
+    await deps.deleteMessage(msg.receiptHandle);
+  } catch (err) {
+    logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "deleteStale" });
+  }
+}
+
 // Process a single SQS render job with job lease renewal, bounded attempts, and retried completion
 export async function processRenderMessage(
   deps: WorkerDeps,
@@ -104,8 +123,9 @@ export async function processRenderMessage(
   opts?: { signal?: AbortSignal; leaseIntervalMs?: number; baseDelayMs?: number; maxDelayMs?: number },
 ): Promise<void> {
   // Claim outside the render try so transient claim errors leave the message untouched
-  const claim = await deps.markRunning(msg.jobId);
+  const claim = await deps.markRunning(msg.jobId, msg.taskToken);
   if (!claim.claimed) {
+    if (claim.status === "stale") return dropStaleMessage(deps, msg);
     if (claim.status === "done" || claim.status === "failed" || claim.status === "missing") {
       try {
         await deps.deleteMessage(msg.receiptHandle);
@@ -124,8 +144,9 @@ export async function processRenderMessage(
   if ((claim.attempts ?? 1) > MAX_RENDER_ATTEMPTS) {
     const reason = "exceeded max attempts";
     try {
-      await deps.markFailed(msg.jobId, reason);
+      await deps.markFailed(msg.jobId, reason, msg.taskToken);
     } catch (err) {
+      if (err instanceof StaleTaskTokenError) return dropStaleMessage(deps, msg);
       logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "markFailed" });
     }
     try {
@@ -182,12 +203,12 @@ export async function processRenderMessage(
 
   try {
     const outputKey = await deps.renderJob(msg, effectiveSignal);
-    await withRetry(() => deps.markDone(msg.jobId, outputKey), {
+    await withRetry(() => deps.markDone(msg.jobId, outputKey, msg.taskToken), {
       maxAttempts: 3,
       baseDelayMs: Math.min(500, retryBase),
       maxDelayMs: Math.min(2_000, retryMax),
       attemptTimeoutMs: 15_000,
-      isRetryable: () => true,
+      isRetryable: (err) => !(err instanceof StaleTaskTokenError),
     });
     try {
       await withRetry(() => deps.sendTaskSuccess(msg.taskToken, outputKey), {
@@ -218,9 +239,10 @@ export async function processRenderMessage(
     if (leaseAbort.signal.aborted) {
       return;
     }
+    if (error instanceof StaleTaskTokenError) return dropStaleMessage(deps, msg);
     if (error instanceof Error && error.name === "SupersededRenderJobError") {
       try {
-        await deps.markFailed(msg.jobId, "superseded");
+        await deps.markFailed(msg.jobId, "superseded", msg.taskToken);
       } catch (err) {
         logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "markSuperseded" });
       }
@@ -250,8 +272,9 @@ export async function processRenderMessage(
     const message = error instanceof Error ? error.message : String(error);
     logger.error(error instanceof Error ? error : new Error(String(error)), { jobId: msg.jobId });
     try {
-      await deps.markFailed(msg.jobId, message);
+      await deps.markFailed(msg.jobId, message, msg.taskToken);
     } catch (err) {
+      if (err instanceof StaleTaskTokenError) return dropStaleMessage(deps, msg);
       logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "markFailed" });
     }
     try {

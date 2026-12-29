@@ -177,8 +177,8 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
     );
   });
 
-  it("allows public GET /health without a token", async () => {
-    const res = await fetch(`${apiUrl}/health`);
+  it("allows public GET /channels/health without a token", async () => {
+    const res = await fetch(`${apiUrl}/channels/health`);
     assert.equal(res.status, 200);
     const body = (await res.json()) as { message: string; data: { status: string; stage: string } };
     assert.equal(body.data.status, "ok");

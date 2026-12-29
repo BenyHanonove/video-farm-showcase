@@ -1,6 +1,6 @@
 // Node built-ins for FFmpeg execution and temporary files
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,13 +13,11 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { SFNClient, SendTaskFailureCommand, SendTaskHeartbeatCommand, SendTaskSuccessCommand } from "@aws-sdk/client-sfn";
 import { ChangeMessageVisibilityCommand, DeleteMessageCommand, ReceiveMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 
-// Shared logger, config loader, service client, retry helpers, and worker helpers
-import { TimeoutError, callService } from "@vf/runtime";
+// Shared logger, config loader, timeout error, and worker helpers
+import { TimeoutError } from "@vf/runtime";
 import {
   ConfigError,
   EnvKey,
-  RenderInputsContractSchema,
-  RenderOutputContractSchema,
   loadConfig,
   logger,
   parseJsonValue,
@@ -41,6 +39,14 @@ import {
 } from "@vf/render/worker/manifest.validation";
 import { fetchMusic } from "@vf/render/worker/music.helper";
 import {
+  createAssetSource,
+  fetchOutputUrl,
+  fetchRenderInputs,
+  uploadVideo,
+  type RenderUrls,
+} from "@vf/render/worker/renderInputs.helper";
+import {
+  StaleTaskTokenError,
   runWorkerLoop,
   type RawQueueMessage,
   type RenderQueueMessage,
@@ -253,12 +259,17 @@ export function watchSpotInterruption(
   return stop;
 }
 
-// Conditionally claim a queued render job (or resume same worker / expired lease) and increment attempts
+const isConditionFailed = (err: Error | object | JsonValue | undefined): boolean =>
+  typeof err === "object" && err !== null && "name" in err && err.name === "ConditionalCheckFailedException";
+
+// Conditionally claim a queued render job (or resume same worker / expired lease) and increment attempts.
+// A row with another task token belongs to a newer message, so the claim answers `stale`
 export async function markJobRunning(
   doc: Pick<DynamoDBDocumentClient, "send">,
   tableName: string,
   jobId: string,
   workerId: string,
+  taskToken: string,
   now: number = Date.now(),
 ): Promise<{ claimed: true; attempts: number } | { claimed: false; status: string }> {
   try {
@@ -266,13 +277,15 @@ export async function markJobRunning(
       new UpdateCommand({
         TableName: tableName,
         Key: { id: jobId },
-        ConditionExpression: "#st = :queued OR (#st = :running AND (workerId = :workerId OR leaseExpiresAt < :now))",
+        ConditionExpression:
+          "taskToken = :token AND (#st = :queued OR (#st = :running AND (workerId = :workerId OR leaseExpiresAt < :now)))",
         UpdateExpression: "SET #st = :running, workerId = :workerId, startedAt = :now, leaseExpiresAt = :lease ADD attempts :one",
         ExpressionAttributeNames: { "#st": "status" },
         ExpressionAttributeValues: {
           ":queued": "queued",
           ":running": "running",
           ":workerId": workerId,
+          ":token": taskToken,
           ":now": now,
           ":lease": now + LEASE_MS,
           ":one": 1,
@@ -283,21 +296,45 @@ export async function markJobRunning(
     const attempts = typeof res.Attributes?.attempts === "number" ? res.Attributes.attempts : 1;
     return { claimed: true, attempts };
   } catch (err) {
-    if (
-      typeof err === "object" &&
-      err !== null &&
-      "name" in err &&
-      err.name === "ConditionalCheckFailedException"
-    ) {
-      try {
-        const existing = await doc.send(new GetCommand({ TableName: tableName, Key: { id: jobId } }));
-        const status = typeof existing.Item?.status === "string" ? existing.Item.status : "missing";
-        return { claimed: false, status };
-      } catch {
-        return { claimed: false, status: "running" };
-      }
+    if (!isConditionFailed(err as Error)) throw err;
+    try {
+      // Consistent: a stale read could hide the newer token
+      const existing = await doc.send(new GetCommand({ TableName: tableName, Key: { id: jobId }, ConsistentRead: true }));
+      if (typeof existing.Item?.status !== "string") return { claimed: false, status: "missing" };
+      return { claimed: false, status: existing.Item.taskToken === taskToken ? existing.Item.status : "stale" };
+    } catch {
+      return { claimed: false, status: "running" };
     }
-    throw err;
+  }
+}
+
+// Record a job's result, unless a newer request replaced its task token
+export async function finishJob(
+  doc: Pick<DynamoDBDocumentClient, "send">,
+  tableName: string,
+  jobId: string,
+  taskToken: string,
+  result: { outputKey: string } | { error: string },
+): Promise<void> {
+  const done = "outputKey" in result;
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: { id: jobId },
+        ConditionExpression: "taskToken = :token",
+        UpdateExpression: "SET #st = :st, #out = :out, finishedAt = :now",
+        ExpressionAttributeNames: { "#st": "status", "#out": done ? "outputKey" : "error" },
+        ExpressionAttributeValues: {
+          ":st": done ? "done" : "failed",
+          ":out": done ? result.outputKey : result.error,
+          ":now": Date.now(),
+          ":token": taskToken,
+        },
+      }),
+    );
+  } catch (err) {
+    throw isConditionFailed(err as Error) ? new StaleTaskTokenError() : err;
   }
 }
 
@@ -445,20 +482,6 @@ function startWorker(): void {
     triggerShutdown("unhandledRejection");
   });
 
-  // Download one manifest asset by presigned GET URL, refusing oversized objects before and after reading
-  async function fetchPresignedMedia(url: string, maxBytes: number, label: string): Promise<Uint8Array> {
-    const res = await fetch(url);
-    if (!res.ok) {
-      throw new Error(`Failed to download ${label}: HTTP ${res.status}`);
-    }
-    const tooBig = `Validation: ${label} exceeds ${maxBytes} bytes`;
-    const contentLength = res.headers.get("content-length");
-    if (contentLength !== null && Number(contentLength) > maxBytes) throw new Error(tooBig);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.byteLength > maxBytes) throw new Error(tooBig);
-    return bytes;
-  }
-
   async function renderManifest(msg: RenderQueueMessage, signal?: AbortSignal): Promise<string> {
     const jobRes = await doc.send(
       new GetCommand({ TableName: RENDER_JOB_TABLE, Key: { id: msg.jobId } }),
@@ -476,27 +499,15 @@ function startWorker(): void {
     const ownerId = typeof job.ownerId === "string" && job.ownerId.length > 0 ? job.ownerId : "render-worker";
     const callCtx = { requestId: msg.jobId, ownerId, stage: STAGE };
 
+    const target = { channelId: job.channelId, videoId: job.videoId, attempt: job.attempt, manifestKey: msg.manifestKey };
+
     // Ask videos for fresh presigned GET URLs and verify this attempt is still current
-    const inputsRes = await callService(
-      lambda,
-      { owner: "videos", fn: "render", stage: STAGE, attemptTimeoutMs: 25_000 },
-      "render.inputs",
-      {
-        channelId: job.channelId,
-        videoId: job.videoId,
-        attempt: job.attempt,
-        manifestKey: msg.manifestKey,
-      },
-      callCtx,
-      RenderInputsContractSchema,
-    );
-    if (!inputsRes.ok) {
-      throw new Error(`Failed to fetch render inputs: ${inputsRes.error.message}`);
-    }
-    if (inputsRes.data.stale) {
-      throw new SupersededRenderJobError("superseded");
-    }
-    const { manifestUrl, assetUrls } = inputsRes.data;
+    const loadUrls = async (): Promise<RenderUrls> => {
+      const res = await fetchRenderInputs(lambda, STAGE, target, callCtx);
+      if (!res.ok) throw new Error(`Failed to fetch render inputs: ${res.error.message}`);
+      if (res.data.stale) throw new SupersededRenderJobError("superseded");
+      return res.data;
+    };
 
     const workDir = mkdtempSync(join(tmpdir(), "vf-render-"));
     activeWorkDirs.add(workDir);
@@ -505,11 +516,8 @@ function startWorker(): void {
       RENDER_MAX_MS,
     );
     try {
-      const manifestRes = await fetch(manifestUrl);
-      if (!manifestRes.ok) {
-        throw new Error(`Failed to download manifest: HTTP ${manifestRes.status}`);
-      }
-      const manifestText = await manifestRes.text();
+      const assets = createAssetSource(loadUrls, { signal: effectiveSignal });
+      const manifestText = await assets.manifest();
       const validated = validateManifest(parseJsonValue(manifestText), { manifestKey: msg.manifestKey });
       if (!validated.ok) {
         throw new Error(`Validation: invalid manifest (${validated.reason})`);
@@ -518,12 +526,6 @@ function startWorker(): void {
       if (job.videoId !== manifest.videoId || job.channelId !== manifest.channelId) {
         throw new Error("Validation: manifest videoId/channelId does not match render job row");
       }
-
-      const requireAssetUrl = (key: string, label: string): string => {
-        const url = assetUrls[key];
-        if (!url) throw new Error(`Validation: missing presigned URL for ${label} (${key})`);
-        return url;
-      };
 
       // Render each scene without text; its inputs are deleted at once so clips do not pile up on disk
       const segments: Array<{ path: string; frames: number; overlayText: string; textFilePath: string }> = [];
@@ -536,22 +538,14 @@ function startWorker(): void {
 
         let mediaPath: string;
         if (scene.visual === "video") {
-          const bytes = await fetchPresignedMedia(
-            requireAssetUrl(scene.clipKey, `scene ${scene.no} clip`),
-            MAX_CLIP_BYTES,
-            `scene ${scene.no} clip`,
-          );
+          const bytes = await assets.media(scene.clipKey, MAX_CLIP_BYTES, `scene ${scene.no} clip`);
           if (!sniffVideo(bytes)) {
             throw new Error(`Validation: scene ${scene.no} clip is not an MP4`);
           }
           mediaPath = join(workDir, `${scene.no}.clip.mp4`);
           writeFileSync(mediaPath, bytes);
         } else {
-          const bytes = await fetchPresignedMedia(
-            requireAssetUrl(scene.imageKey, `scene ${scene.no} image`),
-            MAX_MEDIA_BYTES,
-            `scene ${scene.no} image`,
-          );
+          const bytes = await assets.media(scene.imageKey, MAX_MEDIA_BYTES, `scene ${scene.no} image`);
           const imgName = imageFileName(scene.no, bytes);
           if (!imgName) {
             throw new Error(`Validation: scene ${scene.no} image is not a PNG or JPEG`);
@@ -560,11 +554,7 @@ function startWorker(): void {
           writeFileSync(mediaPath, bytes);
         }
 
-        const audBytes = await fetchPresignedMedia(
-          requireAssetUrl(scene.audioKey, `scene ${scene.no} audio`),
-          MAX_MEDIA_BYTES,
-          `scene ${scene.no} audio`,
-        );
+        const audBytes = await assets.media(scene.audioKey, MAX_MEDIA_BYTES, `scene ${scene.no} audio`);
         if (!sniffAudio(audBytes)) {
           throw new Error(`Validation: scene ${scene.no} audio is not a valid MP3`);
         }
@@ -628,29 +618,12 @@ function startWorker(): void {
 
       // Request a fresh presigned PUT URL only after the render finishes
       const outputKey = finalVideoKey(manifest.channelId, manifest.videoId);
-      const outputRes = await callService(
-        lambda,
-        { owner: "videos", fn: "render", stage: STAGE, attemptTimeoutMs: 25_000 },
-        "render.outputUrl",
-        {
-          channelId: manifest.channelId,
-          videoId: manifest.videoId,
-          key: outputKey,
-        },
-        callCtx,
-        RenderOutputContractSchema,
-      );
+      const { channelId, videoId } = manifest;
+      const outputRes = await fetchOutputUrl(lambda, STAGE, { channelId, videoId, key: outputKey }, callCtx);
       if (!outputRes.ok) {
         throw new Error(`Failed to request render output URL: ${outputRes.error.message}`);
       }
-      const uploadRes = await fetch(outputRes.data.url, {
-        method: "PUT",
-        headers: { "Content-Type": "video/mp4" },
-        body: readFileSync(finalPath),
-      });
-      if (!uploadRes.ok) {
-        throw new Error(`Failed to upload rendered video: HTTP ${uploadRes.status}`);
-      }
+      await uploadVideo(outputRes.data.url, finalPath, { signal: effectiveSignal });
       return outputRes.data.key;
     } finally {
       disposeDeadline();
@@ -661,7 +634,7 @@ function startWorker(): void {
 
   const workerId = process.env[EnvKey.WorkerId]?.trim() || hostname();
   const deps: WorkerDeps = {
-    markRunning: (jobId) => markJobRunning(doc, RENDER_JOB_TABLE, jobId, workerId),
+    markRunning: (jobId, taskToken) => markJobRunning(doc, RENDER_JOB_TABLE, jobId, workerId, taskToken),
     releaseJob: (jobId) => releaseJobClaim(doc, RENDER_JOB_TABLE, jobId, workerId),
     renewLease: (jobId) => renewJobLease(doc, RENDER_JOB_TABLE, jobId, workerId),
     getJobStatus: async (jobId) => {
@@ -669,28 +642,8 @@ function startWorker(): void {
       return typeof res.Item?.status === "string" ? res.Item.status : "missing";
     },
     renderJob: renderManifest,
-    markDone: async (jobId, outputKey) => {
-      await doc.send(
-        new UpdateCommand({
-          TableName: RENDER_JOB_TABLE,
-          Key: { id: jobId },
-          UpdateExpression: "SET #st = :st, outputKey = :out, finishedAt = :now",
-          ExpressionAttributeNames: { "#st": "status" },
-          ExpressionAttributeValues: { ":st": "done", ":out": outputKey, ":now": Date.now() },
-        }),
-      );
-    },
-    markFailed: async (jobId, message) => {
-      await doc.send(
-        new UpdateCommand({
-          TableName: RENDER_JOB_TABLE,
-          Key: { id: jobId },
-          UpdateExpression: "SET #st = :st, #err = :err, finishedAt = :now",
-          ExpressionAttributeNames: { "#st": "status", "#err": "error" },
-          ExpressionAttributeValues: { ":st": "failed", ":err": message, ":now": Date.now() },
-        }),
-      );
-    },
+    markDone: (jobId, outputKey, taskToken) => finishJob(doc, RENDER_JOB_TABLE, jobId, taskToken, { outputKey }),
+    markFailed: (jobId, message, taskToken) => finishJob(doc, RENDER_JOB_TABLE, jobId, taskToken, { error: message }),
     sendTaskSuccess: async (taskToken, outputKey) => {
       await sfn.send(new SendTaskSuccessCommand({ taskToken, output: JSON.stringify({ outputKey }) }));
     },

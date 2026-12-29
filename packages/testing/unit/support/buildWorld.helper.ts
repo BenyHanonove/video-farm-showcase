@@ -24,12 +24,15 @@ export interface BuildWorldOptions {
   // The channel's art style id and the stored style it points to
   defaultArtStyleId?: string;
   voiceId?: string;
-  style?: JsonObject;
+  // null: the style no longer exists
+  style?: JsonObject | null;
   // The owner's stored instructions by prompt key; a test may change them between calls
   ownerPrompts?: Record<string, string>;
   reviewComments?: Array<{ at: number; text: string; scope: string }>;
   chat?: (task: string, messages: ChatMessage[]) => string;
   s3?: Record<string, string>;
+  // Failure of every ai.resolve call that asks for one of these prompts
+  failingPrompts?: string[];
   // Overrides for clip videos: record fields, clip provider, and steps without a channel model
   video?: JsonObject;
   videoProvider?: VideoProvider;
@@ -43,12 +46,12 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
   const prompts: Array<{ task: string; messages: ChatMessage[] }> = [];
   const speech: Array<{ voice: string; text: string }> = [];
   const images: string[] = [];
+  const aiCalls: Array<{ step: string; promptKey?: string }> = [];
   const updates: Array<{ expr: string; names: Record<string, string>; values: Record<string, JsonObject | string | number> }> = [];
   const bible = options.bible ?? {
     tone: "calm",
     bannedTopics: ["politics", "gore"],
     length: { minMinutes: 8, maxMinutes: 12 },
-    artStyle: { basePrompt: "editorial ink illustration", negativePrompt: "watermark" },
     motifs: [{ promptSnippet: "deep contrast" }],
   };
 
@@ -80,12 +83,13 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
         );
       }
       if (body.op === "style.get") {
-        if (!options.style) return respond(err("NotFound", "Style not found"));
+        if (options.style === null) return respond(err("NotFound", "Style not found"));
         return respond(
           ok({
             id: options.defaultArtStyleId ?? STYLE,
             name: "Style",
-            basePrompt: "editorial ink",
+            basePrompt: "editorial ink illustration",
+            negativePrompt: "watermark",
             palette: ["#112233"],
             aspectRatio: "16:9",
             ...options.style,
@@ -106,6 +110,8 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
       if (body.op === "ai.resolve") {
         const step = String(body.payload.step ?? "");
         const promptKey = typeof body.payload.promptKey === "string" ? body.payload.promptKey : undefined;
+        if (promptKey && options.failingPrompts?.includes(promptKey)) return respond(err("Upstream", "ai unavailable"));
+        aiCalls.push({ step, ...(promptKey ? { promptKey } : {}) });
         const prompt = body.ctx.ownerId === "owner-1" && promptKey ? options.ownerPrompts?.[promptKey] : undefined;
         if (options.stepsWithoutModel?.includes(step)) {
           return respond(ok({ model: null, ...(prompt !== undefined ? { prompt } : {}) }));
@@ -237,7 +243,7 @@ export function makeBuildWorld(options: BuildWorldOptions = {}) {
     })) as object as BuildDeps["providersFactory"],
   };
 
-  return { deps, s3Objects, prompts, speech, images, updates };
+  return { deps, s3Objects, prompts, speech, images, updates, aiCalls };
 }
 
 // All prompt text sent for one task, joined for substring assertions

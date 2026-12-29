@@ -22,7 +22,7 @@ export interface DlqSqsEvent {
 }
 
 export interface DlqHandlerDeps {
-  markFailed(jobId: string, message: string): Promise<void>;
+  markFailed(jobId: string, message: string, taskToken: string): Promise<void>;
   sendTaskFailure(taskToken: string, message: string, error: string): Promise<void>;
 }
 
@@ -74,7 +74,7 @@ export async function handleDlqMessage(
   deps: DlqHandlerDeps,
 ): Promise<void> {
   try {
-    await deps.markFailed(msg.jobId, DLQ_FAILURE_MESSAGE);
+    await deps.markFailed(msg.jobId, DLQ_FAILURE_MESSAGE, msg.taskToken);
   } catch (err) {
     if (
       typeof err === "object" &&
@@ -82,7 +82,7 @@ export async function handleDlqMessage(
       "name" in err &&
       err.name === "ConditionalCheckFailedException"
     ) {
-      logger.warn("DLQ markFailed skipped (missing or already finalized job)", { jobId: msg.jobId });
+      logger.warn("DLQ markFailed skipped (missing, already finalized, or requested again with a new token)", { jobId: msg.jobId });
     } else {
       logger.error(err instanceof Error ? err : new Error(String(err)), { jobId: msg.jobId, stage: "dlq.markFailed" });
     }
@@ -103,6 +103,33 @@ export async function handleDlqMessage(
   }
 }
 
+// Fail a job that is still open, unless a newer request replaced its token
+export async function markDeadLettered(
+  doc: Pick<DynamoDBDocumentClient, "send">,
+  tableName: string,
+  jobId: string,
+  message: string,
+  taskToken: string,
+): Promise<void> {
+  await doc.send(
+    new UpdateCommand({
+      TableName: tableName,
+      Key: { id: jobId },
+      ConditionExpression: "attribute_exists(id) AND #st IN (:queued, :running) AND taskToken = :token",
+      UpdateExpression: "SET #st = :st, #err = :err, finishedAt = :now",
+      ExpressionAttributeNames: { "#st": "status", "#err": "error" },
+      ExpressionAttributeValues: {
+        ":st": "failed",
+        ":err": message,
+        ":now": Date.now(),
+        ":queued": "queued",
+        ":running": "running",
+        ":token": taskToken,
+      },
+    }),
+  );
+}
+
 let cachedDeps: DlqHandlerDeps | undefined;
 
 function getDefaultDeps(): DlqHandlerDeps {
@@ -115,24 +142,7 @@ function getDefaultDeps(): DlqHandlerDeps {
   const sfn = new SFNClient({ region: config.AWS_REGION });
 
   cachedDeps = {
-    markFailed: async (jobId, message) => {
-      await doc.send(
-        new UpdateCommand({
-          TableName: config.RENDER_JOB_TABLE_NAME,
-          Key: { id: jobId },
-          ConditionExpression: "attribute_exists(id) AND #st IN (:queued, :running)",
-          UpdateExpression: "SET #st = :st, #err = :err, finishedAt = :now",
-          ExpressionAttributeNames: { "#st": "status", "#err": "error" },
-          ExpressionAttributeValues: {
-            ":st": "failed",
-            ":err": message,
-            ":now": Date.now(),
-            ":queued": "queued",
-            ":running": "running",
-          },
-        }),
-      );
-    },
+    markFailed: (jobId, message, taskToken) => markDeadLettered(doc, config.RENDER_JOB_TABLE_NAME, jobId, message, taskToken),
     sendTaskFailure: async (taskToken, message, error) => {
       await sfn.send(new SendTaskFailureCommand({ taskToken, error, cause: message }));
     },
