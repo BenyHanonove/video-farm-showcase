@@ -263,8 +263,9 @@ export function checkLayers(rootDir: string = DEFAULT_ROOT): string[] {
 }
 
 // Infer a Lambda's architectural layer from its name or handler path
-function detectLayerFromFnName(fnName: string, configText: string): Layer | null {
+function detectLayerFromFnName(fnName: string, configText: string): Layer | "internal" | null {
   const lower = `${fnName} ${configText}`.toLowerCase();
+  if (/internal$/i.test(fnName) || /^["'`]internal\//.test(configText)) return "internal";
   if (lower.includes("domain")) return "domain";
   if (lower.includes("infrastructure") || lower.includes("infra/")) return "infrastructure";
   if (lower.includes("application") || lower.includes("app")) return "application";
@@ -282,34 +283,145 @@ function getPropertyExpr(obj: ts.ObjectLiteralExpression, propName: string): ts.
   return undefined;
 }
 
-// Whether a resource is a constant holding the ARN of a function that SERVICE_CALLS lets this service invoke
-function isListedServiceTarget(resource: ts.Expression, sf: ts.SourceFile, service: string): boolean {
-  if (!ts.isIdentifier(resource)) return false;
-  const declared: ts.VariableDeclaration[] = [];
-  const collect = (node: ts.Node): void => {
-    if (ts.isVariableDeclaration(node) && node.name.getText(sf) === resource.text) declared.push(node);
-    ts.forEachChild(node, collect);
+// Every declaration that binds a name anywhere in the file, imports and parameters included
+function bindingsOf(sf: ts.SourceFile, name: string): ts.Node[] {
+  const found: ts.Node[] = [];
+  const visit = (node: ts.Node): void => {
+    const binds =
+      ts.isVariableDeclaration(node) ||
+      ts.isParameter(node) ||
+      ts.isBindingElement(node) ||
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isClassDeclaration(node) ||
+      ts.isClassExpression(node) ||
+      ts.isEnumDeclaration(node) ||
+      ts.isModuleDeclaration(node) ||
+      ts.isImportClause(node) ||
+      ts.isImportSpecifier(node) ||
+      ts.isNamespaceImport(node) ||
+      ts.isImportEqualsDeclaration(node);
+    if (binds && node.name && ts.isIdentifier(node.name) && node.name.text === name) found.push(node);
+    ts.forEachChild(node, visit);
   };
-  collect(sf);
-  if (declared.length !== 1) return false;
-  const text = (declared[0]!.initializer?.getText(sf) ?? "").replace(/\s+/g, "").replace(/,\)/g, ")");
-  const target =
-    /^region\.apply\(\(r\)=>buildLambdaFunctionArn\(r,accountId,serviceFunctionName\(stage,"([a-z]+)","([a-z]+)"\)\)\)$/.exec(text);
-  return SERVICE_CALLS.some(
-    (call) => call.owner === target?.[1] && call.fn === target[2] && call.callers.some((caller) => caller === service),
+  visit(sf);
+  return found;
+}
+
+// Whether the name appears on the left of any assignment, so that its value or a member of it may change
+function isAssigned(sf: ts.SourceFile, name: string): boolean {
+  const mentions = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node.text === name) || (ts.forEachChild(node, (child) => mentions(child) || undefined) ?? false);
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken.kind;
+      if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && mentions(node.left)) return true;
+    }
+    if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer) && mentions(node.initializer)) {
+      return true;
+    }
+    return ts.forEachChild(node, (child) => visit(child) || undefined) ?? false;
+  };
+  return visit(sf);
+}
+
+// Source text of the only binding of a name, when that is a const which nothing changes
+function constValue(sf: ts.SourceFile, name: string): string | undefined {
+  const [binding, ...others] = bindingsOf(sf, name);
+  if (!binding || others.length > 0 || !ts.isVariableDeclaration(binding) || isAssigned(sf, name)) return undefined;
+  if (!(ts.getCombinedNodeFlags(binding) & ts.NodeFlags.Const)) return undefined;
+  return binding.initializer?.getText(sf);
+}
+
+// Whether the only binding of a name is its import, not renamed, from the given module
+function isImportedFrom(sf: ts.SourceFile, name: string, module: string): boolean {
+  const [binding, ...others] = bindingsOf(sf, name);
+  if (!binding || others.length > 0 || isAssigned(sf, name)) return false;
+  if (!ts.isNamespaceImport(binding) && !(ts.isImportSpecifier(binding) && !binding.propertyName)) return false;
+  let node: ts.Node = binding;
+  while (!ts.isImportDeclaration(node)) node = node.parent;
+  return ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === module;
+}
+
+// Whether a name is only ever a plain parameter of the given type
+function isPlainParameter(sf: ts.SourceFile, name: string, type: string): boolean {
+  const bindings = bindingsOf(sf, name);
+  return (
+    bindings.length > 0 &&
+    !isAssigned(sf, name) &&
+    bindings.every((b) => ts.isParameter(b) && !b.initializer && !b.dotDotDotToken && b.type?.getText(sf) === type)
   );
 }
 
-// Whether every invoke statement names only listed functions of other services; anything unreadable counts as no
-function invokesOnlyListedServices(perms: ts.Expression, sf: ts.SourceFile, service: string): boolean {
-  if (!ts.isArrayLiteralExpression(perms)) return false;
-  return perms.elements.every((statement) => {
-    if (!statement.getText(sf).includes("lambda:InvokeFunction")) return true;
-    if (!ts.isObjectLiteralExpression(statement)) return false;
-    const resources = getPropertyExpr(statement, "resources");
-    if (!resources || !ts.isArrayLiteralExpression(resources) || resources.elements.length === 0) return false;
-    return resources.elements.every((resource) => isListedServiceTarget(resource, sf, service));
-  });
+// Whether a resource is a constant holding the ARN of a function that SERVICE_CALLS lets this service invoke
+function isListedServiceTarget(resource: ts.Expression, sf: ts.SourceFile, service: string): boolean {
+  if (!ts.isIdentifier(resource)) return false;
+  const text = (constValue(sf, resource.text) ?? "").replace(/\s+/g, "").replace(/,\)/g, ")");
+  const target =
+    /^region\.apply\(\(r\)=>buildLambdaFunctionArn\(r,accountId,serviceFunctionName\(stage,"([a-z]+)","([a-z]+)"\)\)\)$/.exec(text);
+  const listed = SERVICE_CALLS.some(
+    (call) => call.owner === target?.[1] && call.fn === target[2] && call.callers.some((caller) => caller === service),
+  );
+  // The names in that text must be the real helpers and values, not look-alikes from this file
+  return (
+    listed &&
+    isImportedFrom(sf, "buildLambdaFunctionArn", "@vf/shared") &&
+    isImportedFrom(sf, "serviceFunctionName", "@vf/runtime") &&
+    isImportedFrom(sf, "Stage", "@vf/shared") &&
+    isImportedFrom(sf, "aws", "@pulumi/aws") &&
+    constValue(sf, "region") === "aws.getRegionOutput().region" &&
+    isPlainParameter(sf, "stage", "Stage") &&
+    isPlainParameter(sf, "accountId", "string")
+  );
+}
+
+interface IamStatement {
+  actions: string[];
+  resources: ts.Expression;
+  conditional: boolean;
+}
+
+const STATEMENT_KEYS: ReadonlySet<string> = new Set(["actions", "resources", "conditions"]);
+
+// Statements of a function's permissions, or null when any part is not written out in place
+function readPermissions(config: ts.ObjectLiteralExpression): IamStatement[] | null {
+  // A spread, shorthand, quoted or computed key could set permissions without being seen
+  const plain = config.properties.every((prop) => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name));
+  const named = config.properties.filter((prop) => prop.name && ts.isIdentifier(prop.name) && prop.name.text === "permissions");
+  if (!plain || named.length > 1) return null;
+  const perms = getPropertyExpr(config, "permissions");
+  if (!perms) return [];
+  if (!ts.isArrayLiteralExpression(perms)) return null;
+
+  const statements: IamStatement[] = [];
+  for (const element of perms.elements) {
+    if (!ts.isObjectLiteralExpression(element)) return null;
+    const keys = element.properties.map((prop) => (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) ? prop.name.text : ""));
+    if (new Set(keys).size !== keys.length || !keys.every((key) => STATEMENT_KEYS.has(key))) return null;
+    const actions = getPropertyExpr(element, "actions");
+    const resources = getPropertyExpr(element, "resources");
+    if (!actions || !resources || !ts.isArrayLiteralExpression(actions)) return null;
+    const names = actions.elements.flatMap((action) => (ts.isStringLiteral(action) ? [action.text] : []));
+    if (names.length !== actions.elements.length) return null;
+    statements.push({ actions: names, resources, conditional: keys.includes("conditions") });
+  }
+  return statements;
+}
+
+// Whether an action reaches Lambda in any way other than the exact invoke action
+function isForbiddenLambdaAction(action: string): boolean {
+  const service = action.split(":")[0]!.toLowerCase();
+  return /[*?]/.test(service) || (service === "lambda" && action !== "lambda:InvokeFunction");
+}
+
+// Whether every invoke statement names only listed functions of other services
+function invokesOnlyListedServices(statements: IamStatement[], sf: ts.SourceFile, service: string): boolean {
+  return statements
+    .filter((statement) => statement.actions.includes("lambda:InvokeFunction"))
+    .every(({ resources, conditional }) => {
+      if (conditional || !ts.isArrayLiteralExpression(resources) || resources.elements.length === 0) return false;
+      return resources.elements.every((resource) => isListedServiceTarget(resource, sf, service));
+    });
 }
 
 // Verify IaC Lambda IAM invoke permissions match the allowed call graph
@@ -348,15 +460,16 @@ export function checkIacIam(rootDir: string = DEFAULT_ROOT): string[] {
           const permsText = permsExpr?.getText(sf) ?? "";
           const linkText = linkExpr?.getText(sf) ?? "";
 
+          const statements = readPermissions(cfgArg);
+          if (statements === null) {
+            violations.push(`[IAC-IAM] ${rel}: ${fnName} must write its config and permissions out in place`);
+          } else if (statements.some((statement) => statement.actions.some(isForbiddenLambdaAction))) {
+            violations.push(`[IAC-IAM] ${rel}: ${fnName} may use no lambda action except lambda:InvokeFunction`);
+          }
+
           if (layer === "domain") {
             if (permsExpr || linkExpr) {
               violations.push(`[IAC-IAM] ${rel}: ${fnName} (domain) must have no permissions or links`);
-            }
-          } else if (layer === "infrastructure") {
-            const invokes = permsText.includes("lambda:InvokeFunction");
-            const listedOnly = permsExpr !== undefined && invokesOnlyListedServices(permsExpr, sf, rel.split("/")[1]!);
-            if ((invokes && !listedOnly) || /\b(api|application|domain)Fn\b/i.test(linkText)) {
-              violations.push(`[IAC-IAM] ${rel}: ${fnName} (infrastructure) must not invoke other layers`);
             }
           } else if (layer === "application") {
             if (/\bapiFn\b/i.test(`${permsText} ${linkText}`) || /dynamodb:|s3:|sqs:|states:|ec2:|events:|secretsmanager:/i.test(permsText)) {
@@ -366,7 +479,15 @@ export function checkIacIam(rootDir: string = DEFAULT_ROOT): string[] {
             if (/\b(infra|infrastructure|domain)Fn\b/i.test(`${permsText} ${linkText}`) || /dynamodb:|s3:|sqs:|states:|ec2:|events:|secretsmanager:/i.test(permsText)) {
               violations.push(`[IAC-IAM] ${rel}: ${fnName} (api) may only invoke application`);
             }
+          } else {
+            // Infrastructure, functions for other services, and any function whose layer cannot be told
+            const listedOnly = statements !== null && invokesOnlyListedServices(statements, sf, rel.split("/")[1]!);
+            if (!listedOnly || /\b(api|application|domain)Fn\b/i.test(linkText)) {
+              violations.push(`[IAC-IAM] ${rel}: ${fnName} (${layer ?? "unknown layer"}) must not invoke other layers`);
+            }
           }
+        } else {
+          violations.push(`[IAC-IAM] ${rel}: ${fnName} must write its config and permissions out in place`);
         }
       }
       ts.forEachChild(node, visit);

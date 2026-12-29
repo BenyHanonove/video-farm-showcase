@@ -162,41 +162,160 @@ const apiFn = new sst.aws.Function("ChannelsApi", {
     });
   });
 
-  it("lets infrastructure invoke only the functions SERVICE_CALLS lists for its service", () => {
-    const check = (svc: string, statement: string, target: string): string[] => {
-      let found: string[] = [];
-      withTempRepo((dir) => {
-        writeFixture(
-          dir,
-          `services/${svc}/infra/layers.infrastructure.ts`,
-          `const targetArn = region.apply((r) => buildLambdaFunctionArn(r, accountId, ${target}));
-const infraFn = new sst.aws.Function("XInfrastructure", { handler: "infrastructure/index.handler", permissions: [${statement}] });`,
-        );
-        found = checkIacIam(dir);
-      });
-      return found;
-    };
-    const invoke = (resources: string) => `{ actions: ["lambda:InvokeFunction"], resources: ${resources} }`;
-    const listed = 'serviceFunctionName(stage, "channels", "internal")';
-    assert.deepEqual(check("ai", invoke("[targetArn]"), listed), []);
+  // Infra file of one service: imports, constants, and one function with the given permissions
+  const HELPERS = `import { buildLambdaFunctionArn, type Stage } from "@vf/shared";
+import { serviceFunctionName } from "@vf/runtime";`;
+  const AWS = `import * as aws from "@pulumi/aws";`;
+  const REGION = "const region = aws.getRegionOutput().region;";
+  const LISTED = 'region.apply((r) => buildLambdaFunctionArn(r, accountId, serviceFunctionName(stage, "channels", "internal")))';
+  const invoke = (resources: string) => `[{ actions: ["lambda:InvokeFunction"], resources: ${resources} }]`;
+  interface InfraParts {
+    service?: string;
+    imports?: string;
+    params?: string;
+    region?: string;
+    target?: string;
+    extra?: string;
+    name?: string;
+    handler?: string;
+    config?: string;
+    permissions?: string;
+  }
+  const checkInfra = (parts: InfraParts): string[] => {
+    let found: string[] = [];
+    withTempRepo((dir) => {
+      writeFixture(
+        dir,
+        `services/${parts.service ?? "ai"}/infra/layers.infrastructure.ts`,
+        `${parts.imports ?? `${AWS}\n${HELPERS}`}
+export function createLayers(${parts.params ?? "stage: Stage, accountId: string"}) {
+  ${parts.region ?? REGION}
+  ${parts.target ?? `const targetArn = ${LISTED};`}
+  ${parts.extra ?? ""}
+  new sst.aws.Function("${parts.name ?? "AiInfrastructure"}", {
+    handler: "${parts.handler ?? "infrastructure/index.handler"}",
+    ${parts.config ?? `permissions: ${parts.permissions ?? invoke("[targetArn]")},`}
+  });
+}
+// The stage may also be a parameter of other functions in the file
+export function createAlarms(stage: Stage) { return stage; }`,
+      );
+      found = checkIacIam(dir);
+    });
+    return found;
+  };
+  const assertRejected = (cases: Record<string, InfraParts>) => {
+    for (const [name, parts] of Object.entries(cases)) assert.notEqual(checkInfra(parts).length, 0, name);
+  };
 
-    const rejected: Array<[string, string, string]> = [
-      // Not a listed caller, an unlisted function, or a name that is not built from the list
-      ["core", invoke("[targetArn]"), listed],
-      ["ai", invoke("[targetArn]"), 'serviceFunctionName(stage, "channels", "api")'],
-      ["ai", invoke("[targetArn]"), 'serviceFunctionName(stage, "account", "openrouterkey")'],
-      ["ai", invoke("[targetArn]"), '"vf-channels-*"'],
-      ["ai", invoke("[targetArn]"), `${listed} + "*"`],
-      // Own layers, wildcards and lists that cannot be read
-      ["ai", invoke("[targetArn, appFn.arn]"), listed],
-      ["ai", invoke('["*"]'), listed],
-      ["ai", invoke("[]"), listed],
-      ["ai", invoke("targets"), listed],
-      ["ai", '...[{ actions: ["lambda:InvokeFunction"], resources: [targetArn] }]', listed],
+  it("lets infrastructure and internal functions invoke what SERVICE_CALLS lists for their service", () => {
+    assert.deepEqual(checkInfra({}), []);
+    assert.deepEqual(checkInfra({ name: "AiInternal", handler: "internal/internal.handler.handler" }), []);
+  });
+
+  it("rejects any other invoke target", () => {
+    const target = (text: string): InfraParts => ({ target: `const targetArn = ${text};` });
+    assertRejected({
+      "not a listed caller": { service: "core" },
+      "function that is not listed": target(LISTED.replace('"internal"', '"api"')),
+      "function listed for other callers": target(LISTED.replace('"channels", "internal"', '"account", "openrouterkey"')),
+      "plain name": target('"vf-channels-*"'),
+      "added wildcard": target(`${LISTED} + "*"`),
+      "own layer": { permissions: invoke("[targetArn, appFn.arn]") },
+      "wildcard": { permissions: invoke('["*"]') },
+      "no resources": { permissions: invoke("[]") },
+      "resources that cannot be read": { permissions: invoke("targets") },
+    });
+  });
+
+  it("rejects a listed target that can hold another value", () => {
+    assertRejected({
+      "reassigned let": { target: `let targetArn = ${LISTED}; targetArn = "*";` },
+      "let": { target: `let targetArn = ${LISTED};` },
+      "shadowing parameter": { extra: 'const make = (targetArn: string) => targetArn; make("*");' },
+      "shadowing destructuring": { extra: 'const make = ({ arn: targetArn }: { arn: string }) => targetArn; make({ arn: "*" });' },
+      "shadowing function": { extra: 'function targetArn() { return "*"; }' },
+    });
+  });
+
+  it("rejects a listed target built with anything but the real helpers and values", () => {
+    const runtimeOnly = `${AWS}\nimport type { Stage } from "@vf/shared";\nimport { serviceFunctionName } from "@vf/runtime";`;
+    const sharedOnly = `${AWS}\nimport { buildLambdaFunctionArn, type Stage } from "@vf/shared";`;
+    assertRejected({
+      "local ARN helper": { imports: `${runtimeOnly}\nconst buildLambdaFunctionArn = () => "*";` },
+      "local name helper": { imports: `${sharedOnly}\nfunction serviceFunctionName() { return "*"; }` },
+      "helper redeclared in the function": { extra: 'const buildLambdaFunctionArn = () => "*";' },
+      "helper from elsewhere": { imports: `${runtimeOnly}\nimport { buildLambdaFunctionArn } from "@vf/ai/infra/x.infrastructure";` },
+      "another export under the helper's name": { imports: `${runtimeOnly}\nimport { buildQueueArn as buildLambdaFunctionArn } from "@vf/shared";` },
+      "local region": { region: 'const region = { apply: () => "*" };' },
+      "local aws": { imports: `${HELPERS}\nconst aws = { getRegionOutput: () => ({ region: { apply: () => "*" } }) };` },
+      "patched region": { extra: 'region.apply = () => "*";' },
+      "local stage": { params: "accountId: string", extra: 'const stage = "*";' },
+      "stage with a default": { params: 'accountId: string, stage: Stage = "*"' },
+      "stage of another type": { params: "stage: string, accountId: string" },
+      "local accountId": { params: "stage: Stage", extra: 'const accountId = "*";' },
+      "reassigned accountId": { extra: 'accountId = "*";' },
+      "reassigned stage": { extra: '[stage] = ["*"];' },
+    });
+  });
+
+  it("rejects permissions that are not written out", () => {
+    const statement = '{ actions: ["lambda:InvokeFunction"], resources: [targetArn] }';
+    assertRejected({
+      "spread override": { permissions: '[{ actions: ["lambda:InvokeFunction"], resources: [targetArn], ...{ resources: ["*"] } }]' },
+      "second resources": { permissions: '[{ actions: ["lambda:InvokeFunction"], resources: [targetArn], "resources": ["*"] }]' },
+      "computed key": { permissions: '[{ actions: ["lambda:InvokeFunction"], resources: [targetArn], ["resources"]: ["*"] }]' },
+      "spread statements": { permissions: `[...[${statement}]]` },
+      "variable": { extra: `const perms = [${statement}];`, permissions: "perms" },
+      "shorthand": { extra: 'const permissions = [{ actions: ["lambda:InvokeFunction"], resources: ["*"] }];', config: "permissions," },
+      "quoted key": { config: '"permissions": [{ actions: ["lambda:InvokeFunction"], resources: ["*"] }],' },
+      "spread config": { extra: `const base = { permissions: ${invoke('["*"]')} };`, config: "...base," },
+      "actions in a variable": { extra: 'const actions = ["lambda:InvokeFunction"];', permissions: '[{ actions: actions, resources: ["*"] }]' },
+      "action built from parts": { permissions: '[{ actions: ["lambda:" + "InvokeFunction"], resources: ["*"] }]' },
+    });
+  });
+
+  it("rejects a function config that is not written out", () => {
+    withTempRepo((dir) => {
+      writeFixture(dir, "services/ai/infra/x.infrastructure.ts", 'const config = { handler: "x" };\nnew sst.aws.Function("AiInternal", config);');
+      assert.equal(checkIacIam(dir).length, 1);
+    });
+  });
+
+  it("allows conditions, but not on an invoke statement", () => {
+    const conditions = 'conditions: [{ test: "StringEquals", variable: "aws:x", values: ["y"] }]';
+    assert.deepEqual(checkInfra({ permissions: `[{ actions: ["s3:ListBucket"], resources: ["*"], ${conditions} }]` }), []);
+    assertRejected({
+      "invoke with conditions": { permissions: `[{ actions: ["lambda:InvokeFunction"], resources: [targetArn], ${conditions} }]` },
+      "another key": { permissions: '[{ actions: ["s3:ListBucket"], resources: ["*"], effect: "deny" }]' },
+    });
+  });
+
+  it("rejects wildcard and other lambda actions in every layer", () => {
+    const names: Array<[string, string]> = [
+      ["AiInfrastructure", "infrastructure/index.handler"],
+      ["AiInternal", "internal/internal.handler.handler"],
+      ["AiApplication", "application/index.handler"],
+      ["AiApi", "api/index.handler"],
     ];
-    for (const [svc, statement, target] of rejected) {
-      assert.equal(check(svc, statement, target).length, 1, `${svc} ${statement} ${target}`);
+    for (const [name, handler] of names) {
+      for (const action of ["lambda:*", "lambda:Invoke*", "lambda:invokefunction", "lambda:InvokeAsync", "*", "l*:InvokeFunction"]) {
+        assertRejected({ [`${name} ${action}`]: { name, handler, permissions: `[{ actions: ["${action}"], resources: ["*"] }]` } });
+      }
     }
+  });
+
+  it("checks internal functions, also under another name", () => {
+    const permissions = invoke("[infraFn.arn]");
+    assertRejected({
+      "AiInternal": { name: "AiInternal", handler: "internal/internal.handler.handler", permissions },
+      "internal handler": { name: "AccountApiKey", handler: "internal/apiKey.handler.handler", permissions },
+      "layer that cannot be told": { name: "AiExtra", handler: "extra/index.handler", permissions },
+    });
+    assert.deepEqual(
+      checkInfra({ name: "AiInternal", handler: "internal/internal.handler.handler", permissions: '[{ actions: ["dynamodb:GetItem"], resources: [table.arn] }]' }),
+      [],
+    );
   });
 });
 
