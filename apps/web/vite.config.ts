@@ -1,13 +1,13 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import vuetify from 'vite-plugin-vuetify'
+import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
 
   return {
-    plugins: [vue(), vuetify({ autoImport: true })],
+    plugins: [vue(), tailwindcss()],
     server: {
       proxy: {
         '/api/channels': {
@@ -36,7 +36,6 @@ export default defineConfig(({ mode }) => {
       alias: {
         '@router': fileURLToPath(new URL('./src/config/router/index.ts', import.meta.url)),
         '@stores': fileURLToPath(new URL('./src/config/store/index.ts', import.meta.url)),
-        '@plugins': fileURLToPath(new URL('./src/config/index.ts', import.meta.url)),
         '@env': fileURLToPath(new URL('./src/config/env/env.ts', import.meta.url)),
         '@auth': fileURLToPath(new URL('./src/modules/auth', import.meta.url)),
         '@art-styles': fileURLToPath(new URL('./src/modules/art-styles', import.meta.url)),
@@ -47,6 +46,9 @@ export default defineConfig(({ mode }) => {
         '@prompts': fileURLToPath(new URL('./src/modules/prompts', import.meta.url)),
         '@settings': fileURLToPath(new URL('./src/modules/settings', import.meta.url)),
         '@shared': fileURLToPath(new URL('./src/modules/shared', import.meta.url)),
+        '@ui': fileURLToPath(new URL('./src/components/ui', import.meta.url)),
+        '@lib': fileURLToPath(new URL('./src/lib', import.meta.url)),
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
       },
     },
   }

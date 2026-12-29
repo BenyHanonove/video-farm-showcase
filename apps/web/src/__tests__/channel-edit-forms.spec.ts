@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import ArtStyleDialog from '@art-styles/components/ArtStyleDialog.vue'
 import { ArtStylesStore } from '@art-styles/composables/artStyles.store'
 import { artStyleProvider } from '@art-styles/providers/artStyle.provider'
@@ -24,8 +23,10 @@ const style: IArtStyle = { id: 's1', name: 'Ink', basePrompt: 'ink', createdAt: 
 const ok = <T>(data: T) => ({ success: true, message: 'OK', statusCode: 200, data })
 
 const options = () => ({
-  plugins: [createVuetify()],
-  stubs: { VDialog: { template: '<div><slot /></div>' }, StatusChip: true },
+  stubs: {
+    DialogPortal: { template: '<div><slot /></div>' },
+    StatusChip: true,
+  },
 })
 
 vi.stubGlobal(

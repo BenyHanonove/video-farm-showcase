@@ -1,5 +1,13 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import type { AcceptableValue } from 'reka-ui'
+import { Loader2 } from 'lucide-vue-next'
+import { Button } from '@ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ui/dialog'
+import { FormField } from '@ui/form-field'
+import { Input } from '@ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui/select'
+import { Textarea } from '@ui/textarea'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { PitchesStore } from '@pitches/composables/pitches.store'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -17,7 +25,7 @@ const pitchesStore = PitchesStore()
 const snackbar = SnackbarStore()
 
 const channelId = ref('')
-const count = ref(3)
+const count = ref<string | number>(3)
 const hint = ref('')
 const submitting = ref(false)
 
@@ -28,6 +36,10 @@ watch(
   },
   { immediate: true },
 )
+
+const setChannelId = (value: AcceptableValue) => {
+  if (typeof value === 'string') channelId.value = value
+}
 
 const handleSubmit = async () => {
   if (!channelId.value) return
@@ -50,41 +62,57 @@ const handleSubmit = async () => {
 </script>
 
 <template>
-  <v-dialog v-model="model" max-width="520">
-    <v-card class="pa-2">
-      <v-card-title class="text-h6 font-weight-bold">Generate Video Pitches</v-card-title>
-      <v-card-text>
-        <v-select
-          v-model="channelId"
-          :items="channelsStore.channels"
-          item-title="name"
-          item-value="id"
-          label="Channel"
-          required
-          class="mb-4"
-        />
-        <v-text-field
-          v-model.number="count"
-          type="number"
-          min="1"
-          max="10"
-          label="Number of Pitches (1–10)"
-          class="mb-4"
-        />
-        <v-textarea
-          v-model="hint"
-          label="Optional Topic Hint"
-          placeholder="Focus on a specific era, mystery, or trending angle..."
-          rows="3"
-        />
-      </v-card-text>
-      <v-card-actions class="px-4 pb-4">
-        <v-spacer />
-        <v-btn variant="text" @click="model = false">Cancel</v-btn>
-        <v-btn color="primary" :loading="submitting" :disabled="!channelId" @click="handleSubmit">
+  <Dialog v-model:open="model">
+    <DialogContent :aria-describedby="undefined" class="sm:max-w-[520px]">
+      <DialogHeader>
+        <DialogTitle>Generate Video Pitches</DialogTitle>
+      </DialogHeader>
+      <div class="grid gap-4">
+        <FormField label="Channel" html-for="generate-pitches-channel" required>
+          <Select :model-value="channelId || undefined" @update:model-value="setChannelId">
+            <SelectTrigger id="generate-pitches-channel">
+              <SelectValue placeholder="Select a channel" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem
+                v-for="ch in channelsStore.channels"
+                :key="ch.id"
+                :value="ch.id"
+              >
+                {{ ch.name }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </FormField>
+        <FormField label="Number of Pitches (1–10)" html-for="generate-pitches-count">
+          <Input
+            id="generate-pitches-count"
+            v-model="count"
+            type="number"
+            min="1"
+            max="10"
+          />
+        </FormField>
+        <FormField label="Optional Topic Hint" html-for="generate-pitches-hint">
+          <Textarea
+            id="generate-pitches-hint"
+            v-model="hint"
+            placeholder="Focus on a specific era, mystery, or trending angle..."
+            rows="3"
+          />
+        </FormField>
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="ghost" @click="model = false">Cancel</Button>
+        <Button
+          type="button"
+          :disabled="submitting || !channelId"
+          @click="handleSubmit"
+        >
+          <Loader2 v-if="submitting" class="size-4 animate-spin" />
           Generate
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

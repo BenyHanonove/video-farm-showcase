@@ -1,5 +1,13 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { CheckCircle2, Code, Eye, Loader2, RefreshCw, Send, Wand2 } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Badge } from '@ui/badge'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { FormField } from '@ui/form-field'
+import { Input } from '@ui/input'
+import { Textarea } from '@ui/textarea'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 import type { IChannel, IChannelBible } from '@channels/types/IChannel.types'
@@ -84,149 +92,158 @@ const handleSaveJson = async () => {
 </script>
 
 <template>
-  <v-card class="pa-4">
-    <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-4">
-      <div class="d-flex align-center ga-3">
-        <span class="text-h6 font-weight-bold">Channel Bible</span>
+  <Card class="p-4">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <span class="text-lg font-bold">Channel Bible</span>
         <StatusChip :status="channel.bibleStatus" />
       </div>
-      <div class="d-flex flex-wrap ga-2">
-        <v-btn
+      <div class="flex flex-wrap gap-2">
+        <Button
           v-if="channel.bible && channel.bibleStatus === 'ready'"
-          color="success"
-          prepend-icon="mdi-check-circle-outline"
-          :loading="busy"
+          type="button"
+          class="bg-success text-success-foreground hover:bg-success/90"
+          :disabled="busy"
           @click="handleApprove"
         >
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
+          <CheckCircle2 v-else class="size-4" />
           Approve Bible
-        </v-btn>
-        <v-btn
+        </Button>
+        <Button
           v-if="channel.bible"
-          variant="outlined"
-          :prepend-icon="editingJson ? 'mdi-eye-outline' : 'mdi-code-json'"
+          type="button"
+          variant="outline"
           @click="editingJson = !editingJson"
         >
+          <Eye v-if="editingJson" class="size-4" />
+          <Code v-else class="size-4" />
           {{ editingJson ? 'View Formatted' : 'Edit JSON' }}
-        </v-btn>
+        </Button>
       </div>
     </div>
 
-    <v-alert v-if="channel.bibleError" type="error" variant="tonal" class="mb-4">
-      {{ channel.bibleError }}
-    </v-alert>
+    <Alert v-if="channel.bibleError" variant="destructive" class="mb-4">
+      <AlertDescription>{{ channel.bibleError }}</AlertDescription>
+    </Alert>
 
-    <v-alert v-if="channel.bibleStatus === 'generating'" type="info" variant="tonal" class="mb-4">
-      Bible generation is currently running asynchronously. Refresh or wait for auto-polling to update.
-    </v-alert>
+    <Alert v-if="channel.bibleStatus === 'generating'" variant="info" class="mb-4">
+      <AlertDescription>
+        Bible generation is currently running asynchronously. Refresh or wait for auto-polling to update.
+      </AlertDescription>
+    </Alert>
 
     <div v-if="!channel.bible" class="mb-4">
-      <v-textarea
-        v-model="generateHint"
-        label="Optional Generation Hint"
-        placeholder="Any extra stylistic or thematic direction for the AI..."
-        rows="2"
-        class="mb-3"
-      />
-      <v-btn
-        color="primary"
-        prepend-icon="mdi-auto-fix"
-        :loading="busy"
-        @click="handleGenerate"
-      >
+      <FormField label="Optional Generation Hint" html-for="bible-generate-hint" class="mb-3">
+        <Textarea
+          id="bible-generate-hint"
+          v-model="generateHint"
+          placeholder="Any extra stylistic or thematic direction for the AI..."
+          rows="2"
+        />
+      </FormField>
+      <Button type="button" :disabled="busy" @click="handleGenerate">
+        <Loader2 v-if="busy" class="size-4 animate-spin" />
+        <Wand2 v-else class="size-4" />
         Generate Bible
-      </v-btn>
+      </Button>
     </div>
 
     <div v-else-if="editingJson">
-      <v-textarea v-model="bibleJson" label="Bible JSON" rows="18" class="mb-3" />
-      <div class="d-flex justify-end ga-2">
-        <v-btn variant="text" @click="editingJson = false">Cancel</v-btn>
-        <v-btn color="primary" :loading="busy" @click="handleSaveJson">Save Bible</v-btn>
+      <FormField label="Bible JSON" html-for="bible-json" class="mb-3">
+        <Textarea id="bible-json" v-model="bibleJson" rows="18" class="font-mono text-xs" />
+      </FormField>
+      <div class="flex justify-end gap-2">
+        <Button type="button" variant="ghost" @click="editingJson = false">Cancel</Button>
+        <Button type="button" :disabled="busy" @click="handleSaveJson">
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
+          Save Bible
+        </Button>
       </div>
     </div>
 
     <div v-else>
-      <v-row dense class="mb-4">
-        <v-col cols="12" md="6">
-          <v-card variant="outlined" class="pa-3" height="100%">
-            <div class="text-caption text-medium-emphasis">Niche &amp; Angle</div>
-            <div class="text-body-1 font-weight-medium mt-1">{{ channel.bible.niche }}</div>
-            <div class="text-body-2 text-medium-emphasis mt-1">{{ channel.bible.angle }}</div>
-          </v-card>
-        </v-col>
-        <v-col cols="12" md="6">
-          <v-card variant="outlined" class="pa-3" height="100%">
-            <div class="text-caption text-medium-emphasis">Audience &amp; Tone</div>
-            <div class="text-body-1 font-weight-medium mt-1">{{ channel.bible.audience }}</div>
-            <div class="text-body-2 text-medium-emphasis mt-1">{{ channel.bible.tone }}</div>
-          </v-card>
-        </v-col>
-        <v-col cols="12" md="6">
-          <v-card variant="outlined" class="pa-3" height="100%">
-            <div class="text-caption text-medium-emphasis">Art Style ({{ channel.bible.artStyle.aspectRatio }})</div>
-            <div class="text-body-1 font-weight-medium mt-1">{{ channel.bible.artStyle.name }}</div>
-            <div class="text-body-2 text-medium-emphasis mt-1">{{ channel.bible.artStyle.description }}</div>
-            <div class="d-flex flex-wrap ga-1 mt-2">
-              <v-chip
-                v-for="hex in channel.bible.artStyle.palette"
-                :key="hex"
-                size="x-small"
-                :color="hex"
-                variant="flat"
-              >
-                {{ hex }}
-              </v-chip>
-            </div>
-          </v-card>
-        </v-col>
-        <v-col cols="12" md="6">
-          <v-card variant="outlined" class="pa-3" height="100%">
-            <div class="text-caption text-medium-emphasis">Narrator &amp; Length</div>
-            <div class="text-body-1 font-weight-medium mt-1">
-              Voice: {{ channel.bible.narrator.voiceId }} ({{ channel.bible.narrator.pace }})
-            </div>
-            <div class="text-body-2 text-medium-emphasis mt-1">{{ channel.bible.narrator.style }}</div>
-            <div class="text-caption mt-2">
-              Length: {{ channel.bible.length.minMinutes }}–{{ channel.bible.length.maxMinutes }} min
-            </div>
-          </v-card>
-        </v-col>
-      </v-row>
+      <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+        <Card class="h-full p-3 shadow-none">
+          <div class="text-xs text-muted-foreground">Niche &amp; Angle</div>
+          <div class="mt-1 text-base font-medium">{{ channel.bible.niche }}</div>
+          <div class="mt-1 text-sm text-muted-foreground">{{ channel.bible.angle }}</div>
+        </Card>
+        <Card class="h-full p-3 shadow-none">
+          <div class="text-xs text-muted-foreground">Audience &amp; Tone</div>
+          <div class="mt-1 text-base font-medium">{{ channel.bible.audience }}</div>
+          <div class="mt-1 text-sm text-muted-foreground">{{ channel.bible.tone }}</div>
+        </Card>
+        <Card class="h-full p-3 shadow-none">
+          <div class="text-xs text-muted-foreground">
+            Art Style ({{ channel.bible.artStyle.aspectRatio }})
+          </div>
+          <div class="mt-1 text-base font-medium">{{ channel.bible.artStyle.name }}</div>
+          <div class="mt-1 text-sm text-muted-foreground">{{ channel.bible.artStyle.description }}</div>
+          <div class="mt-2 flex flex-wrap gap-1">
+            <Badge
+              v-for="hex in channel.bible.artStyle.palette"
+              :key="hex"
+              variant="outline"
+              class="gap-1.5 font-mono text-[11px]"
+            >
+              <span
+                class="size-2.5 rounded-full border border-border"
+                :style="{ backgroundColor: hex }"
+              />
+              {{ hex }}
+            </Badge>
+          </div>
+        </Card>
+        <Card class="h-full p-3 shadow-none">
+          <div class="text-xs text-muted-foreground">Narrator &amp; Length</div>
+          <div class="mt-1 text-base font-medium">
+            Voice: {{ channel.bible.narrator.voiceId }} ({{ channel.bible.narrator.pace }})
+          </div>
+          <div class="mt-1 text-sm text-muted-foreground">{{ channel.bible.narrator.style }}</div>
+          <div class="mt-2 text-xs text-muted-foreground">
+            Length: {{ channel.bible.length.minMinutes }}–{{ channel.bible.length.maxMinutes }} min
+          </div>
+        </Card>
+      </div>
 
-      <v-sheet color="surface-subtle" rounded="lg" border class="pa-4 mt-4">
-        <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
-          <div class="text-subtitle-2 font-weight-bold">Request AI Revision</div>
-          <span class="text-caption text-medium-emphasis">Adjust tone, art style, hooks, or banned topics</span>
+      <div class="mt-4 rounded-lg border bg-surface-subtle p-4">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="text-sm font-bold">Request AI Revision</div>
+          <span class="text-xs text-muted-foreground">
+            Adjust tone, art style, hooks, or banned topics
+          </span>
         </div>
-        <div class="d-flex flex-wrap align-center ga-2">
-          <v-text-field
+        <div class="flex flex-wrap items-center gap-2">
+          <Input
             v-model="commentText"
             placeholder="Ask the AI to adjust tone, art style, hooks, or banned topics..."
-            bg-color="background"
-            class="flex-grow-1"
+            class="min-w-[220px] flex-1 bg-background"
           />
-          <v-btn
-            color="secondary"
-            variant="tonal"
-            height="40"
-            prepend-icon="mdi-send"
-            :loading="busy"
-            :disabled="!commentText.trim()"
+          <Button
+            type="button"
+            variant="secondary"
+            class="h-10"
+            :disabled="busy || !commentText.trim()"
             @click="handleComment"
           >
+            <Loader2 v-if="busy" class="size-4 animate-spin" />
+            <Send v-else class="size-4" />
             Send Revision
-          </v-btn>
-          <v-btn
-            variant="outlined"
-            height="40"
-            prepend-icon="mdi-refresh"
-            :loading="busy"
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            class="h-10"
+            :disabled="busy"
             @click="handleGenerate"
           >
+            <Loader2 v-if="busy" class="size-4 animate-spin" />
+            <RefreshCw v-else class="size-4" />
             Regenerate
-          </v-btn>
+          </Button>
         </div>
-      </v-sheet>
+      </div>
     </div>
-  </v-card>
+  </Card>
 </template>

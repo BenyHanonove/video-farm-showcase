@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Badge } from '@ui/badge'
 import BibleEditorCard from '@channels/components/BibleEditorCard.vue'
 import ChannelModelsPanel from '@channels/components/ChannelModelsPanel.vue'
 import ChannelSettingsPanel from '@channels/components/ChannelSettingsPanel.vue'
@@ -17,93 +18,66 @@ const detailsDone = computed(() => Boolean(props.channel.name.trim() && props.ch
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-6">
+  <div class="flex flex-col gap-6">
     <!-- 1. Bible -->
     <section data-testid="setup-section-bible">
-      <div class="d-flex align-center ga-2 mb-3">
-        <h3 class="text-subtitle-1 font-weight-bold">Bible</h3>
-        <v-chip
-          data-testid="setup-chip-bible"
-          size="small"
-          variant="tonal"
-          :color="bibleDone ? 'success' : 'warning'"
-        >
+      <div class="mb-3 flex items-center gap-2">
+        <h3 class="text-base font-bold">Bible</h3>
+        <Badge data-testid="setup-chip-bible" :variant="bibleDone ? 'success' : 'warning'">
           {{ bibleDone ? 'Done' : 'Missing' }}
-        </v-chip>
+        </Badge>
       </div>
       <BibleEditorCard :channel="channel" />
     </section>
 
     <!-- 2. Art style -->
     <section data-testid="setup-section-art-style">
-      <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-3">
-        <div class="d-flex align-center ga-2">
-          <h3 class="text-subtitle-1 font-weight-bold">Art style</h3>
-          <v-chip
-            data-testid="setup-chip-art-style"
-            size="small"
-            variant="tonal"
-            :color="artStyleDone ? 'success' : 'warning'"
-          >
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h3 class="text-base font-bold">Art style</h3>
+          <Badge data-testid="setup-chip-art-style" :variant="artStyleDone ? 'success' : 'warning'">
             {{ artStyleDone ? 'Done' : 'Missing' }}
-          </v-chip>
+          </Badge>
         </div>
-        <router-link
+        <RouterLink
           :to="{ name: 'settings', query: { tab: 'art-styles' } }"
-          class="text-body-2 text-primary text-decoration-none font-weight-medium"
+          class="text-sm font-medium text-primary no-underline hover:underline"
         >
           Manage art styles
-        </router-link>
+        </RouterLink>
       </div>
       <ChannelSettingsPanel :channel="channel" />
     </section>
 
     <!-- 3. Models -->
     <section data-testid="setup-section-models">
-      <div class="d-flex align-center ga-2 mb-3">
-        <h3 class="text-subtitle-1 font-weight-bold">Models</h3>
-        <v-chip
-          data-testid="setup-chip-models"
-          size="small"
-          variant="tonal"
-          color="default"
-        >
-          Optional
-        </v-chip>
+      <div class="mb-3 flex items-center gap-2">
+        <h3 class="text-base font-bold">Models</h3>
+        <Badge data-testid="setup-chip-models" variant="muted">Optional</Badge>
       </div>
       <ChannelModelsPanel :channel-id="channel.id" />
     </section>
 
     <!-- 4. YouTube -->
     <section data-testid="setup-section-youtube">
-      <div class="d-flex align-center ga-2 mb-3">
-        <h3 class="text-subtitle-1 font-weight-bold">YouTube</h3>
-        <v-chip
-          data-testid="setup-chip-youtube"
-          size="small"
-          variant="tonal"
-          :color="youtubeDone ? 'success' : 'warning'"
-        >
+      <div class="mb-3 flex items-center gap-2">
+        <h3 class="text-base font-bold">YouTube</h3>
+        <Badge data-testid="setup-chip-youtube" :variant="youtubeDone ? 'success' : 'warning'">
           {{ youtubeDone ? 'Done' : 'Missing' }}
-        </v-chip>
+        </Badge>
       </div>
       <YoutubeCard :channel="channel" />
     </section>
 
     <!-- 5. Name, niche and archive -->
     <section data-testid="setup-section-details">
-      <div class="d-flex align-center ga-2 mb-2">
-        <h3 class="text-subtitle-1 font-weight-bold">Name, niche and archive</h3>
-        <v-chip
-          data-testid="setup-chip-details"
-          size="small"
-          variant="tonal"
-          :color="detailsDone ? 'success' : 'warning'"
-        >
+      <div class="mb-2 flex items-center gap-2">
+        <h3 class="text-base font-bold">Name, niche and archive</h3>
+        <Badge data-testid="setup-chip-details" :variant="detailsDone ? 'success' : 'warning'">
           {{ detailsDone ? 'Done' : 'Missing' }}
-        </v-chip>
+        </Badge>
       </div>
-      <p class="text-body-2 text-medium-emphasis">
+      <p class="text-sm text-muted-foreground">
         Edit the channel name, niche seed, pause or archive status in the Channel Settings and Status panels above.
       </p>
     </section>

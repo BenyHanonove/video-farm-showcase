@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Plus, Search, X } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Badge } from '@ui/badge'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { Input } from '@ui/input'
+import { Progress } from '@ui/progress'
+import { Separator } from '@ui/separator'
+import { Skeleton } from '@ui/skeleton'
+import CreateChannelDialog from '@channels/components/CreateChannelDialog.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
+import type { ChannelStatus, IChannel } from '@channels/types/IChannel.types'
 import { ProductionStore } from '@production/composables/production.store'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
-import CreateChannelDialog from '@channels/components/CreateChannelDialog.vue'
-import type { ChannelStatus, IChannel } from '@channels/types/IChannel.types'
 
 type FilterValue = 'all' | ChannelStatus | 'archived'
 const VALID_FILTERS: readonly FilterValue[] = ['all', 'active', 'draft', 'paused', 'archived']
@@ -33,6 +42,14 @@ const statusFilter = computed<FilterValue>({
 
 const activeCount = computed(() => channelsStore.channels.filter((c) => c.status === 'active').length)
 const draftCount = computed(() => channelsStore.channels.filter((c) => c.status === 'draft').length)
+
+const filterOptions = computed<{ value: FilterValue; label: string }[]>(() => [
+  { value: 'all', label: `All (${channelsStore.channels.length})` },
+  { value: 'active', label: `Active (${activeCount.value})` },
+  { value: 'draft', label: `Draft (${draftCount.value})` },
+  { value: 'paused', label: 'Paused' },
+  { value: 'archived', label: 'Archived' },
+])
 
 const visibleChannels = computed(() => {
   const base = channelsStore.filteredChannels
@@ -85,126 +102,152 @@ onMounted(() => {
 <template>
   <PageHeader title="Channels" subtitle="Manage your YouTube channels, bibles, and model overrides">
     <template #actions>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="createDialog = true">
+      <Button type="button" @click="createDialog = true">
+        <Plus class="size-4" />
         New Channel
-      </v-btn>
+      </Button>
     </template>
   </PageHeader>
 
-  <v-progress-linear v-if="channelsStore.loading" indeterminate color="primary" class="mb-4" />
+  <Progress v-if="channelsStore.loading" class="mb-4" />
 
-  <v-alert v-if="channelsStore.error" type="error" variant="tonal" class="mb-4">
-    {{ channelsStore.error }}
-  </v-alert>
+  <Alert v-if="channelsStore.error" variant="destructive" class="mb-4">
+    <AlertDescription>{{ channelsStore.error }}</AlertDescription>
+  </Alert>
 
-  <v-card class="pa-4">
-    <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-4">
-      <v-text-field
-        v-model="channelsStore.searchQuery"
-        label="Search channels by name or niche"
-        prepend-inner-icon="mdi-magnify"
-        clearable
-        class="flex-grow-1"
-      />
-      <v-chip-group v-model="statusFilter" mandatory color="primary">
-        <v-chip value="all" variant="tonal">All ({{ channelsStore.channels.length }})</v-chip>
-        <v-chip value="active" variant="tonal">Active ({{ activeCount }})</v-chip>
-        <v-chip value="draft" variant="tonal">Draft ({{ draftCount }})</v-chip>
-        <v-chip value="paused" variant="tonal">Paused</v-chip>
-        <v-chip value="archived" variant="tonal">Archived</v-chip>
-      </v-chip-group>
+  <Card class="p-4">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="relative min-w-[220px] flex-1">
+        <Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          v-model="channelsStore.searchQuery"
+          placeholder="Search channels by name or niche"
+          aria-label="Search channels by name or niche"
+          class="pr-8 pl-9"
+        />
+        <button
+          v-if="channelsStore.searchQuery"
+          type="button"
+          aria-label="Clear search"
+          class="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+          @click="channelsStore.searchQuery = ''"
+        >
+          <X class="size-4" />
+        </button>
+      </div>
+
+      <div
+        class="inline-flex flex-wrap items-center gap-1 rounded-lg bg-muted p-1"
+        role="group"
+        aria-label="Filter channels by status"
+      >
+        <button
+          v-for="opt in filterOptions"
+          :key="opt.value"
+          type="button"
+          :aria-pressed="statusFilter === opt.value"
+          :class="[
+            'cursor-pointer rounded-md px-3 py-1 text-xs font-medium transition-colors',
+            statusFilter === opt.value
+              ? 'bg-card text-foreground shadow-xs'
+              : 'text-muted-foreground hover:text-foreground',
+          ]"
+          @click="statusFilter = opt.value"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
     </div>
 
     <template v-if="statusFilter === 'archived'">
       <EmptyState
         v-if="!channelsStore.loading && visibleArchivedChannels.length === 0"
         title="No archived channels"
-        icon="mdi-archive-outline"
+        icon="archive"
       />
 
-      <v-list v-else lines="two">
-        <v-list-item
+      <div v-else class="divide-y rounded-lg border">
+        <RouterLink
           v-for="channel in visibleArchivedChannels"
           :key="channel.id"
-          :title="channel.name"
-          :subtitle="channel.nicheSeed"
           :to="{ name: 'channel-detail', params: { id: channel.id } }"
+          class="flex items-center justify-between gap-3 p-3 no-underline transition-colors hover:bg-muted/50"
         >
-          <template #append>
-            <v-btn variant="outlined" size="small" @click.prevent.stop="handleUnarchive(channel)">
-              Unarchive
-            </v-btn>
-          </template>
-        </v-list-item>
-      </v-list>
+          <div class="min-w-0">
+            <div class="truncate text-sm font-medium text-foreground">{{ channel.name }}</div>
+            <div class="truncate text-xs text-muted-foreground">{{ channel.nicheSeed }}</div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            @click.prevent.stop="handleUnarchive(channel)"
+          >
+            Unarchive
+          </Button>
+        </RouterLink>
+      </div>
     </template>
 
     <template v-else>
-      <v-row v-if="channelsStore.loading && channelsStore.channels.length === 0">
-        <v-col v-for="n in 3" :key="n" cols="12" md="4">
-          <v-skeleton-loader type="card" class="rounded-lg" />
-        </v-col>
-      </v-row>
+      <div
+        v-if="channelsStore.loading && channelsStore.channels.length === 0"
+        class="grid grid-cols-1 gap-4 md:grid-cols-3"
+      >
+        <Skeleton v-for="n in 3" :key="n" class="h-44 rounded-xl" />
+      </div>
 
       <EmptyState
         v-else-if="visibleChannels.length === 0"
         title="No channels found"
         subtitle="Create your first channel to generate a channel bible and start producing videos."
-        icon="mdi-television-classic"
+        icon="tv"
       >
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="createDialog = true">
+        <Button type="button" @click="createDialog = true">
+          <Plus class="size-4" />
           Create Channel
-        </v-btn>
+        </Button>
       </EmptyState>
 
-      <v-row v-else align="stretch">
-        <v-col v-for="channel in visibleChannels" :key="channel.id" cols="12" md="4">
-          <v-card
-            color="surface-subtle"
-            variant="flat"
-            border
-            hover
-            height="100%"
-            class="pa-4 d-flex flex-column justify-space-between"
-            @click="openChannel(channel.id)"
-          >
-            <div>
-              <div class="d-flex align-start justify-space-between ga-2 mb-2">
-                <div class="text-subtitle-1 font-weight-bold">{{ channel.name }}</div>
-                <StatusChip :status="channel.status" />
-              </div>
-              <p class="text-body-2 text-medium-emphasis mb-4">{{ channel.nicheSeed }}</p>
+      <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <Card
+          v-for="channel in visibleChannels"
+          :key="channel.id"
+          class="flex h-full cursor-pointer flex-col justify-between bg-surface-subtle p-4 shadow-none transition-colors hover:border-primary"
+          @click="openChannel(channel.id)"
+        >
+          <div>
+            <div class="mb-2 flex items-start justify-between gap-2">
+              <div class="text-base font-bold">{{ channel.name }}</div>
+              <StatusChip :status="channel.status" />
             </div>
+            <p class="mb-4 text-sm text-muted-foreground">{{ channel.nicheSeed }}</p>
+          </div>
 
-            <div>
-              <v-divider class="mb-3" />
-              <div class="d-flex flex-wrap ga-2 mb-3">
-                <v-chip
-                  size="small"
-                  variant="tonal"
-                  :color="channel.bibleStatus === 'approved' ? 'success' : 'primary'"
-                  class="text-capitalize"
-                >
-                  Bible: {{ channel.bibleStatus }}
-                </v-chip>
-                <v-chip
-                  size="small"
-                  variant="tonal"
-                  :color="channel.youtubeLinked ? 'success' : 'default'"
-                >
-                  {{ channel.youtubeLinked ? 'YouTube Linked' : 'Not Linked' }}
-                </v-chip>
-              </div>
-              <div class="d-flex align-center justify-space-between text-caption">
-                <span class="text-medium-emphasis">{{ videosCountFor(channel.id) }} videos · {{ channel.language }}</span>
-                <span class="text-primary font-weight-medium">Open →</span>
-              </div>
+          <div>
+            <Separator class="mb-3" />
+            <div class="mb-3 flex flex-wrap gap-2">
+              <Badge
+                :variant="channel.bibleStatus === 'approved' ? 'success' : 'default'"
+                class="capitalize"
+              >
+                Bible: {{ channel.bibleStatus }}
+              </Badge>
+              <Badge :variant="channel.youtubeLinked ? 'success' : 'muted'">
+                {{ channel.youtubeLinked ? 'YouTube Linked' : 'Not Linked' }}
+              </Badge>
             </div>
-          </v-card>
-        </v-col>
-      </v-row>
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-muted-foreground">
+                {{ videosCountFor(channel.id) }} videos · {{ channel.language }}
+              </span>
+              <span class="font-medium text-primary">Open →</span>
+            </div>
+          </div>
+        </Card>
+      </div>
     </template>
-  </v-card>
+  </Card>
 
   <CreateChannelDialog v-model="createDialog" @created="openChannel" />
 </template>

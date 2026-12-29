@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, CheckCircle2, Loader2, Pencil, XCircle } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { Input } from '@ui/input'
+import { Progress } from '@ui/progress'
+import { Tabs, TabsList, TabsTrigger } from '@ui/tabs'
 import StageHeader from '@channels/components/StageHeader.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { ideaItem } from '@channels/utils/workflow.util'
@@ -129,6 +136,12 @@ watch(
   },
 )
 
+const setActiveControlTab = (value: string | number) => {
+  if (value === 'revise' || value === 'note') {
+    activeControlTab.value = value
+  }
+}
+
 const applyQuickPrompt = (prompt: string) => {
   commentText.value = prompt
 }
@@ -178,44 +191,41 @@ const handleComment = async () => {
 </script>
 
 <template>
-  <div class="idea-view pa-4 pa-md-6">
-    <v-progress-linear
+  <div class="idea-view p-4 md:p-6">
+    <Progress
       v-if="!loaded || pitchesStore.loadingDetail || isWorking"
-      indeterminate
-      color="primary"
       class="mb-4"
     />
 
-    <v-card v-if="loaded && (notFound || !pitch)" class="pa-6" border>
-      <h1 class="text-h6 font-weight-bold mb-2">Not found</h1>
-      <p class="text-body-2 text-medium-emphasis mb-4">
+    <Card v-if="loaded && (notFound || !pitch)" class="p-6">
+      <h1 class="mb-2 text-lg font-bold">Not found</h1>
+      <p class="mb-4 text-sm text-muted-foreground">
         This idea could not be found.
       </p>
       <RouterLink
         :to="{ name: 'channel-detail', params: { id: channelId } }"
-        class="text-primary text-decoration-none d-inline-flex align-center ga-1"
+        class="inline-flex items-center gap-1 text-sm text-primary no-underline hover:underline"
       >
-        <v-icon icon="mdi-arrow-left" size="18" />
+        <ArrowLeft class="size-4" />
         <span>Back to {{ channelName || 'channel' }}</span>
       </RouterLink>
-    </v-card>
+    </Card>
 
     <template v-else-if="pitch && item">
       <StageHeader :item="item" :channel-name="channelName">
         <template v-if="canEdit" #actions>
-          <v-btn
-            variant="outlined"
-            prepend-icon="mdi-pencil-outline"
-            @click="editorOpen = true"
-          >
+          <Button type="button" variant="outline" @click="editorOpen = true">
+            <Pencil class="size-4" />
             Edit
-          </v-btn>
+          </Button>
         </template>
       </StageHeader>
 
-      <v-alert v-if="pitch.failure" type="error" variant="tonal" class="mb-4">
-        Failed at {{ pitch.failure.step }}: {{ pitch.failure.message }}
-      </v-alert>
+      <Alert v-if="pitch.failure" variant="destructive" class="mb-4">
+        <AlertDescription>
+          Failed at {{ pitch.failure.step }}: {{ pitch.failure.message }}
+        </AlertDescription>
+      </Alert>
 
       <!-- Balanced 2-Column Masonry: (Thumbnail + Story) | (Hook + Angle + Ending) -->
       <div
@@ -224,105 +234,85 @@ const handleComment = async () => {
         :class="{ 'pitch-grid--no-thumb': !pitch.conceptThumbUrl }"
       >
         <!-- Left Column -->
-        <div class="d-flex flex-column ga-4 min-w-0">
-          <v-sheet
+        <div class="flex min-w-0 flex-col gap-4">
+          <div
             v-if="pitch.conceptThumbUrl"
-            color="background"
-            rounded="lg"
-            border
-            class="overflow-hidden"
+            class="overflow-hidden rounded-lg border bg-background"
           >
-            <v-img
+            <img
               :src="pitch.conceptThumbUrl"
-              :aspect-ratio="16 / 9"
-              class="w-100"
+              :alt="pitch.title"
+              class="aspect-video w-full object-cover"
             />
-          </v-sheet>
+          </div>
 
-          <v-sheet
+          <div
             v-if="!pitch.conceptThumbUrl && pitch.brief"
-            rounded="lg"
-            border
-            class="pa-4 pitch-hook-card"
+            class="pitch-hook-card rounded-lg border p-4"
           >
-            <div class="pitch-eyebrow text-primary mb-2">Hook</div>
-            <div class="text-body-1 font-weight-medium pitch-hook-text">
+            <div class="pitch-eyebrow mb-2 text-primary">Hook</div>
+            <div class="pitch-hook-text text-base font-medium">
               {{ pitch.brief.hook }}
             </div>
-          </v-sheet>
+          </div>
 
-          <v-sheet
+          <div
             v-if="pitch.brief"
-            color="surface-subtle"
-            rounded="lg"
-            border
-            class="pa-4 flex-grow-1"
+            class="flex-1 rounded-lg border bg-surface-subtle p-4"
           >
-            <div class="d-flex align-center justify-space-between ga-2 mb-2">
-              <span class="pitch-eyebrow text-medium-emphasis">Story</span>
-              <span class="text-caption text-medium-emphasis">Setup &amp; Escalation</span>
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <span class="pitch-eyebrow text-muted-foreground">Story</span>
+              <span class="text-xs text-muted-foreground">Setup &amp; Escalation</span>
             </div>
-            <div class="text-body-2 pitch-body-text">{{ pitch.brief.story }}</div>
-          </v-sheet>
+            <div class="pitch-body-text text-sm">{{ pitch.brief.story }}</div>
+          </div>
         </div>
 
         <!-- Right Column -->
-        <div v-if="pitch.brief" class="d-flex flex-column ga-4 min-w-0">
-          <v-sheet
+        <div v-if="pitch.brief" class="flex min-w-0 flex-col gap-4">
+          <div
             v-if="pitch.conceptThumbUrl"
-            rounded="lg"
-            border
-            class="pa-4 pitch-hook-card"
+            class="pitch-hook-card rounded-lg border p-4"
           >
-            <div class="pitch-eyebrow text-primary mb-2">Hook</div>
-            <div class="text-body-1 font-weight-medium pitch-hook-text">
+            <div class="pitch-eyebrow mb-2 text-primary">Hook</div>
+            <div class="pitch-hook-text text-base font-medium">
               {{ pitch.brief.hook }}
             </div>
-          </v-sheet>
+          </div>
 
-          <v-sheet color="surface-subtle" rounded="lg" border class="pa-4">
-            <div class="pitch-eyebrow text-medium-emphasis mb-2">Angle</div>
-            <div class="text-body-2 pitch-body-text">{{ pitch.brief.angle }}</div>
-          </v-sheet>
+          <div class="rounded-lg border bg-surface-subtle p-4">
+            <div class="pitch-eyebrow mb-2 text-muted-foreground">Angle</div>
+            <div class="pitch-body-text text-sm">{{ pitch.brief.angle }}</div>
+          </div>
 
-          <v-sheet rounded="lg" border class="pa-4 flex-grow-1 pitch-ending-card">
-            <div class="d-flex align-center justify-space-between ga-2 mb-2">
+          <div class="pitch-ending-card flex-1 rounded-lg border p-4">
+            <div class="mb-2 flex items-center justify-between gap-2">
               <span class="pitch-eyebrow text-warning">Ending</span>
-              <span class="text-caption text-medium-emphasis">Payoff</span>
+              <span class="text-xs text-muted-foreground">Payoff</span>
             </div>
-            <div class="text-body-2 pitch-body-text">{{ pitch.brief.ending }}</div>
-          </v-sheet>
+            <div class="pitch-body-text text-sm">{{ pitch.brief.ending }}</div>
+          </div>
         </div>
       </div>
 
       <!-- Compact Tabbed Controls: AI Revision & Decision Note -->
       <template v-if="canDecide">
-        <v-sheet color="surface-subtle" rounded="lg" border class="pa-4 mb-4">
-          <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-3">
-            <v-btn-toggle
-              v-model="activeControlTab"
-              mandatory
-              rounded="lg"
-              color="primary"
-              variant="outlined"
-              divided
-              class="pitch-control-toggle"
-            >
-              <v-btn value="revise" height="34" class="text-none px-4">
-                Request AI Revision
-              </v-btn>
-              <v-btn value="note" height="34" class="text-none px-4">
-                Decision Note
-                <v-badge
-                  v-if="reason.trim()"
-                  dot
-                  inline
-                  color="primary"
-                  class="ml-1"
-                />
-              </v-btn>
-            </v-btn-toggle>
-            <span class="text-caption text-medium-emphasis">
+        <div class="mb-4 rounded-lg border bg-surface-subtle p-4">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <Tabs :model-value="activeControlTab" @update:model-value="setActiveControlTab">
+              <TabsList>
+                <TabsTrigger value="revise">Request AI Revision</TabsTrigger>
+                <TabsTrigger value="note" class="gap-1.5">
+                  <span>Decision Note</span>
+                  <span
+                    v-if="reason.trim()"
+                    class="size-2 rounded-full bg-primary"
+                    aria-label="Decision note entered"
+                  />
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <span class="text-xs text-muted-foreground">
               {{
                 activeControlTab === 'revise'
                   ? 'Refine hook, story, or angle'
@@ -331,77 +321,71 @@ const handleComment = async () => {
             </span>
           </div>
 
-          <div v-if="activeControlTab === 'revise'" class="d-flex flex-column ga-3">
-            <div class="d-flex flex-column flex-sm-row align-stretch align-sm-center ga-3">
-              <v-text-field
+          <div v-if="activeControlTab === 'revise'" class="flex flex-col gap-3">
+            <div class="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+              <Input
                 v-model="commentText"
                 placeholder="Ask to sharpen the hook, adjust pacing, or change the angle..."
-                bg-color="background"
-                class="flex-grow-1"
+                class="flex-1"
                 @keyup.enter="handleComment"
               />
-              <v-btn
-                color="secondary"
-                variant="tonal"
-                height="40"
-                class="px-5"
-                :loading="busy"
-                :disabled="!commentText.trim()"
+              <Button
+                type="button"
+                variant="secondary"
+                class="h-10 px-5"
+                :disabled="busy || !commentText.trim()"
                 @click="handleComment"
               >
+                <Loader2 v-if="busy" class="size-4 animate-spin" />
                 Revise
-              </v-btn>
+              </Button>
             </div>
-            <div class="d-flex flex-wrap align-center ga-2">
-              <span class="text-caption text-medium-emphasis mr-1">Quick prompts:</span>
-              <v-chip
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="mr-1 text-xs text-muted-foreground">Quick prompts:</span>
+              <Button
                 v-for="promptItem in revisionQuickPrompts"
                 :key="promptItem.label"
-                :label="false"
-                rounded="pill"
-                size="small"
-                density="comfortable"
-                variant="outlined"
-                class="cursor-pointer px-3"
+                type="button"
+                variant="outline"
+                size="sm"
+                class="h-7 rounded-full px-3 text-xs"
                 @click="applyQuickPrompt(promptItem.prompt)"
               >
                 {{ promptItem.label }}
-              </v-chip>
+              </Button>
             </div>
           </div>
 
           <div v-else>
-            <v-text-field
+            <Input
               v-model="reason"
               placeholder="Optional note for this decision..."
-              bg-color="background"
             />
           </div>
-        </v-sheet>
+        </div>
 
-        <div class="d-flex flex-wrap align-center justify-end ga-2">
-          <v-btn
-            color="error"
-            variant="tonal"
-            height="38"
-            class="px-4"
-            prepend-icon="mdi-close-circle-outline"
-            :loading="busy"
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            class="h-[38px] border-destructive/30 bg-destructive/10 px-4 text-destructive hover:bg-destructive/20 hover:text-destructive"
+            :disabled="busy"
             @click="handleReject"
           >
+            <Loader2 v-if="busy" class="size-4 animate-spin" />
+            <XCircle v-else class="size-4" />
             Reject
-          </v-btn>
-          <v-btn
-            color="success"
-            variant="flat"
-            height="38"
-            class="px-5"
-            prepend-icon="mdi-check-circle-outline"
-            :loading="busy"
+          </Button>
+          <Button
+            type="button"
+            class="h-[38px] bg-success px-5 text-success-foreground hover:bg-success/90"
+            :disabled="busy"
             @click="handleApprove"
           >
+            <Loader2 v-if="busy" class="size-4 animate-spin" />
+            <CheckCircle2 v-else class="size-4" />
             Approve
-          </v-btn>
+          </Button>
         </div>
       </template>
 
@@ -436,12 +420,8 @@ const handleComment = async () => {
 }
 
 .pitch-hook-card {
-  background-color: color-mix(
-    in srgb,
-    rgb(var(--v-theme-primary)) 7%,
-    rgb(var(--v-theme-surface-subtle))
-  );
-  border-left: 3px solid rgb(var(--v-theme-primary)) !important;
+  background-color: color-mix(in srgb, var(--primary) 7%, var(--surface-subtle));
+  border-left: 3px solid var(--primary);
 }
 
 .pitch-hook-text {
@@ -453,15 +433,7 @@ const handleComment = async () => {
 }
 
 .pitch-ending-card {
-  background-color: color-mix(
-    in srgb,
-    rgb(var(--v-theme-warning)) 6%,
-    rgb(var(--v-theme-surface-subtle))
-  );
-  border-left: 3px solid rgb(var(--v-theme-warning)) !important;
-}
-
-.pitch-control-toggle {
-  height: auto !important;
+  background-color: color-mix(in srgb, var(--warning) 6%, var(--surface-subtle));
+  border-left: 3px solid var(--warning);
 }
 </style>

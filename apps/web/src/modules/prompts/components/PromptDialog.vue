@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Loader2 } from 'lucide-vue-next'
+import { Button } from '@ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ui/dialog'
+import { FormField } from '@ui/form-field'
+import { Textarea } from '@ui/textarea'
 import { PROMPT_MAX_LENGTH, PromptsStore } from '@prompts/composables/prompts.store'
 import type { PromptKey } from '@prompts/types/IPrompt.types'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -37,34 +42,38 @@ const handleSubmit = async () => {
 </script>
 
 <template>
-  <v-dialog v-model="model" max-width="800">
-    <v-card class="pa-2">
-      <v-card-title class="text-h6 font-weight-bold">Edit: {{ title }}</v-card-title>
-      <v-card-text>
-        <v-textarea
-          v-model="draft"
-          label="Instructions"
-          :counter="PROMPT_MAX_LENGTH"
-          persistent-counter
-          rows="12"
-          auto-grow
-        />
-        <div class="text-caption text-medium-emphasis mt-2">
-          The reply format and safety rules are always added after your text.
+  <Dialog v-model:open="model">
+    <DialogContent :aria-describedby="undefined" class="sm:max-w-[800px]">
+      <DialogHeader>
+        <DialogTitle>Edit: {{ title }}</DialogTitle>
+      </DialogHeader>
+      <div>
+        <FormField label="Instructions" html-for="prompt-instructions">
+          <Textarea
+            id="prompt-instructions"
+            v-model="draft"
+            rows="12"
+            class="max-h-[60vh] resize-y"
+          />
+        </FormField>
+        <div class="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>The reply format and safety rules are always added after your text.</span>
+          <span :class="draft.length > PROMPT_MAX_LENGTH ? 'font-medium text-destructive' : ''">
+            {{ draft.length }} / {{ PROMPT_MAX_LENGTH }}
+          </span>
         </div>
-      </v-card-text>
-      <v-card-actions class="px-4 pb-4">
-        <v-spacer />
-        <v-btn variant="text" @click="model = false">Cancel</v-btn>
-        <v-btn
-          color="primary"
-          :loading="promptsStore.saving"
-          :disabled="saveDisabled"
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="ghost" @click="model = false">Cancel</Button>
+        <Button
+          type="button"
+          :disabled="promptsStore.saving || saveDisabled"
           @click="handleSubmit"
         >
+          <Loader2 v-if="promptsStore.saving" class="size-4 animate-spin" />
           Save
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

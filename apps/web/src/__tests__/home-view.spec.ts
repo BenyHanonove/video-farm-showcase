@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import HomeView from '@channels/views/HomeView.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
@@ -99,9 +98,8 @@ const mountHome = async () => {
   const wrapper = mount(HomeView, {
     attachTo: document.body,
     global: {
-      plugins: [createVuetify(), router],
+      plugins: [router],
       stubs: {
-        VDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
         PageHeader: { props: ['title', 'subtitle'], template: '<div><h1>{{ title }}</h1><slot name="actions" /></div>' },
         EmptyState: { props: ['title', 'subtitle'], template: '<div><h2>{{ title }}</h2><slot /></div>' },
       },

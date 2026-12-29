@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { VApp } from 'vuetify/components'
 import AppLayout from '@shared/components/layout/AppLayout.vue'
 import ChannelsListView from '@channels/views/ChannelsListView.vue'
 import SettingsView from '@settings/views/SettingsView.vue'
@@ -43,8 +41,6 @@ const makeChannel = (over: Partial<IChannel> = {}): IChannel => ({
   timestamp: 1,
   ...over,
 })
-
-const makeVuetify = () => createVuetify()
 
 const stubShared = {
   PageHeader: {
@@ -89,26 +85,23 @@ describe('navigation', () => {
     await testRouter.push('/dashboard')
     await testRouter.isReady()
 
-    const wrapper = mount(
-      {
-        components: { VApp, AppLayout },
-        template: '<v-app><AppLayout><div>Body</div></AppLayout></v-app>',
+    const wrapper = mount(AppLayout, {
+      slots: {
+        default: '<div>Body</div>',
       },
-      {
-        global: {
-          plugins: [makeVuetify(), testRouter],
-        },
+      global: {
+        plugins: [testRouter],
       },
-    )
+    })
 
     await flushPromises()
 
     const navTitles = wrapper
-      .findAll('.v-navigation-drawer .v-list-item-title')
+      .findAll('aside nav a')
       .map((el) => el.text().trim())
 
     expect(navTitles).toEqual(['Home', 'Channels', 'Settings'])
-    expect(wrapper.find('.v-app-bar').text()).not.toContain('Console')
+    expect(wrapper.find('header').text()).not.toContain('Console')
   })
 
   it.each([
@@ -165,7 +158,7 @@ describe('navigation', () => {
 
     const wrapper = mount(SettingsView, {
       global: {
-        plugins: [makeVuetify(), testRouter],
+        plugins: [testRouter],
         stubs: stubShared,
       },
     })
@@ -208,7 +201,7 @@ describe('navigation', () => {
 
     const wrapper = mount(ChannelsListView, {
       global: {
-        plugins: [makeVuetify(), testRouter],
+        plugins: [testRouter],
         stubs: stubShared,
       },
     })

@@ -1,5 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import type { AcceptableValue } from 'reka-ui'
+import { Loader2 } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Badge } from '@ui/badge'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { FormField } from '@ui/form-field'
+import { Input } from '@ui/input'
+import { Label } from '@ui/label'
+import { Progress } from '@ui/progress'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui/select'
+import { Separator } from '@ui/separator'
+import { Skeleton } from '@ui/skeleton'
+import { Switch } from '@ui/switch'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@ui/table'
 import { SettingsStore } from '@settings/composables/settings.store'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 import { MODEL_CAPABILITIES, type ModelCapability } from '@settings/types/ISettings.types'
@@ -38,12 +53,11 @@ const filteredCatalog = computed(() => {
   return settingsStore.catalog.filter((m) => m.capability === capabilityFilter.value)
 })
 
-const catalogHeaders = [
-  { title: 'Model ID', key: 'modelId' },
-  { title: 'Name', key: 'name' },
-  { title: 'Capability', key: 'capability' },
-  { title: 'Status', key: 'enabled' },
-]
+const setCatalogCapability = (value: AcceptableValue) => {
+  if (typeof value === 'string' && MODEL_CAPABILITIES.includes(value as ModelCapability)) {
+    catalogCapability.value = value as ModelCapability
+  }
+}
 
 const handleSaveModels = async () => {
   const payload = {
@@ -89,106 +103,160 @@ onMounted(() => {
 </script>
 
 <template>
-  <v-progress-linear v-if="settingsStore.loading" indeterminate color="primary" class="mb-4" />
+  <Progress v-if="settingsStore.loading" class="mb-4" />
 
-  <v-alert v-if="settingsStore.error" type="error" variant="tonal" class="mb-4">
-    {{ settingsStore.error }}
-  </v-alert>
+  <Alert v-if="settingsStore.error" variant="destructive" class="mb-4">
+    <AlertDescription>{{ settingsStore.error }}</AlertDescription>
+  </Alert>
 
-  <v-row
+  <div
     v-if="settingsStore.loading && !settingsStore.userSettings && settingsStore.catalog.length === 0"
-    align="stretch"
-    class="mb-4"
+    class="mb-4 space-y-4"
   >
-    <v-col cols="12">
-      <v-skeleton-loader type="card, article" class="rounded-lg" />
-    </v-col>
-    <v-col cols="12">
-      <v-skeleton-loader type="table-heading, table-row@5" class="rounded-lg" />
-    </v-col>
-  </v-row>
+    <Skeleton class="h-64 w-full rounded-xl" />
+    <Skeleton class="h-64 w-full rounded-xl" />
+  </div>
 
   <template v-else>
-    <v-card class="pa-4 mb-4 d-flex flex-column justify-space-between">
+    <Card class="mb-4 flex flex-col justify-between p-4">
       <div>
         <div class="mb-4">
-          <div class="text-h6 font-weight-bold">Active Default Models</div>
-          <div class="text-caption text-medium-emphasis">
+          <div class="text-lg font-semibold">Active Default Models</div>
+          <div class="text-xs text-muted-foreground">
             Used across all channels unless overridden per step
           </div>
         </div>
-        <v-row dense>
-          <v-col cols="12" sm="6">
-            <v-text-field v-model="textModelId" label="Text Model ID" class="mb-2" />
-          </v-col>
-          <v-col cols="12" sm="6">
-            <v-text-field v-model="imageModelId" label="Image Model ID" class="mb-2" />
-          </v-col>
-          <v-col cols="12" sm="6">
-            <v-text-field v-model="speechModelId" label="Speech Model ID" class="mb-2" />
-          </v-col>
-          <v-col cols="12" sm="6">
-            <v-text-field v-model="speechVoice" label="Speech Voice" class="mb-2" />
-          </v-col>
-          <v-col cols="12">
-            <v-text-field v-model="videoModelId" label="Video Clip Model ID" />
-          </v-col>
-        </v-row>
-      </div>
-
-      <div class="d-flex justify-end pt-4 mt-4 border-t">
-        <v-btn color="primary" :loading="busy" @click="handleSaveModels">Save Defaults</v-btn>
-      </div>
-    </v-card>
-
-    <v-card class="pa-4">
-      <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-4">
-        <div>
-          <div class="text-h6 font-weight-bold">Model Catalog</div>
-          <div class="text-caption text-medium-emphasis">Available models tagged by capability</div>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <FormField label="Text Model ID" html-for="default-text-model">
+            <Input id="default-text-model" v-model="textModelId" />
+          </FormField>
+          <FormField label="Image Model ID" html-for="default-image-model">
+            <Input id="default-image-model" v-model="imageModelId" />
+          </FormField>
+          <FormField label="Speech Model ID" html-for="default-speech-model">
+            <Input id="default-speech-model" v-model="speechModelId" />
+          </FormField>
+          <FormField label="Speech Voice" html-for="default-speech-voice">
+            <Input id="default-speech-voice" v-model="speechVoice" />
+          </FormField>
+          <FormField label="Video Clip Model ID" html-for="default-video-model" class="sm:col-span-2">
+            <Input id="default-video-model" v-model="videoModelId" />
+          </FormField>
         </div>
-        <v-chip-group v-model="capabilityFilter" mandatory color="primary">
-          <v-chip value="all" variant="tonal">All</v-chip>
-          <v-chip v-for="cap in MODEL_CAPABILITIES" :key="cap" :value="cap" variant="tonal" class="text-capitalize">
+      </div>
+
+      <div class="mt-4 flex justify-end border-t pt-4">
+        <Button type="button" :disabled="busy" @click="handleSaveModels">
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
+          Save Defaults
+        </Button>
+      </div>
+    </Card>
+
+    <Card class="p-4">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="text-lg font-semibold">Model Catalog</div>
+          <div class="text-xs text-muted-foreground">Available models tagged by capability</div>
+        </div>
+        <div class="flex flex-wrap gap-1.5" role="group" aria-label="Filter by capability">
+          <Button
+            type="button"
+            size="sm"
+            :variant="capabilityFilter === 'all' ? 'default' : 'outline'"
+            @click="capabilityFilter = 'all'"
+          >
+            All
+          </Button>
+          <Button
+            v-for="cap in MODEL_CAPABILITIES"
+            :key="cap"
+            type="button"
+            size="sm"
+            class="capitalize"
+            :variant="capabilityFilter === cap ? 'default' : 'outline'"
+            @click="capabilityFilter = cap"
+          >
             {{ cap }}
-          </v-chip>
-        </v-chip-group>
+          </Button>
+        </div>
       </div>
 
-      <v-data-table :headers="catalogHeaders" :items="filteredCatalog" density="comfortable" class="mb-6">
-        <template #item.capability="{ item }">
-          <v-chip size="small" variant="tonal" color="primary" class="text-capitalize">
-            {{ item.capability }}
-          </v-chip>
-        </template>
-        <template #item.enabled="{ item }">
-          <v-chip :color="item.enabled ? 'success' : 'default'" size="small" variant="tonal">
-            {{ item.enabled ? 'Enabled' : 'Disabled' }}
-          </v-chip>
-        </template>
-      </v-data-table>
+      <div class="mb-6 rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Model ID</TableHead>
+              <TableHead>Name</TableHead>
+              <TableHead>Capability</TableHead>
+              <TableHead>Status</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow v-if="filteredCatalog.length === 0">
+              <TableCell colspan="4" class="py-6 text-center text-muted-foreground">
+                No models in catalog
+              </TableCell>
+            </TableRow>
+            <TableRow v-for="item in filteredCatalog" :key="item.modelId">
+              <TableCell class="font-mono text-xs">{{ item.modelId }}</TableCell>
+              <TableCell>{{ item.name ?? '—' }}</TableCell>
+              <TableCell>
+                <Badge variant="default" class="capitalize">{{ item.capability }}</Badge>
+              </TableCell>
+              <TableCell>
+                <Badge :variant="item.enabled ? 'success' : 'muted'">
+                  {{ item.enabled ? 'Enabled' : 'Disabled' }}
+                </Badge>
+              </TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>
 
-      <v-divider class="mb-4" />
-      <div class="text-subtitle-2 font-weight-bold mb-3">Add or Update Catalog Entry</div>
-      <v-row dense>
-        <v-col cols="12" sm="4">
-          <v-text-field v-model="catalogModelId" label="Model ID" placeholder="openai/gpt-4.1" />
-        </v-col>
-        <v-col cols="12" sm="3">
-          <v-text-field v-model="catalogName" label="Display Name (optional)" />
-        </v-col>
-        <v-col cols="12" sm="3">
-          <v-select v-model="catalogCapability" :items="[...MODEL_CAPABILITIES]" label="Capability" />
-        </v-col>
-        <v-col cols="12" sm="2" class="d-flex align-center">
-          <v-switch v-model="catalogEnabled" label="Enabled" color="primary" hide-details />
-        </v-col>
-      </v-row>
-      <div class="d-flex justify-end mt-3">
-        <v-btn color="primary" :loading="busy" :disabled="!catalogModelId.trim()" @click="handleAddCatalog">
+      <Separator class="mb-4" />
+      <div class="mb-3 text-sm font-semibold">Add or Update Catalog Entry</div>
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-12">
+        <FormField label="Model ID" html-for="catalog-model-id" class="sm:col-span-4">
+          <Input id="catalog-model-id" v-model="catalogModelId" placeholder="openai/gpt-4.1" />
+        </FormField>
+        <FormField label="Display Name (optional)" html-for="catalog-name" class="sm:col-span-3">
+          <Input id="catalog-name" v-model="catalogName" />
+        </FormField>
+        <FormField label="Capability" html-for="catalog-capability" class="sm:col-span-3">
+          <Select :model-value="catalogCapability" @update:model-value="setCatalogCapability">
+            <SelectTrigger id="catalog-capability" class="capitalize">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem
+                v-for="cap in MODEL_CAPABILITIES"
+                :key="cap"
+                :value="cap"
+                class="capitalize"
+              >
+                {{ cap }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </FormField>
+        <div class="flex items-end pb-1.5 sm:col-span-2">
+          <div class="flex items-center gap-2">
+            <Switch id="catalog-enabled" v-model="catalogEnabled" />
+            <Label for="catalog-enabled">Enabled</Label>
+          </div>
+        </div>
+      </div>
+      <div class="mt-3 flex justify-end">
+        <Button
+          type="button"
+          :disabled="busy || !catalogModelId.trim()"
+          @click="handleAddCatalog"
+        >
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
           Save Catalog Entry
-        </v-btn>
+        </Button>
       </div>
-    </v-card>
+    </Card>
   </template>
 </template>

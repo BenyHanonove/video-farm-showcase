@@ -2,13 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
-import { createVuetify } from 'vuetify'
 import { h } from 'vue'
 import ScriptStage from '@production/components/ScriptStage.vue'
 import { productionProvider } from '@production/providers/production.provider'
 import { chatProvider } from '@shared/providers/chat.provider'
 
-// jsdom has no ResizeObserver or visualViewport; Vuetify's fields and overlays need them
+// jsdom has no ResizeObserver or visualViewport; Reka UI overlays need them
 vi.stubGlobal(
   'ResizeObserver',
   class {
@@ -34,7 +33,7 @@ const render = async () => {
   await router.isReady()
   const wrapper = mount({ render: () => h(RouterView) }, {
     attachTo: document.body,
-    global: { plugins: [createVuetify(), router], stubs: { PageHeader: true, StatusChip: true, EmptyState: true } },
+    global: { plugins: [router], stubs: { PageHeader: true, StatusChip: true, EmptyState: true } },
   })
   await flushPromises()
   return wrapper

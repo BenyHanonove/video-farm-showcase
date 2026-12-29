@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
-import { createVuetify } from 'vuetify'
 import { h } from 'vue'
 import VideoView from '@production/views/VideoView.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
@@ -128,9 +127,8 @@ const mountAt = async (path: string) => {
   const wrapper = mount({ render: () => h(RouterView) }, {
     attachTo: document.body,
     global: {
-      plugins: [createVuetify(), router],
+      plugins: [router],
       stubs: {
-        VDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
         StatusChip: true,
       },
     },
@@ -224,20 +222,25 @@ describe('VideoView', () => {
     }
   })
 
-  it('names a building video after its idea and hides the id outside Details', async () => {
+  it('names a building video after its idea and keeps the id inside Details', async () => {
     const building = makeVideo({ status: 'preparing', package: undefined })
     vi.spyOn(productionProvider, 'getVideo').mockResolvedValue(ok(building))
 
     const { wrapper } = await mountAt('/dashboard/channels/c1/videos/vid-internal-999')
     expect(wrapper.text()).toContain('The Lost Fleet of 1715')
-    expect(wrapper.text()).not.toContain('vid-internal-999')
+    // Expanded by default with summarized metrics; ID is inside Details, never in the page title
+    expect(wrapper.text()).toContain('$0.25 · 3:05 · 12 scenes · Attempt 1')
+    expect(wrapper.text()).toContain('vid-internal-999')
+    expect(wrapper.find('h1').text()).not.toContain('vid-internal-999')
 
-    const detailsBtn = button('Details')
+    const detailsBtn = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Details'),
+    )
     expect(detailsBtn).toBeDefined()
+    expect(detailsBtn!.getAttribute('aria-expanded')).toBe('true')
     detailsBtn!.click()
     await flushPromises()
-    expect(wrapper.text()).toContain('vid-internal-999')
-    expect(wrapper.text()).not.toContain('2 / 2 done')
+    expect(detailsBtn!.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('keeps unsaved script edits when the status changes', async () => {
@@ -302,7 +305,7 @@ describe('VideoView', () => {
     await flushPromises()
     expect(router.currentRoute.value.params).toEqual({ id: 'c1', videoId: 'v42' })
     expect(wrapper.find('.stage-header').exists()).toBe(true)
-    expect(wrapper.find('.video-view > .v-progress-linear').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="video-loading-progress"]').exists()).toBe(false)
   })
 
   it('says not found for an unknown id', async () => {

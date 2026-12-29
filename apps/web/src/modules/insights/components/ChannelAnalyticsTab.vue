@@ -1,5 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { Progress } from '@ui/progress'
+import { Separator } from '@ui/separator'
+import { Skeleton } from '@ui/skeleton'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@ui/table'
 import { WorkStore } from '@channels/composables/work.store'
 import type { IChannel } from '@channels/types/IChannel.types'
 import { videoTitle } from '@channels/utils/workflow.util'
@@ -13,23 +20,8 @@ const props = defineProps<{
 const insightsStore = InsightsStore()
 const workStore = WorkStore()
 
-const days = ref(28)
-
-const channelMetricsHeaders = [
-  { title: 'Date', key: 'date' },
-  { title: 'Views', key: 'views' },
-  { title: 'Watch Min', key: 'estimatedMinutesWatched' },
-  { title: 'Subs +/-', key: 'subs' },
-  { title: 'CTR', key: 'impressionsCtr' },
-  { title: 'Revenue', key: 'estimatedRevenueUsd' },
-]
-
-const leaderboardHeaders = [
-  { title: 'Video', key: 'videoTitle' },
-  { title: 'Views', key: 'views' },
-  { title: 'Avg View %', key: 'avgViewPercentage' },
-  { title: 'CTR', key: 'impressionsCtr' },
-]
+const WINDOW_OPTIONS = [7, 28, 90, 365] as const
+const days = ref<number>(28)
 
 const pitchById = computed(() => new Map(workStore.channelPitches.map((p) => [p.id, p])))
 
@@ -40,10 +32,6 @@ const resolveVideoTitle = (videoId: string): string => {
   if (!match) return 'Untitled video'
   return videoTitle(match, pitchById.value.get(match.pitchId))
 }
-
-const channelMetricsRows = computed(() =>
-  insightsStore.channelMetrics.filter((m) => m.channelId === props.channel.id),
-)
 
 const leaderboardRows = computed(() =>
   (insightsStore.summary?.leaderboard ?? [])
@@ -58,12 +46,18 @@ const loadSummary = async () => {
   await insightsStore.fetchSummary(days.value)
 }
 
+const selectDays = (nextDays: number) => {
+  days.value = nextDays
+  void loadSummary()
+}
+
 const loadChannelMetrics = async () => {
   await insightsStore.fetchChannelMetrics(props.channel.id)
 }
 
 const ensureVideosLoaded = () => {
-  if (workStore.loadedChannelId !== props.channel.id && !workStore.loadingChannel) {
+  const hasChannelVideos = workStore.channelVideos.some((v) => v.channelId === props.channel.id)
+  if (!hasChannelVideos && !workStore.loading) {
     void workStore.loadChannel(props.channel.id)
   }
 }
@@ -79,75 +73,110 @@ onMounted(loadAll)
 </script>
 
 <template>
-  <div class="d-flex flex-column ga-6">
-    <div class="d-flex flex-wrap align-center justify-space-between ga-3">
-      <div class="text-body-2 text-medium-emphasis">Performance metrics for {{ channel.name }}</div>
-      <v-chip-group v-model="days" mandatory color="primary" @update:model-value="loadSummary">
-        <v-chip :value="7" variant="tonal">7d</v-chip>
-        <v-chip :value="28" variant="tonal">28d</v-chip>
-        <v-chip :value="90" variant="tonal">90d</v-chip>
-        <v-chip :value="365" variant="tonal">365d</v-chip>
-      </v-chip-group>
+  <div class="flex flex-col gap-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="text-sm text-muted-foreground">Performance metrics for {{ channel.name }}</div>
+      <div class="flex flex-wrap gap-1.5" role="group" aria-label="Time window">
+        <Button
+          v-for="windowDays in WINDOW_OPTIONS"
+          :key="windowDays"
+          type="button"
+          size="sm"
+          :variant="days === windowDays ? 'default' : 'outline'"
+          @click="selectDays(windowDays)"
+        >
+          {{ windowDays }}d
+        </Button>
+      </div>
     </div>
 
-    <v-progress-linear
-      v-if="insightsStore.loading || insightsStore.loadingChannelMetrics"
-      indeterminate
-      color="primary"
-    />
+    <Progress v-if="insightsStore.loading || insightsStore.loadingChannelMetrics" />
 
-    <v-alert v-if="insightsStore.error" type="error" variant="tonal">
-      {{ insightsStore.error }}
-    </v-alert>
+    <Alert v-if="insightsStore.error" variant="destructive">
+      <AlertDescription>{{ insightsStore.error }}</AlertDescription>
+    </Alert>
 
     <!-- Daily Channel Metrics -->
-    <v-card class="pa-4">
+    <Card class="p-4">
       <div class="mb-4">
-        <div class="text-h6 font-weight-bold">Daily Channel Metrics</div>
-        <div class="text-caption text-medium-emphasis">Daily views, watch time, subscribers, CTR, and revenue</div>
+        <div class="text-lg font-semibold">Daily Channel Metrics</div>
+        <div class="text-xs text-muted-foreground">
+          Daily views, watch time, subscribers, CTR, and revenue
+        </div>
       </div>
 
-      <v-skeleton-loader
-        v-if="insightsStore.loadingChannelMetrics && channelMetricsRows.length === 0"
-        type="table-heading, table-row@4"
+      <Skeleton
+        v-if="insightsStore.loadingChannelMetrics && insightsStore.channelMetrics.length === 0"
+        class="h-44 w-full rounded-lg"
       />
 
-      <v-data-table
-        v-else
-        :headers="channelMetricsHeaders"
-        :items="channelMetricsRows"
-        :loading="insightsStore.loadingChannelMetrics"
-        density="comfortable"
-      >
-        <template #item.views="{ item }">{{ formatNumber(item.views) }}</template>
-        <template #item.subs="{ item }">+{{ item.subscribersGained }} / -{{ item.subscribersLost }}</template>
-        <template #item.impressionsCtr="{ item }">{{ formatPercent(item.impressionsCtr) }}</template>
-        <template #item.estimatedRevenueUsd="{ item }">{{ formatUsd(item.estimatedRevenueUsd) }}</template>
-      </v-data-table>
-    </v-card>
+      <div v-else class="rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Date</TableHead>
+              <TableHead>Views</TableHead>
+              <TableHead>Watch Min</TableHead>
+              <TableHead>Subs +/-</TableHead>
+              <TableHead>CTR</TableHead>
+              <TableHead>Revenue</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow v-if="insightsStore.channelMetrics.length === 0">
+              <TableCell colspan="6" class="py-6 text-center text-muted-foreground">
+                No daily metrics available
+              </TableCell>
+            </TableRow>
+            <TableRow v-for="item in insightsStore.channelMetrics" :key="item.date">
+              <TableCell>{{ item.date }}</TableCell>
+              <TableCell>{{ formatNumber(item.views) }}</TableCell>
+              <TableCell>{{ item.estimatedMinutesWatched }}</TableCell>
+              <TableCell>+{{ item.subscribersGained }} / -{{ item.subscribersLost }}</TableCell>
+              <TableCell>{{ formatPercent(item.impressionsCtr) }}</TableCell>
+              <TableCell>{{ formatUsd(item.estimatedRevenueUsd) }}</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>
+    </Card>
 
     <!-- Video Leaderboard -->
-    <v-card class="pa-4">
+    <Card class="p-4">
       <div class="mb-3">
-        <div class="text-h6 font-weight-bold">Video Leaderboard</div>
-        <div class="text-caption text-medium-emphasis">Top performing videos in the selected window</div>
+        <div class="text-lg font-semibold">Video Leaderboard</div>
+        <div class="text-xs text-muted-foreground">Top performing videos in the selected window</div>
       </div>
-      <v-divider class="mb-2" />
-      <v-skeleton-loader
+      <Separator class="mb-4" />
+      <Skeleton
         v-if="insightsStore.loading && !insightsStore.summary"
-        type="table-heading, table-row@5"
+        class="h-48 w-full rounded-lg"
       />
-      <v-data-table
-        v-else
-        :headers="leaderboardHeaders"
-        :items="leaderboardRows"
-        :loading="insightsStore.loading"
-        density="comfortable"
-      >
-        <template #item.views="{ item }">{{ formatNumber(item.views) }}</template>
-        <template #item.avgViewPercentage="{ item }">{{ formatPercent(item.avgViewPercentage) }}</template>
-        <template #item.impressionsCtr="{ item }">{{ formatPercent(item.impressionsCtr) }}</template>
-      </v-data-table>
-    </v-card>
+      <div v-else class="rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Video</TableHead>
+              <TableHead>Views</TableHead>
+              <TableHead>Avg View %</TableHead>
+              <TableHead>CTR</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <TableRow v-if="leaderboardRows.length === 0">
+              <TableCell colspan="4" class="py-6 text-center text-muted-foreground">
+                No videos in this window
+              </TableCell>
+            </TableRow>
+            <TableRow v-for="item in leaderboardRows" :key="item.videoId">
+              <TableCell>{{ item.videoTitle }}</TableCell>
+              <TableCell>{{ formatNumber(item.views) }}</TableCell>
+              <TableCell>{{ formatPercent(item.avgViewPercentage) }}</TableCell>
+              <TableCell>{{ formatPercent(item.impressionsCtr) }}</TableCell>
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>
+    </Card>
   </div>
 </template>

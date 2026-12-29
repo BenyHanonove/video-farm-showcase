@@ -1,5 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import type { AcceptableValue } from 'reka-ui'
+import { Loader2 } from 'lucide-vue-next'
+import { Button } from '@ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ui/dialog'
+import { FormField } from '@ui/form-field'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui/select'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import PitchFields from '@pitches/components/PitchFields.vue'
 import { PitchesStore } from '@pitches/composables/pitches.store'
@@ -28,6 +34,10 @@ watch(model, (open) => {
   if (open && props.defaultChannelId) channelId.value = props.defaultChannelId
 })
 
+const setChannelId = (value: AcceptableValue) => {
+  if (typeof value === 'string') channelId.value = value
+}
+
 const handleSubmit = async () => {
   if (!channelId.value || problem.value) return
   submitting.value = true
@@ -45,33 +55,47 @@ const handleSubmit = async () => {
 </script>
 
 <template>
-  <v-dialog v-model="model" max-width="720" scrollable>
-    <v-card class="pa-2">
-      <v-card-title class="text-h6 font-weight-bold">New Pitch</v-card-title>
-      <v-card-text>
-        <v-select
-          v-model="channelId"
-          :items="channelsStore.channels"
-          item-title="name"
-          item-value="id"
-          label="Channel"
-          class="mb-2"
-        />
+  <Dialog v-model:open="model">
+    <DialogContent
+      :aria-describedby="undefined"
+      class="flex max-h-[90vh] flex-col sm:max-w-[720px]"
+    >
+      <DialogHeader>
+        <DialogTitle>New Pitch</DialogTitle>
+      </DialogHeader>
+      <div class="grid gap-4 overflow-y-auto pr-1">
+        <FormField label="Channel" html-for="create-pitch-channel">
+          <Select :model-value="channelId || undefined" @update:model-value="setChannelId">
+            <SelectTrigger id="create-pitch-channel">
+              <SelectValue placeholder="Select a channel" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem
+                v-for="ch in channelsStore.channels"
+                :key="ch.id"
+                :value="ch.id"
+              >
+                {{ ch.name }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </FormField>
         <PitchFields v-model="form" />
-      </v-card-text>
-      <v-card-actions class="px-4 pb-4">
-        <span v-if="form.title && problem" class="text-caption text-error">{{ problem }}</span>
-        <v-spacer />
-        <v-btn variant="text" @click="model = false">Cancel</v-btn>
-        <v-btn
-          color="primary"
-          :loading="submitting"
-          :disabled="!channelId || Boolean(problem)"
+      </div>
+      <DialogFooter class="items-center">
+        <span v-if="form.title && problem" class="mr-auto text-xs text-destructive">
+          {{ problem }}
+        </span>
+        <Button type="button" variant="ghost" @click="model = false">Cancel</Button>
+        <Button
+          type="button"
+          :disabled="submitting || !channelId || Boolean(problem)"
           @click="handleSubmit"
         >
+          <Loader2 v-if="submitting" class="size-4 animate-spin" />
           Create
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

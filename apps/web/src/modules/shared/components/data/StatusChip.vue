@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Badge, type BadgeVariants } from '@ui/badge'
 
 const props = defineProps<{
   status: string
 }>()
 
-const STATUS_COLORS: Record<string, string> = {
+type StatusVariant = NonNullable<BadgeVariants['variant']>
+
+const STATUS_COLORS: Record<string, StatusVariant> = {
   active: 'success',
   approved: 'success',
   published: 'success',
@@ -17,7 +20,7 @@ const STATUS_COLORS: Record<string, string> = {
   awaiting_approval: 'warning',
   changes_requested: 'warning',
   paused: 'warning',
-  archived: 'grey',
+  archived: 'muted',
   generating: 'secondary',
   revising: 'secondary',
   queued: 'secondary',
@@ -27,17 +30,17 @@ const STATUS_COLORS: Record<string, string> = {
   running: 'secondary',
   draft: 'default',
   none: 'default',
-  rejected: 'error',
-  failed: 'error',
-  revoked: 'error',
+  rejected: 'destructive',
+  failed: 'destructive',
+  revoked: 'destructive',
 }
 
-const chipColor = computed(() => STATUS_COLORS[props.status] ?? 'default')
+const badgeVariant = computed<StatusVariant>(() => STATUS_COLORS[props.status] ?? 'default')
 const label = computed(() => props.status.replace(/_/g, ' '))
 </script>
 
 <template>
-  <v-chip :color="chipColor" size="small" variant="tonal" class="text-capitalize font-weight-medium">
+  <Badge :variant="badgeVariant" class="capitalize">
     {{ label }}
-  </v-chip>
+  </Badge>
 </template>

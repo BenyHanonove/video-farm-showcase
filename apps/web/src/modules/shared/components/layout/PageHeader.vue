@@ -6,12 +6,12 @@ defineProps<{
 </script>
 
 <template>
-  <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-6">
+  <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h1 class="text-h5 font-weight-bold">{{ title }}</h1>
-      <p v-if="subtitle" class="text-body-2 text-medium-emphasis mt-1 mb-0">{{ subtitle }}</p>
+      <h1 class="text-2xl font-bold tracking-tight">{{ title }}</h1>
+      <p v-if="subtitle" class="mt-1 text-sm text-muted-foreground">{{ subtitle }}</p>
     </div>
-    <div class="d-flex align-center ga-2">
+    <div class="flex items-center gap-2">
       <slot name="actions" />
     </div>
   </div>

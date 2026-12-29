@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import LoginView from '@auth/views/LoginView.vue'
 import { AuthStore } from '@auth/composables/auth.store'
 import GoogleDriveCard from '@settings/components/GoogleDriveCard.vue'
@@ -52,9 +51,9 @@ const makeRouter = (isAuthenticated: () => boolean) => {
 }
 
 const render = async () => {
-  const wrapper = mount(GoogleDriveCard, { global: { plugins: [createVuetify()] } })
+  const wrapper = mount(GoogleDriveCard)
   await flushPromises()
-  const button = (text: string) => wrapper.findAll('button').find((b) => b.text() === text)
+  const button = (text: string) => wrapper.findAll('button').find((b) => b.text().trim() === text)
   return { wrapper, button }
 }
 
@@ -103,7 +102,7 @@ describe('return from Google', () => {
     await router.push('/login')
     vi.spyOn(AuthStore(), 'login').mockResolvedValue(true)
     const wrapper = mount(LoginView, {
-      global: { plugins: [router, createVuetify()], stubs: { VMain: { template: '<div><slot /></div>' } } },
+      global: { plugins: [router] },
     })
     const [email, password] = wrapper.findAll('input')
     await email!.setValue('owner@example.com')
@@ -250,7 +249,9 @@ describe('setup guide', () => {
     const text = typeof content === 'string' ? content : JSON.stringify(content)
     // jsdom's File has no text(), which every browser the dashboard runs in does
     const file = Object.assign(new File([text], 'client.json'), { text: async () => text })
-    wrapper.findComponent({ name: 'VFileInput' }).vm.$emit('update:modelValue', file)
+    const input = wrapper.find('input[type="file"]')
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+    await input.trigger('change')
     await vi.waitFor(() => expect(wrapper.text()).toMatch(/Key file loaded|not a|Desktop/))
   }
   const value = (wrapper: Awaited<ReturnType<typeof render>>['wrapper'], name: string) =>

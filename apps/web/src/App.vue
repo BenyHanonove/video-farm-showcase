@@ -7,13 +7,13 @@ const route = useRoute()
 </script>
 
 <template>
-  <v-app>
+  <div class="min-h-screen bg-background text-foreground">
     <RouterView v-if="route.meta.isPublic" />
     <AppLayout v-else>
       <RouterView />
     </AppLayout>
     <AppSnackbar />
-  </v-app>
+  </div>
 </template>
 
 <style>

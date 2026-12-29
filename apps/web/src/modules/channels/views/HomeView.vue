@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { type RouteLocationRaw, useRouter } from 'vue-router'
+import { Plus } from 'lucide-vue-next'
+import { Alert } from '@ui/alert'
+import { Badge } from '@ui/badge'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { Progress } from '@ui/progress'
 import CreateChannelDialog from '@channels/components/CreateChannelDialog.vue'
 import WorkRow from '@channels/components/WorkRow.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
@@ -30,9 +36,7 @@ const appInit = useAppInitialization()
 const createChannelDialog = ref(false)
 
 const channelsLoaded = computed(() => !appInit.initializing.value && !channelsStore.loading)
-const hasNoChannels = computed(
-  () => channelsLoaded.value && !channelsStore.error && channelsStore.channels.length === 0,
-)
+const hasNoChannels = computed(() => channelsLoaded.value && channelsStore.channels.length === 0)
 
 const setupSteps = computed<SetupStep[]>(() => {
   const steps: SetupStep[] = []
@@ -82,7 +86,6 @@ const poller = usePolling(async () => {
 }, 4000)
 
 const load = async () => {
-  if (hasNoChannels.value) return
   await workStore.loadHome()
   if (workStore.inProgress.length > 0) {
     poller.start()
@@ -91,24 +94,6 @@ const load = async () => {
   }
 }
 
-const homeLoadedForReadyState = ref(false)
-
-watch(
-  [channelsLoaded, hasNoChannels, () => channelsStore.error],
-  ([ready, empty, chError]) => {
-    if (!ready || chError || empty) {
-      poller.stop()
-      homeLoadedForReadyState.value = false
-      return
-    }
-    if (!homeLoadedForReadyState.value) {
-      homeLoadedForReadyState.value = true
-      void load()
-    }
-  },
-  { immediate: true },
-)
-
 watch(
   () => workStore.inProgress.length,
   (count) => {
@@ -116,6 +101,10 @@ watch(
     else poller.stop()
   },
 )
+
+onMounted(() => {
+  void load()
+})
 </script>
 
 <template>
@@ -123,65 +112,59 @@ watch(
     <EmptyState
       title="Create your first channel"
       subtitle="Set up a channel, approve its bible, and start reviewing video ideas."
-      icon="mdi-television-classic"
+      icon="tv"
     >
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="createChannelDialog = true">
+      <Button type="button" @click="createChannelDialog = true">
+        <Plus class="size-4" />
         Create your first channel
-      </v-btn>
+      </Button>
     </EmptyState>
   </template>
 
   <template v-else>
     <PageHeader title="Home" subtitle="What needs your attention right now" />
 
-    <v-alert v-if="channelsStore.error" type="error" variant="tonal" class="mb-4">
-      <div class="d-flex flex-wrap align-center justify-space-between ga-3">
-        <span>{{ channelsStore.error }}</span>
-        <v-btn size="small" variant="outlined" color="error" @click="channelsStore.fetchChannels()">
-          Retry
-        </v-btn>
-      </div>
-    </v-alert>
-
-    <v-progress-linear v-if="workStore.loading" indeterminate color="primary" class="mb-4" />
+    <Progress v-if="workStore.loading" class="mb-4" />
 
     <section class="mb-8">
-      <h2 class="text-h6 font-weight-bold mb-3">Waiting for you ({{ waitingCount }})</h2>
+      <h2 class="mb-3 text-lg font-bold">Waiting for you ({{ waitingCount }})</h2>
 
-      <v-alert v-if="workStore.error" type="error" variant="tonal" class="mb-3">
-        <div class="d-flex flex-wrap align-center justify-space-between ga-3">
+      <Alert v-if="workStore.error" variant="destructive" class="mb-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <span>{{ workStore.error }}</span>
-          <v-btn size="small" variant="outlined" color="error" @click="load">Retry</v-btn>
+          <Button type="button" size="sm" variant="outline" @click="load">Retry</Button>
         </div>
-      </v-alert>
+      </Alert>
 
-      <div v-if="setupSteps.length > 0 || workStore.waiting.length > 0" class="d-flex flex-column ga-2">
-        <v-card
+      <div v-if="setupSteps.length > 0 || workStore.waiting.length > 0" class="flex flex-col gap-2">
+        <Card
           v-for="step in setupSteps"
           :key="step.key"
-          variant="outlined"
-          class="setup-row pa-3 d-flex align-center justify-space-between ga-3"
+          class="flex cursor-pointer items-center justify-between gap-3 p-3 shadow-none transition-colors hover:border-primary"
           @click="openStep(step.to)"
         >
-          <div class="min-w-0 flex-grow-1">
-            <div class="d-flex flex-wrap align-center ga-2">
-              <span class="text-body-1 font-weight-medium text-high-emphasis">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-base font-medium text-foreground">
                 {{ step.title }}
               </span>
-              <span v-if="step.subtitle" class="text-caption text-medium-emphasis">
+              <span v-if="step.subtitle" class="text-xs text-muted-foreground">
                 {{ step.subtitle }}
               </span>
             </div>
           </div>
-          <div class="d-flex align-center ga-2 flex-shrink-0">
-            <v-chip color="warning" size="small" variant="tonal" class="font-weight-medium">
-              Setup
-            </v-chip>
-            <v-btn color="primary" variant="tonal" size="small" @click.stop="openStep(step.to)">
+          <div class="flex shrink-0 items-center gap-2">
+            <Badge variant="warning">Setup</Badge>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              @click.stop="openStep(step.to)"
+            >
               Open
-            </v-btn>
+            </Button>
           </div>
-        </v-card>
+        </Card>
 
         <WorkRow
           v-for="item in workStore.waiting"
@@ -191,15 +174,15 @@ watch(
         />
       </div>
 
-      <v-card v-else-if="showEmptyWaiting" variant="outlined" class="pa-4 text-body-2 text-medium-emphasis">
+      <Card v-else-if="showEmptyWaiting" class="p-4 text-sm text-muted-foreground shadow-none">
         Nothing is waiting for you.
-      </v-card>
+      </Card>
     </section>
 
     <section class="mb-6">
-      <h2 class="text-h6 font-weight-bold mb-3">In progress ({{ workStore.inProgress.length }})</h2>
+      <h2 class="mb-3 text-lg font-bold">In progress ({{ workStore.inProgress.length }})</h2>
 
-      <div v-if="workStore.inProgress.length > 0" class="d-flex flex-column ga-2">
+      <div v-if="workStore.inProgress.length > 0" class="flex flex-col gap-2">
         <WorkRow
           v-for="item in workStore.inProgress"
           :key="item.key"
@@ -207,34 +190,18 @@ watch(
           :channel-name="channelName(item.channelId)"
         />
       </div>
-      <div v-else-if="!workStore.error && !workStore.loading" class="text-body-2 text-medium-emphasis">
+      <div v-else class="text-sm text-muted-foreground">
         Nothing in progress right now.
       </div>
     </section>
 
-    <div class="text-body-2 text-medium-emphasis">
-      <router-link :to="{ name: 'settings', query: { tab: 'usage' } }" class="spend-link">
+    <div class="text-sm text-muted-foreground">
+      <RouterLink :to="{ name: 'settings', query: { tab: 'usage' } }" class="text-inherit underline">
         Spend: {{ formatUsd(productionStore.costs?.totalUsd) }}
-      </router-link>
+      </RouterLink>
       <span> · Views (28 days): {{ formatNumber(insightsStore.totalViews) }}</span>
     </div>
   </template>
 
   <CreateChannelDialog v-model="createChannelDialog" @created="openChannel" />
 </template>
-
-<style scoped>
-.setup-row {
-  cursor: pointer;
-  transition: border-color 0.15s ease;
-}
-
-.setup-row:hover {
-  border-color: rgb(var(--v-theme-primary));
-}
-
-.spend-link {
-  color: inherit;
-  text-decoration: underline;
-}
-</style>

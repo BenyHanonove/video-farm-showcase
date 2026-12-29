@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import PitchEditorDialog from '@pitches/components/PitchEditorDialog.vue'
 import PitchCreateDialog from '@pitches/components/PitchCreateDialog.vue'
 import { pitchProvider } from '@pitches/providers/pitch.provider'
@@ -25,8 +24,9 @@ const pitch: IPitch = {
 const ok = <T>(data: T) => ({ success: true, message: 'OK', statusCode: 200, data })
 
 const options = () => ({
-  plugins: [createVuetify()],
-  stubs: { VDialog: { template: '<div><slot /></div>' }, StatusChip: true },
+  stubs: {
+    StatusChip: true,
+  },
 })
 
 vi.stubGlobal(
@@ -37,25 +37,30 @@ vi.stubGlobal(
     disconnect() {}
   },
 )
+vi.stubGlobal('visualViewport', new EventTarget())
 enableAutoUnmount(afterEach)
 
-const button = (w: VueWrapper, text: string) => w.findAll('button').find((b) => b.text() === text)!
-const field = (w: VueWrapper, label: string) =>
-  w
-    .findAll('.v-input')
-    .find((i) => i.find('label').text() === label)!
-    .find<HTMLInputElement>('input, textarea:not(.v-textarea__sizer)')
+const body = () => new DOMWrapper(document.body)
+const button = (text: string) =>
+  body().findAll('button').find((b) => b.text().trim() === text)!
+const field = (label: string) => {
+  const labelEl = body().findAll('label').find((l) => l.text().trim() === label)!
+  const id = labelEl.attributes('for')!
+  return body().find<HTMLInputElement>(`#${id}`)
+}
 
 // The dialog always shows the store copy, as the view passes it
 const openEditor = async (start: IPitch) => {
   const store = PitchesStore()
   store.selectedPitch = start
   const wrapper = mount(PitchEditorDialog, {
+    attachTo: document.body,
     props: { modelValue: false, pitch: start },
     global: options(),
   })
   store.$subscribe(() => {}, { flush: 'sync' })
   await wrapper.setProps({ modelValue: true })
+  await flushPromises()
   return { wrapper, store }
 }
 
@@ -63,6 +68,7 @@ describe('PitchEditorDialog', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.restoreAllMocks()
+    document.body.innerHTML = ''
     vi.spyOn(chatProvider, 'getThread').mockResolvedValue(ok({ items: [], pending: false }))
   })
   afterEach(() => vi.useRealTimers())
@@ -70,13 +76,13 @@ describe('PitchEditorDialog', () => {
   it('keeps typed text when the pitch is refetched, and saves only what changed', async () => {
     const update = vi.spyOn(pitchProvider, 'update').mockResolvedValue(ok({ ...pitch, timestamp: 7 }))
     const { wrapper } = await openEditor(pitch)
-    await field(wrapper, 'Summary').setValue('Typed')
+    await field('Summary').setValue('Typed')
 
     await wrapper.setProps({ pitch: { ...pitch, title: 'Server title', timestamp: 6 } })
-    expect(field(wrapper, 'Summary').element.value).toBe('Typed')
-    expect(field(wrapper, 'Title').element.value).toBe('Server title')
+    expect(field('Summary').element.value).toBe('Typed')
+    expect(field('Title').element.value).toBe('Server title')
 
-    await button(wrapper, 'Save').trigger('click')
+    await button('Save').trigger('click')
     await flushPromises()
     expect(update).toHaveBeenCalledWith('p1', { summary: 'Typed', timestamp: 6 })
   })
@@ -88,12 +94,12 @@ describe('PitchEditorDialog', () => {
       .mockResolvedValueOnce({ success: false, message: 'Stale', statusCode: 409, data: null })
       .mockResolvedValueOnce(ok({ ...pitch, timestamp: 9 }))
     const { wrapper, store } = await openEditor(pitch)
-    await field(wrapper, 'Length (minutes)').setValue('12')
+    await field('Length (minutes)').setValue('12')
 
-    await button(wrapper, 'Save').trigger('click')
+    await button('Save').trigger('click')
     await flushPromises()
     await wrapper.setProps({ pitch: store.selectedPitch })
-    await button(wrapper, 'Save').trigger('click')
+    await button('Save').trigger('click')
     await flushPromises()
 
     expect(update.mock.calls.map((c) => c[1])).toEqual([
@@ -110,10 +116,10 @@ describe('PitchEditorDialog', () => {
     )
     const { wrapper, store } = await openEditor(pitch)
 
-    await button(wrapper, 'New thumbnail').trigger('click')
+    await button('New thumbnail').trigger('click')
     await vi.advanceTimersByTimeAsync(0)
     await wrapper.setProps({ pitch: store.selectedPitch })
-    expect(button(wrapper, 'Save').attributes('disabled')).toBeDefined()
+    expect(button('Save').attributes('disabled')).toBeDefined()
 
     await vi.advanceTimersByTimeAsync(5000)
     await wrapper.setProps({ pitch: store.selectedPitch })
@@ -128,20 +134,23 @@ describe('PitchCreateDialog', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.restoreAllMocks()
+    document.body.innerHTML = ''
   })
 
   it('sends only the filled fields', async () => {
     const create = vi.spyOn(pitchProvider, 'create').mockResolvedValue(ok(pitch))
     vi.spyOn(pitchProvider, 'list').mockResolvedValue(ok({ items: [pitch] }))
     const wrapper = mount(PitchCreateDialog, {
+      attachTo: document.body,
       props: { modelValue: false, defaultChannelId: 'c1' },
       global: options(),
     })
     await wrapper.setProps({ modelValue: true })
-    await field(wrapper, 'Title').setValue('A new idea')
-    await field(wrapper, 'Research notes').setValue('My notes')
+    await flushPromises()
+    await field('Title').setValue('A new idea')
+    await field('Research notes').setValue('My notes')
 
-    await button(wrapper, 'Create').trigger('click')
+    await button('Create').trigger('click')
     await flushPromises()
 
     expect(create).toHaveBeenCalledWith('c1', {

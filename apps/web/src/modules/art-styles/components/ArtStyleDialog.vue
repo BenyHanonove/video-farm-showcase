@@ -1,5 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Loader2 } from 'lucide-vue-next'
+import { Button } from '@ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ui/dialog'
+import { FormField } from '@ui/form-field'
+import { Input } from '@ui/input'
+import { Textarea } from '@ui/textarea'
 import { ArtStylesStore } from '@art-styles/composables/artStyles.store'
 import type { IArtStyle } from '@art-styles/types/IArtStyle.types'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -54,28 +60,38 @@ const handleSubmit = async () => {
 </script>
 
 <template>
-  <v-dialog v-model="model" max-width="640">
-    <v-card class="pa-2">
-      <v-card-title class="text-h6 font-weight-bold">
-        {{ artStyle ? 'Edit Art Style' : 'New Art Style' }}
-      </v-card-title>
-      <v-card-text>
-        <v-text-field v-model="name" label="Name" maxlength="80" class="mb-4" />
-        <v-textarea v-model="basePrompt" label="Base Prompt" maxlength="2000" rows="4" class="mb-4" />
-        <v-textarea v-model="negativePrompt" label="Negative Prompt (optional)" maxlength="1000" rows="2" />
-      </v-card-text>
-      <v-card-actions class="px-4 pb-4">
-        <v-spacer />
-        <v-btn variant="text" @click="model = false">Cancel</v-btn>
-        <v-btn
-          color="primary"
-          :loading="submitting"
-          :disabled="!name.trim() || !basePrompt.trim()"
+  <Dialog v-model:open="model">
+    <DialogContent :aria-describedby="undefined" class="sm:max-w-[640px]">
+      <DialogHeader>
+        <DialogTitle>{{ artStyle ? 'Edit Art Style' : 'New Art Style' }}</DialogTitle>
+      </DialogHeader>
+      <div class="grid gap-4">
+        <FormField label="Name" html-for="art-style-name" required>
+          <Input id="art-style-name" v-model="name" maxlength="80" />
+        </FormField>
+        <FormField label="Base Prompt" html-for="art-style-base-prompt" required>
+          <Textarea id="art-style-base-prompt" v-model="basePrompt" rows="4" maxlength="2000" />
+        </FormField>
+        <FormField label="Negative Prompt (optional)" html-for="art-style-negative-prompt">
+          <Textarea
+            id="art-style-negative-prompt"
+            v-model="negativePrompt"
+            rows="2"
+            maxlength="1000"
+          />
+        </FormField>
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="ghost" @click="model = false">Cancel</Button>
+        <Button
+          type="button"
+          :disabled="submitting || !name.trim() || !basePrompt.trim()"
           @click="handleSubmit"
         >
+          <Loader2 v-if="submitting" class="size-4 animate-spin" />
           Save
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

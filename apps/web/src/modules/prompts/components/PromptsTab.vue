@@ -1,5 +1,18 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Badge } from '@ui/badge'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@ui/dialog'
+import { Progress } from '@ui/progress'
 import PromptDialog from '@prompts/components/PromptDialog.vue'
 import { PromptsStore } from '@prompts/composables/prompts.store'
 import type { PromptKey } from '@prompts/types/IPrompt.types'
@@ -51,64 +64,67 @@ onMounted(promptsStore.fetchPrompts)
 </script>
 
 <template>
-  <v-progress-linear v-if="promptsStore.loading" indeterminate color="primary" class="mb-4" />
+  <Progress v-if="promptsStore.loading" class="mb-4" />
 
-  <v-alert v-if="promptsStore.error" type="error" variant="tonal" class="mb-4">
-    {{ promptsStore.error }}
-  </v-alert>
+  <Alert v-if="promptsStore.error" variant="destructive" class="mb-4">
+    <AlertDescription>{{ promptsStore.error }}</AlertDescription>
+  </Alert>
 
-  <v-row dense>
-    <v-col v-for="prompt in promptsStore.prompts" :key="prompt.key" cols="12" md="6">
-      <v-card class="pa-4 h-100 d-flex flex-column">
-        <div class="d-flex align-center justify-space-between ga-2 mb-2">
-          <div class="text-subtitle-1 font-weight-bold">{{ titles[prompt.key] }}</div>
-          <v-chip size="small" variant="tonal" :color="prompt.custom ? 'primary' : undefined">
-            {{ prompt.custom ? 'Custom' : 'Default' }}
-          </v-chip>
-        </div>
-        <div class="text-body-2 mb-2 preview">{{ prompt.template }}</div>
-        <v-spacer />
-        <div class="d-flex justify-end flex-wrap ga-2">
-          <v-btn
-            v-if="prompt.previous !== undefined"
-            variant="text"
-            size="small"
-            :disabled="promptsStore.saving || !promptsStore.canSave(prompt.key, prompt.previous)"
-            @click="handleRestore(prompt.key)"
-          >
-            Restore previous
-          </v-btn>
-          <v-btn
-            v-if="prompt.custom"
-            variant="text"
-            size="small"
-            color="error"
-            :disabled="promptsStore.saving"
-            @click="resetting = prompt.key"
-          >
-            Reset to default
-          </v-btn>
-          <v-btn variant="text" size="small" @click="openDialog(prompt.key)">Edit</v-btn>
-        </div>
-      </v-card>
-    </v-col>
-  </v-row>
+  <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <Card v-for="prompt in promptsStore.prompts" :key="prompt.key" class="flex h-full flex-col p-4">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <div class="text-base font-semibold">{{ titles[prompt.key] }}</div>
+        <Badge :variant="prompt.custom ? 'default' : 'muted'">
+          {{ prompt.custom ? 'Custom' : 'Default' }}
+        </Badge>
+      </div>
+      <div class="preview mb-2 text-sm text-muted-foreground">{{ prompt.template }}</div>
+      <div class="mt-auto flex flex-wrap justify-end gap-2 pt-2">
+        <Button
+          v-if="prompt.previous !== undefined"
+          type="button"
+          variant="ghost"
+          size="sm"
+          :disabled="promptsStore.saving || !promptsStore.canSave(prompt.key, prompt.previous)"
+          @click="handleRestore(prompt.key)"
+        >
+          Restore previous
+        </Button>
+        <Button
+          v-if="prompt.custom"
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="text-destructive hover:text-destructive"
+          :disabled="promptsStore.saving"
+          @click="resetting = prompt.key"
+        >
+          Reset to default
+        </Button>
+        <Button type="button" variant="ghost" size="sm" @click="openDialog(prompt.key)">Edit</Button>
+      </div>
+    </Card>
+  </div>
 
   <PromptDialog v-model="dialogOpen" :prompt-key="editing" :title="editing ? titles[editing] : ''" />
 
-  <v-dialog :model-value="resetting !== null" max-width="440" @update:model-value="resetting = null">
-    <v-card class="pa-2">
-      <v-card-title class="text-h6 font-weight-bold">Reset to default?</v-card-title>
-      <v-card-text>
-        Your text for "{{ resetting ? titles[resetting] : '' }}" and its previous version are deleted.
-      </v-card-text>
-      <v-card-actions class="px-4 pb-4">
-        <v-spacer />
-        <v-btn variant="text" @click="resetting = null">Cancel</v-btn>
-        <v-btn color="error" @click="handleReset">Reset</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <Dialog
+    :open="resetting !== null"
+    @update:open="(open) => { if (!open) resetting = null }"
+  >
+    <DialogContent class="sm:max-w-[440px]">
+      <DialogHeader>
+        <DialogTitle>Reset to default?</DialogTitle>
+        <DialogDescription>
+          Your text for "{{ resetting ? titles[resetting] : '' }}" and its previous version are deleted.
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button type="button" variant="ghost" @click="resetting = null">Cancel</Button>
+        <Button type="button" variant="destructive" @click="handleReset">Reset</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <style scoped>

@@ -1,5 +1,18 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { Palette, Plus } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@ui/dialog'
+import { Progress } from '@ui/progress'
 import ArtStyleDialog from '@art-styles/components/ArtStyleDialog.vue'
 import { ArtStylesStore } from '@art-styles/composables/artStyles.store'
 import type { IArtStyle } from '@art-styles/types/IArtStyle.types'
@@ -29,54 +42,68 @@ onMounted(artStylesStore.fetchStyles)
 </script>
 
 <template>
-  <div class="d-flex align-center justify-space-between ga-3 mb-4">
-    <div class="text-body-2 text-medium-emphasis">
+  <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <p class="text-sm text-muted-foreground">
       Reusable image styles. A channel's default replaces its bible art style.
-    </div>
-    <v-btn color="primary" prepend-icon="mdi-plus" @click="openDialog(null)">New Style</v-btn>
+    </p>
+    <Button type="button" @click="openDialog(null)">
+      <Plus class="size-4" />
+      New Style
+    </Button>
   </div>
 
-  <v-progress-linear v-if="artStylesStore.loading" indeterminate color="primary" class="mb-4" />
+  <Progress v-if="artStylesStore.loading" class="mb-4" />
 
-  <v-alert v-if="artStylesStore.error" type="error" variant="tonal" class="mb-4">
-    {{ artStylesStore.error }}
-  </v-alert>
+  <Alert v-if="artStylesStore.error" variant="destructive" class="mb-4">
+    <AlertDescription>{{ artStylesStore.error }}</AlertDescription>
+  </Alert>
 
   <EmptyState
     v-if="!artStylesStore.loading && artStylesStore.styles.length === 0"
     title="No art styles yet"
     subtitle="Channels use their bible art style until you pick one here."
-    icon="mdi-palette-outline"
+    :icon="Palette"
   />
 
-  <v-row v-else dense>
-    <v-col v-for="style in artStylesStore.styles" :key="style.id" cols="12" md="6">
-      <v-card class="pa-4 h-100 d-flex flex-column">
-        <div class="text-subtitle-1 font-weight-bold mb-2">{{ style.name }}</div>
-        <div class="text-body-2 mb-2">{{ style.basePrompt }}</div>
-        <div v-if="style.negativePrompt" class="text-body-2 text-medium-emphasis mb-2">
-          Avoid: {{ style.negativePrompt }}
-        </div>
-        <v-spacer />
-        <div class="d-flex justify-end ga-2">
-          <v-btn variant="text" size="small" @click="openDialog(style)">Edit</v-btn>
-          <v-btn variant="text" size="small" color="error" @click="deleting = style">Delete</v-btn>
-        </div>
-      </v-card>
-    </v-col>
-  </v-row>
+  <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <Card v-for="style in artStylesStore.styles" :key="style.id" class="flex h-full flex-col p-4">
+      <div class="mb-2 text-base font-semibold">{{ style.name }}</div>
+      <div class="mb-2 text-sm">{{ style.basePrompt }}</div>
+      <div v-if="style.negativePrompt" class="mb-2 text-sm text-muted-foreground">
+        Avoid: {{ style.negativePrompt }}
+      </div>
+      <div class="mt-auto flex justify-end gap-2 pt-2">
+        <Button type="button" variant="ghost" size="sm" @click="openDialog(style)">Edit</Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="text-destructive hover:text-destructive"
+          @click="deleting = style"
+        >
+          Delete
+        </Button>
+      </div>
+    </Card>
+  </div>
 
   <ArtStyleDialog v-model="dialogOpen" :art-style="editing" />
 
-  <v-dialog :model-value="deleting !== null" max-width="440" @update:model-value="deleting = null">
-    <v-card class="pa-2">
-      <v-card-title class="text-h6 font-weight-bold">Delete art style?</v-card-title>
-      <v-card-text>"{{ deleting?.name }}" is removed for good. A style used by a channel cannot be deleted.</v-card-text>
-      <v-card-actions class="px-4 pb-4">
-        <v-spacer />
-        <v-btn variant="text" @click="deleting = null">Cancel</v-btn>
-        <v-btn color="error" @click="handleDelete">Delete</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <Dialog
+    :open="deleting !== null"
+    @update:open="(open) => { if (!open) deleting = null }"
+  >
+    <DialogContent class="sm:max-w-[440px]">
+      <DialogHeader>
+        <DialogTitle>Delete art style?</DialogTitle>
+        <DialogDescription>
+          "{{ deleting?.name }}" is removed for good. A style used by a channel cannot be deleted.
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button type="button" variant="ghost" @click="deleting = null">Cancel</Button>
+        <Button type="button" variant="destructive" @click="handleDelete">Delete</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
