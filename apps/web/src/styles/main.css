@@ -2,7 +2,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Nocturne Plum — Light theme tokens (mirrors src/config/theme/index.ts) */
+/* Nocturne Plum — Light theme tokens */
 :root {
   color-scheme: light dark;
 
@@ -134,9 +134,12 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* Keep base resets gentle while Vuetify pages coexist until Task 8 */
 @layer base {
   * {
     border-color: var(--border);
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
   }
 }

@@ -8,8 +8,6 @@ export default defineConfig((env) =>
     defineConfig({
       test: {
         environment: 'jsdom',
-        // Component tests import Vuetify's CSS
-        server: { deps: { inline: ['vuetify'] } },
         exclude: [...configDefaults.exclude, 'e2e/**'],
         root: fileURLToPath(new URL('./', import.meta.url)),
       },

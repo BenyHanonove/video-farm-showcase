@@ -1,14 +1,13 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import vuetify from 'vite-plugin-vuetify'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
 
   return {
-    plugins: [vue(), vuetify({ autoImport: true }), tailwindcss()],
+    plugins: [vue(), tailwindcss()],
     server: {
       proxy: {
         '/api/channels': {
@@ -37,7 +36,6 @@ export default defineConfig(({ mode }) => {
       alias: {
         '@router': fileURLToPath(new URL('./src/config/router/index.ts', import.meta.url)),
         '@stores': fileURLToPath(new URL('./src/config/store/index.ts', import.meta.url)),
-        '@plugins': fileURLToPath(new URL('./src/config/index.ts', import.meta.url)),
         '@env': fileURLToPath(new URL('./src/config/env/env.ts', import.meta.url)),
         '@auth': fileURLToPath(new URL('./src/modules/auth', import.meta.url)),
         '@art-styles': fileURLToPath(new URL('./src/modules/art-styles', import.meta.url)),

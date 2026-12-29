@@ -1,12 +1,9 @@
 import { createApp } from 'vue'
-import '@mdi/font/css/materialdesignicons.css'
-import 'vuetify/styles'
 import '@/styles/main.css'
 
 import App from './App.vue'
 import router from '@router'
 import { pinia, AuthStore } from '@stores'
-import { vuetify } from '@plugins'
 import { configureAuthHttpHooks } from '@shared/repository/api'
 
 import PageHeader from '@shared/components/layout/PageHeader.vue'
@@ -17,7 +14,6 @@ import EmptyState from '@shared/components/data/EmptyState.vue'
 const app = createApp(App)
 
 app.use(pinia)
-app.use(vuetify)
 
 // Global shared UI components (bar-ops-dashboard pattern)
 app.component('PageHeader', PageHeader)

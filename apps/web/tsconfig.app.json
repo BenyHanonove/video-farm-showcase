@@ -9,7 +9,6 @@
     "paths": {
       "@router": ["./src/config/router/index.ts"],
       "@stores": ["./src/config/store/index.ts"],
-      "@plugins": ["./src/config/index.ts"],
       "@env": ["./src/config/env/env.ts"],
       "@auth/*": ["./src/modules/auth/*"],
       "@art-styles/*": ["./src/modules/art-styles/*"],
