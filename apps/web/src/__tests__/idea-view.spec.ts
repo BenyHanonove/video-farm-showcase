@@ -75,6 +75,14 @@ const video = (over: Partial<IVideo> = {}): IVideo => ({
 const button = (text: string) =>
   Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === text)
 
+const HINT = 'Clips cost more. Uses the video model from Settings.'
+// reka-ui selects a tab on mousedown, not on click
+const choose = async (label: string) => {
+  button(label)!.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))
+  await flushPromises()
+}
+const selected = (label: string) => button(label)?.getAttribute('aria-selected')
+
 const makeRouter = () =>
   createRouter({
     history: createMemoryHistory(),
@@ -142,7 +150,36 @@ describe('IdeaView', () => {
     expect(button('Approve')).toBeUndefined()
     expect(button('Reject')).toBeUndefined()
     expect(button('Revise')).toBeUndefined()
+    expect(button('Mixed')).toBeUndefined()
     expect(button('Edit')).toBeDefined()
+  })
+
+  it('approves with the chosen visuals', async () => {
+    vi.spyOn(pitchProvider, 'getById').mockResolvedValue(ok(pitch()))
+    const approve = vi.spyOn(pitchProvider, 'approve').mockResolvedValue(fail('Stale', 409))
+    const { wrapper } = await mountView()
+
+    expect(selected('Images')).toBe('true')
+    expect(wrapper.text()).not.toContain(HINT)
+
+    await choose('Mixed')
+    expect(wrapper.text()).toContain(HINT)
+    button('Approve')!.click()
+    await flushPromises()
+
+    expect(approve).toHaveBeenCalledWith('p1', 5, '', 'mixed')
+    // A failed approval keeps the choice
+    expect(selected('Mixed')).toBe('true')
+  })
+
+  it('goes back to Images on another idea', async () => {
+    vi.spyOn(pitchProvider, 'getById').mockImplementation(async (id) => ok(pitch({ id })))
+    const { router } = await mountView()
+    await choose('Clips')
+
+    await router.push('/dashboard/channels/c1/ideas/p2')
+    await flushPromises()
+    expect(selected('Images')).toBe('true')
   })
 
   it('moves to the video once the build exists', async () => {

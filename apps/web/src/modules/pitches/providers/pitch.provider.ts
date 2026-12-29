@@ -11,6 +11,7 @@ import type {
   IGeneratePitchesRequest,
   IPitch,
   IPitchListFilters,
+  IVisuals,
 } from '@pitches/types/IPitch.types'
 
 class PitchProvider extends BaseProvider {
@@ -46,8 +47,13 @@ class PitchProvider extends BaseProvider {
     return this.safeCall(pitchRepository.comment(id, text, timestamp), [StatusCodes.OK, StatusCodes.ACCEPTED])
   }
 
-  approve(id: string, timestamp: number, reason?: string): Promise<IProviderResult<IPitch | null>> {
-    return this.safeCall(pitchRepository.approve(id, timestamp, reason), StatusCodes.OK)
+  approve(
+    id: string,
+    timestamp: number,
+    reason?: string,
+    visuals?: IVisuals,
+  ): Promise<IProviderResult<IPitch | null>> {
+    return this.safeCall(pitchRepository.approve(id, timestamp, reason, visuals), StatusCodes.OK)
   }
 
   reject(id: string, timestamp: number, reason?: string): Promise<IProviderResult<IPitch | null>> {
