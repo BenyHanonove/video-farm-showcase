@@ -9,18 +9,17 @@ import { SSMClient } from "@aws-sdk/client-ssm";
 import {
   EnvKey,
   RenderRequestSchema,
-  err,
   loadConfig,
   logger,
   ok,
   requireStage,
   type JsonObject,
   type JsonValue,
+  type LayerRequest,
   type LayerResponse,
   type RenderRequest,
   type Stage,
 } from "@vf/shared";
-import { createLayerHandler } from "@vf/runtime";
 
 // Render domain key helpers and machine startup logic
 import { finalVideoKey, workKey } from "@vf/render/domain/keys.domain";
@@ -35,6 +34,12 @@ export interface RenderRequestDeps {
   now(): number;
 }
 
+function throwValidationError(message: string): never {
+  const error = new Error(message);
+  error.name = "ValidationError";
+  throw error;
+}
+
 // Validate a render request, persist/overwrite Render-Job, enqueue SQS message, and start the render machine
 export async function handleRenderRequest(
   rawPayload: JsonValue | object,
@@ -42,12 +47,12 @@ export async function handleRenderRequest(
 ): Promise<LayerResponse<{ jobId: string; manifestKey: string }>> {
   const parsed = RenderRequestSchema.safeParse(rawPayload);
   if (!parsed.success) {
-    return err("Validation", parsed.error.issues[0]?.message ?? "Invalid render request");
+    throwValidationError(parsed.error.issues[0]?.message ?? "Invalid render request");
   }
   const req: RenderRequest = parsed.data;
   const expectedManifestKey = workKey(req.channelId, req.videoId, "manifest.json");
   if (req.manifestKey !== expectedManifestKey) {
-    return err("Validation", "manifestKey must match work/<channelId>/<videoId>/manifest.json");
+    throwValidationError("manifestKey must match work/<channelId>/<videoId>/manifest.json");
   }
 
   const nowMs = deps.now();
@@ -132,13 +137,18 @@ function getDefaultDeps(): RenderRequestDeps {
   return cachedDeps;
 }
 
-// Composition root for vf-[dev-]render-request (invoked by the videos state machine via waitForTaskToken)
-export const handler = createLayerHandler({
-  "render.request": async (payload) => {
-    const result = await handleRenderRequest(payload ?? {}, getDefaultDeps());
-    if (!result.ok) {
-      logger.warn("render.request rejected", { error: result.error.message });
-    }
-    return result;
-  },
-});
+// Composition root for vf-[dev-]render-request (invoked by the videos state machine via waitForTaskToken).
+// Always throws on invalid input or failure so Step Functions hits Catch immediately instead of hanging.
+export async function handler(
+  event: LayerRequest<JsonValue> | JsonValue,
+): Promise<LayerResponse<{ jobId: string; manifestKey: string }>> {
+  if (typeof event !== "object" || event === null || Array.isArray(event)) {
+    throwValidationError("Invalid render.request envelope");
+  }
+  const envelope = event as JsonObject;
+  if (envelope.op !== "render.request") {
+    logger.warn("render.request rejected: unknown op", { op: String(envelope.op) });
+    throwValidationError(`Unknown op: ${String(envelope.op)}`);
+  }
+  return handleRenderRequest(envelope.payload ?? {}, getDefaultDeps());
+}

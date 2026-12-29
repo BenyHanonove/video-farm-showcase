@@ -111,7 +111,7 @@ describe("render.request handler", () => {
     );
   });
 
-  it("refuses invalid manifestKey outside work/<channelId>/<videoId>/", async () => {
+  it("throws on invalid manifestKey outside work/<channelId>/<videoId>/ so waitForTaskToken does not hang", async () => {
     const deps: RenderRequestDeps = {
       putJob: async () => {
         throw new Error("should not write job");
@@ -123,20 +123,40 @@ describe("render.request handler", () => {
       now: () => 1_700_000_000_000,
     };
 
-    const res = await handleRenderRequest(
-      {
-        jobId: JOB,
-        videoId: VID,
-        channelId: CH,
-        ownerId: "owner-1",
-        attempt: 1,
-        manifestKey: "work/other-channel/other-video/manifest.json",
-        taskToken: "tok-1",
-      },
-      deps,
+    await assert.rejects(
+      () =>
+        handleRenderRequest(
+          {
+            jobId: JOB,
+            videoId: VID,
+            channelId: CH,
+            ownerId: "owner-1",
+            attempt: 1,
+            manifestKey: "work/other-channel/other-video/manifest.json",
+            taskToken: "tok-1",
+          },
+          deps,
+        ),
+      (err) => err instanceof Error && err.name === "ValidationError",
     );
-    assert.equal(res.ok, false);
-    if (!res.ok) assert.equal(res.error.type, "Validation");
+  });
+
+  it("throws on invalid RenderRequest payload so waitForTaskToken fails immediately", async () => {
+    const deps: RenderRequestDeps = {
+      putJob: async () => {
+        throw new Error("should not write job");
+      },
+      sendQueueMessage: async () => {
+        throw new Error("should not send queue message");
+      },
+      startMachine: async () => ({ action: "none" }),
+      now: () => 1_700_000_000_000,
+    };
+
+    await assert.rejects(
+      () => handleRenderRequest({ invalid: true }, deps),
+      (err) => err instanceof Error && err.name === "ValidationError",
+    );
   });
 });
 

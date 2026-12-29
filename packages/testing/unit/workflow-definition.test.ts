@@ -158,7 +158,13 @@ describe("buildStateMachineDefinition", () => {
     assert.equal(req["manifestKey.$"], "States.Format('work/{}/{}/manifest.json', $.channelId, $.videoId)");
     assert.equal(req["taskToken.$"], "$$.Task.Token");
 
-    assert.deepEqual(render.Retry[0]?.ErrorEquals, ["ConfigError"]);
+    assert.deepEqual(render.Retry[0]?.ErrorEquals, [
+      "ConfigError",
+      "ValidationError",
+      "RenderError",
+      "RenderDeadLettered",
+      "States.Timeout",
+    ]);
     assert.equal(render.Retry[0]?.MaxAttempts, 0);
     assert.deepEqual(render.Retry[1], LAMBDA_RETRY);
     assert.deepEqual(render.Retry.at(-1), {

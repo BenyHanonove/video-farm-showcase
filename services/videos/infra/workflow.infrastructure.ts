@@ -345,8 +345,14 @@ export function buildStateMachineDefinition(arns: StepArns): StateMachineDefinit
         },
         ResultPath: null,
         Retry: [
-          // A missing image or the kill switch will not fix itself
-          { ErrorEquals: ["ConfigError"], IntervalSeconds: 1, MaxAttempts: 0, BackoffRate: 1, JitterStrategy: "FULL" },
+          // Terminal config, validation, worker, DLQ, and timeout errors must fail immediately without retries
+          {
+            ErrorEquals: ["ConfigError", "ValidationError", "RenderError", "RenderDeadLettered", "States.Timeout"],
+            IntervalSeconds: 1,
+            MaxAttempts: 0,
+            BackoffRate: 1,
+            JitterStrategy: "FULL",
+          },
           LAMBDA_RETRY,
           // A machine that is still stopping is worth another try
           { ErrorEquals: ["States.ALL"], IntervalSeconds: 60, MaxAttempts: 5, BackoffRate: 2, JitterStrategy: "FULL" },
