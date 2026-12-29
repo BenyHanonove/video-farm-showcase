@@ -6,6 +6,7 @@ import {
   type RouteRecordRaw,
 } from 'vue-router'
 import { AuthStore } from '@auth/composables/auth.store'
+import { driveReturnGuard } from '@settings/utils/driveReturn.util'
 import { useAppInitialization } from '@shared/composables/app-init.service'
 
 declare module 'vue-router' {
@@ -38,6 +39,9 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 })
+
+// Before the auth guard, so Google's answer survives a login
+router.beforeEach(driveReturnGuard)
 
 // Global authentication navigation guard + one-time session data preload
 router.beforeEach(

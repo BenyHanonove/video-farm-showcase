@@ -45,4 +45,21 @@ export interface ISaveCatalogModelRequest {
   enabled?: boolean
 }
 
+export interface IDriveStatus {
+  connected: boolean
+  connectedAt?: number
+  hasClientId: boolean
+}
+
+export interface IAuthorizeDriveRequest {
+  redirectUri: string
+  clientId?: string
+  clientSecret?: string
+}
+
+export interface ICompleteDriveRequest {
+  code: string
+  state: string
+}
+
 export type IGlobalModelSetting = IModelSetting

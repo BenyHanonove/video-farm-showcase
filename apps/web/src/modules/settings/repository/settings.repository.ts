@@ -2,7 +2,10 @@ import { channelsApi } from '@shared/repository/api'
 import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse } from '@shared/types/IApiResponse.types'
 import type {
+  IAuthorizeDriveRequest,
   ICatalogModel,
+  ICompleteDriveRequest,
+  IDriveStatus,
   IGlobalModelSetting,
   IKeyStatus,
   ISaveCatalogModelRequest,
@@ -29,6 +32,26 @@ class SettingsRepository extends BaseRepository {
 
   deleteKey(): Promise<IApiResponse<{ hasOpenRouterKey: false } | null>> {
     return this.del<{ hasOpenRouterKey: false } | null>('/me/openrouter-key', null)
+  }
+
+  getDriveStatus(): Promise<IApiResponse<IDriveStatus | null>> {
+    return this.get<IDriveStatus | null>('/me/drive', null)
+  }
+
+  authorizeDrive(payload: IAuthorizeDriveRequest): Promise<IApiResponse<{ consentUrl: string } | null>> {
+    return this.post<{ consentUrl: string } | null, IAuthorizeDriveRequest>('/me/drive/authorize', payload, null)
+  }
+
+  completeDrive(payload: ICompleteDriveRequest): Promise<IApiResponse<{ connected: true; connectedAt: number } | null>> {
+    return this.post<{ connected: true; connectedAt: number } | null, ICompleteDriveRequest>(
+      '/me/drive/complete',
+      payload,
+      null,
+    )
+  }
+
+  disconnectDrive(): Promise<IApiResponse<{ connected: false } | null>> {
+    return this.del<{ connected: false } | null>('/me/drive', null)
   }
 
   getUserModels(): Promise<IApiResponse<IUserSettings | null>> {

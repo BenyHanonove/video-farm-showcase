@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { AuthStore } from '@auth/composables/auth.store'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
+import { readDriveReturn } from '@settings/utils/driveReturn.util'
 import { env } from '@env'
 
 const router = useRouter()
@@ -18,7 +19,8 @@ const handleSubmit = async () => {
   const ok = await authStore.login(email.value, password.value)
   if (ok) {
     snackbar.success('Signed in successfully')
-    await router.push('/dashboard')
+    // Finish a Google Drive link that the login interrupted
+    await router.push(readDriveReturn() ? '/dashboard/settings' : '/dashboard')
   }
 }
 </script>

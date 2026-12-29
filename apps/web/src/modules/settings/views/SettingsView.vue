@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import GoogleDriveCard from '@settings/components/GoogleDriveCard.vue'
 import { SettingsStore } from '@settings/composables/settings.store'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 import { MODEL_CAPABILITIES, type ModelCapability } from '@settings/types/ISettings.types'
@@ -110,7 +111,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <PageHeader title="Settings" subtitle="Manage your OpenRouter API key, active models, and model catalog" />
+  <PageHeader title="Settings" subtitle="Manage your OpenRouter API key, Google Drive, active models, and model catalog" />
 
   <v-progress-linear v-if="settingsStore.loading" indeterminate color="primary" class="mb-4" />
 
@@ -144,7 +145,7 @@ onMounted(() => {
               <div>
                 <div class="text-h6 font-weight-bold">OpenRouter API Key</div>
                 <div class="text-caption text-medium-emphasis">
-                  Stored securely in AWS Secrets Manager (never cached in browser)
+                  Stored encrypted in AWS (never cached in browser)
                 </div>
               </div>
               <v-chip
@@ -238,6 +239,8 @@ onMounted(() => {
         </v-card>
       </v-col>
     </v-row>
+
+    <GoogleDriveCard class="mb-4" />
 
     <!-- Model Catalog -->
     <v-card class="pa-4">
