@@ -109,6 +109,7 @@ const createTestRouter = () =>
   createRouter({
     history: createMemoryHistory(),
     routes: [
+      { path: '/dashboard/channels', name: 'channels-list', component: { template: '<div>Channels</div>' } },
       { path: '/dashboard/channels/:id', name: 'channel-detail', component: { template: '<div>Channel</div>' } },
       { path: '/dashboard/channels/:id/videos/:videoId', name: 'video', component: VideoView },
       {
@@ -293,11 +294,14 @@ describe('VideoView', () => {
 
   it('redirects an old script link to the video page', async () => {
     vi.spyOn(productionProvider, 'getVideo').mockResolvedValue(ok(makeVideo({ id: 'v42', channelId: 'c1' })))
-    const { router } = await mountAt('/dashboard/videos/v42/script')
+    const { wrapper, router } = await mountAt('/dashboard/videos/v42/script')
     await vi.waitFor(() => {
       expect(router.currentRoute.value.name).toBe('video')
     })
+    await flushPromises()
     expect(router.currentRoute.value.params).toEqual({ id: 'c1', videoId: 'v42' })
+    expect(wrapper.find('.stage-header').exists()).toBe(true)
+    expect(wrapper.find('.video-view > .v-progress-linear').exists()).toBe(false)
   })
 
   it('says not found for an unknown id', async () => {
@@ -309,5 +313,18 @@ describe('VideoView', () => {
     })
     const { wrapper } = await mountAt('/dashboard/channels/c1/videos/unknown-id')
     expect(wrapper.text()).toContain('Not found')
+  })
+
+  it('links back to channels for an unknown legacy bookmark', async () => {
+    vi.spyOn(productionProvider, 'getVideo').mockResolvedValue({
+      success: false,
+      message: 'Not found',
+      statusCode: 404,
+      data: null,
+    })
+    const { wrapper } = await mountAt('/dashboard/videos/unknown-id/script')
+    expect(wrapper.text()).toContain('Not found')
+    expect(wrapper.text()).toContain('Back to channels')
+    expect(wrapper.find('a').attributes('href')).toBe('/dashboard/channels')
   })
 })

@@ -111,7 +111,6 @@ const load = async () => {
 
   if (isLegacyRoute.value) {
     await router.replace({ name: 'video', params: { id: fetched.channelId, videoId: fetched.id } })
-    return
   }
 
   if (!channelsStore.get(fetched.channelId)) {
@@ -215,6 +214,14 @@ const handleRetry = async () => {
       >
         <v-icon icon="mdi-arrow-left" size="18" />
         <span>Back to {{ channelName || 'channel' }}</span>
+      </RouterLink>
+      <RouterLink
+        v-else
+        :to="{ name: 'channels-list' }"
+        class="text-primary text-decoration-none d-inline-flex align-center ga-1"
+      >
+        <v-icon icon="mdi-arrow-left" size="18" />
+        <span>Back to channels</span>
       </RouterLink>
     </v-card>
 
