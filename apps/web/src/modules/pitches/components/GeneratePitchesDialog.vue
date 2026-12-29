@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { PitchesStore } from '@pitches/composables/pitches.store'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 
+const props = defineProps<{
+  defaultChannelId?: string
+}>()
+const emit = defineEmits<{
+  generated: []
+}>()
 const model = defineModel<boolean>({ required: true })
 
 const channelsStore = ChannelsStore()
@@ -14,6 +20,14 @@ const channelId = ref('')
 const count = ref(3)
 const hint = ref('')
 const submitting = ref(false)
+
+watch(
+  model,
+  (open) => {
+    if (open && props.defaultChannelId) channelId.value = props.defaultChannelId
+  },
+  { immediate: true },
+)
 
 const handleSubmit = async () => {
   if (!channelId.value) return
@@ -28,6 +42,7 @@ const handleSubmit = async () => {
     snackbar.success('Pitch generation started')
     hint.value = ''
     model.value = false
+    emit('generated')
   } else if (pitchesStore.error) {
     snackbar.error(pitchesStore.error)
   }

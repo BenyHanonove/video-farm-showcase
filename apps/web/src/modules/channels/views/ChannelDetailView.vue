@@ -2,19 +2,44 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChannelsStore } from '@channels/composables/channels.store'
+import { WorkStore } from '@channels/composables/work.store'
 import BibleEditorCard from '@channels/components/BibleEditorCard.vue'
 import ChannelModelsPanel from '@channels/components/ChannelModelsPanel.vue'
 import ChannelSettingsPanel from '@channels/components/ChannelSettingsPanel.vue'
+import ChannelWorkTab from '@channels/components/ChannelWorkTab.vue'
+import GeneratePitchesDialog from '@pitches/components/GeneratePitchesDialog.vue'
+import PitchCreateDialog from '@pitches/components/PitchCreateDialog.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
-import { formatDateTime } from '@shared/utils/formatters.util'
+
+type ChannelTab = 'videos' | 'setup' | 'analytics'
+const VALID_TABS = new Set<ChannelTab>(['videos', 'setup', 'analytics'])
 
 const route = useRoute()
 const router = useRouter()
 const channelsStore = ChannelsStore()
+const workStore = WorkStore()
 
-const activeTab = ref('bible')
+const generateDialog = ref(false)
+const createDialog = ref(false)
+
 const channelId = computed(() => String(route.params.id ?? ''))
 const channel = computed(() => channelsStore.selectedChannel)
+
+const activeTab = computed<ChannelTab>({
+  get: () => {
+    const raw = typeof route.query.tab === 'string' ? route.query.tab : ''
+    return VALID_TABS.has(raw as ChannelTab) ? (raw as ChannelTab) : 'videos'
+  },
+  set: (next) => {
+    router.replace({
+      query: {
+        ...route.query,
+        tab: next === 'videos' ? undefined : next,
+        ...(next !== 'videos' ? { stage: undefined } : {}),
+      },
+    })
+  },
+})
 
 const poller = usePolling(async () => {
   const updated = await channelsStore.fetchChannel(channelId.value)
@@ -28,6 +53,18 @@ const loadChannel = async () => {
   if (loaded?.bibleStatus === 'generating') {
     poller.start()
   }
+}
+
+const onPitchCreated = (pitchId: string) => {
+  router.push({
+    name: 'idea',
+    params: { id: channelId.value, pitchId },
+    query: { edit: '1' },
+  })
+}
+
+const onIdeasGenerated = () => {
+  workStore.loadChannel(channelId.value)
 }
 
 watch(
@@ -48,11 +85,20 @@ onMounted(loadChannel)
   >
     <template #actions>
       <v-btn
-        variant="outlined"
-        prepend-icon="mdi-lightbulb-outline"
-        @click="router.push({ name: 'pitches-list', query: { channelId } })"
+        v-if="channel && channel.bibleStatus === 'approved'"
+        color="primary"
+        prepend-icon="mdi-auto-fix"
+        @click="generateDialog = true"
       >
-        View Pitches
+        New ideas
+      </v-btn>
+      <v-btn
+        v-if="channel"
+        variant="outlined"
+        prepend-icon="mdi-plus"
+        @click="createDialog = true"
+      >
+        Write my own
       </v-btn>
     </template>
   </PageHeader>
@@ -69,78 +115,43 @@ onMounted(loadChannel)
   </v-alert>
 
   <template v-if="channelsStore.loadingDetail && !channel">
-    <v-row dense class="mb-4">
-      <v-col v-for="n in 4" :key="n" cols="12" sm="3">
-        <v-skeleton-loader type="article" class="rounded-lg" />
-      </v-col>
-    </v-row>
     <v-skeleton-loader type="card, article" class="rounded-lg" />
   </template>
 
   <template v-else-if="channel">
-    <v-row dense class="mb-4">
-      <v-col cols="12" sm="3">
-        <MetricCard
-          title="Channel Status"
-          :value="channel.status"
-          icon="mdi-check-decagram"
-          color="primary"
-          size="compact"
-        >
-          <template #value>
-            <span class="text-capitalize">{{ channel.status.replace(/_/g, ' ') }}</span>
-          </template>
-        </MetricCard>
-      </v-col>
-      <v-col cols="12" sm="3">
-        <MetricCard
-          title="Bible Status"
-          :value="channel.bibleStatus"
-          icon="mdi-book-open-variant"
-          color="secondary"
-          size="compact"
-        >
-          <template #value>
-            <span class="text-capitalize">{{ channel.bibleStatus.replace(/_/g, ' ') }}</span>
-          </template>
-        </MetricCard>
-      </v-col>
-      <v-col cols="12" sm="3">
-        <MetricCard
-          title="Language"
-          :value="channel.language.toUpperCase()"
-          icon="mdi-translate"
-          color="info"
-          size="compact"
-        />
-      </v-col>
-      <v-col cols="12" sm="3">
-        <MetricCard
-          title="Updated"
-          :value="formatDateTime(channel.timestamp)"
-          icon="mdi-clock-outline"
-          color="accent"
-          size="compact"
-        />
-      </v-col>
-    </v-row>
-
     <v-tabs v-model="activeTab" color="primary" class="mb-4">
-      <v-tab value="bible" prepend-icon="mdi-book-open-page-variant">Bible</v-tab>
-      <v-tab value="models" prepend-icon="mdi-tune">Model Overrides</v-tab>
-      <v-tab value="settings" prepend-icon="mdi-cog-outline">Settings</v-tab>
+      <v-tab value="videos" prepend-icon="mdi-video-outline">Videos</v-tab>
+      <v-tab value="setup" prepend-icon="mdi-cog-outline">Setup</v-tab>
+      <v-tab value="analytics" prepend-icon="mdi-chart-line">Analytics</v-tab>
     </v-tabs>
 
     <v-window v-model="activeTab">
-      <v-window-item value="bible">
-        <BibleEditorCard :channel="channel" />
+      <v-window-item value="videos">
+        <ChannelWorkTab :channel="channel" />
       </v-window-item>
-      <v-window-item value="models">
-        <ChannelModelsPanel :channel-id="channel.id" />
+      <v-window-item value="setup">
+        <div class="d-flex flex-column ga-6">
+          <BibleEditorCard :channel="channel" />
+          <ChannelModelsPanel :channel-id="channel.id" />
+          <ChannelSettingsPanel :channel="channel" />
+        </div>
       </v-window-item>
-      <v-window-item value="settings">
-        <ChannelSettingsPanel :channel="channel" />
+      <v-window-item value="analytics">
+        <v-card variant="outlined" class="pa-6 text-center text-medium-emphasis">
+          Analytics will appear here.
+        </v-card>
       </v-window-item>
     </v-window>
+
+    <GeneratePitchesDialog
+      v-model="generateDialog"
+      :default-channel-id="channel.id"
+      @generated="onIdeasGenerated"
+    />
+    <PitchCreateDialog
+      v-model="createDialog"
+      :default-channel-id="channel.id"
+      @created="onPitchCreated"
+    />
   </template>
 </template>
