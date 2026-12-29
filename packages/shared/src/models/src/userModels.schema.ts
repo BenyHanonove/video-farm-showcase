@@ -21,7 +21,7 @@ export const ModelCatalogRecordSchema = z
   })
   .strict();
 
-// Per-user active models and key flag record schema
+// Per-user active models, key flag and Drive link date record schema
 export const UserSettingsRecordSchema = z
   .object({
     userId: z.string().min(1),
@@ -31,6 +31,7 @@ export const UserSettingsRecordSchema = z
     speechVoice: z.string().min(1).optional(),
     videoModelId: z.string().min(1).optional(),
     hasOpenRouterKey: z.boolean(),
+    driveLinkedAt: TimestampSchema.optional(),
     updatedAt: TimestampSchema,
   })
   .strict();

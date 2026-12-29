@@ -46,8 +46,9 @@ export async function selectUserModels(
   );
   if (!res.ok) return res;
   if (res.data === null) return err("Upstream", "User settings were not returned after saving");
-  const { userId: _userId, ...dto } = res.data;
+  const { userId: _userId, driveLinkedAt: _driveLinkedAt, ...dto } = res.data;
   void _userId;
+  void _driveLinkedAt;
   return ok(dto);
 }
 
@@ -69,4 +70,25 @@ export async function setHasOpenRouterKey(
   );
   if (!res.ok) return res;
   return ok({ hasOpenRouterKey: hasKey });
+}
+
+// Record when the caller linked Google Drive, or clear it without a date
+export async function setDriveLinkedAt(
+  writeClient: DynamoWriteClient,
+  tableName: string,
+  ctx: RequestContext,
+  linkedAt?: number,
+): Promise<LayerResponse<{ linkedAt?: number }>> {
+  const base = "hasOpenRouterKey = if_not_exists(hasOpenRouterKey, :noKey), updatedAt = :now";
+  const model = new DynamoWriteModel(writeClient, tableName, UserSettingsTableSchema);
+  const res = await model.update(
+    { userId: ctx.ownerId },
+    {
+      UpdateExpression: linkedAt === undefined ? `SET ${base} REMOVE driveLinkedAt` : `SET driveLinkedAt = :linkedAt, ${base}`,
+      ExpressionAttributeValues: { ":noKey": false, ":now": Date.now(), ...(linkedAt === undefined ? {} : { ":linkedAt": linkedAt }) },
+      ReturnValues: "ALL_NEW",
+    },
+  );
+  if (!res.ok) return res;
+  return ok(linkedAt === undefined ? {} : { linkedAt });
 }

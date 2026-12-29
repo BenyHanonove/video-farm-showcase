@@ -1,4 +1,11 @@
-// Secrets subject: SSM SecureString reader, TTL cache, and provider API key resolution
+// Secrets subject: SSM SecureString reader, TTL cache, provider API key resolution, and Drive credentials
+import {
+  DriveCredentialsSchema,
+  parseDriveCredentials,
+  userDriveParam,
+  userDrivePendingParam,
+  type DriveCredentials,
+} from "@vf/runtime/secrets/src/driveCredentials.helper";
 import {
   createCachedReader,
   createSsmSecureReader,
@@ -14,8 +21,12 @@ export {
   createCachedReader,
   createSsmSecureReader,
   DEFAULT_SECRET_TTL_MS,
+  DriveCredentialsSchema,
   openRouterKeyParam,
+  parseDriveCredentials,
   resolveProviderKey,
+  userDriveParam,
+  userDrivePendingParam,
   userOpenRouterKeyParam,
 };
-export type { SecureReader, SsmSendClient };
+export type { DriveCredentials, SecureReader, SsmSendClient };

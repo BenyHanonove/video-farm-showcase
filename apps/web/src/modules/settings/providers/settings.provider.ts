@@ -2,7 +2,10 @@ import { StatusCodes } from 'http-status-codes'
 import { BaseProvider, type IProviderResult } from '@shared/providers/base.provider'
 import settingsRepository from '@settings/repository/settings.repository'
 import type {
+  IAuthorizeDriveRequest,
   ICatalogModel,
+  ICompleteDriveRequest,
+  IDriveStatus,
   IGlobalModelSetting,
   IKeyStatus,
   ISaveCatalogModelRequest,
@@ -21,6 +24,24 @@ class SettingsProvider extends BaseProvider {
 
   deleteKey(): Promise<IProviderResult<{ hasOpenRouterKey: false } | null>> {
     return this.safeCall(settingsRepository.deleteKey(), StatusCodes.OK)
+  }
+
+  getDriveStatus(): Promise<IProviderResult<IDriveStatus | null>> {
+    return this.safeCall(settingsRepository.getDriveStatus(), StatusCodes.OK)
+  }
+
+  authorizeDrive(payload: IAuthorizeDriveRequest): Promise<IProviderResult<{ consentUrl: string } | null>> {
+    return this.safeCall(settingsRepository.authorizeDrive(payload), StatusCodes.OK)
+  }
+
+  completeDrive(
+    payload: ICompleteDriveRequest,
+  ): Promise<IProviderResult<{ connected: true; connectedAt: number } | null>> {
+    return this.safeCall(settingsRepository.completeDrive(payload), StatusCodes.OK)
+  }
+
+  disconnectDrive(): Promise<IProviderResult<{ connected: false } | null>> {
+    return this.safeCall(settingsRepository.disconnectDrive(), StatusCodes.OK)
   }
 
   getUserModels(): Promise<IProviderResult<IUserSettings | null>> {

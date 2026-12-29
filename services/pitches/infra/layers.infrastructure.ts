@@ -43,7 +43,7 @@ export function createPitchesLayers(
 
   // Keys that users store themselves (read-only here; channels writes them)
   const userKeysArn = region.apply((r) =>
-    buildSsmParameterArn(r, upstream.accountId, `/vf-secrets/${stage}/users/*`),
+    buildSsmParameterArn(r, upstream.accountId, `/vf-secrets/${stage}/users/*/openrouter-key`),
   );
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs

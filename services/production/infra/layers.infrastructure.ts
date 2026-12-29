@@ -64,12 +64,12 @@ export function createProductionLayers(
   // Keys that users store themselves (read-only here; channels writes them)
   const userKeysArn = $util
     .all([region, accountId])
-    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf-secrets/${stage}/users/*`));
+    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf-secrets/${stage}/users/*/openrouter-key`));
 
-  // The Drive secret; Secrets Manager adds six random characters to its ARN
-  const driveSecretArn = $util
+  // The Drive credentials of the video's owner (read-only here; channels writes them)
+  const userDriveArn = $util
     .all([region, accountId])
-    .apply(([r, a]) => `arn:aws:secretsmanager:${r}:${a}:secret:vf/${stage}/drive/refresh-token-??????`);
+    .apply(([r, a]) => buildSsmParameterArn(r, a, `/vf-secrets/${stage}/users/*/google-drive`));
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
   const domainFn = new sst.aws.Function("ProductionDomain", {
@@ -145,11 +145,7 @@ export function createProductionLayers(
       },
       {
         actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn, openRouterKeyArn, capParamArn, scriptApprovalArn, userKeysArn],
-      },
-      {
-        actions: ["secretsmanager:GetSecretValue"],
-        resources: [driveSecretArn],
+        resources: [defaultsParamArn, openRouterKeyArn, capParamArn, scriptApprovalArn, userKeysArn, userDriveArn],
       },
       {
         actions: ["states:StartExecution"],

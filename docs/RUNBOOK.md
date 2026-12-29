@@ -50,10 +50,18 @@ See [docs/RENDER-FLEET.md](RENDER-FLEET.md) for how the single render machine st
 
 ## Unimplemented Integrations (`501 NotImplemented`)
 
-- **Google Drive archive (`drive.uploadFromS3`)**: Backed by `uploadFromS3Fixture`. On `dev` it returns a synthetic fixture marked `source: "fixture"`. On `live` it throws `NotImplementedError` and the handler returns HTTP `501` (`"Drive archive not implemented"`). `scripts/link-drive.ts` only prints manual setup instructions.
 - **YouTube OAuth link/callback**: Outside fixture mode on `dev`, `completeLink` returns `501 NOT_IMPLEMENTED` without consuming the OAuth state record.
 - **YouTube metrics sync**: Outside `YOUTUBE_FIXTURE=1` fixture mode, `syncChannelMetrics` returns `NotImplementedError` (`501`) rather than silently reporting `{ synced: false }`.
 - **Stub render output guard**: `approveVideoUseCase` rejects with `Conflict("video contains stub render output")` if the manifest or render artifact contains `VF_RENDER_STUB_MP4`.
+
+## Google Drive Archive
+
+The owner links, replaces and unlinks Drive on the dashboard's Settings page (setup: [README](../README.md)).
+
+- **`Google Drive link expired. Connect it again in the dashboard Settings.`** in the production logs: Google no longer accepts the stored token. Press **Replace** on the Google Drive card, then run **Archive to Drive** for the videos that were missed. If it happens every 7 days, the OAuth consent screen is still in testing mode.
+- **Google shows `redirect_uri_mismatch`:** the redirect URI on the card is not registered in the OAuth client.
+- **`This Google Drive link was already used or has expired`:** a started link works once and for 10 minutes. Press **Connect** again.
+- **`Could not store` or `Could not delete the Google Drive link`:** the permissions boundary is probably out of date. Run `scripts/bootstrapCi/index.ts`.
 
 ## User Model Catalog and OpenRouter Keys
 

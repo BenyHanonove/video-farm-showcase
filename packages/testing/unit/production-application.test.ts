@@ -177,9 +177,9 @@ describe("Drive archive application flow", () => {
     const endless = recorder({ "drive.archiveVideo": () => ok({ pending: true }) });
     const last = await runArchiveVideoJob(endless.invoker, { ...input, round: MAX_ARCHIVE_ROUNDS }, ctx);
     assert.equal(!last.ok && last.error.type, "Upstream");
-    const failing = recorder({ "drive.archiveVideo": () => err("Upstream", "Drive link expired, run linkDrive again") });
+    const failing = recorder({ "drive.archiveVideo": () => err("Upstream", "Google Drive link expired. Connect it again in the dashboard Settings.") });
     const res = await runArchiveVideoJob(failing.invoker, input, ctx);
-    assert.equal(!res.ok && res.error.message, "Drive link expired, run linkDrive again");
+    assert.equal(!res.ok && res.error.message, "Google Drive link expired. Connect it again in the dashboard Settings.");
     assert.equal(failing.calls.length, 1);
   });
 });
