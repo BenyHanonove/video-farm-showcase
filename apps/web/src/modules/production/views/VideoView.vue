@@ -252,74 +252,73 @@ const handleRetry = async () => {
       <template v-if="video.status === 'awaiting_approval'">
         <RerenderAlert :video="video" @started="poller.start()" />
 
-        <div class="mb-4">
-          <VideoMedia :video="video" />
-        </div>
+        <v-row class="mb-4" align="start">
+          <v-col cols="12" lg="7">
+            <VideoMedia :video="video" />
+          </v-col>
 
-        <v-card class="pa-4 mb-4" border>
-          <div class="text-subtitle-2 font-weight-bold mb-3">Request changes</div>
-          <v-row dense align="center">
-            <v-col cols="12" sm="3">
-              <v-select
-                v-model="changeScope"
-                :items="['metadata', 'thumbnail', 'rebuild']"
-                label="Scope"
-                hide-details="auto"
-              />
-            </v-col>
-            <v-col cols="12" sm="7">
+          <v-col cols="12" lg="5" class="d-flex flex-column ga-4">
+            <v-card class="pa-4" border>
+              <div class="text-subtitle-2 font-weight-bold mb-3">Decision</div>
               <v-text-field
-                v-model="changeText"
-                placeholder="Describe what to change..."
+                v-model="note"
+                label="Note (optional)"
+                placeholder="Optional note saved with Approve or Reject..."
                 hide-details="auto"
-                @keyup.enter="handleChanges"
+                class="mb-3"
               />
-            </v-col>
-            <v-col cols="12" sm="2">
-              <v-btn
-                color="warning"
-                variant="tonal"
-                height="40"
-                block
-                :loading="busy"
-                :disabled="!changeText.trim()"
-                @click="handleChanges"
-              >
-                Request changes
-              </v-btn>
-            </v-col>
-          </v-row>
-        </v-card>
+              <div class="d-flex flex-wrap justify-end ga-2">
+                <v-btn
+                  color="error"
+                  variant="tonal"
+                  prepend-icon="mdi-close-circle-outline"
+                  :loading="busy"
+                  @click="handleReject"
+                >
+                  Reject
+                </v-btn>
+                <v-btn
+                  color="success"
+                  variant="flat"
+                  prepend-icon="mdi-check-circle-outline"
+                  :loading="busy"
+                  @click="handleApprove"
+                >
+                  Approve
+                </v-btn>
+              </div>
+            </v-card>
 
-        <v-card class="pa-4" border>
-          <v-text-field
-            v-model="note"
-            label="Note (optional)"
-            placeholder="Optional note saved with Approve or Reject..."
-            hide-details="auto"
-            class="mb-3"
-          />
-          <div class="d-flex flex-wrap justify-end ga-2">
-            <v-btn
-              color="error"
-              variant="tonal"
-              prepend-icon="mdi-close-circle-outline"
-              :loading="busy"
-              @click="handleReject"
-            >
-              Reject
-            </v-btn>
-            <v-btn
-              color="success"
-              variant="flat"
-              prepend-icon="mdi-check-circle-outline"
-              :loading="busy"
-              @click="handleApprove"
-            >
-              Approve
-            </v-btn>
-          </div>
-        </v-card>
+            <v-card class="pa-4" border>
+              <div class="text-subtitle-2 font-weight-bold mb-3">Request changes</div>
+              <div class="d-flex flex-column ga-3">
+                <v-select
+                  v-model="changeScope"
+                  :items="['metadata', 'thumbnail', 'rebuild']"
+                  label="Scope"
+                  hide-details="auto"
+                />
+                <v-text-field
+                  v-model="changeText"
+                  placeholder="Describe what to change..."
+                  hide-details="auto"
+                  @keyup.enter="handleChanges"
+                />
+                <v-btn
+                  color="warning"
+                  variant="tonal"
+                  height="40"
+                  block
+                  :loading="busy"
+                  :disabled="!changeText.trim()"
+                  @click="handleChanges"
+                >
+                  Request changes
+                </v-btn>
+              </div>
+            </v-card>
+          </v-col>
+        </v-row>
       </template>
 
       <!-- Publish stage -->
