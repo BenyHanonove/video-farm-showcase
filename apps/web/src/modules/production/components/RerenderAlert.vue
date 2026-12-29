@@ -1,5 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { Loader2 } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@ui/dialog'
 import { ProductionStore } from '@production/composables/production.store'
 import type { IVideo } from '@production/types/IProduction.types'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -20,6 +31,10 @@ const asked = ref<{ id: string; timestamp: number } | null>(null)
 
 const shown = computed(() => props.video.status === 'awaiting_approval' && props.video.needsRender === true)
 
+const onOpenChange = (open: boolean) => {
+  if (!open) asked.value = null
+}
+
 const confirm = async () => {
   const video = asked.value
   asked.value = null
@@ -38,37 +53,48 @@ const confirm = async () => {
 
 <template>
   <template v-if="shown">
-    <v-alert v-if="video.failure && !hideFailure" type="error" variant="tonal" class="mb-3">
-      The rerender failed at {{ video.failure.step }}: {{ video.failure.message }}
-    </v-alert>
-    <v-alert type="warning" variant="tonal" class="mb-4">
-      <div class="d-flex flex-wrap align-center ga-3">
-        <span class="flex-grow-1">The script changed after the last render. Rerender it, or undo the change.</span>
-        <v-btn
-          color="warning"
-          variant="flat"
-          :loading="busy"
-          :disabled="disabled"
+    <Alert v-if="video.failure && !hideFailure" variant="destructive" class="mb-3">
+      <AlertDescription>
+        The rerender failed at {{ video.failure.step }}: {{ video.failure.message }}
+      </AlertDescription>
+    </Alert>
+    <Alert variant="warning" class="mb-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="flex-1">
+          The script changed after the last render. Rerender it, or undo the change.
+        </span>
+        <Button
+          type="button"
+          class="bg-warning text-warning-foreground hover:bg-warning/90"
+          :disabled="disabled || busy"
           @click="asked = { id: video.id, timestamp: video.timestamp }"
         >
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
           Rerender
-        </v-btn>
+        </Button>
       </div>
-    </v-alert>
+    </Alert>
   </template>
 
-  <v-dialog :model-value="asked !== null" max-width="460" @update:model-value="asked = null">
-    <v-card class="pa-2">
-      <v-card-title class="text-h6">Render this video again?</v-card-title>
-      <v-card-text>
-        This costs money: the changed scenes get new pictures and voices. On live, scene files expire after 14 days, so
-        an old video may pay for all of its assets again.
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn variant="text" @click="asked = null">Cancel</v-btn>
-        <v-btn color="warning" variant="flat" @click="confirm">Start paid rerender</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <Dialog :open="asked !== null" @update:open="onOpenChange">
+    <DialogContent class="sm:max-w-[460px]">
+      <DialogHeader>
+        <DialogTitle>Render this video again?</DialogTitle>
+        <DialogDescription>
+          This costs money: the changed scenes get new pictures and voices. On live, scene files expire after 14 days,
+          so an old video may pay for all of its assets again.
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button type="button" variant="ghost" @click="asked = null">Cancel</Button>
+        <Button
+          type="button"
+          class="bg-warning text-warning-foreground hover:bg-warning/90"
+          @click="confirm"
+        >
+          Start paid rerender
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

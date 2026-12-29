@@ -1,5 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { Copy, Download, HardDrive, Loader2, Youtube } from 'lucide-vue-next'
+import { Badge } from '@ui/badge'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { FormField } from '@ui/form-field'
+import { Input } from '@ui/input'
+import { Separator } from '@ui/separator'
 import { ProductionStore } from '@production/composables/production.store'
 import type { IVideo } from '@production/types/IProduction.types'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -30,7 +37,7 @@ const copyText = async (label: string, text?: string) => {
 
 const handleMarkPublished = async () => {
   const id = youtubeVideoId.value.trim()
-  if (id.length !== 11) return
+  if (id.length !== 11 || busy.value) return
   busy.value = true
   const ok = await productionStore.markPublished(props.video.id, id, props.video.timestamp)
   busy.value = false
@@ -45,106 +52,115 @@ const handleMarkPublished = async () => {
 </script>
 
 <template>
-  <v-card class="pa-5" border>
-    <h2 class="text-subtitle-1 font-weight-bold mb-3">Publish to YouTube</h2>
+  <Card class="p-5">
+    <h2 class="mb-3 text-base font-bold">Publish to YouTube</h2>
 
-    <div class="d-flex flex-wrap align-center ga-2 mb-4">
-      <v-btn
+    <div class="mb-4 flex flex-wrap items-center gap-2">
+      <Button
         v-if="video.package?.videoUrl"
+        as="a"
         :href="video.package.videoUrl"
         target="_blank"
+        rel="noopener noreferrer"
         download
-        color="primary"
-        variant="tonal"
-        prepend-icon="mdi-download"
+        variant="secondary"
       >
+        <Download class="size-4" />
         Download video
-      </v-btn>
-      <v-btn
+      </Button>
+      <Button
         v-if="video.drive?.webViewLink"
+        as="a"
         :href="video.drive.webViewLink"
         target="_blank"
-        variant="outlined"
-        prepend-icon="mdi-google-drive"
+        rel="noopener noreferrer"
+        variant="outline"
       >
+        <HardDrive class="size-4" />
         Open in Drive
-      </v-btn>
+      </Button>
     </div>
 
-    <div v-if="video.package" class="d-flex flex-column ga-3 mb-5">
-      <div v-if="video.package.title" class="d-flex align-start justify-space-between ga-3">
+    <div v-if="video.package" class="mb-5 flex flex-col gap-3">
+      <div v-if="video.package.title" class="flex items-start justify-between gap-3">
         <div class="min-w-0">
-          <div class="text-caption text-medium-emphasis">Title</div>
-          <div class="text-body-2 font-weight-medium">{{ video.package.title }}</div>
+          <div class="text-xs text-muted-foreground">Title</div>
+          <div class="text-sm font-medium">{{ video.package.title }}</div>
         </div>
-        <v-btn
-          variant="text"
-          size="small"
-          prepend-icon="mdi-content-copy"
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
           @click="copyText('Title', video.package?.title)"
         >
+          <Copy class="size-4" />
           Copy title
-        </v-btn>
+        </Button>
       </div>
 
-      <div v-if="video.package.description" class="d-flex align-start justify-space-between ga-3">
+      <div v-if="video.package.description" class="flex items-start justify-between gap-3">
         <div class="min-w-0">
-          <div class="text-caption text-medium-emphasis">Description</div>
-          <div class="text-body-2" style="white-space: pre-line">{{ video.package.description }}</div>
+          <div class="text-xs text-muted-foreground">Description</div>
+          <div class="whitespace-pre-line text-sm">{{ video.package.description }}</div>
         </div>
-        <v-btn
-          variant="text"
-          size="small"
-          prepend-icon="mdi-content-copy"
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
           @click="copyText('Description', video.package?.description)"
         >
+          <Copy class="size-4" />
           Copy description
-        </v-btn>
+        </Button>
       </div>
 
-      <div v-if="video.package.tags?.length" class="d-flex align-start justify-space-between ga-3">
+      <div v-if="video.package.tags?.length" class="flex items-start justify-between gap-3">
         <div class="min-w-0">
-          <div class="text-caption text-medium-emphasis">Tags</div>
-          <div class="d-flex flex-wrap ga-1 mt-1">
-            <v-chip v-for="tag in video.package.tags" :key="tag" size="small" variant="outlined">
+          <div class="text-xs text-muted-foreground">Tags</div>
+          <div class="mt-1 flex flex-wrap gap-1">
+            <Badge v-for="tag in video.package.tags" :key="tag" variant="outline">
               {{ tag }}
-            </v-chip>
+            </Badge>
           </div>
         </div>
-        <v-btn
-          variant="text"
-          size="small"
-          prepend-icon="mdi-content-copy"
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
           @click="copyText('Tags', video.package?.tags?.join(', '))"
         >
+          <Copy class="size-4" />
           Copy tags
-        </v-btn>
+        </Button>
       </div>
     </div>
 
-    <v-divider class="mb-4" />
+    <Separator class="mb-4" />
 
-    <div class="d-flex flex-column flex-sm-row align-stretch align-sm-center ga-2">
-      <v-text-field
-        v-model="youtubeVideoId"
-        maxlength="11"
+    <div class="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end">
+      <FormField
         label="YouTube video ID (11 characters)"
-        placeholder="e.g. dQw4w9WgXcQ"
-        hide-details="auto"
-        class="flex-grow-1"
-        @keyup.enter="handleMarkPublished"
-      />
-      <v-btn
-        color="primary"
-        variant="flat"
-        height="40"
-        prepend-icon="mdi-youtube"
-        :loading="busy"
-        :disabled="youtubeVideoId.trim().length !== 11"
+        html-for="publish-youtube-id"
+        class="flex-1"
+      >
+        <Input
+          id="publish-youtube-id"
+          v-model="youtubeVideoId"
+          maxlength="11"
+          placeholder="e.g. dQw4w9WgXcQ"
+          @keyup.enter="handleMarkPublished"
+        />
+      </FormField>
+      <Button
+        type="button"
+        class="h-10"
+        :disabled="busy || youtubeVideoId.trim().length !== 11"
         @click="handleMarkPublished"
       >
+        <Loader2 v-if="busy" class="size-4 animate-spin" />
+        <Youtube v-else class="size-4" />
         Mark published
-      </v-btn>
+      </Button>
     </div>
-  </v-card>
+  </Card>
 </template>

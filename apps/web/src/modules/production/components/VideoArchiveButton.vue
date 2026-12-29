@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { HardDrive, Loader2 } from 'lucide-vue-next'
+import { Button } from '@ui/button'
 import { ProductionStore } from '@production/composables/production.store'
 import { ARCHIVABLE_VIDEO_STATUSES, type IVideo } from '@production/types/IProduction.types'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
@@ -30,14 +32,16 @@ const archive = async () => {
 </script>
 
 <template>
-  <v-btn
+  <Button
     v-if="archivable"
-    size="small"
-    variant="text"
-    prepend-icon="mdi-google-drive"
-    :loading="busy"
+    type="button"
+    size="sm"
+    variant="ghost"
+    :disabled="busy"
     @click.stop="archive"
   >
+    <Loader2 v-if="busy" class="size-4 animate-spin" />
+    <HardDrive v-else class="size-4" />
     Archive to Drive
-  </v-btn>
+  </Button>
 </template>

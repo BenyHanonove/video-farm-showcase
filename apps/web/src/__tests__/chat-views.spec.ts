@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChatPanel from '@shared/components/chat/ChatPanel.vue'
 import VideoChatDialog from '@production/components/VideoChatDialog.vue'
@@ -28,9 +27,7 @@ enableAutoUnmount(afterEach)
 
 const ok = <T>(data: T) => ({ success: true, message: 'OK', statusCode: 200, data })
 const global = () => ({
-  plugins: [createVuetify()],
   stubs: {
-    VDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
     StatusChip: true,
   },
 })
@@ -147,7 +144,7 @@ describe('RerenderAlert', () => {
     expect(wrapper.text()).toContain('Out of credit')
     await click('Rerender')
     expect(rerender).not.toHaveBeenCalled()
-    expect(wrapper.text()).toMatch(/costs money.*14 days/s)
+    expect(document.body.textContent).toMatch(/costs money.*14 days/s)
     await click('Start paid rerender')
     expect(rerender).toHaveBeenCalledWith('v1', 7)
     expect(wrapper.emitted('started')).toHaveLength(1)
@@ -167,7 +164,7 @@ describe('VideoChatDialog', () => {
       props: { modelValue: true, video: shown },
       global: {
         ...global(),
-        plugins: [createVuetify(), createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: {} }] })],
+        plugins: [createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: {} }] })],
       },
     })
     await flushPromises()
@@ -177,9 +174,9 @@ describe('VideoChatDialog', () => {
   it('talks about the thumbnail when chosen', async () => {
     threadOf()
     const send = vi.spyOn(chatProvider, 'send').mockResolvedValue(ok(proposal))
-    const wrapper = await open(video())
+    await open(video())
     await click('Thumbnail')
-    await new DOMWrapper(wrapper.find('textarea').element).setValue('Brighter')
+    await new DOMWrapper(document.body.querySelector('textarea')!).setValue('Brighter')
     await click('Send')
     expect(send).toHaveBeenCalledWith('production', '/videos/v1', { text: 'Brighter', target: 'thumbnail' })
   })
@@ -193,7 +190,7 @@ describe('VideoChatDialog', () => {
       .mockResolvedValue(ok(video({ status: 'failed', failure: { step: 'render', message: 'Machine lost' } })))
     wrapper.findComponent(RerenderAlert).vm.$emit('started')
     await vi.advanceTimersByTimeAsync(6000)
-    expect(wrapper.text()).toContain('Machine lost')
+    expect(document.body.textContent).toContain('Machine lost')
     get.mockClear()
     await vi.advanceTimersByTimeAsync(30_000)
     expect(get).not.toHaveBeenCalled()
@@ -202,8 +199,8 @@ describe('VideoChatDialog', () => {
 
   it('shows replies on a published video but no apply', async () => {
     threadOf(proposal)
-    const wrapper = await open(video({ status: 'published' }))
-    expect(wrapper.text()).toContain('A shorter title.')
+    await open(video({ status: 'published' }))
+    expect(document.body.textContent).toContain('A shorter title.')
     expect(button('Apply')).toBeUndefined()
   })
 })

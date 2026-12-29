@@ -1,14 +1,29 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
+import { Loader2 } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@ui/dialog'
+import { FormField } from '@ui/form-field'
+import { Input } from '@ui/input'
+import { Progress } from '@ui/progress'
 import RerenderAlert from '@production/components/RerenderAlert.vue'
+import SceneEditorRow from '@production/components/SceneEditorRow.vue'
 import { ProductionStore } from '@production/composables/production.store'
 import { MAX_SCENES, ScriptStore } from '@production/composables/script.store'
 import { ARCHIVABLE_VIDEO_STATUSES, CHANGEABLE_VIDEO_STATUSES } from '@production/types/IProduction.types'
 import ChatPanel from '@shared/components/chat/ChatPanel.vue'
-import SceneEditorRow from '@production/components/SceneEditorRow.vue'
-import { usePolling } from '@shared/composables/usePolling.composable'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
+import { usePolling } from '@shared/composables/usePolling.composable'
 
 const props = defineProps<{
   videoId: string
@@ -97,23 +112,27 @@ const CONFIRMATIONS = {
     title: 'Approve this script?',
     text: 'This starts image and audio generation, which costs money. The script cannot be edited afterwards.',
     action: 'Start paid build',
-    color: 'success',
+    buttonClass: 'bg-success text-success-foreground hover:bg-success/90',
   },
   rewrite: {
     title: 'Write the script again?',
     text: 'The whole script is replaced by a new one.',
     action: 'Start rewrite',
-    color: 'warning',
+    buttonClass: 'bg-warning text-warning-foreground hover:bg-warning/90',
   },
   reject: {
     title: 'Reject this video?',
     text: 'The build stops here and nothing more is paid for.',
     action: 'Reject video',
-    color: 'error',
+    buttonClass: 'bg-destructive text-destructive-foreground hover:bg-destructive/90',
   },
 } as const
 
 const dialog = computed(() => (confirming.value ? CONFIRMATIONS[confirming.value] : null))
+
+const onDialogOpenChange = (open: boolean) => {
+  if (!open) confirming.value = null
+}
 
 const warnOnUnload = (event: BeforeUnloadEvent) => {
   if (scriptStore.dirty) event.preventDefault()
@@ -142,15 +161,15 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload))
 </script>
 
 <template>
-  <v-progress-linear v-if="scriptStore.loading || poller.active.value" indeterminate color="primary" class="mb-4" />
+  <Progress v-if="scriptStore.loading || poller.active.value" class="mb-4" />
 
-  <v-alert v-if="scriptStore.error" type="error" variant="tonal" class="mb-4">
-    {{ scriptStore.error }}
-  </v-alert>
+  <Alert v-if="scriptStore.error" variant="destructive" class="mb-4">
+    <AlertDescription>{{ scriptStore.error }}</AlertDescription>
+  </Alert>
 
-  <v-alert v-if="video?.failure" type="error" variant="tonal" class="mb-4">
-    Failed at {{ video.failure.step }}: {{ video.failure.message }}
-  </v-alert>
+  <Alert v-if="video?.failure" variant="destructive" class="mb-4">
+    <AlertDescription>Failed at {{ video.failure.step }}: {{ video.failure.message }}</AlertDescription>
+  </Alert>
 
   <RerenderAlert
     v-if="video"
@@ -161,16 +180,20 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload))
   />
 
   <template v-if="script">
-    <v-alert v-if="scriptStore.outdated" type="warning" variant="tonal" class="mb-4">
-      The saved script changed since you started editing. Copy anything you want to keep, then discard your edits to load
-      the saved version.
-    </v-alert>
-    <v-alert v-else-if="!script.editable" type="info" variant="tonal" class="mb-4">
-      {{ scriptStore.waiting ? 'This script was planned by an older version and cannot be edited.' : 'This script is read-only now.' }}
-    </v-alert>
+    <Alert v-if="scriptStore.outdated" variant="warning" class="mb-4">
+      <AlertDescription>
+        The saved script changed since you started editing. Copy anything you want to keep, then discard your edits to
+        load the saved version.
+      </AlertDescription>
+    </Alert>
+    <Alert v-else-if="!script.editable" variant="info" class="mb-4">
+      <AlertDescription>
+        {{ scriptStore.waiting ? 'This script was planned by an older version and cannot be edited.' : 'This script is read-only now.' }}
+      </AlertDescription>
+    </Alert>
 
     <template v-for="(row, index) in scriptStore.rows" :key="row.key">
-      <h2 v-if="startsChapter(index) && script.chapters[row.chapter! - 1]" class="text-subtitle-1 font-weight-bold my-3">
+      <h2 v-if="startsChapter(index) && script.chapters[row.chapter! - 1]" class="my-3 text-base font-bold">
         {{ script.chapters[row.chapter! - 1]?.title }}
       </h2>
       <SceneEditorRow
@@ -186,40 +209,65 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload))
       />
     </template>
 
-    <v-card class="pa-4">
-      <div v-if="scriptStore.waiting" class="d-flex ga-2 align-start mb-2">
-        <v-text-field v-model="comment" label="What should a rewrite change?" maxlength="2000" class="flex-grow-1" />
-        <v-btn
-          color="warning"
-          variant="tonal"
+    <Card class="p-4">
+      <div v-if="scriptStore.waiting" class="mb-3 flex flex-col gap-2 sm:flex-row sm:items-end">
+        <FormField
+          label="What should a rewrite change?"
+          html-for="script-rewrite-comment"
+          class="flex-1"
+        >
+          <Input id="script-rewrite-comment" v-model="comment" maxlength="2000" />
+        </FormField>
+        <Button
+          type="button"
+          variant="outline"
+          class="h-10 border-warning/30 bg-warning/10 text-warning hover:bg-warning/20 hover:text-warning"
           :disabled="!comment.trim() || scriptStore.busy"
           @click="confirming = 'rewrite'"
         >
           Rewrite
-        </v-btn>
+        </Button>
       </div>
-      <div class="d-flex flex-wrap align-center ga-2">
-        <span v-if="scriptStore.dirty" class="text-body-2 text-medium-emphasis">
+      <div class="flex flex-wrap items-center gap-2">
+        <span v-if="scriptStore.dirty" class="text-sm text-muted-foreground">
           Unsaved edits. Save or discard them before approving.
         </span>
-        <v-spacer />
-        <v-btn variant="text" :disabled="!scriptStore.dirty || scriptStore.busy" @click="scriptStore.discard()">
+        <div class="flex-1" />
+        <Button
+          type="button"
+          variant="ghost"
+          :disabled="!scriptStore.dirty || scriptStore.busy"
+          @click="scriptStore.discard()"
+        >
           Discard edits
-        </v-btn>
-        <v-btn color="primary" :loading="scriptStore.busy" :disabled="!scriptStore.canSave" @click="handleSave">
+        </Button>
+        <Button
+          type="button"
+          :disabled="!scriptStore.canSave"
+          @click="handleSave"
+        >
+          <Loader2 v-if="scriptStore.busy" class="size-4 animate-spin" />
           Save
-        </v-btn>
-        <v-btn
-          color="error"
-          variant="tonal"
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          class="border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive"
           :disabled="!scriptStore.waiting || scriptStore.busy"
           @click="confirming = 'reject'"
         >
           Reject
-        </v-btn>
-        <v-btn color="success" :disabled="!scriptStore.canApprove" @click="confirming = 'approve'">Approve</v-btn>
+        </Button>
+        <Button
+          type="button"
+          class="bg-success text-success-foreground hover:bg-success/90"
+          :disabled="!scriptStore.canApprove"
+          @click="confirming = 'approve'"
+        >
+          Approve
+        </Button>
       </div>
-    </v-card>
+    </Card>
 
     <ChatPanel
       class="mt-4"
@@ -233,20 +281,21 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload))
     />
   </template>
 
-  <v-dialog :model-value="dialog !== null" max-width="460" @update:model-value="confirming = null">
-    <v-card v-if="dialog" class="pa-2">
-      <v-card-title class="text-h6">{{ dialog.title }}</v-card-title>
-      <v-card-text>
-        {{ dialog.text }}
-        <div v-if="confirming === 'rewrite' && scriptStore.dirty" class="mt-2 font-weight-bold">
-          Your unsaved edits will be lost.
-        </div>
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn variant="text" @click="confirming = null">Cancel</v-btn>
-        <v-btn :color="dialog.color" variant="flat" @click="handleConfirm">{{ dialog.action }}</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <Dialog :open="dialog !== null" @update:open="onDialogOpenChange">
+    <DialogContent v-if="dialog" class="sm:max-w-[460px]">
+      <DialogHeader>
+        <DialogTitle>{{ dialog.title }}</DialogTitle>
+        <DialogDescription>
+          {{ dialog.text }}
+        </DialogDescription>
+      </DialogHeader>
+      <div v-if="confirming === 'rewrite' && scriptStore.dirty" class="text-sm font-bold text-foreground">
+        Your unsaved edits will be lost.
+      </div>
+      <DialogFooter>
+        <Button type="button" variant="ghost" @click="confirming = null">Cancel</Button>
+        <Button type="button" :class="dialog.buttonClass" @click="handleConfirm">{{ dialog.action }}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

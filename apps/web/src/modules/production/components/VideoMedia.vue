@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ExternalLink, HardDrive, Image as ImageIcon, Play } from 'lucide-vue-next'
+import { Button } from '@ui/button'
 import type { IVideo } from '@production/types/IProduction.types'
 import { formatDuration } from '@shared/utils/formatters.util'
 
@@ -25,8 +27,8 @@ const hasMediaStage = computed(
 </script>
 
 <template>
-  <div v-if="hasMediaStage" class="video-media-root d-flex flex-column">
-    <v-sheet color="background" rounded="lg" border class="video-media-frame">
+  <div v-if="hasMediaStage" class="video-media-root flex flex-col">
+    <div class="video-media-frame rounded-lg border bg-background">
       <!-- Inline HTML5 Video Player -->
       <template
         v-if="video.package?.videoUrl && (isPlayingVideo || !video.package?.thumbUrl)"
@@ -39,16 +41,16 @@ const hasMediaStage = computed(
           playsinline
           class="video-inline-player"
         />
-        <v-btn
+        <Button
           v-if="video.package.thumbUrl"
-          size="x-small"
-          variant="flat"
-          class="video-back-thumb-btn"
-          prepend-icon="mdi-image-outline"
+          type="button"
+          size="sm"
+          class="video-back-thumb-btn h-7 px-2.5 text-xs"
           @click="isPlayingVideo = false"
         >
+          <ImageIcon class="size-3.5" />
           Thumbnail
-        </v-btn>
+        </Button>
       </template>
 
       <!-- Clickable Uncropped Thumbnail with Play Overlay -->
@@ -59,14 +61,14 @@ const hasMediaStage = computed(
         class="video-thumb-trigger"
         @click="isPlayingVideo = true"
       >
-        <v-img
+        <img
           :src="video.package.thumbUrl"
-          :aspect-ratio="16 / 9"
-          class="w-100 h-100"
+          :alt="video.package.title || 'Video thumbnail'"
+          class="h-full w-full object-contain"
         />
         <div class="video-thumb-scrim">
           <div class="video-play-circle">
-            <v-icon icon="mdi-play" size="34" color="white" class="ml-0.5" />
+            <Play class="ml-0.5 size-8 fill-white text-white" />
           </div>
         </div>
         <span class="video-thumb-pill video-thumb-pill--left">Click to play</span>
@@ -79,38 +81,42 @@ const hasMediaStage = computed(
       </button>
 
       <!-- Static Uncropped Thumbnail when video URL is not available yet -->
-      <v-img
+      <img
         v-else-if="video.package?.thumbUrl"
         :src="video.package.thumbUrl"
-        :aspect-ratio="16 / 9"
-        class="w-100"
+        :alt="video.package.title || 'Video thumbnail'"
+        class="aspect-video w-full object-contain"
       />
-    </v-sheet>
+    </div>
 
     <div
       v-if="!hideActions && (video.package?.videoUrl || video.drive?.webViewLink)"
-      class="d-flex flex-wrap align-center ga-2 mt-3"
+      class="mt-3 flex flex-wrap items-center gap-2"
     >
-      <v-btn
+      <Button
         v-if="video.package?.videoUrl"
+        as="a"
         :href="video.package.videoUrl"
         target="_blank"
-        variant="outlined"
-        height="38"
-        prepend-icon="mdi-open-in-new"
+        rel="noopener noreferrer"
+        variant="outline"
+        class="h-[38px]"
       >
+        <ExternalLink class="size-4" />
         Open Video URL
-      </v-btn>
-      <v-btn
+      </Button>
+      <Button
         v-if="video.drive?.webViewLink"
+        as="a"
         :href="video.drive.webViewLink"
         target="_blank"
-        variant="outlined"
-        height="38"
-        prepend-icon="mdi-google-drive"
+        rel="noopener noreferrer"
+        variant="outline"
+        class="h-[38px]"
       >
+        <HardDrive class="size-4" />
         Open in Drive
-      </v-btn>
+      </Button>
     </div>
   </div>
 </template>
@@ -121,7 +127,7 @@ const hasMediaStage = computed(
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  background-color: #0b090d !important;
+  background-color: #0b090d;
 }
 
 .video-inline-player {
@@ -137,9 +143,13 @@ const hasMediaStage = computed(
   top: 10px;
   right: 10px;
   z-index: 2;
-  background-color: rgba(14, 11, 16, 0.78) !important;
-  color: #fff !important;
+  background-color: rgba(14, 11, 16, 0.78);
+  color: #fff;
   backdrop-filter: blur(6px);
+}
+
+.video-back-thumb-btn:hover {
+  background-color: rgba(14, 11, 16, 0.92);
 }
 
 .video-thumb-trigger {
@@ -183,8 +193,8 @@ const hasMediaStage = computed(
 .video-thumb-trigger:hover .video-play-circle,
 .video-thumb-trigger:focus-visible .video-play-circle {
   transform: scale(1.08);
-  background-color: rgb(var(--v-theme-primary));
-  border-color: rgb(var(--v-theme-primary));
+  background-color: var(--primary);
+  border-color: var(--primary);
 }
 
 .video-thumb-pill {

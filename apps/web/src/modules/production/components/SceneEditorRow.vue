@@ -1,7 +1,15 @@
 <script setup lang="ts">
+import { Plus, Trash2 } from 'lucide-vue-next'
+import { Badge } from '@ui/badge'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import { FormField } from '@ui/form-field'
+import { Label } from '@ui/label'
+import { Switch } from '@ui/switch'
+import { Textarea } from '@ui/textarea'
 import type { ISceneRow } from '@production/composables/script.store'
 
-defineProps<{
+const props = defineProps<{
   number: number
   editable: boolean
   disabled: boolean
@@ -16,61 +24,89 @@ defineEmits<{
 }>()
 
 const scene = defineModel<ISceneRow>({ required: true })
+
+const onTogglePause = (value: boolean) => {
+  if (props.editable) {
+    scene.value.pause = value
+  }
+}
 </script>
 
 <template>
-  <v-card variant="outlined" class="pa-4 mb-3">
-    <div class="d-flex align-center ga-2 mb-2">
-      <span class="text-subtitle-2 font-weight-bold">Scene {{ number }}</span>
-      <v-chip size="x-small" variant="tonal">{{ scene.visual }}</v-chip>
-      <span v-if="scene.estSeconds !== undefined" class="text-caption text-medium-emphasis">
+  <Card class="mb-3 p-4 shadow-none">
+    <div class="mb-3 flex flex-wrap items-center gap-2">
+      <span class="text-sm font-bold">Scene {{ number }}</span>
+      <Badge variant="secondary">{{ scene.visual }}</Badge>
+      <span v-if="scene.estSeconds !== undefined" class="text-xs text-muted-foreground">
         about {{ scene.estSeconds }}s
       </span>
-      <v-spacer />
+      <div class="flex-1" />
       <template v-if="editable">
-        <v-btn size="small" variant="text" prepend-icon="mdi-plus" :disabled="disabled || !canInsert" @click="$emit('insert')">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          :disabled="disabled || !canInsert"
+          @click="$emit('insert')"
+        >
+          <Plus class="size-4" />
           Insert after
-        </v-btn>
-        <v-btn
-          size="small"
-          variant="text"
-          color="error"
-          prepend-icon="mdi-delete-outline"
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          class="text-destructive hover:bg-destructive/10 hover:text-destructive"
           :disabled="disabled || !canRemove"
           @click="$emit('remove')"
         >
+          <Trash2 class="size-4" />
           Delete
-        </v-btn>
+        </Button>
       </template>
     </div>
 
-    <v-textarea
-      v-model="scene.speech"
-      label="Narration"
-      rows="2"
-      auto-grow
-      :readonly="!editable"
-      :disabled="disabled"
-      :error-messages="problem || undefined"
-    />
-    <v-textarea
-      v-if="editable"
-      v-model="scene.picture"
-      label="Picture"
-      rows="2"
-      auto-grow
-      :disabled="disabled"
-    />
-    <v-textarea v-else :model-value="scene.picture || scene.visualPrompt" label="Picture" rows="2" auto-grow readonly />
-    <div class="d-flex flex-wrap align-center ga-3">
-      <v-switch
-        v-model="scene.pause"
-        label="Pause after"
-        color="primary"
-        hide-details
-        :readonly="!editable"
-        :disabled="disabled"
-      />
+    <div class="space-y-3">
+      <FormField
+        label="Narration"
+        :html-for="`scene-${scene.key}-speech`"
+        :error="problem || undefined"
+      >
+        <Textarea
+          :id="`scene-${scene.key}-speech`"
+          v-model="scene.speech"
+          rows="2"
+          :readonly="!editable"
+          :disabled="disabled"
+        />
+      </FormField>
+
+      <FormField label="Picture" :html-for="`scene-${scene.key}-picture`">
+        <Textarea
+          v-if="editable"
+          :id="`scene-${scene.key}-picture`"
+          v-model="scene.picture"
+          rows="2"
+          :disabled="disabled"
+        />
+        <Textarea
+          v-else
+          :id="`scene-${scene.key}-picture`"
+          :model-value="scene.picture || scene.visualPrompt"
+          rows="2"
+          readonly
+        />
+      </FormField>
+
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        <Switch
+          :id="`scene-${scene.key}-pause`"
+          :model-value="scene.pause"
+          :disabled="disabled || !editable"
+          @update:model-value="onTogglePause"
+        />
+        <Label :for="`scene-${scene.key}-pause`">Pause after</Label>
+      </div>
     </div>
-  </v-card>
+  </Card>
 </template>

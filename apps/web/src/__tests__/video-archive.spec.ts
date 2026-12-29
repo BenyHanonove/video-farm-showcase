@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createVuetify } from 'vuetify'
 import VideoArchiveButton from '@production/components/VideoArchiveButton.vue'
 import { ProductionStore } from '@production/composables/production.store'
 import { productionProvider } from '@production/providers/production.provider'
@@ -23,17 +22,8 @@ const video = (status: VideoStatus, videoKey?: string): IVideo => ({
   timestamp: 1,
 })
 
-const render = (v: IVideo) => mount(VideoArchiveButton, { props: { video: v }, global: { plugins: [createVuetify()] } })
+const render = (v: IVideo) => mount(VideoArchiveButton, { props: { video: v } })
 
-// jsdom has no ResizeObserver; Vuetify's loading spinner needs one
-vi.stubGlobal(
-  'ResizeObserver',
-  class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  },
-)
 enableAutoUnmount(afterEach)
 
 describe('Drive archive', () => {

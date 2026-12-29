@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { FileText } from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ui/dialog'
+import { Tabs, TabsList, TabsTrigger } from '@ui/tabs'
 import RerenderAlert from '@production/components/RerenderAlert.vue'
 import { ProductionStore } from '@production/composables/production.store'
 import { ACTIVE_VIDEO_STATUSES, CHANGEABLE_VIDEO_STATUSES, type IVideo } from '@production/types/IProduction.types'
@@ -53,6 +58,12 @@ const follow = computed(() => {
   }
 })
 
+const setTarget = (value: string | number) => {
+  if (value === 'video' || value === 'thumbnail') {
+    target.value = value
+  }
+}
+
 const openScript = () => {
   model.value = false
   const channelId = current.value?.channelId
@@ -63,36 +74,60 @@ const openScript = () => {
 </script>
 
 <template>
-  <v-dialog v-model="model" max-width="720" scrollable>
-    <v-card v-if="model && current" class="pa-2">
-      <v-card-title class="d-flex align-center justify-space-between ga-3">
-        <span class="text-h6 font-weight-bold text-truncate">{{ current.package?.title || current.id }}</span>
-        <StatusChip :status="current.status" />
-      </v-card-title>
+  <Dialog v-model:open="model">
+    <DialogContent
+      v-if="model && current"
+      :aria-describedby="undefined"
+      class="flex max-h-[90vh] flex-col sm:max-w-[720px]"
+    >
+      <DialogHeader class="flex-row items-center justify-between gap-3 space-y-0 pr-8">
+        <DialogTitle class="truncate text-lg font-bold">
+          {{ current.package?.title || current.id }}
+        </DialogTitle>
+        <StatusChip :status="current.status" class="shrink-0" />
+      </DialogHeader>
 
-      <v-card-text>
-        <v-img v-if="current.package?.thumbUrl" :src="current.package.thumbUrl" max-height="220" class="mb-2" />
-        <div v-if="current.package?.thumbNote" class="text-caption text-medium-emphasis mb-3">
+      <div class="space-y-4 overflow-y-auto pr-1">
+        <div v-if="current.package?.thumbUrl">
+          <img
+            :src="current.package.thumbUrl"
+            :alt="current.package?.title || current.id"
+            class="max-h-[220px] w-full rounded-lg bg-muted/30 object-contain"
+          />
+          <div v-if="current.package?.thumbNote" class="mt-2 text-xs text-muted-foreground">
+            Picture drawn from the note: {{ current.package.thumbNote }}
+          </div>
+        </div>
+        <div v-else-if="current.package?.thumbNote" class="text-xs text-muted-foreground">
           Picture drawn from the note: {{ current.package.thumbNote }}
         </div>
 
-        <v-alert v-if="current.status === 'failed' && current.failure" type="error" variant="tonal" class="mb-4">
-          Failed at {{ current.failure.step }}: {{ current.failure.message }}
-        </v-alert>
+        <Alert v-if="current.status === 'failed' && current.failure" variant="destructive">
+          <AlertDescription>
+            Failed at {{ current.failure.step }}: {{ current.failure.message }}
+          </AlertDescription>
+        </Alert>
 
         <RerenderAlert :video="current" @started="poller.start()" />
 
-        <v-alert v-if="!canApply && current.status !== 'changes_requested'" type="info" variant="tonal" class="mb-4">
-          The AI answers questions about this video, but nothing can be applied in its current state.
-        </v-alert>
+        <Alert v-if="!canApply && current.status !== 'changes_requested'" variant="info">
+          <AlertDescription>
+            The AI answers questions about this video, but nothing can be applied in its current state.
+          </AlertDescription>
+        </Alert>
 
-        <div class="d-flex flex-wrap align-center ga-3 mb-4">
-          <v-btn-toggle v-model="target" mandatory color="primary" variant="outlined" density="comfortable">
-            <v-btn value="video">Video and script</v-btn>
-            <v-btn value="thumbnail">Thumbnail</v-btn>
-          </v-btn-toggle>
-          <v-spacer />
-          <v-btn variant="text" prepend-icon="mdi-script-text-outline" @click="openScript">Open script</v-btn>
+        <div class="flex flex-wrap items-center gap-3">
+          <Tabs :model-value="target" @update:model-value="setTarget">
+            <TabsList>
+              <TabsTrigger value="video">Video and script</TabsTrigger>
+              <TabsTrigger value="thumbnail">Thumbnail</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <div class="flex-1" />
+          <Button type="button" variant="ghost" size="sm" @click="openScript">
+            <FileText class="size-4" />
+            Open script
+          </Button>
         </div>
 
         <ChatPanel
@@ -103,12 +138,11 @@ const openScript = () => {
           :on-changed="follow.changed"
           :drawing="follow.drawing"
         />
-      </v-card-text>
+      </div>
 
-      <v-card-actions class="px-4 pb-4">
-        <v-spacer />
-        <v-btn variant="text" @click="model = false">Close</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+      <DialogFooter>
+        <Button type="button" variant="ghost" @click="model = false">Close</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>

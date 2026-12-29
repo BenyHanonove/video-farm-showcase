@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
-import { createVuetify } from 'vuetify'
 import { h } from 'vue'
 import VideoView from '@production/views/VideoView.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
@@ -128,9 +127,8 @@ const mountAt = async (path: string) => {
   const wrapper = mount({ render: () => h(RouterView) }, {
     attachTo: document.body,
     global: {
-      plugins: [createVuetify(), router],
+      plugins: [router],
       stubs: {
-        VDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
         StatusChip: true,
       },
     },
@@ -307,7 +305,7 @@ describe('VideoView', () => {
     await flushPromises()
     expect(router.currentRoute.value.params).toEqual({ id: 'c1', videoId: 'v42' })
     expect(wrapper.find('.stage-header').exists()).toBe(true)
-    expect(wrapper.find('.video-view > .v-progress-linear').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="video-loading-progress"]').exists()).toBe(false)
   })
 
   it('says not found for an unknown id', async () => {

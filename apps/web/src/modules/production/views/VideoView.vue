@@ -1,6 +1,31 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import type { AcceptableValue } from 'reka-ui'
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ExternalLink,
+  HardDrive,
+  Loader2,
+  MessageSquare,
+  MoreVertical,
+  RotateCcw,
+  XCircle,
+} from 'lucide-vue-next'
+import { Alert, AlertDescription } from '@ui/alert'
+import { Button } from '@ui/button'
+import { Card } from '@ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@ui/dropdown-menu'
+import { FormField } from '@ui/form-field'
+import { Input } from '@ui/input'
+import { Progress } from '@ui/progress'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ui/select'
 import StageHeader from '@channels/components/StageHeader.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { videoItem } from '@channels/utils/workflow.util'
@@ -33,6 +58,8 @@ const productionStore = ProductionStore()
 const scriptStore = ScriptStore()
 const snackbar = SnackbarStore()
 
+const NO_RESUME_STEP = '__none__'
+
 const isLegacyRoute = computed(() => route.name === 'video-legacy')
 const videoId = computed(() => String(route.params.videoId ?? route.params.id ?? ''))
 const channelId = computed(() =>
@@ -47,6 +74,25 @@ const changeText = ref('')
 const changeScope = ref<ChangeScope>('metadata')
 const resumeFrom = ref<ResumableStep | undefined>(undefined)
 const busy = ref(false)
+
+const resumeFromValue = computed(() => resumeFrom.value ?? NO_RESUME_STEP)
+
+const setChangeScope = (value: AcceptableValue) => {
+  if (value === 'metadata' || value === 'thumbnail' || value === 'rebuild') {
+    changeScope.value = value
+  }
+}
+
+const setResumeFrom = (value: AcceptableValue) => {
+  if (typeof value !== 'string') return
+  if (value === NO_RESUME_STEP) {
+    resumeFrom.value = undefined
+    return
+  }
+  if ((RESUMABLE_STEPS as readonly string[]).includes(value)) {
+    resumeFrom.value = value as ResumableStep
+  }
+}
 
 const video = computed(() => {
   if (notFound.value) return null
@@ -194,54 +240,54 @@ const handleRetry = async () => {
 </script>
 
 <template>
-  <div class="video-view pa-4 pa-md-6">
-    <v-progress-linear
+  <div class="video-view p-4 md:p-6">
+    <Progress
       v-if="!loaded || productionStore.loadingDetail || poller.active.value"
-      indeterminate
-      color="primary"
+      data-testid="video-loading-progress"
       class="mb-4"
     />
 
-    <v-card v-if="loaded && (notFound || !video)" class="pa-6" border>
-      <h1 class="text-h6 font-weight-bold mb-2">Not found</h1>
-      <p class="text-body-2 text-medium-emphasis mb-4">
+    <Card v-if="loaded && (notFound || !video)" class="p-6">
+      <h1 class="mb-2 text-lg font-bold">Not found</h1>
+      <p class="mb-4 text-sm text-muted-foreground">
         This video could not be found.
       </p>
       <RouterLink
         v-if="channelId"
         :to="{ name: 'channel-detail', params: { id: channelId } }"
-        class="text-primary text-decoration-none d-inline-flex align-center ga-1"
+        class="inline-flex items-center gap-1 text-sm text-primary no-underline hover:underline"
       >
-        <v-icon icon="mdi-arrow-left" size="18" />
+        <ArrowLeft class="size-[18px]" />
         <span>Back to {{ channelName || 'channel' }}</span>
       </RouterLink>
       <RouterLink
         v-else
         :to="{ name: 'channels-list' }"
-        class="text-primary text-decoration-none d-inline-flex align-center ga-1"
+        class="inline-flex items-center gap-1 text-sm text-primary no-underline hover:underline"
       >
-        <v-icon icon="mdi-arrow-left" size="18" />
+        <ArrowLeft class="size-[18px]" />
         <span>Back to channels</span>
       </RouterLink>
-    </v-card>
+    </Card>
 
     <template v-else-if="video && item">
       <StageHeader :item="item" :channel-name="channelName">
         <template #actions>
-          <v-btn
+          <Button
             v-if="canChat"
-            size="small"
-            variant="text"
-            prepend-icon="mdi-chat-outline"
+            type="button"
+            size="sm"
+            variant="ghost"
             @click="chatDialog = true"
           >
+            <MessageSquare class="size-4" />
             Chat
-          </v-btn>
+          </Button>
           <VideoArchiveButton :video="video" />
         </template>
       </StageHeader>
 
-      <div v-if="isActive" class="text-caption text-medium-emphasis mb-4">
+      <div v-if="isActive" class="mb-4 text-xs text-muted-foreground">
         Last update {{ formatDateTime(video.timestamp) }}
       </div>
 
@@ -252,160 +298,171 @@ const handleRetry = async () => {
       <template v-if="video.status === 'awaiting_approval'">
         <RerenderAlert :video="video" @started="poller.start()" />
 
-        <v-row class="mb-4" align="start">
-          <v-col cols="12" lg="7">
+        <div class="mb-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+          <div class="lg:col-span-7">
             <VideoMedia :video="video" hide-actions />
-          </v-col>
+          </div>
 
-          <v-col cols="12" lg="5" class="d-flex flex-column ga-3">
-            <v-card class="pa-4" border>
-              <div class="d-flex align-center justify-space-between mb-3">
-                <div class="text-subtitle-2 font-weight-bold">Decision</div>
-                <v-menu
-                  v-if="video.package?.videoUrl || video.drive?.webViewLink"
-                  location="bottom end"
-                >
-                  <template #activator="{ props: menuProps }">
-                    <v-btn
-                      v-bind="menuProps"
-                      icon="mdi-dots-vertical"
-                      variant="text"
-                      size="x-small"
+          <div class="flex flex-col gap-3 lg:col-span-5">
+            <Card class="p-4">
+              <div class="mb-3 flex items-center justify-between">
+                <div class="text-sm font-bold">Decision</div>
+                <DropdownMenu v-if="video.package?.videoUrl || video.drive?.webViewLink">
+                  <DropdownMenuTrigger as-child>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      class="size-7"
                       aria-label="More actions"
-                    />
-                  </template>
-                  <v-list density="compact" min-width="180">
-                    <v-list-item
-                      v-if="video.package?.videoUrl"
-                      :href="video.package.videoUrl"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      prepend-icon="mdi-open-in-new"
-                      title="Open Video URL"
-                    />
-                    <v-list-item
-                      v-if="video.drive?.webViewLink"
-                      :href="video.drive.webViewLink"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      prepend-icon="mdi-google-drive"
-                      title="Open in Drive"
-                    />
-                  </v-list>
-                </v-menu>
+                    >
+                      <MoreVertical class="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" class="w-48">
+                    <DropdownMenuItem v-if="video.package?.videoUrl" as-child>
+                      <a
+                        :href="video.package.videoUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLink class="size-4" />
+                        <span>Open Video URL</span>
+                      </a>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem v-if="video.drive?.webViewLink" as-child>
+                      <a
+                        :href="video.drive.webViewLink"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <HardDrive class="size-4" />
+                        <span>Open in Drive</span>
+                      </a>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
-              <v-text-field
-                v-model="note"
-                label="Note (optional)"
-                placeholder="Optional note saved with Approve or Reject..."
-                density="compact"
-                variant="outlined"
-                hide-details="auto"
-                class="mb-3"
-              />
-              <div class="d-flex flex-wrap justify-end ga-2">
-                <v-btn
-                  color="error"
-                  variant="tonal"
-                  size="small"
-                  prepend-icon="mdi-close-circle-outline"
-                  :loading="busy"
+              <FormField label="Note (optional)" html-for="video-decision-note" class="mb-3">
+                <Input
+                  id="video-decision-note"
+                  v-model="note"
+                  placeholder="Optional note saved with Approve or Reject..."
+                />
+              </FormField>
+              <div class="flex flex-wrap justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive"
+                  :disabled="busy"
                   @click="handleReject"
                 >
+                  <Loader2 v-if="busy" class="size-4 animate-spin" />
+                  <XCircle v-else class="size-4" />
                   Reject
-                </v-btn>
-                <v-btn
-                  color="success"
-                  variant="flat"
-                  size="small"
-                  prepend-icon="mdi-check-circle-outline"
-                  :loading="busy"
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  class="bg-success text-success-foreground hover:bg-success/90"
+                  :disabled="busy"
                   @click="handleApprove"
                 >
+                  <Loader2 v-if="busy" class="size-4 animate-spin" />
+                  <CheckCircle2 v-else class="size-4" />
                   Approve
-                </v-btn>
+                </Button>
               </div>
-            </v-card>
+            </Card>
 
-            <v-card class="pa-4" border>
-              <div class="text-subtitle-2 font-weight-bold mb-3">Request changes</div>
-              <v-select
-                v-model="changeScope"
-                :items="['metadata', 'thumbnail', 'rebuild']"
-                label="Scope"
-                density="compact"
-                variant="outlined"
-                hide-details="auto"
-                class="mb-3"
-              />
-              <v-text-field
+            <Card class="p-4">
+              <div class="mb-3 text-sm font-bold">Request changes</div>
+              <FormField label="Scope" html-for="video-change-scope" class="mb-3">
+                <Select :model-value="changeScope" @update:model-value="setChangeScope">
+                  <SelectTrigger id="video-change-scope">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="metadata">metadata</SelectItem>
+                    <SelectItem value="thumbnail">thumbnail</SelectItem>
+                    <SelectItem value="rebuild">rebuild</SelectItem>
+                  </SelectContent>
+                </Select>
+              </FormField>
+              <Input
                 v-model="changeText"
                 placeholder="Describe what to change..."
-                density="compact"
-                variant="outlined"
-                hide-details="auto"
                 class="mb-3"
                 @keyup.enter="handleChanges"
               />
-              <v-btn
-                color="warning"
-                variant="tonal"
-                size="small"
-                block
-                :loading="busy"
-                :disabled="!changeText.trim()"
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="w-full border-warning/30 bg-warning/10 text-warning hover:bg-warning/20 hover:text-warning"
+                :disabled="busy || !changeText.trim()"
                 @click="handleChanges"
               >
+                <Loader2 v-if="busy" class="size-4 animate-spin" />
                 Request changes
-              </v-btn>
-            </v-card>
-          </v-col>
-        </v-row>
+              </Button>
+            </Card>
+          </div>
+        </div>
       </template>
 
       <!-- Publish stage -->
       <PublishStep v-else-if="video.status === 'approved'" :video="video" />
 
       <!-- Published -->
-      <v-card v-else-if="video.status === 'published'" class="pa-5" border>
-        <div class="text-subtitle-1 font-weight-bold mb-2">Published on YouTube</div>
+      <Card v-else-if="video.status === 'published'" class="p-5">
+        <div class="mb-2 text-base font-bold">Published on YouTube</div>
         <a
           v-if="video.youtubeVideoId"
           :href="`https://youtu.be/${video.youtubeVideoId}`"
           target="_blank"
           rel="noopener noreferrer"
-          class="text-primary text-body-1"
+          class="text-base text-primary hover:underline"
         >
           https://youtu.be/{{ video.youtubeVideoId }}
         </a>
-      </v-card>
+      </Card>
 
       <!-- Failed -->
-      <v-card v-else-if="video.status === 'failed'" class="pa-5" border>
-        <v-alert v-if="video.failure" type="error" variant="tonal" class="mb-4">
-          Failed at {{ video.failure.step }}: {{ video.failure.message }}
-        </v-alert>
-        <div class="d-flex flex-column flex-sm-row align-stretch align-sm-center ga-2">
-          <v-select
-            v-model="resumeFrom"
-            :items="[...RESUMABLE_STEPS]"
-            label="Resume from step (optional)"
-            clearable
-            hide-details="auto"
-            class="flex-grow-1"
-          />
-          <v-btn
-            color="primary"
-            variant="flat"
-            height="40"
-            prepend-icon="mdi-replay"
-            :loading="busy"
+      <Card v-else-if="video.status === 'failed'" class="p-5">
+        <Alert v-if="video.failure" variant="destructive" class="mb-4">
+          <AlertDescription>
+            Failed at {{ video.failure.step }}: {{ video.failure.message }}
+          </AlertDescription>
+        </Alert>
+        <div class="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end">
+          <FormField label="Resume from step (optional)" html-for="video-resume-step" class="flex-1">
+            <Select :model-value="resumeFromValue" @update:model-value="setResumeFrom">
+              <SelectTrigger id="video-resume-step">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="NO_RESUME_STEP">Auto (last failed step)</SelectItem>
+                <SelectItem v-for="step in RESUMABLE_STEPS" :key="step" :value="step">
+                  {{ step }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </FormField>
+          <Button
+            type="button"
+            class="h-10"
+            :disabled="busy"
             @click="handleRetry"
           >
+            <Loader2 v-if="busy" class="size-4 animate-spin" />
+            <RotateCcw v-else class="size-4" />
             Retry
-          </v-btn>
+          </Button>
         </div>
-      </v-card>
+      </Card>
 
       <!-- Rejected -->
       <template v-else-if="video.status === 'rejected' && hasMedia">
