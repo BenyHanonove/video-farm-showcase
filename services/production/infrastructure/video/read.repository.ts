@@ -16,6 +16,9 @@ import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 // Opaque pagination cursor helpers
 import { decodeCursor, encodeCursor } from "@vf/production/infrastructure/video/cursor.helper";
 
+// Download file names
+import { attachmentName, videoFileName } from "@vf/production/domain/keys.domain";
+
 // Domain video types, DTO projection, and table schema
 import { toVideoDto, type CostEntry, type VideoDto, type VideoRecord } from "@vf/production/domain/video.domain";
 import { VideoTableSchema, type VideoRecordContract } from "@vf/production/domain/production.contract";
@@ -31,10 +34,11 @@ export interface VideoScanClient extends DynamoReadClient {
   }>;
 }
 
-// Presign an S3 asset key for 15 minutes
-async function presignKey(s3: S3Client, bucket: string, key?: string): Promise<string | undefined> {
+// Presign an S3 asset key for 15 minutes; a file name is what a saved copy gets
+async function presignKey(s3: S3Client, bucket: string, key?: string, fileName?: string): Promise<string | undefined> {
   if (!key || !bucket) return undefined;
-  return getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 900 });
+  const command = new GetObjectCommand({ Bucket: bucket, Key: key, ...(fileName ? { ResponseContentDisposition: attachmentName(fileName) } : {}) });
+  return getSignedUrl(s3, command, { expiresIn: 900 });
 }
 
 // Validate a scanned item against VideoTableSchema.recordSchema
@@ -174,7 +178,7 @@ export async function getVideoById(
   const hit = found.data;
   if (!hit) return err("NotFound", `Video "${id}" not found`);
 
-  const videoUrl = await presignKey(s3, bucket, hit.package?.videoKey);
+  const videoUrl = await presignKey(s3, bucket, hit.package?.videoKey, `${videoFileName(hit.package?.title, hit.id)}.mp4`);
   const thumbUrl = await presignKey(s3, bucket, hit.package?.thumbKey);
   return ok(toVideoDto(hit as VideoRecord, { videoUrl, thumbUrl }));
 }

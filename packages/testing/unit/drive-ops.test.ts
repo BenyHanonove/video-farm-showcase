@@ -319,7 +319,20 @@ describe("Drive archive contents", () => {
     const w = makeWorld({ objects: { [FINAL_KEY]: "final", [THUMB_KEY]: "old", [chatThumb]: "a new one" } });
     w.row.package = { title: "t", description: "d", tags: [], thumbKey: chatThumb, thumbText: "" };
     assert.equal((await w.run()).ok, true);
-    assert.equal(w.files.find((f) => f.name === "thumb.png")?.size, "a new one".length);
+    assert.equal(w.files.find((f) => f.name === "t - thumbnail.png")?.size, "a new one".length);
+  });
+
+  it("names the folder, the video and the thumbnail after the title", async () => {
+    const w = makeWorld({ objects: { [FINAL_KEY]: "final", [THUMB_KEY]: "thumb" } });
+    w.row.package = { title: "A Nickel: Out of Place", description: "d", tags: [], thumbKey: THUMB_KEY, thumbText: "" };
+    w.row.createdAt = Date.UTC(2026, 11, 29, 12);
+    assert.equal((await w.run()).ok, true);
+    assert.deepEqual(w.files.filter((f) => f.folder).map((f) => f.name), ["Video Farm", "Space", "A Nickel Out of Place (2026-12-29)"]);
+    assert.deepEqual(w.uploaded().map((f) => f.name), ["A Nickel Out of Place.mp4", "A Nickel Out of Place - thumbnail.png"]);
+    // A rebuilt video replaces the same Drive file
+    w.put(FINAL_KEY, "a longer final video", '"rebuilt"');
+    await w.run();
+    assert.equal(w.uploaded().length, 2);
   });
 
   it("archives the kept files when all of work/ has expired", async () => {
