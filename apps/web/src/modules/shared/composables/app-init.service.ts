@@ -28,6 +28,7 @@ export function useAppInitialization() {
         productionStore.fetchCosts(),
         productionStore.fetchRenderFleet(),
         insightsStore.fetchSummary(28),
+        insightsStore.fetchYoutubeLinks(),
         settingsStore.fetchAll(),
       ])
       initialized.value = true

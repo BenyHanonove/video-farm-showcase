@@ -10,10 +10,10 @@ import {
   buildLastFrameArgs,
   buildSegmentArgs,
   sanitizeOverlayText,
-} from "@vf/production/worker/ffmpegArgs.helper";
+} from "@vf/render/worker/ffmpegArgs.helper";
 
 // Motion names
-import { MOTIONS, type Motion } from "@vf/production/domain/motion.domain";
+import { MOTIONS, type Motion } from "@vf/videos/domain/motion.domain";
 
 describe("ffmpegArgs hardening (H6 T1)", () => {
   it("sanitizes control chars, whitespace, length, and emoji surrogate pairs", () => {

@@ -10,25 +10,10 @@ export default defineConfig(({ mode }) => {
     plugins: [vue(), tailwindcss()],
     server: {
       proxy: {
-        '/api/channels': {
-          target: env.VITE_CHANNELS_API_URL || 'http://localhost:3001',
+        '/api': {
+          target: env.VITE_API_URL || 'http://localhost:3000',
           changeOrigin: true,
-          rewrite: (path: string) => path.replace(/^\/api\/channels/, ''),
-        },
-        '/api/pitches': {
-          target: env.VITE_PITCHES_API_URL || 'http://localhost:3002',
-          changeOrigin: true,
-          rewrite: (path: string) => path.replace(/^\/api\/pitches/, ''),
-        },
-        '/api/production': {
-          target: env.VITE_PRODUCTION_API_URL || 'http://localhost:3003',
-          changeOrigin: true,
-          rewrite: (path: string) => path.replace(/^\/api\/production/, ''),
-        },
-        '/api/insights': {
-          target: env.VITE_INSIGHTS_API_URL || 'http://localhost:3004',
-          changeOrigin: true,
-          rewrite: (path: string) => path.replace(/^\/api\/insights/, ''),
+          rewrite: (path: string) => path.replace(/^\/api/, ''),
         },
       },
     },

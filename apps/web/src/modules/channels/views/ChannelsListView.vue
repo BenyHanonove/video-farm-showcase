@@ -11,6 +11,7 @@ import { Skeleton } from '@ui/skeleton'
 import CreateChannelDialog from '@channels/components/CreateChannelDialog.vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import type { ChannelStatus, IChannel } from '@channels/types/IChannel.types'
+import { InsightsStore } from '@insights/composables/insights.store'
 import { ProductionStore } from '@production/composables/production.store'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 
@@ -20,6 +21,7 @@ const VALID_FILTERS: readonly FilterValue[] = ['all', 'active', 'draft', 'paused
 const route = useRoute()
 const router = useRouter()
 const channelsStore = ChannelsStore()
+const insightsStore = InsightsStore()
 const productionStore = ProductionStore()
 const snackbar = SnackbarStore()
 
@@ -106,6 +108,9 @@ watch(
 onMounted(() => {
   if (channelsStore.channels.length === 0 && !channelsStore.loading) {
     void channelsStore.fetchChannels()
+  }
+  if (!insightsStore.youtubeLinksLoaded) {
+    void insightsStore.fetchYoutubeLinks()
   }
 })
 </script>
@@ -268,8 +273,8 @@ onMounted(() => {
               <span class="font-semibold tabular-nums text-foreground">
                 {{ videoCountLabel(channel.id) }}
               </span>
-              <Badge :variant="channel.youtubeLinked ? 'success' : 'muted'">
-                {{ channel.youtubeLinked ? 'YouTube Linked' : 'Not Linked' }}
+              <Badge :variant="insightsStore.isChannelLinked(channel.id) ? 'success' : 'muted'">
+                {{ insightsStore.isChannelLinked(channel.id) ? 'YouTube Linked' : 'Not Linked' }}
               </Badge>
             </div>
             <span class="shrink-0 text-xs font-semibold text-primary">Open →</span>

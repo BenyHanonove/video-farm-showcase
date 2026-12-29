@@ -419,7 +419,7 @@ onMounted(() => {
           <div class="flex min-w-0 flex-col gap-3 lg:col-span-4">
             <Skeleton class="h-6 w-28 border-0" />
             <Card class="flex flex-1 flex-col justify-center gap-2.5 p-4 shadow-none sm:p-5">
-              <div v-for="n in 3" :key="n" class="flex items-center justify-between">
+              <div v-for="n in 4" :key="n" class="flex items-center justify-between">
                 <Skeleton class="h-3.5 w-24 border-0" />
                 <Skeleton class="h-3.5 w-14 border-0" />
               </div>
@@ -908,6 +908,10 @@ onMounted(() => {
                 <li class="flex items-center justify-between gap-2">
                   <span class="text-muted-foreground">Active channels</span>
                   <span class="font-medium tabular-nums text-foreground">{{ channelsStore.channels.length }}</span>
+                </li>
+                <li class="flex items-center justify-between gap-2">
+                  <span class="text-muted-foreground">YouTube</span>
+                  <span class="font-medium tabular-nums text-foreground">Linked channels: {{ insightsStore.linkedCount }}</span>
                 </li>
                 <li class="flex items-center justify-between gap-2">
                   <span class="text-muted-foreground">Render polling</span>

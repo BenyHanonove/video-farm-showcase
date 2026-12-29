@@ -5,7 +5,7 @@ import { channelProvider } from '@channels/providers/channel.provider'
 import { channelRepository } from '@channels/repository/channel.repository'
 import { buildChannelPatch } from '@channels/utils/channelPatch.util'
 import type { IChannel } from '@channels/types/IChannel.types'
-import { channelsApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 
 const channel = (over: Partial<IChannel> = {}): IChannel => ({
   id: 'c1',
@@ -14,7 +14,7 @@ const channel = (over: Partial<IChannel> = {}): IChannel => ({
   nicheSeed: 'seed',
   status: 'active',
   bibleStatus: 'approved',
-  youtubeLinked: false,
+  artStyleId: 's1',
   createdAt: 1,
   timestamp: 5,
   ...over,
@@ -110,9 +110,9 @@ describe('channel requests', () => {
 
   it('uses PATCH, the status action path and the archived filter', async () => {
     const response = { status: 200, data: { message: 'OK', data: null } }
-    const patch = vi.spyOn(channelsApi, 'patch').mockResolvedValue(response)
-    const post = vi.spyOn(channelsApi, 'post').mockResolvedValue(response)
-    const get = vi.spyOn(channelsApi, 'get').mockResolvedValue(response)
+    const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue(response)
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue(response)
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue(response)
 
     await channelRepository.update('c1', { name: 'New', timestamp: 5 })
     await channelRepository.setStatus('c1', 'pause', 5)
@@ -125,20 +125,22 @@ describe('channel requests', () => {
 })
 
 describe('buildChannelPatch', () => {
-  const form = { name: 'History', nicheSeed: 'seed', artStyleId: null }
+  const form = { name: 'History', nicheSeed: 'seed', artStyleId: 's1', voiceId: '' }
 
   it('sends only what changed, with the timestamp', () => {
-    expect(buildChannelPatch(channel(), form, [])).toBeNull()
-    expect(buildChannelPatch(channel(), { ...form, name: ' New ' }, [])).toEqual({ name: 'New', timestamp: 5 })
-    expect(buildChannelPatch(channel(), { ...form, artStyleId: 's1' }, ['s1'])).toEqual({
-      defaultArtStyleId: 's1',
+    expect(buildChannelPatch(channel(), form)).toBeNull()
+    expect(buildChannelPatch(channel(), { ...form, name: ' New ' })).toEqual({ name: 'New', timestamp: 5 })
+    expect(buildChannelPatch(channel(), { ...form, artStyleId: 's2' })).toEqual({
+      artStyleId: 's2',
       timestamp: 5,
     })
   })
 
-  it('clears a chosen style with null and leaves an unresolved one alone', () => {
-    const styled = channel({ defaultArtStyleId: 's1' })
-    expect(buildChannelPatch(styled, form, ['s1'])).toEqual({ defaultArtStyleId: null, timestamp: 5 })
-    expect(buildChannelPatch(styled, form, [])).toBeNull()
+  it('sends voiceId when changed and ignores empty voiceId', () => {
+    expect(buildChannelPatch(channel(), { ...form, voiceId: ' alloy ' })).toEqual({
+      voiceId: 'alloy',
+      timestamp: 5,
+    })
+    expect(buildChannelPatch(channel({ voiceId: 'alloy' }), { ...form, voiceId: '' })).toBeNull()
   })
 })

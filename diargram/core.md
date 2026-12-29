@@ -15,7 +15,7 @@ flowchart LR
     Core --> Defaults["defaults.infrastructure.ts\nDefault AI Model Steps (SSM)"]
 
     Auth & S3 & Bus & Alerts & Defaults --> SSM[("SSM Parameter Store\n/vf/stage/...")]
-    SSM -. "consumed by" .-> Svcs["channels / pitches /\nproduction / insights"]
+    SSM -. "consumed by" .-> Svcs["account / ai / styles / channels /\npitches / videos / render / youtube"]
 
     classDef core fill:#312e81,stroke:#a78bfa,color:#fff
     classDef res fill:#1f2937,stroke:#60a5fa,color:#fff

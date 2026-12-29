@@ -12,8 +12,8 @@ import type { RequestContext } from "@vf/shared";
 import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 
 // Model repositories under test
-import { listEffectiveModels, resolveModelStep } from "@vf/channels/infrastructure/model/read.repository";
-import { putModelSetting } from "@vf/channels/infrastructure/model/write.repository";
+import { listEffectiveModels, resolveModelStep } from "@vf/ai/infrastructure/model/read.repository";
+import { putModelSetting } from "@vf/ai/infrastructure/model/write.repository";
 
 const VALID_CHANNEL_ID = "01J00000000000000000000001";
 
@@ -35,7 +35,7 @@ describe("model settings owner scoping", () => {
 
     const res = await putModelSetting(
       writeClient,
-      "VF-ModelSetting",
+      "VF-Ai-ChannelModel",
       { channelId: VALID_CHANNEL_ID, step: "bible", provider: "mock", model: "mock", params: {} },
       ownerA,
     );
@@ -57,7 +57,7 @@ describe("model settings owner scoping", () => {
     };
     const denied = await putModelSetting(
       conflictClient,
-      "VF-ModelSetting",
+      "VF-Ai-ChannelModel",
       { channelId: VALID_CHANNEL_ID, step: "bible", provider: "mock", model: "mock", params: {} },
       ownerA,
     );
@@ -98,14 +98,14 @@ describe("model settings owner scoping", () => {
       },
     } as object as SSMClient;
 
-    const resolved = await resolveModelStep(readClient, fakeSsm, "VF-ModelSetting", "dev", VALID_CHANNEL_ID, "bible", ownerA);
+    const resolved = await resolveModelStep(readClient, fakeSsm, "VF-Ai-ChannelModel", "dev", VALID_CHANNEL_ID, "bible", ownerA);
     assert.equal(resolved.ok, true);
     if (resolved.ok) {
       assert.equal(resolved.data.source, "default");
       assert.equal(resolved.data.model, "mock-default");
     }
 
-    const listed = await listEffectiveModels(readClient, fakeSsm, "VF-ModelSetting", "dev", VALID_CHANNEL_ID, ownerA);
+    const listed = await listEffectiveModels(readClient, fakeSsm, "VF-Ai-ChannelModel", "dev", VALID_CHANNEL_ID, ownerA);
     assert.equal(listed.ok, true);
     if (listed.ok) {
       const bibleEntry = listed.data.find((e) => e.step === "bible");

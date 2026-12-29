@@ -3,25 +3,25 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // AWS SDK commands for fake client dispatch
+import { InvokeCommand } from "@aws-sdk/client-lambda";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { GetParameterCommand } from "@aws-sdk/client-ssm";
 
-// Production infrastructure under test
+// Videos infrastructure under test
 import {
   assertWithinCap,
-  buildEnqueueRender,
   buildListScenes,
   buildLoadManifestInputs,
   buildSceneAssets,
   recordStepCost,
   s3ObjectExists,
   type BuildDeps,
-} from "@vf/production/infrastructure/build/build.ops";
-import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
-import type { CostEntry, RawScene } from "@vf/production/domain/video.domain";
+} from "@vf/videos/infrastructure/build/build.ops";
+import { sceneAssetKey } from "@vf/videos/infrastructure/build/assetKeys.helper";
+import type { CostEntry, RawScene } from "@vf/videos/domain/video.domain";
 import type { JsonObject, JsonValue } from "@vf/shared/json/index";
-import type { RequestContext } from "@vf/shared";
+import { ok, type RequestContext } from "@vf/shared";
 
 interface FakeStore {
   s3Objects: Map<string, Buffer | string>;
@@ -133,13 +133,28 @@ function makeFakeDeps(
     events: {} as BuildDeps["events"],
     stage: "dev",
     ownerId: "owner-1",
-    userTables: { settings: "settings", catalog: "catalog" },
-    promptTable: "prompts",
-    resolveKey: async () => undefined,
+    lambda: {
+      async send(cmd: object) {
+        if (!(cmd instanceof InvokeCommand)) throw new Error("unexpected lambda command");
+        const body = JSON.parse(Buffer.from(cmd.input.Payload as Uint8Array).toString("utf8")) as { op: string };
+        const respond = (res: object) => ({ Payload: Buffer.from(JSON.stringify(res), "utf8") });
+        if (body.op === "ai.resolve") return respond(ok({ model: { provider: "mock", model: "mock-model", params: {} } }));
+        if (body.op === "channel.get") {
+          return respond(
+            ok({
+              id: "ch-1",
+              name: "Test",
+              language: "en",
+              status: "active",
+              bibleStatus: "approved",
+              artStyleId: "01HZX3K5N8Q2R4T6V8W0Y1Z3C7",
+            }),
+          );
+        }
+        return respond(ok({}));
+      },
+    },
     videoTable: "VF-Dev-Video",
-    channelTable: "VF-Dev-Channel",
-    modelTable: "VF-Dev-Model",
-    pitchTable: "VF-Dev-Pitch",
     assetsBucket: "vf-dev-assets",
     busName: "vf-dev-bus",
     stateMachineArn: "arn:aws:states:eu-west-1:123456789012:stateMachine:vf-dev-build-video",
@@ -210,35 +225,45 @@ describe("R6 idempotent asset generation and cost upsert", () => {
     await assert.rejects(() => s3ObjectExists(mk(slow), "b", "k"), /slow/);
   });
 
-  it("narrates with the user's selected voice over the channel bible voice", async () => {
+  it("narrates with the user's selected voice over the channel voice", async () => {
+    const channelId = "01HZX3K5N8Q2R4T6V8W0Y1Z3A5";
     const store: FakeStore = {
-      s3Objects: new Map([["work/ch-1/vid-v/scenes.json", JSON.stringify(makeScenes(1))]]),
+      s3Objects: new Map([[`work/${channelId}/vid-v/scenes.json`, JSON.stringify(makeScenes(1))]]),
       costEntries: [],
       steps: {},
     };
     const requests: Array<{ voice: string; params?: JsonObject }> = [];
     const base = makeFakeDeps(store);
-    // No channel override, so the user's speech selection serves the voice step
-    const rows: Record<string, JsonObject> = {
-      settings: { userId: "owner-1", speechModelId: "v/tts", speechVoice: "Dennis", hasOpenRouterKey: true, updatedAt: 1 },
-      catalog: { owner: "owner-1", modelId: "v/tts", name: "n", capability: "speech", enabled: true, createdAt: 1 },
-      "VF-Dev-Channel": { owner: "owner-1", id: "ch-1", bible: { narrator: { voiceId: "onyx" } } },
-    };
-    const doc = {
-      async send(cmd: object) {
-        if (cmd instanceof GetCommand) {
-          const table = cmd.input.TableName ?? "";
-          if (table === "VF-Dev-Model" && cmd.input.Key?.step === "voice") return { Item: undefined };
-          if (rows[table]) return { Item: rows[table] };
-        }
-        return (base.doc as object as { send(c: object): Promise<object> }).send(cmd);
-      },
-    };
     const bundle = base.providersFactory!("mock");
     const deps: BuildDeps = {
       ...base,
-      doc: doc as object as BuildDeps["doc"],
-      resolveKey: async () => "key",
+      lambda: {
+        async send(cmd: object) {
+          if (!(cmd instanceof InvokeCommand)) throw new Error("unexpected lambda command");
+          const body = JSON.parse(Buffer.from(cmd.input.Payload as Uint8Array).toString("utf8")) as { op: string; payload: JsonObject };
+          const respond = (res: object) => ({ Payload: Buffer.from(JSON.stringify(res), "utf8") });
+          if (body.op === "ai.resolve" && body.payload.step === "voice") {
+            return respond(ok({ model: { provider: "mock", model: "v/tts", params: { voice: "Dennis" } } }));
+          }
+          if (body.op === "ai.resolve") {
+            return respond(ok({ model: { provider: "mock", model: "mock-model", params: {} } }));
+          }
+          if (body.op === "channel.get") {
+            return respond(
+              ok({
+                id: channelId,
+                name: "Test",
+                language: "en",
+                status: "active",
+                bibleStatus: "approved",
+                artStyleId: "01HZX3K5N8Q2R4T6V8W0Y1Z3C7",
+                voiceId: "onyx",
+              }),
+            );
+          }
+          return respond(ok({}));
+        },
+      },
       providersFactory: () => ({
         ...bundle,
         speech: {
@@ -249,7 +274,7 @@ describe("R6 idempotent asset generation and cost upsert", () => {
         },
       }),
     };
-    const res = await buildSceneAssets(deps, { channelId: "ch-1", videoId: "vid-v", no: 1 }, {
+    const res = await buildSceneAssets(deps, { channelId, videoId: "vid-v", no: 1 }, {
       ownerId: "owner-1",
     } as RequestContext);
     assert.equal(res.ok, true);
@@ -484,39 +509,5 @@ describe("production minors: manifest duration and stable render jobs (H5 T14)",
     if (!res.ok) return;
     assert.equal(res.data.scenes[0]?.durationSec, 10);
     assert.equal(res.data.scenes[1]?.durationSec, 8);
-  });
-
-  it("buildEnqueueRender uses a deterministic id, attribute_not_exists, tolerates Conflict, and sets expiresAt", async () => {
-    const puts: Array<{ item: JsonObject; condition?: string }> = [];
-    let call = 0;
-    const fakeDoc = {
-      async send(cmd: { input?: { Item?: JsonObject; ConditionExpression?: string } }) {
-        call += 1;
-        puts.push({ item: cmd.input?.Item ?? {}, condition: cmd.input?.ConditionExpression });
-        if (call === 2) {
-          const e = new Error("exists");
-          e.name = "ConditionalCheckFailedException";
-          throw e;
-        }
-        return {};
-      },
-    };
-    const first = await buildEnqueueRender(
-      { doc: fakeDoc as never, renderJobTable: "VF-Dev-RenderJob" },
-      { channelId: "ch-1", videoId: "vid-1", attempt: 2 },
-    );
-    const second = await buildEnqueueRender(
-      { doc: fakeDoc as never, renderJobTable: "VF-Dev-RenderJob" },
-      { channelId: "ch-1", videoId: "vid-1", attempt: 2 },
-    );
-    assert.equal(first.ok, true);
-    assert.equal(second.ok, true);
-    if (!first.ok || !second.ok) return;
-    assert.equal(first.data.jobId, second.data.jobId);
-    assert.equal(first.data.jobId.length, 26);
-    assert.equal(puts[0]?.condition, "attribute_not_exists(id)");
-    assert.equal(puts[1]?.condition, "attribute_not_exists(id)");
-    assert.equal(typeof puts[0]?.item.expiresAt, "number");
-    assert.ok(Number(puts[0]?.item.expiresAt) > Math.floor(Date.now() / 1000));
   });
 });

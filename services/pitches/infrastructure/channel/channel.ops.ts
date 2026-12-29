@@ -1,0 +1,19 @@
+// Shared channel contract, response and context types
+import { ChannelContractSchema, type ChannelContract, type LayerResponse, type RequestContext, type Stage } from "@vf/shared";
+
+// Runtime client for other services
+import { callService, type LambdaSendClient } from "@vf/runtime";
+
+// HTTP requests wait for this read too, and they end after 28 s
+const ATTEMPT_TIMEOUT_MS = 6_000;
+
+// The caller's channel from the channels service, or its NotFound
+export async function getOwnedChannel(
+  client: LambdaSendClient | undefined,
+  stage: Stage,
+  id: string,
+  ctx: RequestContext,
+): Promise<LayerResponse<ChannelContract>> {
+  const target = { owner: "channels", fn: "internal", stage, attemptTimeoutMs: ATTEMPT_TIMEOUT_MS } as const;
+  return callService(client, target, "channel.get", { id }, ctx, ChannelContractSchema);
+}

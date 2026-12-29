@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Code under test
-import { chapterPlan, chapterStamps, splitHook, splitNarration } from "@vf/production/domain/narration.domain";
+import { chapterPlan, chapterStamps, splitHook, splitNarration } from "@vf/videos/domain/narration.domain";
 
 // Text builders
 const words = (n: number, prefix = "w"): string => Array.from({ length: n }, (_, i) => `${prefix}${i}`).join(" ");

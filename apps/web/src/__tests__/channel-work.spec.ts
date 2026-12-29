@@ -31,7 +31,7 @@ const makeChannel = (over: Partial<IChannel> = {}): IChannel => ({
   nicheSeed: 'Ancient stories',
   status: 'active',
   bibleStatus: 'approved',
-  youtubeLinked: false,
+  artStyleId: 's1',
   createdAt: 1,
   timestamp: 5,
   ...over,

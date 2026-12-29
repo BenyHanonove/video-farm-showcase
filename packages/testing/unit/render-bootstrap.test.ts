@@ -5,9 +5,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 
 // Pure userData builder under test
-import { buildUserData } from "@vf/production/infra/renderUserData.infrastructure";
+import { buildUserData } from "@vf/render/infra/renderUserData.infrastructure";
 // Restart limit the failed-boot timing must be able to reach
-import { RESTART_LIMIT, RESTART_WINDOW_MS } from "@vf/production/infrastructure/jobs/renderMachine.job";
+import { RESTART_LIMIT, RESTART_WINDOW_MS } from "@vf/render/infrastructure/jobs/renderMachine.job";
 
 describe("render worker userData (H6 T6)", () => {
   const base = {
@@ -15,8 +15,7 @@ describe("render worker userData (H6 T6)", () => {
     region: "eu-west-1",
     queueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
     bucket: "vf-dev-assets-123456789012",
-    jobTable: "VF-Dev-RenderJob",
-    videoTable: "VF-Dev-Video",
+    jobTable: "VF-Dev-Render-Job",
   };
 
   it("writes all required env keys with restrictive permissions and starts vf-worker", () => {
@@ -28,8 +27,7 @@ describe("render worker userData (H6 T6)", () => {
       "AWS_REGION=eu-west-1",
       `RENDER_QUEUE_URL=${base.queueUrl}`,
       `ASSETS_BUCKET=${base.bucket}`,
-      "RENDER_JOB_TABLE_NAME=VF-Dev-RenderJob",
-      "VIDEO_TABLE_NAME=VF-Dev-Video",
+      "RENDER_JOB_TABLE_NAME=VF-Dev-Render-Job",
       "RENDER_MAX_SECONDS=5400",
       "VF_FONT_FILE=/opt/vf-worker/fonts/DejaVuSans.ttf",
       "systemctl start vf-worker",

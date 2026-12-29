@@ -11,6 +11,8 @@ export interface LambdaInvokerOptions {
   baseDelayMs?: number;
   maxDelayMs?: number;
   idempotentOps?: ReadonlySet<string>;
+  // Keep the callee's error text and reply bytes out of the logs (the reply may carry secrets)
+  hideCalleeDetail?: boolean;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
 }

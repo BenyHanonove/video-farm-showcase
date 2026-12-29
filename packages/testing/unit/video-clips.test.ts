@@ -13,8 +13,8 @@ import { MockVideoProvider, OpenRouterVideoProvider, type FetchLike, type VideoJ
 // Code under test
 import { approvePitchCommand } from "@vf/pitches/application/commands/pitch/pitch.approve";
 import { ApprovePitchRequestSchema } from "@vf/pitches/domain/pitches.contract";
-import { startBuildCommand } from "@vf/production/application/commands/build/build.start";
-import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
+import { startBuildCommand } from "@vf/videos/application/commands/build/build.start";
+import { retryVideoCommand } from "@vf/videos/application/commands/video/video.retry";
 import {
   assertWithinCap,
   buildFinalize,
@@ -23,12 +23,12 @@ import {
   buildSceneAssets,
   resetCostCapCache,
   startWorkflow,
-} from "@vf/production/infrastructure/build/build.ops";
-import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
-import { mp3DurationSec } from "@vf/production/infrastructure/build/mp3.helper";
-import { buildManifest } from "@vf/production/domain/video.domain";
-import { validateManifest } from "@vf/production/worker/manifest.validation";
-import { createQueuedVideo } from "@vf/production/infrastructure/video/write.repository";
+} from "@vf/videos/infrastructure/build/build.ops";
+import { sceneAssetKey } from "@vf/videos/infrastructure/build/assetKeys.helper";
+import { mp3DurationSec } from "@vf/videos/infrastructure/build/mp3.helper";
+import { buildManifest } from "@vf/videos/domain/video.domain";
+import { validateManifest } from "@vf/render/worker/manifest.validation";
+import { createQueuedVideo } from "@vf/videos/infrastructure/video/write.repository";
 import { CHANNEL, VIDEO, makeBuildWorld } from "@vf/testing/unit/support/buildWorld.helper";
 
 const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" };

@@ -1,30 +1,7 @@
-// Pure S3 lifecycle and bucket policy builders for the core assets bucket
+// Pure S3 lifecycle rules for the core assets bucket; the TLS-only policy is shared with the service buckets
+import { buildBucketPolicy, type LifecycleRuleSpec } from "@vf/runtime/infra/assetsBucket.infra";
 
-// Lifecycle rule shape accepted by aws.s3.BucketLifecycleConfigurationV2
-export interface LifecycleRuleSpec {
-  id: string;
-  status: "Enabled";
-  filter: { prefix: string };
-  expiration?: { days: number };
-  noncurrentVersionExpiration?: { noncurrentDays: number };
-  abortIncompleteMultipartUpload?: { daysAfterInitiation: number };
-}
-
-// IAM policy statement shape for S3 bucket policies
-export interface BucketPolicyStatement {
-  Sid: string;
-  Effect: "Deny" | "Allow";
-  Principal: "*" | { Service: string };
-  Action: string | string[];
-  Resource: string | string[];
-  Condition?: Record<string, Record<string, string>>;
-}
-
-// IAM policy document shape for S3 bucket policies
-export interface BucketPolicyDocument {
-  Version: "2012-10-17";
-  Statement: BucketPolicyStatement[];
-}
+export { buildBucketPolicy };
 
 // Build S3 lifecycle rules that expire pitch/work files, abort stale multiparts, and never expire videos/
 export function buildLifecycleRules(isLive: boolean): LifecycleRuleSpec[] {
@@ -62,23 +39,4 @@ export function buildLifecycleRules(isLive: boolean): LifecycleRuleSpec[] {
   }
 
   return rules;
-}
-
-// Build TLS-only bucket policy denying plain-HTTP requests on both bucket and objects
-export function buildBucketPolicy(bucketArn: string): BucketPolicyDocument {
-  return {
-    Version: "2012-10-17",
-    Statement: [
-      {
-        Sid: "DenyInsecureTransport",
-        Effect: "Deny",
-        Principal: "*",
-        Action: "s3:*",
-        Resource: [bucketArn, `${bucketArn}/*`],
-        Condition: {
-          Bool: { "aws:SecureTransport": "false" },
-        },
-      },
-    ],
-  };
 }

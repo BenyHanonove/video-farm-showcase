@@ -42,9 +42,11 @@ export function buildSimulationRequests(
     throw new Error(`Invalid stage: ${String(stage)}`);
   }
   const otherStage: Stage = stage === "dev" ? "live" : "dev";
-  const bucket = stage === "live" ? `vf-assets-${accountId}` : `vf-dev-assets-${accountId}`;
-  const jobTable = stage === "live" ? "VF-RenderJob" : "VF-Dev-RenderJob";
+  const bucket = `vf-${stage}-render-assets-${accountId}`;
+  const videosBucket = `vf-${stage}-videos-assets-${accountId}`;
+  const jobTable = stage === "live" ? "VF-Render-Job" : "VF-Dev-Render-Job";
   const stateMachine = stage === "live" ? "vf-build-video" : "vf-dev-build-video";
+  const videosRenderFn = stage === "live" ? "vf-videos-render" : "vf-dev-videos-render";
   // Context of an instance tagged as the given stage's render machine
   const machineTags = (tagStage: Stage): NonNullable<SimulationRequestCase["contextEntries"]> => [
     { ContextKeyName: "ec2:ResourceTag/vf:role", ContextKeyValues: ["render-worker"], ContextKeyType: "string" },
@@ -67,28 +69,28 @@ export function buildSimulationRequests(
       expect: "allowed",
     },
     {
-      label: "worker s3:PutObject on videos/<c>/<v>/render/final.mp4",
+      label: "worker lambda:InvokeFunction on videos-render",
       role: roleArns.worker,
-      actions: ["s3:PutObject"],
-      resources: [`arn:aws:s3:::${bucket}/videos/01J00000000000000000000000/01J00000000000000000000001/render/final.mp4`],
+      actions: ["lambda:InvokeFunction"],
+      resources: [`arn:aws:lambda:${region}:${accountId}:function:${videosRenderFn}`],
       expect: "allowed",
     },
     {
-      label: "worker s3:PutObject on videos/<c>/<v>/thumb.png",
+      label: "worker s3:PutObject on videos bucket final.mp4 denied",
       role: roleArns.worker,
       actions: ["s3:PutObject"],
-      resources: [`arn:aws:s3:::${bucket}/videos/01J00000000000000000000000/01J00000000000000000000001/thumb.png`],
+      resources: [`arn:aws:s3:::${videosBucket}/videos/01J00000000000000000000000/01J00000000000000000000001/render/final.mp4`],
       expect: "implicitDeny",
     },
     {
-      label: "worker s3:PutObject on work/x",
+      label: "worker s3:PutObject on render bucket denied",
       role: roleArns.worker,
       actions: ["s3:PutObject"],
       resources: [`arn:aws:s3:::${bucket}/work/x`],
       expect: "implicitDeny",
     },
     {
-      label: "worker dynamodb:PutItem on RenderJob",
+      label: "worker dynamodb:PutItem on Render-Job denied",
       role: roleArns.worker,
       actions: ["dynamodb:PutItem"],
       resources: [`arn:aws:dynamodb:${region}:${accountId}:table/${jobTable}`],
@@ -154,7 +156,7 @@ async function resolveRoleArn(iam: IAMClient, name: string): Promise<string> {
 
 // SST generates the role name, so read it from the render machine function itself
 async function resolveMachineRoleArn(lambda: LambdaClient, stage: Stage): Promise<string> {
-  const name = stage === "live" ? "vf-production-rendermachine" : "vf-dev-production-rendermachine";
+  const name = stage === "live" ? "vf-render-machine" : "vf-dev-render-machine";
   const res = await lambda.send(new GetFunctionConfigurationCommand({ FunctionName: name }));
   if (!res.Role) throw new Error(`Missing role on Lambda function ${name}`);
   return res.Role;

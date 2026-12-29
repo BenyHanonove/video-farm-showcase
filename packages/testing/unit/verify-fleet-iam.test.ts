@@ -8,7 +8,7 @@ import { buildSimulationRequests } from "@vf/scripts/verifyFleetIam/index";
 describe("verifyFleetIam simulation requests (H6 T7)", () => {
   const roleArns = {
     worker: "arn:aws:iam::123456789012:role/vf-dev-render-worker-role",
-    machine: "arn:aws:iam::123456789012:role/vf-dev-production-RenderMachineRole-abc",
+    machine: "arn:aws:iam::123456789012:role/vf-dev-render-RenderMachineRole-abc",
   };
 
   it("builds all expected allowed and implicitDeny checks scoped to vf-dev-* roles", () => {
@@ -26,9 +26,9 @@ describe("verifyFleetIam simulation requests (H6 T7)", () => {
 
     assert.equal(expectFor("state machine ARN"), "allowed");
     assert.equal(expectFor("on *"), "allowed");
-    assert.equal(expectFor("render/final.mp4"), "allowed");
-    assert.equal(expectFor("thumb.png"), "implicitDeny");
-    assert.equal(expectFor("work/x"), "implicitDeny");
+    assert.equal(expectFor("videos-render"), "allowed");
+    assert.equal(expectFor("videos bucket final.mp4 denied"), "implicitDeny");
+    assert.equal(expectFor("render bucket denied"), "implicitDeny");
     assert.equal(expectFor("dynamodb:PutItem"), "implicitDeny");
     assert.equal(expectFor("c7g.xlarge"), "allowed");
     assert.equal(expectFor("m5.24xlarge"), "implicitDeny");

@@ -110,7 +110,7 @@ export class LambdaInvoker implements Invoker {
         },
       );
     } catch (error) {
-      logger.error(error instanceof Error ? error : new Error(String(error)), { target, op, requestId: ctx.requestId });
+      logger.error(error instanceof Error ? error : new Error(String(error)), { target, op, functionName: arn, requestId: ctx.requestId });
       return err("Upstream", `Failed to invoke ${target} layer`);
     }
 
@@ -132,10 +132,11 @@ export class LambdaInvoker implements Invoker {
       const meta: LogMeta = {
         target,
         op,
+        functionName: arn,
         requestId: ctx.requestId,
         ...(errorType !== undefined ? { errorType } : {}),
-        ...(errorMessage !== undefined ? { errorMessage } : {}),
-        ...(process.env[EnvKey.LogStacks] === "1" ? { bodyText } : {}),
+        ...(errorMessage !== undefined && !this.options.hideCalleeDetail ? { errorMessage } : {}),
+        ...(process.env[EnvKey.LogStacks] === "1" && !this.options.hideCalleeDetail ? { bodyText } : {}),
       };
       logger.error(new Error(`Lambda FunctionError: ${result.FunctionError}`), meta);
       return err("Upstream", `Upstream ${target} layer error`);
@@ -148,7 +149,9 @@ export class LambdaInvoker implements Invoker {
     try {
       return JSON.parse(new TextDecoder().decode(result.Payload)) as LayerResponse<Res>;
     } catch (error) {
-      logger.error(error instanceof Error ? error : new Error(String(error)), { target, op, requestId: ctx.requestId });
+      // A parser message quotes the reply text, so it is replaced when the detail is hidden
+      const cause = error instanceof Error ? error : new Error(String(error));
+      logger.error(this.options.hideCalleeDetail ? new Error("Invalid JSON reply") : cause, { target, op, functionName: arn, requestId: ctx.requestId });
       return err("Upstream", `Invalid JSON response from ${target} layer`);
     }
   }

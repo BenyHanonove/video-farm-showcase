@@ -8,22 +8,20 @@ import { fileURLToPath } from "node:url";
 // CI IAM policy and input validation helpers under test
 import {
   BOOTSTRAP_ROLE_NAME,
-  BOUNDARY_POLICY_NAME,
   CI_ROLE_NAMES,
   assertValidAccountId,
   assertValidGitHubNumericId,
   assertValidRepo,
-  boundaryArn,
   buildBootstrapRoleStatements,
   buildBootstrapTrustPolicy,
   buildDeployStatements,
-  buildPermissionsBoundary,
   buildTrustPolicy,
   formatRepoSubjectPrefix,
   isStackNotFoundError,
   type IamPolicyStatement,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
-import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
+import { buildBootstrapTemplate, buildBoundariesTemplate } from "@vf/scripts/bootstrapCi/src/template.utils";
+import { SERVICE_NAMES } from "@vf/shared";
 import type { JsonObject, JsonValue } from "@vf/shared/json/index";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -31,6 +29,12 @@ const REPO_ROOT = join(__dirname, "..", "..", "..");
 
 const ACCOUNT_ID = "123456789012";
 const REGION = "eu-west-1";
+
+// The nine services and their per-service permissions boundaries
+const DEPLOYED_SERVICES = SERVICE_NAMES;
+const ALL_BOUNDARY_ARNS = SERVICE_NAMES.map(
+  (svc) => `arn:aws:iam::${ACCOUNT_ID}:policy/vf-boundary-${svc}`,
+);
 
 const FORBIDDEN_WILDCARD_ACTIONS = new Set([
   "*",
@@ -187,13 +191,8 @@ describe("CI trust policy builder", () => {
 });
 
 describe("CI deploy policy and permissions boundary", () => {
-  it("exports expected role names and boundary ARN helper", () => {
-    assert.equal(BOUNDARY_POLICY_NAME, "vf-ci-permissions-boundary");
+  it("exports expected role names", () => {
     assert.deepEqual(CI_ROLE_NAMES, { dev: "gha-vf-dev", live: "gha-vf-live" });
-    assert.equal(
-      boundaryArn(ACCOUNT_ID),
-      `arn:aws:iam::${ACCOUNT_ID}:policy/vf-ci-permissions-boundary`,
-    );
   });
 
   for (const stage of ["dev", "live"] as const) {
@@ -205,7 +204,6 @@ describe("CI deploy policy and permissions boundary", () => {
 
       it("role and policy creation require the permissions boundary", () => {
         const statements = buildDeployStatements(ACCOUNT_ID, REGION, stage);
-        const expectedBoundary = boundaryArn(ACCOUNT_ID);
         const roleMutationActions = [
           "iam:CreateRole",
           "iam:PutRolePolicy",
@@ -219,10 +217,10 @@ describe("CI deploy policy and permissions boundary", () => {
           );
           assert.ok(matching.length > 0, `expected Allow statement for ${action}`);
           for (const stmt of matching) {
-            assert.equal(
+            assert.deepEqual(
               stmt.Condition?.StringEquals?.["iam:PermissionsBoundary"],
-              expectedBoundary,
-              `${action} must require iam:PermissionsBoundary`,
+              ALL_BOUNDARY_ARNS,
+              `${action} must require one of the known boundaries`,
             );
           }
         }
@@ -254,7 +252,7 @@ describe("CI deploy policy and permissions boundary", () => {
         const protectsBoundary = denies.some(
           (s) =>
             toList(s.Action).includes("iam:*") &&
-            toList(s.Resource).includes(boundaryArn(ACCOUNT_ID)),
+            toList(s.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:policy/vf-boundary-*`),
         );
         const deniesBoundaryRemoval = denies.some(
           (s) =>
@@ -263,8 +261,12 @@ describe("CI deploy policy and permissions boundary", () => {
         );
 
         assert.equal(protectsCiRoles, true, "must deny iam:* on role/gha-vf-*");
-        assert.equal(protectsBoundary, true, "must deny iam:* on permissions boundary policy");
+        assert.equal(protectsBoundary, true, "must deny iam:* on every permissions boundary policy");
         assert.equal(deniesBoundaryRemoval, true, "must deny iam:DeleteRolePermissionsBoundary");
+        for (const stack of ["vf-ci-bootstrap", "vf-ci-boundaries"]) {
+          const arn = `arn:aws:cloudformation:${REGION}:${ACCOUNT_ID}:stack/${stack}/*`;
+          assert.ok(denies.some((s) => toList(s.Action).includes("cloudformation:*") && toList(s.Resource).includes(arn)), arn);
+        }
       });
 
       it("PassRole is limited by PassedToService", () => {
@@ -372,7 +374,6 @@ describe("CI deploy policy and permissions boundary", () => {
 
   it("dev role statements cover SST v4 vf-<svc>-dev-* function roles", () => {
     const devStatements = buildDeployStatements(ACCOUNT_ID, REGION, "dev");
-    const services = ["core", "channels", "pitches", "production", "insights"] as const;
     for (const sid of ["ScopedIamRoleMutations", "ScopedIamReadOnly", "ScopedIamPassRole"]) {
       const stmt = devStatements.find((s) => s.Sid === sid);
       assert.ok(stmt, `expected ${sid} statement in dev`);
@@ -381,7 +382,7 @@ describe("CI deploy policy and permissions boundary", () => {
         resources.includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-dev-*`),
         `${sid} missing role/vf-dev-*`,
       );
-      for (const svc of services) {
+      for (const svc of DEPLOYED_SERVICES) {
         assert.ok(
           resources.includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-${svc}-dev-*`),
           `${sid} missing role/vf-${svc}-dev-*`,
@@ -408,11 +409,24 @@ describe("CI deploy policy and permissions boundary", () => {
     const deny = liveStatements.find((s) => s.Sid === "DenyDevResourcesInLive");
     assert.ok(deny, "expected DenyDevResourcesInLive statement in live");
     const resources = toList(deny.Resource);
-    for (const svc of ["core", "channels", "pitches", "production", "insights"] as const) {
+    for (const svc of DEPLOYED_SERVICES) {
       assert.ok(
         resources.includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-${svc}-dev-*`),
         `DenyDevResourcesInLive missing role/vf-${svc}-dev-*`,
       );
+    }
+  });
+
+  it("live role manages the functions and log groups of every service by prefix", () => {
+    const live = buildDeployStatements(ACCOUNT_ID, REGION, "live");
+    const resources = (sid: string) => toList(live.find((s) => s.Sid === sid)?.Resource);
+    assert.deepEqual(
+      resources("ScopedLambdaDeploy"),
+      DEPLOYED_SERVICES.map((svc) => `arn:aws:lambda:${REGION}:${ACCOUNT_ID}:function:vf-${svc}-*`),
+    );
+    for (const svc of DEPLOYED_SERVICES) {
+      const group = `arn:aws:logs:${REGION}:${ACCOUNT_ID}:log-group:/aws/lambda/vf-${svc}-*`;
+      for (const arn of [group, `${group}:*`]) assert.ok(resources("ScopedCloudWatchLogs").includes(arn), arn);
     }
   });
 
@@ -511,8 +525,8 @@ describe("CI deploy policy and permissions boundary", () => {
       );
       if (stage === "dev") {
         assert.ok(
-          toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-production-dev-*`),
-          "dev ScopedIamRoleTagging must cover vf-production-dev-*",
+          toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-render-dev-*`),
+          "dev ScopedIamRoleTagging must cover vf-render-dev-*",
         );
         assert.equal(
           toList(roleTagging.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:role/vf-*`),
@@ -572,62 +586,7 @@ describe("CI deploy policy and permissions boundary", () => {
     assert.ok(liveMessaging.includes(`arn:aws:events:${REGION}:${ACCOUNT_ID}:rule/vf-*/*`));
   });
 
-  it("boundary lets the render worker list and read the assets bucket for music", () => {
-    const data = buildPermissionsBoundary(ACCOUNT_ID, REGION).Statement.find((s) => s.Sid === "AllowRuntimeDataAndMessaging");
-    for (const action of ["s3:ListBucket", "s3:GetObject"]) assert.ok(toList(data?.Action).includes(action), action);
-    assert.ok(toList(data?.Resource).includes(`arn:aws:s3:::vf-*-assets-${ACCOUNT_ID}`));
-    assert.equal(data?.Condition, undefined);
-  });
-
-  it("boundary has no Secrets Manager access, because no Lambda uses it", () => {
-    assert.equal(JSON.stringify(buildPermissionsBoundary(ACCOUNT_ID, REGION)).includes("secretsmanager"), false);
-  });
-
-  it("boundary denies iam except worker PassRole", () => {
-    const boundary = buildPermissionsBoundary(ACCOUNT_ID, REGION);
-    assert.equal(boundary.Version, "2012-10-17");
-
-    const allows = boundary.Statement.filter((s) => s.Effect === "Allow");
-    const denies = boundary.Statement.filter((s) => s.Effect === "Deny");
-
-    const iamAllows = allows.filter((s) => toList(s.Action).some((a) => a.startsWith("iam:")));
-    assert.equal(iamAllows.length, 1, "boundary should only allow one scoped iam:PassRole statement");
-    assert.deepEqual(toList(iamAllows[0]!.Action), ["iam:PassRole"]);
-    assert.deepEqual(toList(iamAllows[0]!.Resource), [
-      `arn:aws:iam::${ACCOUNT_ID}:role/vf-*-render-worker-role`,
-    ]);
-
-    const deniesIam = denies.some((s) => toList(s.Action).includes("iam:*"));
-    const deniesOrg = denies.some(
-      (s) => toList(s.Action).includes("organizations:*") && toList(s.Action).includes("account:*"),
-    );
-    assert.equal(deniesIam, true, "boundary must deny iam:* outside worker PassRole");
-    assert.equal(deniesOrg, true, "boundary must deny organizations:* and account:*");
-  });
-
-  it("boundary allows the render machine to start instances", () => {
-    const fleet = buildPermissionsBoundary(ACCOUNT_ID, REGION).Statement.find((s) => s.Sid === "AllowRuntimeLogsMetricsAndFleet");
-    assert.ok(fleet);
-    assert.deepEqual(
-      toList(fleet.Action).filter((a) => a.startsWith("ec2:")),
-      ["ec2:DescribeInstances", "ec2:RunInstances", "ec2:StartInstances", "ec2:TerminateInstances", "ec2:CreateTags"],
-    );
-  });
-
-  it("boundary allows vf-secrets and deploy statements never mention it", () => {
-    const userSecrets = buildPermissionsBoundary(ACCOUNT_ID, REGION).Statement.filter((s) =>
-      JSON.stringify(s).includes("vf-secrets"),
-    );
-    assert.deepEqual(userSecrets, [
-      {
-        Sid: "AllowRuntimeUserSecrets",
-        Effect: "Allow",
-        Action: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"],
-        Resource: [`arn:aws:ssm:${REGION}:${ACCOUNT_ID}:parameter/vf-secrets/*`],
-      },
-    ]);
-
-    // Neither by name nor through a wildcard SSM resource
+  it("deploy statements never mention vf-secrets by name or wildcard", () => {
     for (const stage of ["dev", "live"] as const) {
       const deploy = buildDeployStatements(ACCOUNT_ID, REGION, stage);
       assert.equal(JSON.stringify(deploy).includes("vf-secrets"), false);
@@ -677,7 +636,10 @@ describe("CI deploy policy and permissions boundary", () => {
       accountId: ACCOUNT_ID,
       createOidcProvider: true,
     });
-    const managedPolicies = Object.entries(tpl.Resources).filter(
+    assert.ok(JSON.stringify(tpl).length <= 51_200, "CloudFormation refuses an inline template over 51200 bytes");
+    const boundaries = buildBoundariesTemplate(ACCOUNT_ID);
+    assert.ok(JSON.stringify(boundaries).length <= 51_200, "the boundaries template must fit inline too");
+    const managedPolicies = Object.entries({ ...tpl.Resources, ...boundaries.Resources }).filter(
       ([, res]) => res.Type === "AWS::IAM::ManagedPolicy",
     );
     assert.ok(managedPolicies.length >= 3);
@@ -693,6 +655,7 @@ describe("CI deploy policy and permissions boundary", () => {
       };
       assert.equal(roleProps.Policies, undefined, `${roleId} must not use inline policies`);
       assert.ok((roleProps.ManagedPolicyArns?.length ?? 0) >= 1, `${roleId} must attach managed policies`);
+      assert.ok((roleProps.ManagedPolicyArns?.length ?? 0) <= 10, `${roleId} may attach at most 10 managed policies`);
     }
   });
 
@@ -717,9 +680,12 @@ describe("CI deploy policy and permissions boundary", () => {
 
     const stmts = buildBootstrapRoleStatements(ACCOUNT_ID, REGION);
     assert.deepEqual(findWildcardRisks(stmts), []);
+    const iam = stmts.find((s) => s.Sid === "ManageBootstrapIamResources");
+    assert.ok(toList(iam?.Resource).includes(`arn:aws:iam::${ACCOUNT_ID}:policy/vf-boundary-*`));
     const cfn = stmts.find((s) => s.Sid === "ManageBootstrapStack");
     assert.deepEqual(toList(cfn?.Resource), [
       `arn:aws:cloudformation:${REGION}:${ACCOUNT_ID}:stack/vf-ci-bootstrap/*`,
+      `arn:aws:cloudformation:${REGION}:${ACCOUNT_ID}:stack/vf-ci-boundaries/*`,
     ]);
   });
 });

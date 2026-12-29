@@ -366,7 +366,7 @@ describe("pitch create, edit, delete and thumbnail routes", () => {
     const infra = readFileSync(new URL("../../../services/pitches/infra/api.infrastructure.ts", import.meta.url), "utf8");
     const list = /PROTECTED_ROUTES = \[([^\]]*)\]/.exec(infra)?.[1] ?? "";
     const deployed = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    const served = pitchesRoutes.map((r) => `${r.method} ${r.path.replace(/:(\w+)/g, "{$1}")}`).filter((key) => key !== "GET /health");
+    const served = pitchesRoutes.map((r) => `${r.method} ${r.path.replace(/:(\w+)/g, "{$1}")}`).filter((key) => key !== "GET /pitches/health");
     assert.deepEqual(deployed.sort(), served.sort());
   });
 

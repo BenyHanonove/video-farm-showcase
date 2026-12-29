@@ -9,9 +9,8 @@ import { buildSystem, editable, type PromptPart } from "@vf/providers/prompts/sr
 // JSON shape and limits mirrored from the channels ChannelBibleSchema
 const BIBLE_SHAPE = `{
 "niche": string (1-300 chars), "angle": string (1-300), "audience": string (1-300), "tone": string (1-300),
-"artStyle": { "name": string (max 600), "description": string (max 600), "basePrompt": string (1-600), "negativePrompt": string (max 600), "palette": [1-8 "#RRGGBB" hex colors], "aspectRatio": "16:9" | "9:16" | "1:1" },
 "motifs": [max 30 of { "name": string (max 200), "description": string (max 200), "promptSnippet": string (max 200) }],
-"narrator": { "voiceId": string (1-64), "style": string (max 200), "pace": "slow" | "normal" | "fast" },
+"narrator": { "style": string (max 200), "pace": "slow" | "normal" | "fast" },
 "hookPatterns": [at least 5 and at most 30 strings, each max 200],
 "titleRules": [max 30 strings, each max 200], "thumbnailRules": [max 30 strings, each max 200], "bannedTopics": [max 30 strings, each max 200],
 "length": { "minMinutes": integer 1-60, "maxMinutes": integer 1-60, not below minMinutes }

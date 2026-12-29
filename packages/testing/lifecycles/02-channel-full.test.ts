@@ -37,6 +37,7 @@ let modelTableName = "";
 let adminToken = "";
 let adminSub = "";
 let channelId = "";
+let styleId = "";
 let originalAllowedEmails = "unconfigured@example.com";
 
 // Read an SSM parameter value
@@ -62,9 +63,9 @@ describe("lifecycle 02: channel bible and model settings (dev)", () => {
     if (STAGE !== "dev") throw new Error("Lifecycle tests may only run against dev.");
     userPoolId = await getParam("/vf/dev/cognito/user-pool-id");
     clientId = await getParam("/vf/dev/cognito/client-id");
-    apiUrl = (await getParam("/vf/dev/channels/api-url")).replace(/\/$/, "");
-    channelTableName = await getParam("/vf/dev/channels/tables/channel/name");
-    modelTableName = await getParam("/vf/dev/channels/tables/model-setting/name");
+    apiUrl = (await getParam("/vf/dev/api/url")).replace(/\/$/, "");
+    channelTableName = "VF-Dev-Channels-Channel";
+    modelTableName = "VF-Dev-Ai-ChannelModel";
     originalAllowedEmails = await getParam("/vf/dev/auth/allowed-emails");
 
     await ssm.send(
@@ -174,11 +175,20 @@ describe("lifecycle 02: channel bible and model settings (dev)", () => {
       "content-type": "application/json",
     };
 
+    // 0. Create an art style (required by CreateChannelRequest)
+    const styleRes = await fetch(`${apiUrl}/art-styles`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ name: `Orbit Style ${randomBytes(4).toString("hex")}`, basePrompt: "clean documentary illustration" }),
+    });
+    assert.equal(styleRes.status, 201);
+    styleId = ((await styleRes.json()) as { data: { id: string } }).data.id;
+
     // 1. Create channel
     const createRes = await fetch(`${apiUrl}/channels`, {
       method: "POST",
       headers: authHeaders,
-      body: JSON.stringify({ name: "Orbit Tales", nicheSeed: "space exploration" }),
+      body: JSON.stringify({ name: "Orbit Tales", nicheSeed: "space exploration", artStyleId: styleId }),
     });
     assert.equal(createRes.status, 201);
     const created = (await createRes.json()) as { data: { id: string; timestamp: number } };

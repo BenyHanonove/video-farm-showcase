@@ -34,6 +34,7 @@ let apiUrl = "";
 let userPoolId = "";
 let clientId = "";
 let tableName = "";
+let styleId = "";
 let adminToken = "";
 let nonAdminToken = "";
 let adminSub = "";
@@ -106,8 +107,8 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
     if (STAGE !== "dev") throw new Error("Lifecycle tests may only run against dev.");
     userPoolId = await getParam("/vf/dev/cognito/user-pool-id");
     clientId = await getParam("/vf/dev/cognito/client-id");
-    apiUrl = (await getParam("/vf/dev/channels/api-url")).replace(/\/$/, "");
-    tableName = await getParam("/vf/dev/channels/tables/channel/name");
+    apiUrl = (await getParam("/vf/dev/api/url")).replace(/\/$/, "");
+    tableName = "VF-Dev-Channels-Channel";
     originalAllowedEmails = await getParam("/vf/dev/auth/allowed-emails");
 
     // Allow both ephemeral users for the duration of the test
@@ -124,6 +125,15 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
     await createTempUser(nonAdminEmail, false);
     adminToken = await loginTempUser(adminEmail);
     nonAdminToken = await loginTempUser(nonAdminEmail);
+
+    // Create a reusable art style (required when creating channels)
+    const styleRes = await fetch(`${apiUrl}/art-styles`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: `E2E Style ${randomBytes(4).toString("hex")}`, basePrompt: "clean documentary illustration" }),
+    });
+    assert.equal(styleRes.status, 201);
+    styleId = ((await styleRes.json()) as { data: { id: string } }).data.id;
   });
 
   after(async () => {
@@ -167,8 +177,8 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
     );
   });
 
-  it("allows public GET /health without a token", async () => {
-    const res = await fetch(`${apiUrl}/health`);
+  it("allows public GET /channels/health without a token", async () => {
+    const res = await fetch(`${apiUrl}/channels/health`);
     assert.equal(res.status, 200);
     const body = (await res.json()) as { message: string; data: { status: string; stage: string } };
     assert.equal(body.data.status, "ok");
@@ -182,7 +192,7 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
     const r401Post = await fetch(`${apiUrl}/channels`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "NoAuth", nicheSeed: "space" }),
+      body: JSON.stringify({ name: "NoAuth", nicheSeed: "space", artStyleId: styleId }),
     });
     assert.equal(r401Post.status, 401);
 
@@ -199,7 +209,7 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
         Authorization: `Bearer ${adminToken}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ name: "Lost Probes", nicheSeed: "deep space history" }),
+      body: JSON.stringify({ name: "Lost Probes", nicheSeed: "deep space history", artStyleId: styleId }),
     });
     assert.equal(createRes.status, 201);
     const created = (await createRes.json()) as { message: string; data: JsonObject };
@@ -214,7 +224,7 @@ describe("lifecycle 01: channels walking skeleton (dev)", () => {
         Authorization: `Bearer ${adminToken}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ name: "lost probes", nicheSeed: "deep space history" }),
+      body: JSON.stringify({ name: "lost probes", nicheSeed: "deep space history", artStyleId: styleId }),
     });
     assert.equal(dupRes.status, 409);
 

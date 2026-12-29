@@ -9,7 +9,7 @@ import { settingsProvider } from '@settings/providers/settings.provider'
 import type { IDriveStatus } from '@settings/types/ISettings.types'
 import { driveReturnGuard, readDriveReturn } from '@settings/utils/driveReturn.util'
 import { redirectTo } from '@settings/utils/redirect.util'
-import { channelsApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 
 vi.mock('@settings/utils/redirect.util', () => ({ redirectTo: vi.fn() }))
@@ -116,9 +116,9 @@ describe('return from Google', () => {
 describe('Google Drive card', () => {
   it('calls the four routes', async () => {
     const answer = { status: 200, data: { message: 'OK', data: null } }
-    const get = vi.spyOn(channelsApi, 'get').mockResolvedValue(answer)
-    const post = vi.spyOn(channelsApi, 'post').mockResolvedValue(answer)
-    const del = vi.spyOn(channelsApi, 'delete').mockResolvedValue(answer)
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue(answer)
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue(answer)
+    const del = vi.spyOn(apiClient, 'delete').mockResolvedValue(answer)
     await settingsProvider.getDriveStatus()
     await settingsProvider.authorizeDrive({ redirectUri: REDIRECT })
     await settingsProvider.completeDrive({ code: 'co', state: 'st' })

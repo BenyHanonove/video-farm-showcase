@@ -44,6 +44,15 @@ export interface IVideoMetric {
   estimatedRevenueUsd: number | null
 }
 
+export interface IYoutubeLinkSummary {
+  channelId: string
+  linkedAt: number
+}
+
+export interface IYoutubeLinksResponse {
+  items: IYoutubeLinkSummary[]
+}
+
 export interface IYoutubeLinkResponse {
   authorizeUrl?: string
   status?: string

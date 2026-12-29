@@ -1,6 +1,6 @@
 /// <reference path="./.sst/platform/config.d.ts" />
 
-// Core shared infrastructure SST app (Cognito, S3, EventBridge, Budget, SSM defaults)
+// Core shared infrastructure SST app (Cognito, shared HTTP API, S3, EventBridge, Budget, SSM defaults)
 export default $config({
   app(input) {
     return {
@@ -28,6 +28,7 @@ export default $config({
     // Dynamic imports required by SST config loader
     const aws = await import("@pulumi/aws");
     const { createAlarmsInfrastructure } = await import("@vf/core/infra/alarms.infrastructure");
+    const { createSharedApi } = await import("@vf/core/infra/api.infrastructure");
     const { createAuthInfrastructure } = await import("@vf/core/infra/auth.infrastructure");
     const { createBudgetInfrastructure } = await import("@vf/core/infra/budget.infrastructure");
     const { createDefaultsInfrastructure } = await import("@vf/core/infra/defaults.infrastructure");
@@ -36,7 +37,7 @@ export default $config({
     const identity = await aws.getCallerIdentity({});
     const accountId = identity.accountId;
 
-    // Apply standard Node 24, arm64, log retention, naming, and CI permissions boundary to all Lambdas
+    // Apply standard Node 24, arm64, log retention, naming, and the core permissions boundary to all Lambdas
     $transform(sst.aws.Function, (args: sst.aws.FunctionArgs, _opts: object, name: string) => {
       args.runtime ??= "nodejs24.x";
       args.architecture ??= "arm64";
@@ -48,13 +49,14 @@ export default $config({
       args.transform = {
         ...args.transform,
         role: (role) => {
-          role.permissionsBoundary = `arn:aws:iam::${accountId}:policy/vf-ci-permissions-boundary`;
+          role.permissionsBoundary = `arn:aws:iam::${accountId}:policy/vf-boundary-core`;
         },
       };
     });
 
     // Provision core resource groups
     const auth = createAuthInfrastructure(stage, isLive, accountId);
+    const { api } = createSharedApi(stage, auth.userPool.id, auth.userPoolClient.id);
     const storage = createStorageInfrastructure(stage, isLive, accountId);
     const events = createEventsInfrastructure(stage);
     const alarms = createAlarmsInfrastructure(stage, accountId);
@@ -64,6 +66,7 @@ export default $config({
     return {
       userPoolId: auth.userPool.id,
       clientId: auth.userPoolClient.id,
+      apiUrl: api.apiEndpoint,
       assetsBucket: storage.bucket.bucket,
       eventBusName: events.bus.name,
       budgetAlertTopicArn: budget.alertTopic.arn,

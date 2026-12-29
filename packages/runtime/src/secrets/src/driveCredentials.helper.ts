@@ -7,7 +7,7 @@ import { parseJsonValue, type Stage } from "@vf/shared";
 // User secret path
 import { userSecretParam } from "@vf/runtime/secrets/src/secrets.helper";
 
-// What one user's Google Drive parameter holds: channels writes it, production reads it
+// What one user's Google Drive parameter holds: only account reads and writes it
 export const DriveCredentialsSchema = z.object({
   clientId: z.string().min(1),
   clientSecret: z.string().min(1),

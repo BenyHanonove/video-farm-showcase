@@ -13,11 +13,11 @@ import { getOpenRouterKeyInfo, type FetchLike } from "@vf/providers";
 import { resolveProviderKey, userOpenRouterKeyParam, type DynamoWriteClient } from "@vf/runtime";
 
 // User key modules under test
-import { deleteKeyCommand } from "@vf/channels/application/commands/user/user.deleteKey";
-import { saveKeyCommand } from "@vf/channels/application/commands/user/user.saveKey";
-import { keyStatusQuery } from "@vf/channels/application/queries/user/user.keyStatus";
-import { getUserKeyStatus, deleteUserKey, saveUserKey } from "@vf/channels/infrastructure/key/key.ops";
-import { setHasOpenRouterKey } from "@vf/channels/infrastructure/user/write.repository";
+import { deleteKeyCommand } from "@vf/account/application/commands/user/user.deleteKey";
+import { saveKeyCommand } from "@vf/account/application/commands/user/user.saveKey";
+import { keyStatusQuery } from "@vf/account/application/queries/user/user.keyStatus";
+import { getUserKeyStatus, deleteUserKey, saveUserKey } from "@vf/account/infrastructure/key/key.ops";
+import { setHasOpenRouterKey } from "@vf/account/infrastructure/user/write.repository";
 
 const ctx: RequestContext = { requestId: "req-1", ownerId: "owner-a", stage: "dev" };
 const KEY = "unit-test-private-value";
@@ -150,7 +150,7 @@ describe("user key storage", () => {
         const res =
           op === "userKey.save"
             ? await saveUserKey(ssm, "dev", (payload as { apiKey: string }).apiKey, ctx)
-            : await setHasOpenRouterKey(db, "VF-UserSettings", ctx);
+            : await setHasOpenRouterKey(db, "VF-Account-Settings", ctx);
         return res as never;
       },
     };
@@ -249,7 +249,7 @@ describe("user key storage", () => {
 // Load API composition root with explicit STAGE (fail-closed cold start)
 const prevStage = process.env[EnvKey.Stage];
 process.env[EnvKey.Stage] = "dev";
-const { createChannelsApiHandler } = await import("@vf/channels/api/index").finally(() => {
+const { createAccountApiHandler } = await import("@vf/account/api/index").finally(() => {
   if (prevStage === undefined) delete process.env[EnvKey.Stage];
   else process.env[EnvKey.Stage] = prevStage;
 });
@@ -270,14 +270,14 @@ describe("user key routes", () => {
   it("serves GET and PUT /me/openrouter-key and never echoes the key", async () => {
     const ops: string[] = [];
     const respond = (data: JsonObject) =>
-      createChannelsApiHandler({ call: async (_target, op) => (ops.push(op), ok(data) as never) }, "dev");
+      createAccountApiHandler({ call: async (_target, op) => (ops.push(op), ok(data) as never) }, "dev");
 
     const got = await respond({ configured: false })(event("GET"));
     assert.deepEqual(JSON.parse(got.body!).data, { configured: false });
     const put = await respond({ hasOpenRouterKey: true })(event("PUT", { apiKey: KEY }));
     assert.equal(put.statusCode, 200);
     assert.deepEqual(JSON.parse(put.body!).data, { hasOpenRouterKey: true });
-    assert.deepEqual(ops, ["channels.query.keyStatus", "channels.command.saveKey"]);
+    assert.deepEqual(ops, ["account.query.keyStatus", "account.command.saveKey"]);
 
     // Unexpected layer fields are refused, not returned
     const leaky = await respond({ hasOpenRouterKey: true, apiKey: KEY })(event("PUT", { apiKey: KEY }));

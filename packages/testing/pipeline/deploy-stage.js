@@ -13,7 +13,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "..", "..", "..");
 
 // Fixed deployment order required by SSM cross-service dependencies
-export const SERVICE_ORDER = ["core", "channels", "pitches", "production", "insights"];
+export const SERVICE_ORDER = ["core", "account", "ai", "styles", "channels", "pitches", "videos", "render", "youtube"];
 
 // Ensure only dev or live stages can be deployed
 export function validateStage(stage) {

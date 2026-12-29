@@ -15,11 +15,19 @@ const channel: IChannel = {
   nicheSeed: 'seed',
   status: 'active',
   bibleStatus: 'generating',
-  youtubeLinked: false,
+  artStyleId: 's1',
   createdAt: 1,
   timestamp: 5,
 }
-const style: IArtStyle = { id: 's1', name: 'Ink', basePrompt: 'ink', createdAt: 1, timestamp: 2 }
+const style: IArtStyle = {
+  id: 's1',
+  name: 'Ink',
+  basePrompt: 'ink',
+  palette: [],
+  aspectRatio: '16:9',
+  createdAt: 1,
+  timestamp: 2,
+}
 const ok = <T>(data: T) => ({ success: true, message: 'OK', statusCode: 200, data })
 
 const options = () => ({

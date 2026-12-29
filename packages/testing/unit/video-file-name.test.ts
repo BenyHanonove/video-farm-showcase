@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { attachmentName, videoFileName } from "@vf/production/domain/keys.domain";
+import { attachmentName, videoFileName } from "@vf/videos/domain/keys.domain";
 
 describe("video file names", () => {
   it("keeps the title and drops characters file systems refuse", () => {

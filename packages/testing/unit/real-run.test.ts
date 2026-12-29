@@ -12,18 +12,18 @@ import { BACKGROUND_ATTEMPT_TIMEOUT_MS, createLayerHandler, DEFAULT_ATTEMPT_TIME
 import { OpenRouterChatProvider, type FetchLike } from "@vf/providers";
 
 // Code under test
-import { buildFinalize } from "@vf/production/infrastructure/build/build.ops";
-import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
-import { buildScript } from "@vf/production/infrastructure/build/script.ops";
-import { DEFAULT_LAMBDA_TIMEOUT_SECONDS } from "@vf/production/infra/workflow.infrastructure";
-import { buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
-import { imageFileName } from "@vf/production/worker/manifest.validation";
+import { buildFinalize } from "@vf/videos/infrastructure/build/build.ops";
+import { buildPlanScenesDraft } from "@vf/videos/infrastructure/build/scenes.ops";
+import { buildScript } from "@vf/videos/infrastructure/build/script.ops";
+import { DEFAULT_LAMBDA_TIMEOUT_SECONDS } from "@vf/videos/infra/workflow.infrastructure";
+import { buildSegmentArgs } from "@vf/render/worker/ffmpegArgs.helper";
+import { imageFileName } from "@vf/render/worker/manifest.validation";
 
 // Build-step fakes
 import { CHANNEL, VIDEO, makeBuildWorld } from "@vf/testing/unit/support/buildWorld.helper";
 
 for (const key of ["STAGE", "APPLICATION_ARN", "INFRASTRUCTURE_ARN", "DOMAIN_ARN"]) process.env[key] ??= "dev";
-const { createProductionApiHandler } = await import("@vf/production/api/index");
+const { createProductionApiHandler } = await import("@vf/videos/api/index");
 const { createChannelsApiHandler } = await import("@vf/channels/api/index");
 const { createPitchesApiHandler } = await import("@vf/pitches/api/index");
 
@@ -50,25 +50,32 @@ describe("API waits for background work", () => {
   it("uses the long wait for jobs and steps, and the default for HTTP", async () => {
     const waits: Array<number | undefined> = [];
     const invoker = recordingInvoker(waits);
-    await createProductionApiHandler(invoker, "dev")({ op: "production.step.script", payload: {}, ctx });
-    await createProductionApiHandler(invoker, "dev")(job("production", "production.job.reviseMetadata") as never);
+    await createProductionApiHandler(invoker, "dev")({ op: "videos.step.script", payload: {}, ctx });
+    await createProductionApiHandler(invoker, "dev")(job("videos", "videos.job.reviseMetadata") as never);
     await createChannelsApiHandler(invoker, "dev")(job("channels", "channels.job.generateBible") as never);
     await createPitchesApiHandler(invoker, "dev")(job("pitches", "pitches.job.generate") as never);
     assert.deepEqual(waits, Array(4).fill(BACKGROUND_ATTEMPT_TIMEOUT_MS));
   });
 
   it("keeps every wait longer than the Lambda below it", () => {
-    for (const svc of ["channels", "pitches", "production"]) {
+    for (const svc of ["channels", "pitches", "videos"]) {
       const src = readFileSync(`services/${svc}/infra/layers.infrastructure.ts`, "utf8");
-      const seconds = [...src.matchAll(/timeout: "(\d+) seconds"/g)].map((m) => Number(m[1]));
-      const [, infra, app, api] = seconds as [number, number, number, number];
+      const timeoutOf = (label: string): number => {
+        const re = new RegExp(`new sst\\.aws\\.Function\\("[^"]*${label}"[\\s\\S]*?timeout: "(\\d+) seconds"`);
+        const match = re.exec(src);
+        assert.ok(match, `${svc} ${label} timeout`);
+        return Number(match[1]);
+      };
+      const infra = timeoutOf("Infrastructure");
+      const app = timeoutOf("Application");
+      const api = timeoutOf("Api");
       // infrastructure holds two full text calls (one re-ask)
       assert.ok(infra > 2 * 240, `${svc} infra`);
       assert.ok(DEFAULT_ATTEMPT_TIMEOUT_MS > infra * 1000, `${svc} application wait`);
       assert.ok(app * 1000 > DEFAULT_ATTEMPT_TIMEOUT_MS, `${svc} application`);
       assert.ok(BACKGROUND_ATTEMPT_TIMEOUT_MS > app * 1000, `${svc} API wait`);
       assert.ok(api * 1000 > BACKGROUND_ATTEMPT_TIMEOUT_MS && api <= 900, `${svc} API`);
-      if (svc === "production") assert.equal(DEFAULT_LAMBDA_TIMEOUT_SECONDS, api);
+      if (svc === "videos") assert.equal(DEFAULT_LAMBDA_TIMEOUT_SECONDS, api);
     }
   });
 });

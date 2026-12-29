@@ -1,5 +1,5 @@
 import axios, { AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios'
-import { env, type ServiceName } from '@env'
+import { env } from '@env'
 
 // Auth hooks configured at bootstrap to avoid circular imports with AuthStore
 export interface IAuthHttpHooks {
@@ -20,7 +20,7 @@ export function configureAuthHttpHooks(hooks: IAuthHttpHooks): void {
   authHooks = hooks
 }
 
-// Single-flight token refresh shared across all four service clients
+// Single-flight token refresh shared across all requests
 async function runSingleFlightRefresh(): Promise<string | null> {
   if (!authHooks) return null
   if (!activeRefreshPromise) {
@@ -31,10 +31,10 @@ async function runSingleFlightRefresh(): Promise<string | null> {
   return activeRefreshPromise
 }
 
-// Build a service-scoped axios client with Cognito Access token auth and single-flight 401 retry
-export function createServiceClient(service: ServiceName, baseURL?: string): AxiosInstance {
+// Build an axios client with Cognito Access token auth and single-flight 401 retry
+export function createApiClient(baseURL?: string): AxiosInstance {
   const client = axios.create({
-    baseURL: baseURL ?? env.apis[service],
+    baseURL: baseURL ?? env.apiUrl,
     headers: {
       'Content-Type': 'application/json',
     },
@@ -72,8 +72,5 @@ export function createServiceClient(service: ServiceName, baseURL?: string): Axi
   return client
 }
 
-// Dedicated axios clients for each of the four Video Farm API Gateways
-export const channelsApi = createServiceClient('channels')
-export const pitchesApi = createServiceClient('pitches')
-export const productionApi = createServiceClient('production')
-export const insightsApi = createServiceClient('insights')
+// Single axios client for the Video Farm HTTP API Gateway
+export const apiClient = createApiClient()

@@ -4,13 +4,17 @@ Backend-only serverless system that produces narrated, illustrated long-form You
 
 ## Architecture
 
-5 independent SST v4 apps deployed in order to `eu-west-1` (`dev` and `live` stages):
+9 independent SST v4 apps deployed in order (`core account ai styles channels pitches videos render youtube`) to `eu-west-1` (`dev` and `live` stages), sharing one HTTP API (`/vf/<stage>/api/url`):
 
-1. `services/core` (`vf-core`) — Cognito single-user pool + `auth-guard` Lambda triggers, private S3 assets bucket, EventBridge bus + 30-day archive, AWS Budget + SNS alerts, SSM defaults.
-2. `services/channels` (`vf-channels`) — 4-layer service (`api -> application -> infrastructure/domain`) for channels, bibles, and per-channel model settings.
-3. `services/pitches` (`vf-pitches`) — 4-layer service for pitch generation with Jaccard dedupe, concept thumbnails, revise loop, approve/reject/batch.
-4. `services/production` (`vf-production`) — 4-layer service with Step Functions build state machine (`PrepareRender` + SQS `waitForTaskToken` `Render` state), cost tracking, single EC2 render machine (`SQS`, `RenderJob`, `LaunchTemplate`, event-driven `RenderMachine` Lambda, DLQ handler, worker bundle), Google Drive archive (`drive.archiveVideo`; skipped while Drive is not linked), and video review loop (blocks approval of `VF_RENDER_STUB_MP4` stub artifacts).
-5. `services/insights` (`vf-insights`) — 4-layer service for YouTube OAuth link/callback and metric sync (fixture mode via `YOUTUBE_FIXTURE=1` on `dev`; returns `501 NotImplemented` in `live` / outside fixture mode), daily metrics, and summary leaderboard.
+1. `services/core` (`vf-core`) — Cognito single-user pool + `auth-guard` Lambda triggers, shared HTTP API + JWT authorizer (`/vf/<stage>/api/url`), EventBridge bus + 30-day archive, AWS Budget + SNS alerts, SSM defaults.
+2. `services/account` (`vf-account`) — user settings, OpenRouter key management (`/vf-secrets/<stage>/users/<userId>/openrouter-key`), Google Drive OAuth link/credentials and Drive archive.
+3. `services/ai` (`vf-ai`) — model catalog, user model selections, per-channel model overrides, custom prompts, and AI generation/resolution (`VF-*-Ai-*` tables).
+4. `services/styles` (`vf-styles`) — reusable art styles library (`VF-*-Styles-Style`), required when creating a channel.
+5. `services/channels` (`vf-channels`) — 4-layer service (`api -> application -> infrastructure/domain`) for channels and bibles (`VF-*-Channels-Channel`).
+6. `services/pitches` (`vf-pitches`) — 4-layer service for pitch generation with Jaccard dedupe, concept thumbnails, revise loop, approve/reject/batch (`VF-*-Pitches-*` tables and own assets bucket).
+7. `services/videos` (`vf-videos`) — 4-layer service with Step Functions build state machine (its `Render` state invokes `vf-[dev-]render-request` with `waitForTaskToken`), cost tracking, and video review loop (`VF-*-Videos-*` tables and own assets bucket).
+8. `services/render` (`vf-render`) — single EC2 render machine (`SQS`, `RenderJob`, `LaunchTemplate`, event-driven `RenderMachine` Lambda, DLQ handler, worker bundle, own assets bucket).
+9. `services/youtube` (`vf-youtube`) — 4-layer service for YouTube OAuth link/callback and metric sync (fixture mode via `YOUTUBE_FIXTURE=1` on `dev`; returns `501 NotImplemented` in `live` / outside fixture mode), daily metrics, and summary leaderboard (`VF-*-Youtube-*`).
 
 Shared workspace packages:
 - `packages/shared` (`@vf/shared`) — layer contracts, errors, ULIDs, structured JSON logger, config types.
@@ -90,16 +94,16 @@ npm run pipeline
    ```bash
    npx tsx scripts/buildRenderAmi/index.ts --stage <dev|live>
    ```
-   `scripts/buildRenderAmi/index.ts` is an **instruction-only** script that prints the manual AMI build steps. Until `/vf/<stage>/production/render-ami-id` is set to a real AMI ID (no longer `"unconfigured"`), a video fails at the `StartMachine` step with a clear message. The build workflow sends renders through `PrepareRender`, `StartMachine` and the SQS `waitForTaskToken` `Render` state. One machine per stage starts when a video needs rendering and stops after 15 minutes with no job. To block starts, set `/vf/<stage>/render/max-instances` to `0` (see [docs/RENDER-FLEET.md](docs/RENDER-FLEET.md)).
+   `scripts/buildRenderAmi/index.ts` is an **instruction-only** script that prints the manual AMI build steps. Until `/vf/<stage>/render/ami-id` is set to a real AMI ID (no longer `"unconfigured"`), a video fails at the `Render` step with a clear message. That step invokes `vf-[dev-]render-request` with `waitForTaskToken`, which starts the machine and then queues the job. One machine per stage starts when a video needs rendering and stops after 15 minutes with no job. To block starts, set `/vf/<stage>/render/max-instances` to `0` (see [docs/RENDER-FLEET.md](docs/RENDER-FLEET.md)).
 7. **OWNER ACTION — Google Drive archive & YouTube linking**:
    - In Google Cloud Console: create a project, enable the Google Drive API, publish the OAuth consent screen (in testing mode the link expires after 7 days) and create an OAuth client of type **Web application**. Add the redirect URI that the **Google Drive** card on the dashboard's Settings page shows (`<dashboard address>/dashboard/settings`; each address you open the dashboard from needs its own entry).
    - On that card, enter the client id and secret and press **Connect**. **Replace** links again with the stored client in one click, or with a new client if you fill in the fields. **Disconnect** revokes the access at Google and deletes the stored credentials.
    - The credentials are an encrypted SSM parameter of your user (`/vf-secrets/<stage>/users/<userId>/google-drive`). They are never returned or logged. Scope is `drive.file` only: the app sees only the files it created.
-   - Link Drive only after all services of the stage are deployed: an older version of the pitches or production service cannot read a settings row that has the link date.
+   - Link Drive only after all services of the stage are deployed.
    - While Drive is not linked the archive is skipped. Finished videos are archived automatically, and the dashboard's **Archive to Drive** button on the Videos page (or `POST /videos/{id}/archive`) runs it again. If the logs report that the Drive link expired, press **Replace**.
-   - YouTube OAuth link/callback and metric sync (`POST /channels/{channelId}/youtube/link`, redirect URI = `<insights-api-url>/youtube/oauth/callback`) are **not implemented in `live`** and return `501 NotImplemented` outside `YOUTUBE_FIXTURE=1` fixture mode on `dev`.
+   - YouTube OAuth link/callback and metric sync (`POST /channels/{channelId}/youtube/link`, redirect URI = `<api-url>/youtube/oauth/callback` where `<api-url>` is `/vf/<stage>/api/url`) are **not implemented in `live`** and return `501 NotImplemented` outside `YOUTUBE_FIXTURE=1` fixture mode on `dev`.
 8. **OWNER ACTION — Publish**: once a video has real render output (videos carrying the `VF_RENDER_STUB_MP4` marker cannot be approved), upload the approved video to YouTube manually, then call `POST /videos/{id}/mark-published`.
-9. **OWNER ACTION (optional) — Background music**: upload licensed MP3 files to `music/` in each stage's assets bucket (see [docs/RENDER-FLEET.md](docs/RENDER-FLEET.md#background-music)). Without them videos render without music.
+9. **OWNER ACTION (optional) — Background music**: upload licensed MP3 files to `music/` in each stage's render bucket (`vf-<stage>-render-assets-<account-id>`) (see [docs/RENDER-FLEET.md](docs/RENDER-FLEET.md#background-music)). Without them videos render without music.
 10. **OWNER ACTION (optional) — Hosted dashboard (CORS)**: browser calls from another origin are off by default. To allow them, set the GitHub variable `WEB_ORIGINS` to a comma-separated list, for example `https://dashboard.example.com`, and run the deploy workflow.
     - Each entry is `https://host[:port]`, or `http://localhost[:port]`. A wildcard, a path or a missing scheme fails the deploy.
     - Set it on the `dev` or `production` GitHub environment to use a different list per stage.

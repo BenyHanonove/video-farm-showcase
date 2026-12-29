@@ -1,6 +1,8 @@
-# `vf-production` Service Workflow
+# `vf-videos` and `vf-render` Service Workflows
 
-`services/production` builds videos end-to-end via Step Functions, renders them one at a time on a single stop/start EC2 FFmpeg machine, and manages the human review loop.
+> Split in the 9-service refactor: `services/videos` owns the Step Functions build pipeline, cost tracking, and video review loop; `services/render` owns the EC2 FFmpeg render machine, SQS/DLQ, and worker bundle.
+
+Previously `services/production` built videos end-to-end via Step Functions, rendered them one at a time on a single stop/start EC2 FFmpeg machine, and managed the human review loop.
 
 ## 1. Entry Points, CQRS & Jobs
 
@@ -28,7 +30,7 @@ flowchart LR
 
 **Job Lambdas (`infrastructure/jobs/`):**
 - `reconciler.job.ts` (`rate 10m`): marks stranded queued videos (`> 10m` with no `executionArn`) failed.
-- `renderMachine.job.ts` (events only, no timer): creates, starts or replaces the render machine when the workflow asks (`StartMachine`) and when EC2 reports it stopped with jobs still queued (at most 4 restarts an hour).
+- `renderMachine.job.ts` (events only, no timer): starts the render machine again when EC2 reports it stopped with jobs still queued (at most 4 restarts an hour). `request/request.handler.ts` uses the same logic to create, start or replace it before it queues a job.
 
 ---
 
@@ -46,19 +48,17 @@ flowchart LR
     S4 --> S5["5. Assets Map\n(idempotent S3; waits and\nrechecks while a clip runs)"]
     S5 --> S6["6. Finalize"]
     S6 --> S7["7. BuildManifest"]
-    S7 --> S8["8. PrepareRender"]
-    S8 --> SM["9. StartMachine\n(renderMachine Lambda)"]
-    SM --> S9["10. Render\n(SQS TaskToken)"]
-    S9 --> S10["11. MarkReady"]
-    S10 --> S11["12. Archive\n(Drive; repeats while pending)"]
-    S11 -- "done, skipped or failed" --> Done(["SUCCEEDED"])
+    S7 --> S8["8. Render\n(render-request Lambda: start machine,\nqueue job; waits for TaskToken)"]
+    S8 --> S9["9. MarkReady"]
+    S9 --> S10["10. Archive\n(Drive; repeats while pending)"]
+    S10 -- "done, skipped or failed" --> Done(["SUCCEEDED"])
 
-    S1 & S5 & SM & S9 -. "on any error" .-> Fail["MarkFailed\n(sanitized <= 1000 chars)"]
+    S1 & S5 & S8 -. "on any error" .-> Fail["MarkFailed\n(sanitized <= 1000 chars)"]
 
     classDef step fill:#1f2937,stroke:#60a5fa,color:#fff
     classDef ok fill:#065f46,stroke:#34d399,color:#fff
     classDef bad fill:#7f1d1d,stroke:#f87171,color:#fff
-    class S1,S2,S3,S4,S5,S6,S7,S8,SM,S9,S10,S11 step
+    class S1,S2,S3,S4,S5,S6,S7,S8,S9,S10 step
     class Done ok
     class Fail bad
 ```
@@ -71,7 +71,7 @@ flowchart LR
 flowchart LR
     SQS["RenderQueue\n(SQS)"] --> Claim{"Claim Job\n(RenderJob)"}
     Claim -- "claimed" --> Run["FFmpeg Render\n+ 60s Heartbeat"]
-    Run -- "ok" --> Up["Stream to S3\n+ SendTaskSuccess"]
+    Run -- "ok" --> Up["Presigned upload to S3\n+ SendTaskSuccess"]
     Run -- "SIGTERM" --> Req["Release Claim\n+ Requeue"]
     Run -- "error / timeout" --> Err["markFailed\n+ SendTaskFailure"]
     SQS -- "empty for 15 min" --> Off["Worker exits\nMachine stops"]

@@ -4,7 +4,7 @@ import { ScriptStore } from '@production/composables/script.store'
 import { productionProvider } from '@production/providers/production.provider'
 import productionRepository from '@production/repository/production.repository'
 import type { IScript, IScriptScene } from '@production/types/IProduction.types'
-import { productionApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 
 const scene = (no: number, speech = `Speech ${no}`): IScriptScene => ({
   no,
@@ -174,9 +174,9 @@ describe('ScriptStore', () => {
 
   it('calls the script routes', async () => {
     const response = { status: 200, data: { message: 'OK', data: null } }
-    const getRoute = vi.spyOn(productionApi, 'get').mockResolvedValue(response)
-    const put = vi.spyOn(productionApi, 'put').mockResolvedValue(response)
-    const post = vi.spyOn(productionApi, 'post').mockResolvedValue(response)
+    const getRoute = vi.spyOn(apiClient, 'get').mockResolvedValue(response)
+    const put = vi.spyOn(apiClient, 'put').mockResolvedValue(response)
+    const post = vi.spyOn(apiClient, 'post').mockResolvedValue(response)
 
     await productionRepository.getScript('v1')
     await productionRepository.saveScript('v1', [{ speech: 'a' }], 2)

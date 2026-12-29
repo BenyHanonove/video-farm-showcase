@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios'
-import { configureAuthHttpHooks, createServiceClient } from '@shared/repository/api'
+import { configureAuthHttpHooks, createApiClient } from '@shared/repository/api'
 
-describe('createServiceClient single-flight 401 refresh', () => {
+describe('createApiClient single-flight 401 refresh', () => {
   it('triggers refreshAccessToken once across concurrent 401 requests and retries with fresh token', async () => {
     let currentToken = 'expired-token'
     const refreshAccessToken = vi.fn(async () => {
@@ -36,7 +36,7 @@ describe('createServiceClient single-flight 401 refresh', () => {
       }
     }
 
-    const client = createServiceClient('channels', 'http://test.local')
+    const client = createApiClient('http://test.local')
     client.defaults.adapter = adapter
 
     const results = await Promise.all([

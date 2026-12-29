@@ -1,4 +1,4 @@
-import { productionApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse, ICursorPage } from '@shared/types/IApiResponse.types'
 import type {
@@ -15,7 +15,7 @@ import type {
 
 class ProductionRepository extends BaseRepository {
   constructor() {
-    super(productionApi)
+    super(apiClient)
   }
 
   listVideos(filters?: IVideoListFilters): Promise<IApiResponse<ICursorPage<IVideo>>> {

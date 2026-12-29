@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 // Worker and fleet helpers under test
 import { TimeoutError } from "@vf/runtime";
 import type { JsonObject, JsonValue } from "@vf/shared/json/index";
-import { buildJoinArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
+import { buildJoinArgs, buildSegmentArgs } from "@vf/render/worker/ffmpegArgs.helper";
 import {
   parseRenderMessage,
   processRenderMessage,
@@ -15,15 +15,15 @@ import {
   type RawQueueMessage,
   type RenderQueueMessage,
   type WorkerDeps,
-} from "@vf/production/worker/workerLoop.worker";
+} from "@vf/render/worker/workerLoop.worker";
 import {
   DEFAULT_RENDER_MAX_SECONDS,
   createRenderDeadlineSignal,
   markJobRunning,
   releaseJobClaim,
   runFfmpeg,
-} from "@vf/production/worker/worker.handler";
-import { handleDlqMessage } from "@vf/production/infrastructure/dlq/dlq.handler";
+} from "@vf/render/worker/worker.handler";
+import { handleDlqMessage } from "@vf/render/infrastructure/dlq/dlq.handler";
 
 describe("render worker FFmpeg args", () => {
   it("builds 1920x1080 30fps H.264/AAC command args", () => {
@@ -592,7 +592,7 @@ describe("render worker message processing", () => {
       },
     };
 
-    const res = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-race", "worker-1");
+    const res = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-race", "worker-1", "tok-race");
     assert.deepEqual(res, { claimed: false, status: "running" });
     assert.equal(sentInputs.length, 2);
     const input = sentInputs[0] as { ConditionExpression?: string; UpdateExpression?: string; ExpressionAttributeValues?: JsonObject };
@@ -693,7 +693,7 @@ describe("render worker message processing", () => {
     };
 
     const workerADeps: WorkerDeps = {
-      markRunning: (jobId) => markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", jobId, "worker-A"),
+      markRunning: (jobId, taskToken) => markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", jobId, "worker-A", taskToken),
       releaseJob: async (jobId) => {
         events.push("release:worker-A");
         await releaseJobClaim(fakeDoc as never, "VF-Dev-RenderJob", jobId, "worker-A");
@@ -719,7 +719,7 @@ describe("render worker message processing", () => {
     assert.equal(state.workerId, undefined);
 
     // Worker B can now claim the released job
-    const workerBClaim = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-spot", "worker-B");
+    const workerBClaim = await markJobRunning(fakeDoc as never, "VF-Dev-RenderJob", "j-spot", "worker-B", "tok-spot");
     assert.equal(workerBClaim.claimed, true);
     assert.equal(state.status, "running");
     assert.equal(state.workerId, "worker-B");
@@ -750,14 +750,16 @@ describe("render hard deadline", () => {
 });
 
 describe("render worker IAM policy", () => {
-  it("reads work/, music/ and the worker bundle, writes only render output", () => {
-    // Read as source: importing the infra file would pull SST globals into type-check
-    const source = readFileSync("services/production/infra/render.infrastructure.ts", "utf8");
-    const policy = source.slice(source.indexOf("function buildWorkerPolicy"), source.indexOf("function createRenderFleetInfrastructure"));
-    const s3Resources = [...policy.matchAll(/arn:aws:s3:::\$\{bucket\}\/([^`]*)`/g)].map((m) => m[1]);
-    assert.deepEqual(s3Resources, ["work/*", "worker/*", "music/*", "videos/*/*/render/*"]);
-    assert.deepEqual(policy.match(/s3:[A-Z]\w+/g), ["s3:GetObject", "s3:ListBucket", "s3:PutObject", "s3:AbortMultipartUpload"]);
+  it("reads only worker bundle and music/ from render bucket, never writes S3, and invokes videos-render", () => {
+    // Read pure policy file directly without pulling SST globals into root tsc
+    const policy = readFileSync("services/render/infra/workerPolicy.infrastructure.ts", "utf8");
+    const s3Resources = [...policy.matchAll(/arn:aws:s3:::\$\{renderBucket\}\/([^`]*)`/g)].map((m) => m[1]);
+    assert.deepEqual(s3Resources, ["worker/*", "music/*"]);
+    assert.deepEqual(policy.match(/s3:[A-Z]\w+/g), ["s3:GetObject", "s3:ListBucket"]);
+    assert.equal(policy.includes("s3:PutObject"), false);
+    assert.equal(policy.includes("/work/*"), false);
     // Listing is limited to the music folder
     assert.match(policy, /Condition: \{ StringEquals: \{ "s3:prefix": "music\/" \} \}/);
+    assert.match(policy, /lambda:InvokeFunction/);
   });
 });

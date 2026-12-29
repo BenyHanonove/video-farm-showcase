@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Shared errors and types
-import { ConfigError, EnvKey, type ProviderName } from "@vf/shared";
+import { err, ok, type ProviderName } from "@vf/shared";
 import { createProviders, MockChatProvider, MockImageProvider, MockSpeechProvider, MockVideoProvider, type ProviderBundle } from "@vf/providers";
 
 // Channels and pitches AI ops under test
@@ -18,43 +18,29 @@ const sampleChannel: ChannelDto = {
   nicheSeed: "space history",
   status: "draft",
   bibleStatus: "generating",
-  youtubeLinked: false,
+  artStyleId: "01J00000000000000000000009",
   createdAt: 1000,
   timestamp: 1000,
 };
 
+// A mock model must never ask for the key
+const noKey = async (): Promise<never> => assert.fail("asked for the key");
+
 describe("AI ops OpenRouter key resolution", () => {
   it("aiGenerateBible succeeds with mock setting without requiring an API key", async () => {
-    let called = false;
-    const res = await aiGenerateBible(
-      {
-        channel: sampleChannel,
-        setting: { provider: "mock", model: "mock", params: {} },
-      },
-      async () => {
-        called = true;
-        return undefined;
-      },
-    );
+    const res = await aiGenerateBible({ channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } }, noKey);
     assert.equal(res.ok, true);
-    assert.equal(called, false);
   });
 
-  it("aiGenerateBible maps ConfigError from resolveKey to Upstream without leaking SSM path", async () => {
-    const res = await aiGenerateBible(
-      {
-        channel: sampleChannel,
-        setting: { provider: "openrouter", model: "openai/gpt-4o-mini", params: {} },
-      },
-      async () => {
-        throw new ConfigError("OpenRouter API key parameter /vf/live/openrouter/api-key is missing", [EnvKey.OpenRouterApiKey]);
-      },
-    );
-    assert.equal(res.ok, false);
-    if (!res.ok) {
-      assert.equal(res.error.type, "Upstream");
-      assert.equal(res.error.message.includes("/vf/"), false);
-    }
+  it("aiGenerateBible and aiReviseBible return the account service's error and call no provider", async () => {
+    const refused = err("Policy", "No OpenRouter key is set. Add one in the dashboard Settings.");
+    const setting = { provider: "openrouter" as const, model: "openai/gpt-4o-mini", params: {} };
+    const noFactory = (): ProviderBundle => assert.fail("no provider without a key");
+    const mockBible = await aiGenerateBible({ channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } }, noKey);
+    assert.ok(mockBible.ok);
+    assert.deepEqual(await aiGenerateBible({ channel: sampleChannel, setting }, async () => refused, noFactory), refused);
+    const revised = await aiReviseBible({ currentBible: mockBible.data.bible, comment: "tighter", setting }, async () => refused, noFactory);
+    assert.deepEqual(revised, refused);
   });
 
   it("aiGenerateBible passes resolved key to provider factory for openrouter", async () => {
@@ -75,7 +61,7 @@ describe("AI ops OpenRouter key resolution", () => {
         channel: sampleChannel,
         setting: { provider: "openrouter", model: "openai/gpt-4o-mini", params: {} },
       },
-      async () => "sk-test",
+      async () => ok({ apiKey: "sk-test" }),
       fakeFactory,
     );
     assert.equal(res.ok, true);
@@ -83,52 +69,13 @@ describe("AI ops OpenRouter key resolution", () => {
     assert.equal(seenKey, "sk-test");
   });
 
-  it("aiReviseBible, aiGeneratePitches, and aiRevisePitch map ConfigError to Upstream cleanly", async () => {
-    const failingKey = async (): Promise<string | undefined> => {
-      throw new ConfigError("Missing /vf/dev/openrouter/api-key", [EnvKey.OpenRouterApiKey]);
-    };
-
-    const mockBibleRes = await aiGenerateBible(
-      { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },
-      async () => undefined,
-    );
-    assert.equal(mockBibleRes.ok, true);
-    if (!mockBibleRes.ok) return;
-
-    const revBible = await aiReviseBible(
-      { currentBible: mockBibleRes.data.bible, comment: "tighter", setting: { provider: "openrouter", model: "m", params: {} } },
-      failingKey,
-    );
-    assert.equal(revBible.ok, false);
-    if (!revBible.ok) {
-      assert.equal(revBible.error.type, "Upstream");
-      assert.equal(revBible.error.message.includes("/vf/"), false);
-    }
-
-    const genPitches = await aiGeneratePitches(
-      { bible: mockBibleRes.data.bible, existingTopics: [], count: 2, setting: { provider: "openrouter", model: "m", params: {} } },
-      failingKey,
-    );
-    assert.equal(genPitches.ok, false);
-    if (!genPitches.ok) {
-      assert.equal(genPitches.error.type, "Upstream");
-      assert.equal(genPitches.error.message.includes("/vf/"), false);
-    }
-
-    const revPitch = await aiRevisePitch(
-      {
-        title: "The Last Signal From Mars Polar Lander",
-        brief: { hook: "h", story: "s", angle: "a", ending: "e" },
-        comment: "sharper",
-        setting: { provider: "openrouter", model: "m", params: {} },
-      },
-      failingKey,
-    );
-    assert.equal(revPitch.ok, false);
-    if (!revPitch.ok) {
-      assert.equal(revPitch.error.type, "Upstream");
-      assert.equal(revPitch.error.message.includes("/vf/"), false);
-    }
+  it("aiGeneratePitches and aiRevisePitch return the account service's error and call no provider", async () => {
+    const refused = err("Policy", "No OpenRouter key is set. Add one in the dashboard Settings.");
+    const setting = { provider: "openrouter" as const, model: "m", params: {} };
+    const noFactory = (): ProviderBundle => assert.fail("no provider without a key");
+    assert.deepEqual(await aiGeneratePitches({ bible: {}, existingTopics: [], count: 2, setting }, async () => refused, noFactory), refused);
+    const pitch = { title: "The Last Signal From Mars Polar Lander", brief: { hook: "h", story: "s", angle: "a", ending: "e" } };
+    assert.deepEqual(await aiRevisePitch({ ...pitch, comment: "sharper", setting }, async () => refused, noFactory), refused);
   });
 
   it("aiRevisePitch puts the channel bible into the prompt", async () => {
@@ -141,7 +88,7 @@ describe("AI ops OpenRouter key resolution", () => {
         bible: { titleRules: ["P_TITLERULE"] },
         setting: { provider: "mock", model: "mock", params: {} },
       },
-      async () => undefined,
+      noKey,
       () => ({
         ...createProviders("mock"),
         chat: {
@@ -161,7 +108,7 @@ describe("AI ops OpenRouter key resolution", () => {
     const replies = [JSON.stringify(pitch), JSON.stringify(full)];
     const res = await aiRevisePitch(
       { ...pitch, comment: "sharper", setting: { provider: "mock", model: "mock", params: {} } },
-      async () => undefined,
+      noKey,
       () => ({ ...createProviders("mock"), chat: { complete: async () => ({ data: replies.shift()!, usage: {} }) } }),
     );
     assert.deepEqual(res.ok && res.data, full);
@@ -174,16 +121,8 @@ describe("AI ops OpenRouter key resolution", () => {
       angle: "Forensic storytelling",
       audience: "Science viewers",
       tone: "Calm",
-      artStyle: {
-        name: "Oil",
-        description: "Painterly",
-        basePrompt: "retro space oil",
-        negativePrompt: "watermark",
-        palette: ["#0b132b", "#e0fbfc"],
-        aspectRatio: "16:9",
-      },
       motifs: [],
-      narrator: { voiceId: "onyx", style: "measured", pace: "normal" },
+      narrator: { style: "measured", pace: "normal" },
       hookPatterns: ["h1", "h2", "h3", "h4", "h5"],
       titleRules: ["Under 70 chars"],
       thumbnailRules: ["Max 5 words"],
@@ -203,7 +142,7 @@ describe("AI ops OpenRouter key resolution", () => {
           }
           secondPrompt = req.messages[req.messages.length - 1]?.content ?? "";
           return {
-            data: `\`\`\`json\n${JSON.stringify({ ...validBible, isAdmin: true })}\n\`\`\``,
+            data: `\`\`\`json\n${JSON.stringify(validBible)}\n\`\`\``,
             usage: { usd: 0 },
           };
         },
@@ -214,7 +153,7 @@ describe("AI ops OpenRouter key resolution", () => {
 
     const okRes = await aiGenerateBible(
       { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },
-      async () => undefined,
+      noKey,
       reaskFactory,
     );
     assert.equal(okRes.ok, true);
@@ -222,7 +161,6 @@ describe("AI ops OpenRouter key resolution", () => {
     assert.match(secondPrompt, /Your previous reply was invalid:/);
     if (okRes.ok) {
       assert.equal(okRes.data.bible.niche, "Space history");
-      assert.equal("isAdmin" in okRes.data.bible, false);
     }
 
     // Invalid twice -> returns Upstream error after exactly 2 attempts
@@ -239,11 +177,70 @@ describe("AI ops OpenRouter key resolution", () => {
     });
     const failRes = await aiGenerateBible(
       { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },
-      async () => undefined,
+      noKey,
       alwaysInvalidFactory,
     );
     assert.equal(failRes.ok, false);
     assert.equal(failAttempts, 2);
     if (!failRes.ok) assert.equal(failRes.error.type, "Upstream");
+  });
+
+  it("aiGenerateBible and aiReviseBible strip unknown keys from model replies without retrying", async () => {
+    const validBible = {
+      niche: "Space history",
+      angle: "Forensic storytelling",
+      audience: "Science viewers",
+      tone: "Calm",
+      motifs: [],
+      narrator: { style: "measured", pace: "normal" as const },
+      hookPatterns: ["h1", "h2", "h3", "h4", "h5"],
+      titleRules: ["Under 70 chars"],
+      thumbnailRules: ["Max 5 words"],
+      bannedTopics: ["conspiracies"],
+      length: { minMinutes: 8, maxMinutes: 12 },
+    };
+
+    const replyWithExtras = {
+      ...validBible,
+      artStyle: { basePrompt: "oil painting" },
+      extraField: "ignored",
+      narrator: { ...validBible.narrator, voiceId: "onyx" },
+    };
+
+    let genAttempts = 0;
+    const genRes = await aiGenerateBible(
+      { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },
+      noKey,
+      () => ({
+        ...createProviders("mock"),
+        chat: {
+          async complete() {
+            genAttempts += 1;
+            return { data: JSON.stringify(replyWithExtras), usage: { usd: 0 } };
+          },
+        },
+      }),
+    );
+    assert.equal(genRes.ok, true);
+    assert.equal(genAttempts, 1);
+    if (genRes.ok) assert.deepEqual(genRes.data.bible, validBible);
+
+    let revAttempts = 0;
+    const revRes = await aiReviseBible(
+      { currentBible: validBible, comment: "tighter", setting: { provider: "mock", model: "mock", params: {} } },
+      noKey,
+      () => ({
+        ...createProviders("mock"),
+        chat: {
+          async complete() {
+            revAttempts += 1;
+            return { data: JSON.stringify(replyWithExtras), usage: { usd: 0 } };
+          },
+        },
+      }),
+    );
+    assert.equal(revRes.ok, true);
+    assert.equal(revAttempts, 1);
+    if (revRes.ok) assert.deepEqual(revRes.data.bible, validBible);
   });
 });

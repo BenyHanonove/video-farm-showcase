@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Motion rules under test
-import { MOTIONS, parseMotion, resolveMotions, resolveSceneMotions, type Motion } from "@vf/production/domain/motion.domain";
+import { MOTIONS, parseMotion, resolveMotions, resolveSceneMotions, type Motion } from "@vf/videos/domain/motion.domain";
 
 const noEqualNeighbours = (motions: Motion[]) => motions.every((m, i) => i === 0 || m !== motions[i - 1]);
 

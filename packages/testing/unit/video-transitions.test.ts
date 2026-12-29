@@ -15,12 +15,12 @@ import {
   setPreparingForRetry,
   addReviewComment,
   markVideoPublished,
-} from "@vf/production/infrastructure/video/write.repository";
-import type { VideoScanClient } from "@vf/production/infrastructure/video/read.repository";
-import { canTransitionVideo, transitionSources } from "@vf/production/domain/video.domain";
-import { VideoStatusSchema } from "@vf/production/domain/production.contract";
-import { stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
-import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
+} from "@vf/videos/infrastructure/video/write.repository";
+import type { VideoScanClient } from "@vf/videos/infrastructure/video/read.repository";
+import { canTransitionVideo, transitionSources } from "@vf/videos/domain/video.domain";
+import { VideoStatusSchema } from "@vf/videos/domain/videos.contract";
+import { stepMarkFailed } from "@vf/videos/application/steps/markFailed.step";
+import { retryVideoCommand } from "@vf/videos/application/commands/video/video.retry";
 
 const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" };
 

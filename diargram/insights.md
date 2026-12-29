@@ -1,6 +1,8 @@
-# `vf-insights` Service Workflow
+# `vf-youtube` Service Workflow
 
-`services/insights` manages YouTube channel linking state, ownership-checked analytics queries, and paginated DynamoDB reads. Unimplemented real Google OAuth token exchange and YouTube sync return `501 NOT_IMPLEMENTED` in `live`.
+> Renamed from `vf-insights` to `vf-youtube` (`services/youtube`, `VF-*-Youtube-*` tables) in the 9-service refactor.
+
+`services/youtube` manages YouTube channel linking state, ownership-checked analytics queries, and paginated DynamoDB reads. Unimplemented real Google OAuth token exchange and YouTube sync return `501 NOT_IMPLEMENTED` in `live`.
 
 ## 1. Request & Ownership Check Flow
 

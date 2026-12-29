@@ -1,3 +1,6 @@
+// Shared model setting type
+import type { ModelStepConfig } from "@vf/shared";
+
 // Bible lifecycle status
 export type BibleStatus = "none" | "generating" | "ready" | "approved" | "failed";
 
@@ -7,16 +10,8 @@ export interface ChannelBible {
   angle: string;
   audience: string;
   tone: string;
-  artStyle: {
-    name: string;
-    description: string;
-    basePrompt: string;
-    negativePrompt: string;
-    palette: string[];
-    aspectRatio: "16:9" | "9:16" | "1:1";
-  };
   motifs: Array<{ name: string; description: string; promptSnippet: string }>;
-  narrator: { voiceId: string; style: string; pace: "slow" | "normal" | "fast" };
+  narrator: { style: string; pace: "slow" | "normal" | "fast" };
   hookPatterns: string[];
   titleRules: string[];
   thumbnailRules: string[];
@@ -29,4 +24,10 @@ export interface BibleRevision {
   bible: ChannelBible;
   comment?: string;
   at: number;
+}
+
+// Model and the owner's own instructions a bible job runs with
+export interface BibleStep {
+  setting: ModelStepConfig;
+  instructions?: string;
 }

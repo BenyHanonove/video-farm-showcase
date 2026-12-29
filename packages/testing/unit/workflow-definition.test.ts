@@ -15,12 +15,11 @@ import {
   type MapStateDefinition,
   type StateDefinition,
   type TaskStateDefinition,
-} from "@vf/production/infra/workflow.infrastructure";
-import { sanitizeFailureMessage, stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
-import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
-import { buildEnqueueRender } from "@vf/production/infrastructure/build/build.ops";
+} from "@vf/videos/infra/workflow.infrastructure";
+import { sanitizeFailureMessage, stepMarkFailed } from "@vf/videos/application/steps/markFailed.step";
+import { retryVideoCommand } from "@vf/videos/application/commands/video/video.retry";
 
-const MACHINE_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-rendermachine";
+const RENDER_REQUEST_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-render-request";
 
 const ctx: RequestContext = {
   requestId: "req-wf-1",
@@ -34,13 +33,12 @@ function taskStates(states: Record<string, StateDefinition>): Array<[string, Tas
   );
 }
 
-import { DEFAULT_ACTIVE_MS } from "@vf/production/infrastructure/jobs/reconciler.job";
+import { DEFAULT_ACTIVE_MS } from "@vf/videos/infrastructure/jobs/reconciler.job";
 
 describe("buildStateMachineDefinition", () => {
   const def = buildStateMachineDefinition({
-    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
-    renderMachineArn: MACHINE_ARN,
-    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-videos-api",
+    renderRequestArn: RENDER_REQUEST_ARN,
     stage: "dev",
   });
 
@@ -61,8 +59,8 @@ describe("buildStateMachineDefinition", () => {
 
   it("no state retries States.TaskFailed or States.ALL", () => {
     for (const [name, state] of taskStates(def.States)) {
-      // StartMachine alone retries everything: a still-stopping machine needs another try
-      if (name === "StartMachine") continue;
+      // Render alone retries everything: a still-stopping machine needs another try
+      if (name === "Render") continue;
       for (const rule of state.Retry ?? []) {
         assert.equal(
           rule.ErrorEquals.includes("States.TaskFailed"),
@@ -132,68 +130,51 @@ describe("buildStateMachineDefinition", () => {
     assert.equal(findTarget("assets"), "ListScenes");
     assert.equal(findTarget("finalize"), "Finalize");
     assert.equal(findTarget("manifest"), "BuildManifest");
-    assert.equal(findTarget("render"), "PrepareRender");
+    assert.equal(findTarget("render"), "Render");
   });
 
-  it("StartMachine calls the render machine lambda between PrepareRender and Render", () => {
-    const start = def.States.StartMachine as TaskStateDefinition;
-    assert.ok(start && start.Type === "Task", "StartMachine must be a Task state");
-    assert.equal(start.Resource, MACHINE_ARN);
-    assert.deepEqual(start.Parameters, { source: "workflow" });
-    assert.equal(start.TimeoutSeconds, 90);
-    assert.equal(start.ResultPath, null);
-    assert.equal(start.Next, "Render");
-    assert.equal(start.Catch?.[0]?.Next, "FailedStartMachine");
-  });
+  it("Render uses lambda:invoke.waitForTaskToken on render-request with ConfigError no-retry", () => {
+    assert.equal(def.States.PrepareRender, undefined, "PrepareRender must be removed");
+    assert.equal(def.States.StartMachine, undefined, "StartMachine must be removed");
 
-  it("StartMachine fails at once on ConfigError and retries anything else", () => {
-    const retry = (def.States.StartMachine as TaskStateDefinition).Retry;
-    assert.deepEqual(retry[0]?.ErrorEquals, ["ConfigError"]);
-    assert.equal(retry[0]?.MaxAttempts, 0);
-    assert.deepEqual(retry[1], LAMBDA_RETRY);
-    assert.deepEqual(retry.at(-1), {
+    const buildManifest = def.States.BuildManifest as TaskStateDefinition;
+    assert.equal(buildManifest.Next, "Render");
+
+    const render = def.States.Render as TaskStateDefinition;
+    assert.ok(render && render.Type === "Task", "Render must be a Task state");
+    assert.equal(render.Resource, "arn:aws:states:::lambda:invoke.waitForTaskToken");
+    assert.equal(render.TimeoutSeconds, 14400);
+    assert.equal(render.Next, "MarkReady");
+    assert.equal(render.Parameters.FunctionName, RENDER_REQUEST_ARN);
+
+    const payload = render.Parameters.Payload as JsonObject;
+    assert.equal(payload.op, "render.request");
+    const req = payload.payload as JsonObject;
+    assert.equal(req["jobId.$"], "$.videoId");
+    assert.equal(req["videoId.$"], "$.videoId");
+    assert.equal(req["channelId.$"], "$.channelId");
+    assert.equal(req["ownerId.$"], "$.ownerId");
+    assert.equal(req["attempt.$"], "$.attempt");
+    assert.equal(req["manifestKey.$"], "States.Format('work/{}/{}/manifest.json', $.channelId, $.videoId)");
+    assert.equal(req["taskToken.$"], "$$.Task.Token");
+
+    assert.deepEqual(render.Retry[0]?.ErrorEquals, [
+      "ConfigError",
+      "ValidationError",
+      "RenderError",
+      "RenderDeadLettered",
+      "States.Timeout",
+    ]);
+    assert.equal(render.Retry[0]?.MaxAttempts, 0);
+    assert.deepEqual(render.Retry[1], LAMBDA_RETRY);
+    assert.deepEqual(render.Retry.at(-1), {
       ErrorEquals: ["States.ALL"],
       IntervalSeconds: 60,
       MaxAttempts: 5,
       BackoffRate: 2,
       JitterStrategy: "FULL",
     });
-    // The name Step Functions matches is the thrown error's name
     assert.equal(new ConfigError("x").name, "ConfigError");
-  });
-
-  it("Render state uses waitForTaskToken with TimeoutSeconds and HeartbeatSeconds and Catch to MarkFailed", () => {
-    assert.equal(def.States.RenderStub, undefined, "RenderStub must be replaced");
-
-    const buildManifest = def.States.BuildManifest as TaskStateDefinition;
-    assert.equal(buildManifest.Next, "PrepareRender");
-
-    const prepare = def.States.PrepareRender as TaskStateDefinition;
-    assert.ok(prepare && prepare.Type === "Task", "PrepareRender must be a Task state");
-    assert.equal(prepare.Parameters.op, "production.step.enqueueRender");
-    assert.deepEqual(prepare.ResultSelector, {
-      "jobId.$": "$.data.jobId",
-      "manifestKey.$": "$.data.manifestKey",
-    });
-    assert.equal(prepare.ResultPath, "$.render");
-    assert.equal(prepare.Next, "StartMachine");
-
-    const render = def.States.Render as TaskStateDefinition & { HeartbeatSeconds?: number };
-    assert.ok(render && render.Type === "Task", "Render must be a Task state");
-    assert.equal(render.Resource, "arn:aws:states:::sqs:sendMessage.waitForTaskToken");
-    assert.equal(render.TimeoutSeconds, 14400);
-    assert.equal(render.HeartbeatSeconds, undefined);
-    assert.equal(render.Next, "MarkReady");
-    assert.equal(
-      render.Parameters.QueueUrl,
-      "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
-    );
-    const body = render.Parameters.MessageBody as JsonObject;
-    assert.ok(body, "Render MessageBody must be defined");
-    assert.equal(body["taskToken.$"], "$$.Task.Token");
-    assert.equal(body["jobId.$"], "$.render.jobId");
-    assert.equal(body["videoId.$"], "$.videoId");
-    assert.equal(body["manifestKey.$"], "$.render.manifestKey");
     assert.ok(
       render.Catch?.some((c) => c.ErrorEquals.includes("States.ALL") && c.Next === "FailedRender"),
       "Render must catch States.ALL to FailedRender",
@@ -203,9 +184,8 @@ describe("buildStateMachineDefinition", () => {
 
 describe("per-step failure handling (H5 T8)", () => {
   const def = buildStateMachineDefinition({
-    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
-    renderMachineArn: MACHINE_ARN,
-    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-videos-api",
+    renderRequestArn: RENDER_REQUEST_ARN,
     stage: "dev",
   });
   const expected: Record<string, string> = {
@@ -217,8 +197,6 @@ describe("per-step failure handling (H5 T8)", () => {
     AssetsMap: "assets",
     Finalize: "finalize",
     BuildManifest: "manifest",
-    PrepareRender: "render",
-    StartMachine: "render",
     Render: "render",
     MarkReady: "markReady",
   };
@@ -255,9 +233,8 @@ describe("per-step failure handling (H5 T8)", () => {
 
 describe("asset Map state (H5 T9)", () => {
   const def = buildStateMachineDefinition({
-    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
-    renderMachineArn: MACHINE_ARN,
-    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-videos-api",
+    renderRequestArn: RENDER_REQUEST_ARN,
     stage: "dev",
   });
   const map = def.States.AssetsMap as MapStateDefinition;
@@ -297,9 +274,8 @@ describe("asset Map state (H5 T9)", () => {
 
 describe("Drive archive after MarkReady", () => {
   const def = buildStateMachineDefinition({
-    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
-    renderMachineArn: MACHINE_ARN,
-    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-videos-api",
+    renderRequestArn: RENDER_REQUEST_ARN,
     stage: "dev",
   });
 
@@ -310,7 +286,7 @@ describe("Drive archive after MarkReady", () => {
     assert.equal(markReady.ResultPath, null);
 
     const archive = def.States.Archive as TaskStateDefinition;
-    assert.equal(archive.Parameters.op, "production.step.archive");
+    assert.equal(archive.Parameters.op, "videos.step.archive");
     assert.deepEqual(archive.ResultSelector, { "pending.$": "$.data.pending", "round.$": "$.data.round" });
     assert.equal(archive.ResultPath, "$.archive");
     assert.equal(archive.Next, "ArchiveMore");
@@ -334,16 +310,15 @@ describe("Drive archive after MarkReady", () => {
 describe("stop for script approval", () => {
   const TOPIC = "arn:aws:sns:eu-west-1:123456789012:vf-dev-alerts";
   const def = buildStateMachineDefinition({
-    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-api",
-    renderMachineArn: MACHINE_ARN,
-    renderQueueUrl: "https://sqs.eu-west-1.amazonaws.com/123456789012/vf-dev-render",
+    apiArn: "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-videos-api",
+    renderRequestArn: RENDER_REQUEST_ARN,
     alertsTopicArn: TOPIC,
     stage: "dev",
   });
 
   it("AwaitScript sets the status, sends the email and ends the execution successfully", () => {
     const wait = def.States.AwaitScript as TaskStateDefinition;
-    assert.equal(wait.Parameters.op, "production.step.awaitScript");
+    assert.equal(wait.Parameters.op, "videos.step.awaitScript");
     assert.equal(wait.ResultPath, null);
     assert.equal(wait.Next, "NotifyScript");
     const notify = def.States.NotifyScript as TaskStateDefinition;
@@ -510,33 +485,6 @@ describe("stepMarkFailed", () => {
       assert.equal(res.error.message, "DynamoDB write failed");
     }
     assert.deepEqual(calls, ["videoRepo.markFailed"]);
-  });
-});
-
-describe("buildEnqueueRender", () => {
-  it("writes a queued RenderJob row without sending to SQS and returns jobId and manifestKey", async () => {
-    const items: JsonObject[] = [];
-    const fakeDoc = {
-      send: async (cmd: { input?: { Item?: JsonObject } }) => {
-        if (cmd.input?.Item) items.push(cmd.input.Item);
-        return {};
-      },
-    };
-    const res = await buildEnqueueRender(
-      { doc: fakeDoc as never, renderJobTable: "VF-Dev-RenderJob" },
-      { channelId: "ch-1", videoId: "vid-1" },
-    );
-    assert.equal(res.ok, true);
-    if (!res.ok) return;
-    assert.ok(res.data.jobId.length > 0);
-    assert.equal(res.data.manifestKey, "work/ch-1/vid-1/manifest.json");
-    assert.equal(items.length, 1);
-    assert.equal(items[0]?.id, res.data.jobId);
-    assert.equal(items[0]?.status, "queued");
-    assert.equal(items[0]?.channelId, "ch-1");
-    assert.equal(items[0]?.videoId, "vid-1");
-    assert.equal(items[0]?.manifestKey, "work/ch-1/vid-1/manifest.json");
-    assert.equal(items[0]?.outputKey, "videos/ch-1/vid-1/render/final.mp4");
   });
 });
 

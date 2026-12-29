@@ -1,26 +1,27 @@
 // Node built-in test runner and assertions
-import { after, before, beforeEach, describe, it, mock } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // External AWS SDK client replaced by an in-memory fake
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 
 // Shared contracts and prompt keys
-import { EnvKey, logger, ok, PROMPT_KEYS, type Invoker, type JsonObject, type LayerResponse, type PromptKey, type RequestContext } from "@vf/shared";
+import { logger, ok, PROMPT_KEYS, type Invoker, type JsonObject, type PromptKey, type RequestContext } from "@vf/shared";
 import { DEFAULT_PROMPTS, type ChatMessage } from "@vf/providers";
 
 // Prompt lookup, repositories, commands and query under test
-import { resolvePrompt, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
-import { resetPromptCommand } from "@vf/channels/application/commands/prompt/prompt.reset";
-import { savePromptCommand } from "@vf/channels/application/commands/prompt/prompt.save";
-import { listPromptsQuery } from "@vf/channels/application/queries/prompt/prompt.list";
-import { listPrompts } from "@vf/channels/infrastructure/prompt/read.repository";
-import { resetPrompt, savePrompt } from "@vf/channels/infrastructure/prompt/write.repository";
+import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
+import { resolvePrompt } from "@vf/ai/infrastructure/model/prompt.helper";
+import { resetPromptCommand } from "@vf/ai/application/commands/prompt/prompt.reset";
+import { savePromptCommand } from "@vf/ai/application/commands/prompt/prompt.save";
+import { listPromptsQuery } from "@vf/ai/application/queries/prompt/prompt.list";
+import { listPrompts } from "@vf/ai/infrastructure/prompt/read.repository";
+import { resetPrompt, savePrompt } from "@vf/ai/infrastructure/prompt/write.repository";
 
 // Production build steps and fixtures
-import { buildFinalize, buildResearch } from "@vf/production/infrastructure/build/build.ops";
-import { answerVideoChat } from "@vf/production/infrastructure/build/chat.ops";
-import { buildScript } from "@vf/production/infrastructure/build/script.ops";
+import { buildFinalize, buildResearch } from "@vf/videos/infrastructure/build/build.ops";
+import { answerVideoChat } from "@vf/videos/infrastructure/build/chat.ops";
+import { buildScript } from "@vf/videos/infrastructure/build/script.ops";
 import { CHANNEL, VIDEO, makeBuildWorld, picturesFor, planAllScenes, writeScript } from "@vf/testing/unit/support/buildWorld.helper";
 
 const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" };
@@ -158,64 +159,6 @@ describe("prompt repositories", () => {
   });
 });
 
-// Real composition roots with a faked table and fetch
-describe("channels and pitches send the owner's instructions", () => {
-  type LayerHandler = (event: JsonObject) => Promise<LayerResponse<object | string | number | boolean | null | void | undefined>>;
-  const sent: string[] = [];
-  let channels: LayerHandler;
-  let pitches: LayerHandler;
-  const env = { [EnvKey.Stage]: "dev", [EnvKey.PromptTableName]: TABLE, [EnvKey.UserSettingsTableName]: "settings", [EnvKey.ModelCatalogTableName]: "catalog" };
-  const savedEnv = Object.keys(env).map((key) => [key, process.env[key]] as const);
-
-  before(async () => {
-    Object.assign(process.env, env);
-    mock.method(DynamoDBDocumentClient.prototype, "send", sendDoc);
-    const { MockChatProvider } = await import("@vf/providers");
-    const complete = MockChatProvider.prototype.complete;
-    mock.method(MockChatProvider.prototype, "complete", function (this: InstanceType<typeof MockChatProvider>, req: Parameters<typeof complete>[0]) {
-      sent.push(req.messages[0]!.content);
-      return complete.call(this, req);
-    });
-    channels = (await import("@vf/channels/infrastructure/index")).handler as object as LayerHandler;
-    pitches = (await import("@vf/pitches/infrastructure/index")).handler as object as LayerHandler;
-  });
-
-  after(() => {
-    mock.restoreAll();
-    for (const [key, value] of savedEnv) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-
-  const setting = { provider: "mock", model: "mock", params: {} };
-  const brief = { hook: "h", story: "s", angle: "a", ending: "e" };
-  const cases: Array<[PromptKey, () => LayerHandler, string, JsonObject]> = [
-    ["bible", () => channels, "ai.generateBible", { channel: { id: CHANNEL, name: "n", nicheSeed: "x", language: "en" }, setting }],
-    ["bibleRevision", () => channels, "ai.reviseBible", { currentBible: {}, comment: "c", setting }],
-    ["pitch", () => pitches, "ai.generatePitches", { bible: {}, existingTopics: [], count: 1, setting }],
-    ["pitchRevision", () => pitches, "ai.revisePitch", { title: "t", brief, comment: "c", setting }],
-    ["chat", () => pitches, "ai.chatPitch", { state: "s", fields: [], messages: [{ id: VIDEO, role: "owner", target: "pitch", text: "Why?", createdAt: 1 }], setting }],
-  ];
-
-  for (const [key, handler, op, payload] of cases) {
-    it(`${op} uses the prompt "${key}"`, async () => {
-      // Every other key is set too, so that a wrong key is seen
-      for (const other of PROMPT_KEYS) rows.set(`owner-1|${other}`, row("owner-1", other, `MINE ${other}.`));
-      sent.length = 0;
-      // Instructions in the payload are not trusted
-      await handler()({ op, payload: { ...payload, instructions: "FORGED" }, ctx: { ...ctx } });
-      assert.ok(sent[0]!.startsWith(`MINE ${key}.\n`), sent[0]);
-
-      rows.clear();
-      sent.length = 0;
-      await handler()({ op, payload: { ...payload, instructions: "FORGED" }, ctx: { ...ctx } });
-      assert.ok(sent[0]!.includes(DEFAULT_PROMPTS[key].split("\n")[0]!.split(". ")[0]!));
-      assert.ok(!sent[0]!.includes("FORGED"));
-    });
-  }
-});
-
 describe("production sends the owner's instructions", () => {
   const input = { channelId: CHANNEL, videoId: VIDEO };
   const mine = Object.fromEntries(PROMPT_KEYS.map((key) => [key, `MINE ${key}.`]));
@@ -255,6 +198,26 @@ describe("production sends the owner's instructions", () => {
     assertMine(w, "outline", 1);
     assertMine(w, "chapter", 3);
     assertMine(w, "review", 1);
+  });
+
+  it("a failing ai service stops the script step before the paid call", async () => {
+    // Everything written before the failing prompt is needed
+    for (const [failing, paid] of [["outline", 0], ["chapter", 1], ["review", 3]] as const) {
+      const w = makeBuildWorld({
+        ownerPrompts: mine, chat, failingPrompts: [failing],
+        s3: { [work("research.json")]: JSON.stringify({ title: "t", notes: "n" }) },
+      });
+      const res = await writeScript(w.deps, ctx);
+      assert.equal(res.ok ? "ok" : res.error.type, "Upstream", failing);
+      assert.equal(w.prompts.length, paid, failing);
+    }
+  });
+
+  it("reads each script prompt with the model step that uses it, and writes without own prompts", async () => {
+    const w = world({}, { "research.json": JSON.stringify({ title: "t", notes: "n" }) });
+    assert.equal((await writeScript(w.deps, ctx)).ok, true);
+    const steps = new Set(w.aiCalls.map((c) => `${c.step} ${c.promptKey ?? "-"}`));
+    assert.deepEqual([...steps].sort(), ["revision -", "revision review", "script -", "script chapter", "script outline"]);
   });
 
   it("a prompt changed during a build leaves the saved parts alone", async () => {

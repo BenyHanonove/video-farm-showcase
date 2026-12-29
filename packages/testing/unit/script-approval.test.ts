@@ -4,12 +4,12 @@ import assert from "node:assert/strict";
 
 // Shared contracts and code under test
 import { err, ok, type Invoker, type JsonObject, type RequestContext } from "@vf/shared";
-import { stepAwaitScript } from "@vf/production/application/steps/awaitScript.step";
-import { stepPlanScenes } from "@vf/production/application/steps/planScenes.step";
-import { stepScript } from "@vf/production/application/steps/script.step";
-import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
-import { approveScriptRevision } from "@vf/production/infrastructure/video/write.repository";
-import { readScriptApproval } from "@vf/production/infrastructure/build/build.ops";
+import { stepAwaitScript } from "@vf/videos/application/steps/awaitScript.step";
+import { stepPlanScenes } from "@vf/videos/application/steps/planScenes.step";
+import { stepScript } from "@vf/videos/application/steps/script.step";
+import { retryVideoCommand } from "@vf/videos/application/commands/video/video.retry";
+import { approveScriptRevision } from "@vf/videos/infrastructure/video/write.repository";
+import { readScriptApproval } from "@vf/videos/infrastructure/build/build.ops";
 import { CHANNEL, makeBuildWorld, VIDEO } from "@vf/testing/unit/support/buildWorld.helper";
 
 const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" };

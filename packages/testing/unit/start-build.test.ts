@@ -6,11 +6,11 @@ import assert from "node:assert/strict";
 import { err, ok, type Invoker, type JsonObject, type JsonValue, type RequestContext } from "@vf/shared";
 
 // Production application use cases and infrastructure under test
-import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
-import { startBuildCommand } from "@vf/production/application/commands/build/build.start";
-import { startWorkflow, type BuildDeps } from "@vf/production/infrastructure/build/build.ops";
-import { reconcileStrandedVideos } from "@vf/production/infrastructure/jobs/reconciler.job";
-import { createQueuedVideo } from "@vf/production/infrastructure/video/write.repository";
+import { retryVideoCommand } from "@vf/videos/application/commands/video/video.retry";
+import { startBuildCommand } from "@vf/videos/application/commands/build/build.start";
+import { startWorkflow, type BuildDeps } from "@vf/videos/infrastructure/build/build.ops";
+import { reconcileStrandedVideos } from "@vf/videos/infrastructure/jobs/reconciler.job";
+import { createQueuedVideo } from "@vf/videos/infrastructure/video/write.repository";
 
 const ctx: RequestContext = {
   requestId: "req-r7",
@@ -29,13 +29,7 @@ function makeFakeBuildDeps(sendFn: (cmd: object) => Promise<object>): BuildDeps 
     events: {} as BuildDeps["events"],
     stage: "dev",
     ownerId: "owner-1",
-    userTables: { settings: "settings", catalog: "catalog" },
-    promptTable: "prompts",
-    resolveKey: async () => undefined,
     videoTable: "VF-Dev-Video",
-    channelTable: "VF-Dev-Channel",
-    modelTable: "VF-Dev-Model",
-    pitchTable: "VF-Dev-Pitch",
     assetsBucket: "vf-dev-assets",
     busName: "vf-dev-bus",
     stateMachineArn: STATE_MACHINE_ARN,

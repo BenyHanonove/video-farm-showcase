@@ -11,6 +11,7 @@ import {
   assertDevStage,
   emptyDevTable,
   emptyDevBucket,
+  resolveDevBuckets,
 } from "@vf/testing/pipeline/cleanDev.script";
 import { isTokenExpired, parseCliArgs } from "@vf/testing/cli/vf.cli";
 import { buildBootstrapTemplate } from "@vf/scripts/bootstrapCi/index";
@@ -19,9 +20,10 @@ import { createAdminUser, validateAdminPassword } from "@vf/scripts/createAdmin/
 import type { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import type { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import type { S3Client } from "@aws-sdk/client-s3";
+import type { SSMClient } from "@aws-sdk/client-ssm";
 
 describe("clean-dev guards", () => {
-  it("allows only VF-Dev-* tables and exact vf-dev-assets-<accountId> bucket", () => {
+  it("allows only VF-Dev-* tables and the exact dev buckets of the account", () => {
     assert.equal(isDevTableName("VF-Dev-Channel"), true);
     assert.equal(isDevTableName("VF-Channel"), false);
     assert.equal(isDevTableName("Other-Table"), false);
@@ -30,18 +32,37 @@ describe("clean-dev guards", () => {
     assert.equal(isDevBucketName("vf-dev-assets-999999999999", "123456789012"), false);
     assert.equal(isDevBucketName("vf-dev-assets-123456789012-evil", "123456789012"), false);
     assert.equal(isDevBucketName("vf-live-assets-123456789012", "123456789012"), false);
+    for (const service of ["pitches", "videos", "render"]) {
+      assert.equal(isDevBucketName(`vf-dev-${service}-assets-123456789012`, "123456789012"), true);
+      assert.equal(isDevBucketName(`vf-live-${service}-assets-123456789012`, "123456789012"), false);
+    }
+    assert.equal(isDevBucketName("vf-dev-other-assets-123456789012", "123456789012"), false);
   });
 
-  it("keeps the published render worker when emptying the dev bucket", async () => {
+  it("keeps the published render worker and the music when emptying a dev bucket", async () => {
     const deleted: string[] = [];
     const s3 = {
       send: async (cmd: { input: { Delete?: { Objects: { Key: string }[] } } }) => {
         if (cmd.input.Delete) deleted.push(...cmd.input.Delete.Objects.map((o) => o.Key));
-        return { Contents: [{ Key: "work/a" }, { Key: "worker/main.mjs" }] };
+        return { Contents: [{ Key: "work/a" }, { Key: "worker/main.mjs" }, { Key: "music/a.mp3" }] };
       },
     } as object as S3Client;
-    await emptyDevBucket(s3, "vf-dev-assets-123456789012", "123456789012");
+    await emptyDevBucket(s3, "vf-dev-render-assets-123456789012", "123456789012");
     assert.deepEqual(deleted, ["work/a"]);
+  });
+
+  it("finds the bucket of core and of every service that owns one, skipping those not deployed", async () => {
+    const ssm = {
+      send: async ({ input: { Name } }: { input: { Name: string } }) => {
+        if (Name.includes("/videos/")) throw Object.assign(new Error("missing"), { name: "ParameterNotFound" });
+        return { Parameter: { Value: `bucket of ${Name}`, ARN: `arn:aws:ssm:eu-west-1:123456789012:parameter${Name}` } };
+      },
+    } as object as SSMClient;
+    assert.deepEqual(await resolveDevBuckets(ssm), [
+      { bucket: "bucket of /vf/dev/assets/bucket", accountId: "123456789012" },
+      { bucket: "bucket of /vf/dev/pitches/assets/bucket", accountId: "123456789012" },
+      { bucket: "bucket of /vf/dev/render/assets/bucket", accountId: "123456789012" },
+    ]);
   });
 
   it("refuses non-dev stages", () => {
@@ -153,8 +174,8 @@ describe("bootstrap-ci template", () => {
     assert.match(text, /gha-vf-dev/);
     assert.match(text, /gha-vf-live/);
     assert.match(text, /GitHubOidcProvider/);
-    assert.equal("CiPermissionsBoundary" in template.Resources, true);
-    assert.equal("BoundaryPolicyArn" in template.Outputs, true);
+    assert.equal("CiPermissionsBoundary" in template.Resources, false);
+    assert.equal("BoundaryPolicyArn" in template.Outputs, false);
   });
 
   it("omits OIDC provider when reusing an existing one", () => {

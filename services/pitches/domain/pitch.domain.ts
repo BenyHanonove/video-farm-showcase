@@ -1,5 +1,5 @@
 // Shared response helpers and metadata/JSON types
-import { err, ok, type JsonValue, type LastEditor, type LayerResponse, type Research } from "@vf/shared";
+import { err, ok, type JsonValue, type LastEditor, type LayerResponse, type PitchContract, type Research } from "@vf/shared";
 
 // Allowed pitch lifecycle statuses
 export type PitchStatus =
@@ -315,5 +315,23 @@ export function toPitchDto(
     ...(record.failure !== undefined ? { failure: record.failure } : {}),
     createdAt: record.createdAt,
     timestamp: record.timestamp,
+  };
+}
+
+// Fields another service may read; the picture is a link, never its storage key
+export function toPitchContract(record: Omit<PitchRecord, "lastEditor" | "rejectReason">, thumbnailUrl?: string): PitchContract {
+  const { title, status, brief, summary, productionPrompt, targetMinutes, maxSecondsPerImage, research, thumbText, source } = record;
+  return {
+    status,
+    ...(title !== undefined ? { title } : {}),
+    ...(brief !== undefined ? { brief: { ...brief } } : {}),
+    ...(summary !== undefined ? { summary } : {}),
+    ...(productionPrompt !== undefined ? { productionPrompt } : {}),
+    ...(targetMinutes !== undefined ? { targetMinutes } : {}),
+    ...(maxSecondsPerImage !== undefined ? { maxSecondsPerImage } : {}),
+    ...(research !== undefined ? { research } : {}),
+    ...(thumbText !== undefined ? { thumbText } : {}),
+    ...(source !== undefined ? { source } : {}),
+    ...(thumbnailUrl !== undefined ? { thumbnailUrl } : {}),
   };
 }

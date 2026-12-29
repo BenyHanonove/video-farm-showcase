@@ -1,4 +1,4 @@
-import { pitchesApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse, ICursorPage } from '@shared/types/IApiResponse.types'
 import type {
@@ -15,7 +15,7 @@ import type {
 
 class PitchRepository extends BaseRepository {
   constructor() {
-    super(pitchesApi)
+    super(apiClient)
   }
 
   list(filters?: IPitchListFilters): Promise<IApiResponse<ICursorPage<IPitch>>> {

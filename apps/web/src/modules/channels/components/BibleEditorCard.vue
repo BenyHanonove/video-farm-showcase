@@ -2,7 +2,6 @@
 import { ref, watch } from 'vue'
 import { CheckCircle2, Code, Eye, Loader2, RefreshCw, Send, Wand2 } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@ui/alert'
-import { Badge } from '@ui/badge'
 import { Button } from '@ui/button'
 import { Card } from '@ui/card'
 import { FormField } from '@ui/form-field'
@@ -174,31 +173,10 @@ const handleSaveJson = async () => {
           <div class="mt-1 text-base font-medium">{{ channel.bible.audience }}</div>
           <div class="mt-1 text-sm text-muted-foreground">{{ channel.bible.tone }}</div>
         </Card>
-        <Card class="h-full p-3 shadow-none">
-          <div class="text-xs text-muted-foreground">
-            Art Style ({{ channel.bible.artStyle.aspectRatio }})
-          </div>
-          <div class="mt-1 text-base font-medium">{{ channel.bible.artStyle.name }}</div>
-          <div class="mt-1 text-sm text-muted-foreground">{{ channel.bible.artStyle.description }}</div>
-          <div class="mt-2 flex flex-wrap gap-1">
-            <Badge
-              v-for="hex in channel.bible.artStyle.palette"
-              :key="hex"
-              variant="outline"
-              class="gap-1.5 font-mono text-[11px]"
-            >
-              <span
-                class="size-2.5 rounded-full border border-border"
-                :style="{ backgroundColor: hex }"
-              />
-              {{ hex }}
-            </Badge>
-          </div>
-        </Card>
-        <Card class="h-full p-3 shadow-none">
+        <Card class="h-full p-3 shadow-none md:col-span-2">
           <div class="text-xs text-muted-foreground">Narrator &amp; Length</div>
           <div class="mt-1 text-base font-medium">
-            Voice: {{ channel.bible.narrator.voiceId }} ({{ channel.bible.narrator.pace }})
+            Pace: {{ channel.bible.narrator.pace }}
           </div>
           <div class="mt-1 text-sm text-muted-foreground">{{ channel.bible.narrator.style }}</div>
           <div class="mt-2 text-xs text-muted-foreground">
@@ -211,13 +189,13 @@ const handleSaveJson = async () => {
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div class="text-sm font-bold">Request AI Revision</div>
           <span class="text-xs text-muted-foreground">
-            Adjust tone, art style, hooks, or banned topics
+            Adjust tone, narrator style, hooks, or banned topics
           </span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <Input
             v-model="commentText"
-            placeholder="Ask the AI to adjust tone, art style, hooks, or banned topics..."
+            placeholder="Ask the AI to adjust tone, narrator style, hooks, or banned topics..."
             class="min-w-[220px] flex-1 bg-background"
           />
           <Button

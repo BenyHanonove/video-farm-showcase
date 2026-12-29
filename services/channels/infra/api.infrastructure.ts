@@ -1,10 +1,10 @@
-// External Pulumi AWS provider and output combinators
+// External Pulumi AWS provider and output combinator
 import * as aws from "@pulumi/aws";
-import { all, interpolate } from "@pulumi/pulumi";
+import { all } from "@pulumi/pulumi";
 
-// Shared stage type, env keys, Cognito issuer and CORS builders
-import { buildCognitoIssuer, EnvKey, type Stage } from "@vf/shared";
-import { buildCorsConfiguration } from "@vf/runtime/infra/index";
+// Shared stage type and the route builder of the shared HTTP API
+import type { Stage } from "@vf/shared";
+import { attachServiceRoutes } from "@vf/runtime/infra/index";
 
 // All JWT-protected routes for the channels service
 const PROTECTED_ROUTES = [
@@ -20,126 +20,29 @@ const PROTECTED_ROUTES = [
   "POST /channels/{id}/bible/comment",
   "PUT /channels/{id}/bible",
   "POST /channels/{id}/bible/approve",
-  "POST /art-styles",
-  "GET /art-styles",
-  "PATCH /art-styles/{id}",
-  "DELETE /art-styles/{id}",
-  "GET /prompts",
-  "PUT /prompts/{key}",
-  "DELETE /prompts/{key}",
-  "PUT /channels/{id}/models/{step}",
-  "GET /channels/{id}/models",
-  "GET /models",
-  "GET /models/catalog",
-  "POST /models/catalog",
-  "GET /me/models",
-  "PUT /me/models",
-  "GET /me/openrouter-key",
-  "PUT /me/openrouter-key",
-  "DELETE /me/openrouter-key",
-  "GET /me/drive",
-  "DELETE /me/drive",
-  "POST /me/drive/authorize",
-  "POST /me/drive/complete",
 ] as const;
 
-// Provision HTTP API v2 with default throttling & access logs, EventBridge job DLQ/retry, Lambda failure destination, and SSM api-url
-export function createChannelsApi(
-  stage: Stage,
-  apiFn: sst.aws.Function,
-  userPoolId: string,
-  clientId: string,
-  eventBusName: string,
-) {
-  const region = aws.getRegionOutput().region;
+// Identifiers of the shared API that core publishes to SSM
+export interface SharedApiIds {
+  apiId: string;
+  authorizerId: string;
+  executionArn: string;
+}
 
-  const api = new aws.apigatewayv2.Api("ChannelsHttpApi", {
-    name: stage === "live" ? "vf-channels-api" : "vf-dev-channels-api",
-    protocolType: "HTTP",
-    corsConfiguration: buildCorsConfiguration(process.env[EnvKey.WebOrigins]),
+// Attach the channels routes to the shared HTTP API
+export function createChannelsApi(stage: Stage, apiFn: sst.aws.Function, shared: SharedApiIds): void {
+  attachServiceRoutes({
+    service: "channels",
+    stage,
+    ...shared,
+    apiFn: { arn: apiFn.arn, name: apiFn.name },
+    protectedRoutes: PROTECTED_ROUTES,
+    publicRoutes: ["GET /channels/health"],
   });
+}
 
-  const authorizer = new aws.apigatewayv2.Authorizer("ChannelsJwtAuthorizer", {
-    apiId: api.id,
-    authorizerType: "JWT",
-    identitySources: ["$request.header.Authorization"],
-    name: "cognito-jwt",
-    jwtConfiguration: {
-      audiences: [clientId],
-      issuer: region.apply((r) => buildCognitoIssuer(r, userPoolId)),
-    },
-  });
-
-  const integration = new aws.apigatewayv2.Integration("ChannelsApiIntegration", {
-    apiId: api.id,
-    integrationType: "AWS_PROXY",
-    integrationUri: apiFn.arn,
-    payloadFormatVersion: "2.0",
-  });
-
-  // Public health route (no JWT authorizer)
-  new aws.apigatewayv2.Route("RouteHealth", {
-    apiId: api.id,
-    routeKey: "GET /health",
-    target: interpolate`integrations/${integration.id}`,
-  });
-
-  // JWT-protected routes
-  for (const routeKey of PROTECTED_ROUTES) {
-    const id = routeKey.replace(/[^a-zA-Z0-9]/g, "");
-    new aws.apigatewayv2.Route(`Route${id}`, {
-      apiId: api.id,
-      routeKey,
-      authorizationType: "JWT",
-      authorizerId: authorizer.id,
-      target: interpolate`integrations/${integration.id}`,
-    });
-  }
-
-  // CloudWatch access-log group (1 week dev, 1 month live)
-  const accessLogGroup = new aws.cloudwatch.LogGroup("ChannelsApiAccessLogs", {
-    name: `/aws/apigateway/vf-${stage}-channels-api`,
-    retentionInDays: stage === "live" ? 30 : 7,
-  });
-
-  // Default stage with throttling caps and structured access logs
-  new aws.apigatewayv2.Stage("ChannelsApiStage", {
-    apiId: api.id,
-    name: "$default",
-    autoDeploy: true,
-    defaultRouteSettings: {
-      throttlingBurstLimit: 20,
-      throttlingRateLimit: 10,
-    },
-    accessLogSettings: {
-      destinationArn: accessLogGroup.arn,
-      format: JSON.stringify({
-        requestId: "$context.requestId",
-        ip: "$context.identity.sourceIp",
-        method: "$context.httpMethod",
-        routeKey: "$context.routeKey",
-        status: "$context.status",
-        latencyMs: "$context.responseLatency",
-        error: "$context.integrationErrorMessage",
-      }),
-    },
-  });
-
-  new aws.lambda.Permission("AllowApiGatewayInvokeChannelsApi", {
-    action: "lambda:InvokeFunction",
-    function: apiFn.name,
-    principal: "apigateway.amazonaws.com",
-    sourceArn: interpolate`${api.executionArn}/*/*`,
-  });
-
-  // Publish base URL to SSM for CLI, smoke checks, and lifecycles
-  new aws.ssm.Parameter("SsmChannelsApiUrl", {
-    name: `/vf/${stage}/channels/api-url`,
-    type: "String",
-    value: api.apiEndpoint,
-    overwrite: true,
-  });
-
+// Route the service's own job events to the API Lambda, with a dead-letter queue for deliveries and executions
+export function createChannelsJobs(stage: Stage, apiFn: sst.aws.Function, eventBusName: string) {
   // SQS dead-letter queue (14-day retention) for failed async job deliveries and executions
   const jobsDlq = new aws.sqs.Queue("ChannelsJobsDlq", {
     name: `vf-${stage}-channels-jobs-dlq`,
@@ -217,6 +120,4 @@ export function createChannelsApi(
       },
     },
   });
-
-  return { api, jobsDlq };
 }

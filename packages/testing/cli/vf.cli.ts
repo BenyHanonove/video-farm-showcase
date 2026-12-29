@@ -193,14 +193,14 @@ async function getValidAccessToken(stage: Stage): Promise<string> {
   return updated.accessToken;
 }
 
-// Call an authenticated REST endpoint on the chosen microservice
-async function callApi(stage: Stage, service: string, positionals: string[]): Promise<void> {
+// Call an authenticated REST endpoint on the shared HTTP API (service flag is retained only for backwards compatibility)
+async function callApi(stage: Stage, _service: string, positionals: string[]): Promise<void> {
   const [method, path, body] = positionals;
   if (!method || !path) {
     throw new Error("Usage: vf call <METHOD> <PATH> [JSON_BODY] --stage <dev|live> --service <name>");
   }
 
-  const baseUrl = (await getSsmParam(`/vf/${stage}/${service}/api-url`)).replace(/\/$/, "");
+  const baseUrl = (await getSsmParam(`/vf/${stage}/api/url`)).replace(/\/$/, "");
   const token = await getValidAccessToken(stage);
   const res = await fetch(`${baseUrl}${path.startsWith("/") ? path : `/${path}`}`, {
     method: method.toUpperCase(),

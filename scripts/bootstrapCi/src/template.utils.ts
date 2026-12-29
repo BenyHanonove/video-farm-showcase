@@ -1,4 +1,5 @@
-// Shared JSON object type
+// Shared service list and JSON object type
+import { SERVICE_NAMES } from "@vf/shared";
 import type { JsonObject } from "@vf/shared/json/index";
 
 // Internal bootstrap constants, types, and IAM policy builders
@@ -9,16 +10,15 @@ import {
 } from "@vf/scripts/bootstrapCi/src/consts/bootstrapCi.consts";
 import {
   BOOTSTRAP_ROLE_NAME,
-  BOUNDARY_POLICY_NAME,
   CI_ROLE_NAMES,
   assertValidAccountId,
   assertValidRepo,
   buildBootstrapRoleStatements,
   buildBootstrapTrustPolicy,
   buildDeployStatements,
-  buildPermissionsBoundary,
   buildTrustPolicy,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
+import { buildServiceBoundary } from "@vf/scripts/bootstrapCi/src/serviceBoundary.utils";
 import type {
   IamPolicyStatement,
 } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
@@ -66,14 +66,6 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
   const bootstrapManagedRefs = bootstrapChunks.map((_, i) => ({ Ref: `BootstrapPolicy${i + 1}` }));
 
   const resources: Record<string, JsonObject> = {
-    CiPermissionsBoundary: {
-      Type: "AWS::IAM::ManagedPolicy",
-      Properties: {
-        ManagedPolicyName: BOUNDARY_POLICY_NAME,
-        Description: "Permissions boundary required on all workload IAM roles created by Video Farm CI",
-        PolicyDocument: buildPermissionsBoundary(accountId, REGION),
-      },
-    },
     DevDeployRole: {
       Type: "AWS::IAM::Role",
       Properties: {
@@ -182,7 +174,30 @@ export function buildBootstrapTemplate(input: BootstrapTemplateInput): CloudForm
       DevRoleArn: { Value: { "Fn::GetAtt": ["DevDeployRole", "Arn"] } },
       LiveRoleArn: { Value: { "Fn::GetAtt": ["LiveDeployRole", "Arn"] } },
       BootstrapRoleArn: { Value: { "Fn::GetAtt": ["BootstrapRole", "Arn"] } },
-      BoundaryPolicyArn: { Value: { Ref: "CiPermissionsBoundary" } },
     },
+  };
+}
+
+// Build the template of the second stack, one boundary per service; both together exceed the inline template limit
+export function buildBoundariesTemplate(accountId: string): CloudFormationTemplate {
+  const resources: Record<string, JsonObject> = {};
+  const outputs: Record<string, JsonObject> = {};
+  for (const service of SERVICE_NAMES) {
+    const logicalId = `ServiceBoundary${service.charAt(0).toUpperCase()}${service.slice(1)}`;
+    resources[logicalId] = {
+      Type: "AWS::IAM::ManagedPolicy",
+      Properties: {
+        ManagedPolicyName: `vf-boundary-${service}`,
+        Description: `Permissions boundary of the Video Farm ${service} service`,
+        PolicyDocument: buildServiceBoundary(accountId, REGION, service),
+      },
+    };
+    outputs[`${logicalId}Arn`] = { Value: { Ref: logicalId } };
+  }
+  return {
+    AWSTemplateFormatVersion: "2010-09-09",
+    Description: "Video Farm permissions boundary per service",
+    Resources: resources,
+    Outputs: outputs,
   };
 }

@@ -1,49 +1,35 @@
 // External AWS EventBridge client
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
-// Shared helpers, provider factory, cache, and prompt templates
-import { ConfigError, err, ok, parseModelJson, type JsonValue, type ModelCapability, type LayerResponse, type ModelStepConfig, type ProviderName } from "@vf/shared";
+// Shared helpers, provider factory, and prompt templates
+import { err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStepConfig, type OpenRouterKeyContract, type ProviderName } from "@vf/shared";
 import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
   createProviders,
-  ModelsCache,
   type ChatMessage,
   type ChatTask,
-  type OpenRouterModel,
-  type OutputModality,
   TRUNCATED_REPLY_MESSAGE,
   type ProviderBundle,
 } from "@vf/providers";
 
-// Domain bible types and strict validator
-import { validateBible } from "@vf/channels/domain/bible/bible.rules";
+// Domain bible types and stripping validator for model replies
+import { validateModelBible } from "@vf/channels/domain/bible/bible.rules";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
 
-const modelsCache = new ModelsCache();
-
-// OpenRouter lists only text-output models unless asked for all modalities (catalog needs image and speech too)
-const catalogModelsCache = new ModelsCache((url, init) => fetch(`${String(url)}?output_modalities=all`, init));
-
-export type ProviderKeyResolver = (provider: ProviderName) => Promise<string | undefined>;
+export type ProviderKeyResolver = () => Promise<LayerResponse<OpenRouterKeyContract>>;
 export type ProviderFactory = (provider: ProviderName, apiKey?: string) => ProviderBundle;
 
-// Resolve OpenRouter API key via SSM reader seam and instantiate providers
+// Instantiate providers; only a paid provider asks for the key
 async function loadProviders(
   provider: ProviderName,
   resolveKey: ProviderKeyResolver,
   factory: ProviderFactory,
 ): Promise<LayerResponse<ProviderBundle>> {
-  try {
-    const apiKey = provider === "mock" ? undefined : await resolveKey(provider);
-    return ok(factory(provider, apiKey));
-  } catch (error) {
-    if (error instanceof ConfigError) {
-      return err("Upstream", "OpenRouter API key is not configured for this stage");
-    }
-    throw error;
-  }
+  if (provider === "mock") return ok(factory(provider));
+  const key = await resolveKey();
+  return key.ok ? ok(factory(provider, key.data.apiKey)) : key;
 }
 
 // Complete a chat prompt, parse and validate JSON, and re-ask once on failure
@@ -100,7 +86,7 @@ async function completeValidated<T>(
 // Generate a channel bible using the resolved provider and model
 export async function aiGenerateBible(
   input: {
-    channel: ChannelDto;
+    channel: Pick<ChannelDto, "name" | "nicheSeed" | "language">;
     hint?: string;
     setting: ModelStepConfig;
     instructions?: string;
@@ -122,7 +108,7 @@ export async function aiGenerateBible(
     input.setting,
     "bible",
     messages,
-    (raw) => validateBible(raw),
+    (raw) => validateModelBible(raw),
     "bible",
   );
   if (!validated.ok) return validated;
@@ -152,36 +138,11 @@ export async function aiReviseBible(
     input.setting,
     "bible-revision",
     messages,
-    (raw) => validateBible(raw),
+    (raw) => validateModelBible(raw),
     "revised bible",
   );
   if (!validated.ok) return validated;
   return ok({ bible: validated.data });
-}
-
-// Validate a provider/model pair using the 1-hour models cache
-export async function aiIsModelValid(input: {
-  provider: "mock" | "openrouter";
-  model: string;
-}): Promise<LayerResponse<{ valid: boolean }>> {
-  const valid = await modelsCache.isModelValid(input.provider, input.model);
-  return ok({ valid });
-}
-
-// Check that a model exists and produces the output of the given capability
-export async function aiHasCapability(
-  input: { modelId: string; capability: ModelCapability },
-  cache: ModelsCache = catalogModelsCache,
-): Promise<LayerResponse<{ valid: boolean }>> {
-  const models = await cache.list(input.capability);
-  return ok({ valid: models.some((m) => m.id === input.modelId) });
-}
-
-// List models optionally filtered by output modality
-export async function aiListModels(input: { output?: string }): Promise<LayerResponse<OpenRouterModel[]>> {
-  const out = input.output as OutputModality | undefined;
-  const models = await modelsCache.list(out);
-  return ok(models);
 }
 
 // Publish a domain event or async job request onto the shared EventBridge bus

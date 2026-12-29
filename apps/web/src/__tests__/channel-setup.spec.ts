@@ -9,6 +9,7 @@ import { WorkStore } from '@channels/composables/work.store'
 import { artStyleProvider } from '@art-styles/providers/artStyle.provider'
 import YoutubeCard from '@insights/components/YoutubeCard.vue'
 import ChannelAnalyticsTab from '@insights/components/ChannelAnalyticsTab.vue'
+import { InsightsStore } from '@insights/composables/insights.store'
 import { insightsProvider } from '@insights/providers/insights.provider'
 import type { IChannelMetric, IInsightsSummary } from '@insights/types/IInsights.types'
 import type { IVideo } from '@production/types/IProduction.types'
@@ -33,7 +34,7 @@ const makeChannel = (over: Partial<IChannel> = {}): IChannel => ({
   nicheSeed: 'Ancient stories',
   status: 'active',
   bibleStatus: 'ready',
-  youtubeLinked: false,
+  artStyleId: 's1',
   createdAt: 1,
   timestamp: 5,
   ...over,
@@ -78,8 +79,9 @@ describe('Channel Setup and Analytics tabs', () => {
 
   it('marks each setup section done or missing', async () => {
     vi.spyOn(artStyleProvider, 'list').mockResolvedValue(
-      ok([{ id: 's1', name: 'Ink', basePrompt: 'ink', createdAt: 1, timestamp: 1 }]),
+      ok([{ id: 's1', name: 'Ink', basePrompt: 'ink', palette: [], aspectRatio: '16:9', createdAt: 1, timestamp: 1 }]),
     )
+    vi.spyOn(insightsProvider, 'listYoutubeLinks').mockResolvedValue(ok({ items: [] }))
     const router = createTestRouter()
     await router.push('/dashboard/channels/c1?tab=setup')
     await router.isReady()
@@ -88,8 +90,7 @@ describe('Channel Setup and Analytics tabs', () => {
       props: {
         channel: makeChannel({
           bibleStatus: 'ready',
-          defaultArtStyleId: undefined,
-          youtubeLinked: false,
+          artStyleId: '',
         }),
       },
       global: {
@@ -122,12 +123,15 @@ describe('Channel Setup and Analytics tabs', () => {
     expect(manageLink.text()).toContain('Manage art styles')
 
     // Complete channel shows Done for Bible, Art style, YouTube and keeps Optional for Models
+    const insightsStore = InsightsStore()
+    insightsStore.youtubeLinks = [{ channelId: 'c1', linkedAt: 100 }]
+    insightsStore.youtubeLinksLoaded = true
+
     const complete = mount(ChannelSetupTab, {
       props: {
         channel: makeChannel({
           bibleStatus: 'approved',
-          defaultArtStyleId: 's1',
-          youtubeLinked: true,
+          artStyleId: 's1',
         }),
       },
       global: {
@@ -155,10 +159,18 @@ describe('Channel Setup and Analytics tabs', () => {
     const unlinkSpy = vi
       .spyOn(insightsProvider, 'unlinkYoutube')
       .mockResolvedValue(ok(null))
-    vi.spyOn(channelProvider, 'getById').mockResolvedValue(ok(makeChannel({ youtubeLinked: true })))
+    const linksSpy = vi
+      .spyOn(insightsProvider, 'listYoutubeLinks')
+      .mockResolvedValueOnce(ok({ items: [{ channelId: 'c1', linkedAt: 100 }] }))
+      .mockResolvedValueOnce(ok({ items: [] }))
+    vi.spyOn(channelProvider, 'getById').mockResolvedValue(ok(makeChannel()))
+
+    const insightsStore = InsightsStore()
+    insightsStore.youtubeLinks = []
+    insightsStore.youtubeLinksLoaded = true
 
     const unlinked = mount(YoutubeCard, {
-      props: { channel: makeChannel({ youtubeLinked: false }) },
+      props: { channel: makeChannel() },
     })
     const unlinkedButtons = unlinked.findAll('button').map((b) => b.text().trim())
     expect(unlinkedButtons).toContain('Link YouTube')
@@ -168,9 +180,10 @@ describe('Channel Setup and Analytics tabs', () => {
     await unlinked.findAll('button').find((b) => b.text().trim() === 'Link YouTube')!.trigger('click')
     await flushPromises()
     expect(linkSpy).toHaveBeenCalledWith('c1')
+    expect(linksSpy).toHaveBeenCalledTimes(1)
 
     const linked = mount(YoutubeCard, {
-      props: { channel: makeChannel({ youtubeLinked: true }) },
+      props: { channel: makeChannel() },
     })
     const linkedButtons = linked.findAll('button').map((b) => b.text().trim())
     expect(linkedButtons).not.toContain('Link YouTube')

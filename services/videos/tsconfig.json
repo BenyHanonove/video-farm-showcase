@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@vf/shared": ["../../packages/shared/src/index.ts"],
+      "@vf/shared/*": ["../../packages/shared/src/*.ts"],
+      "@vf/runtime": ["../../packages/runtime/src/index.ts"],
+      "@vf/runtime/*": ["../../packages/runtime/src/*.ts"],
+      "@vf/providers": ["../../packages/providers/src/index.ts"],
+      "@vf/providers/*": ["../../packages/providers/src/*.ts"],
+      "@vf/videos/*": ["./*.ts"]
+    }
+  },
+  "include": [
+    "./**/*.ts",
+    ".sst/platform/config.d.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}

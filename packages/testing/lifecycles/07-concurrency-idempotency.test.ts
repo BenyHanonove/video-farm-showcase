@@ -41,7 +41,8 @@ let busName = "";
 let channelTable = "";
 let pitchTable = "";
 let videoTable = "";
-let assetsBucket = "";
+let pitchesAssetsBucket = "";
+let videosAssetsBucket = "";
 let adminToken = "";
 let adminSub = "";
 let channelId = "";
@@ -69,13 +70,14 @@ describe("lifecycle 07: concurrency and idempotency (dev)", () => {
     userPoolId = await getParam("/vf/dev/cognito/user-pool-id");
     clientId = await getParam("/vf/dev/cognito/client-id");
     busName = await getParam("/vf/dev/events/bus-name");
-    channelsUrl = (await getParam("/vf/dev/channels/api-url")).replace(/\/$/, "");
-    pitchesUrl = (await getParam("/vf/dev/pitches/api-url")).replace(/\/$/, "");
-    prodUrl = (await getParam("/vf/dev/production/api-url")).replace(/\/$/, "");
-    channelTable = await getParam("/vf/dev/channels/tables/channel/name");
-    pitchTable = await getParam("/vf/dev/pitches/tables/pitch/name");
-    videoTable = await getParam("/vf/dev/production/tables/video/name");
-    assetsBucket = await getParam("/vf/dev/assets/bucket");
+    channelsUrl = (await getParam("/vf/dev/api/url")).replace(/\/$/, "");
+    pitchesUrl = channelsUrl;
+    prodUrl = channelsUrl;
+    channelTable = "VF-Dev-Channels-Channel";
+    pitchTable = "VF-Dev-Pitches-Pitch";
+    videoTable = await getParam("/vf/dev/videos/tables/video/name");
+    pitchesAssetsBucket = await getParam("/vf/dev/pitches/assets/bucket");
+    videosAssetsBucket = await getParam("/vf/dev/videos/assets/bucket");
     originalAllowedEmails = await getParam("/vf/dev/auth/allowed-emails");
 
     await ssm.send(
@@ -127,14 +129,19 @@ describe("lifecycle 07: concurrency and idempotency (dev)", () => {
   });
 
   after(async () => {
-    if (channelId && assetsBucket) {
-      for (const prefix of [`pitches/${channelId}/`, `videos/${channelId}/`]) {
-        const list = await s3.send(new ListObjectsV2Command({ Bucket: assetsBucket, Prefix: prefix }));
+    if (channelId) {
+      const targets: Array<[string, string]> = [
+        [pitchesAssetsBucket, `pitches/${channelId}/`],
+        [videosAssetsBucket, `videos/${channelId}/`],
+      ];
+      for (const [bucket, prefix] of targets) {
+        if (!bucket) continue;
+        const list = await s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix }));
         const keys = (list.Contents ?? []).map((o) => o.Key).filter((k): k is string => Boolean(k));
         if (keys.length > 0) {
           await s3.send(
             new DeleteObjectsCommand({
-              Bucket: assetsBucket,
+              Bucket: bucket,
               Delete: { Objects: keys.map((Key) => ({ Key })) },
             }),
           );
@@ -185,11 +192,20 @@ describe("lifecycle 07: concurrency and idempotency (dev)", () => {
   it("enforces stale timestamp 409, idempotent double-approve, and duplicate event idempotency", async () => {
     const headers = { Authorization: `Bearer ${adminToken}`, "content-type": "application/json" };
 
+    // 0. Create an art style (required by CreateChannelRequest)
+    const styleRes = await fetch(`${channelsUrl}/art-styles`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: `Idem Style ${randomBytes(4).toString("hex")}`, basePrompt: "clean documentary illustration" }),
+    });
+    assert.equal(styleRes.status, 201);
+    const styleId = ((await styleRes.json()) as { data: { id: string } }).data.id;
+
     // 1. Setup active channel
     const chRes = await fetch(`${channelsUrl}/channels`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ name: "Idem Lab", nicheSeed: "aviation history" }),
+      body: JSON.stringify({ name: "Idem Lab", nicheSeed: "aviation history", artStyleId: styleId }),
     });
     channelId = ((await chRes.json()) as { data: { id: string } }).data.id;
     await fetch(`${channelsUrl}/channels/${channelId}/bible/generate`, { method: "POST", headers, body: "{}" });

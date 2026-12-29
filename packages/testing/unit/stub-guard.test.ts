@@ -7,8 +7,8 @@ import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
 import type { JsonObject } from "@vf/shared/json/index";
 
 // Production use cases and stub guard constant under test
-import { stepMarkReady } from "@vf/production/application/steps/markReady.step";
-import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
+import { stepMarkReady } from "@vf/videos/application/steps/markReady.step";
+import { approveVideoCommand } from "@vf/videos/application/commands/video/video.approve";
 import { CHANNEL, makeBuildWorld, VIDEO, writeScript } from "@vf/testing/unit/support/buildWorld.helper";
 
 // Production build operations and response validators under test
@@ -16,7 +16,7 @@ import {
   buildFinalize,
   buildVerifyRender,
   parseFinalizeResponse,
-} from "@vf/production/infrastructure/build/build.ops";
+} from "@vf/videos/infrastructure/build/build.ops";
 
 const ctx: RequestContext = {
   requestId: "req-stub-1",

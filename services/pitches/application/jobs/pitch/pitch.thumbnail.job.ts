@@ -1,9 +1,9 @@
-// Shared invoker port, response helpers, and config types
-import { ok, type Invoker, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
+// Shared invoker port, contracts and response helpers
+import { ok, type ArtStyleContract, type ChannelContract, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
-// Domain pitch DTO type and upstream channel shape
+// Domain pitch DTO type and the resolved job step
 import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
-import type { UpstreamChannel } from "@vf/pitches/application/types/pitches.types";
+import type { PitchStep } from "@vf/pitches/application/types/pitches.types";
 
 // Background job: draw a new thumbnail and return the pitch to review (also when it fails)
 export async function runThumbnailPitchJob(
@@ -22,19 +22,21 @@ export async function runThumbnailPitchJob(
   // Idempotent replay: pitch already left revising state, or a newer request holds it
   if (pitch.status !== "revising" || pitch.timestamp !== input.timestamp) return ok(pitch);
 
-  const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
+  const channel = await invoker.call<ChannelContract>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
   if (!channel.ok) return fail(channel);
-  const setting = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "image" }, ctx);
-  if (!setting.ok) return fail(setting);
+  const style = await invoker.call<ArtStyleContract>("infrastructure", "styleRead.get", { id: channel.data.artStyleId }, ctx);
+  if (!style.ok) return fail(style);
+  const step = await invoker.call<PitchStep>("infrastructure", "aiRead.resolveStep", { channelId: input.channelId, step: "image" }, ctx);
+  if (!step.ok) return fail(step);
 
   const thumb = await invoker.call<{ key: string }>("infrastructure", "ai.generateConceptThumb", {
     channelId: input.channelId,
     pitchId: input.id,
-    basePrompt: channel.data.bible?.artStyle?.basePrompt,
+    basePrompt: style.data.basePrompt,
     hook: pitch.brief?.hook ?? pitch.summary ?? pitch.title ?? "",
     words: pitch.thumbText,
     note: input.note,
-    setting: setting.data,
+    setting: step.data.setting,
   }, ctx);
   if (!thumb.ok) return fail(thumb);
 

@@ -1,35 +1,27 @@
-// External Pulumi AWS provider and core types
+// External Pulumi AWS provider
 import * as aws from "@pulumi/aws";
-import type { Output } from "@pulumi/pulumi";
 
-// Shared stage type, SSM ARN builder, and OpenRouter secret parameter path
-import { buildSsmParameterArn, type Stage } from "@vf/shared";
-import { openRouterKeyParam } from "@vf/runtime";
+// Shared stage type, ARN builder and the names of other services' functions
+import { buildLambdaFunctionArn, type Stage } from "@vf/shared";
+import { serviceFunctionName } from "@vf/runtime";
 
 // Provision the 4 layer Lambdas with strict nested timeouts and least-privilege IAM
 export function createChannelsLayers(
   stage: Stage,
   accountId: string,
   channelTable: aws.dynamodb.Table,
-  modelSettingTable: aws.dynamodb.Table,
-  modelCatalogTable: aws.dynamodb.Table,
-  userSettingsTable: aws.dynamodb.Table,
-  artStyleTable: aws.dynamodb.Table,
-  promptTable: aws.dynamodb.Table,
   eventBusName: string,
   eventBusArn: string,
-  alertsTopicArn?: Output<string> | string,
 ) {
   const region = aws.getRegionOutput().region;
-  const defaultsParamArn = region.apply((r) =>
-    buildSsmParameterArn(r, accountId, `/vf/${stage}/defaults/*`),
+  const openRouterKeyFnArn = region.apply((r) =>
+    buildLambdaFunctionArn(r, accountId, serviceFunctionName(stage, "account", "openrouterkey")),
   );
-  const openRouterKeyArn = region.apply((r) =>
-    buildSsmParameterArn(r, accountId, openRouterKeyParam(stage)),
+  const aiInternalArn = region.apply((r) =>
+    buildLambdaFunctionArn(r, accountId, serviceFunctionName(stage, "ai", "internal")),
   );
-  // User-owned secrets live outside /vf, so the CI deploy roles cannot read them
-  const userSecretArns = ["openrouter-key", "google-drive", "google-drive-pending"].map((name) =>
-    region.apply((r) => buildSsmParameterArn(r, accountId, `/vf-secrets/${stage}/users/*/${name}`)),
+  const stylesInternalArn = region.apply((r) =>
+    buildLambdaFunctionArn(r, accountId, serviceFunctionName(stage, "styles", "internal")),
   );
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
@@ -39,48 +31,23 @@ export function createChannelsLayers(
     memory: "256 MB",
   });
 
-  // Infrastructure adapter: owned tables, SSM defaults read, user key and Drive link storage, and EventBridge publish
+  // Infrastructure adapter: own table, paid bible calls, event publish, and reads from account, ai and styles
   const infraFn = new sst.aws.Function("ChannelsInfrastructure", {
     handler: "infrastructure/index.handler",
     timeout: "540 seconds",
     memory: "1024 MB",
     environment: {
-      CHANNEL_TABLE_NAME: channelTable.name,
-      MODEL_TABLE_NAME: modelSettingTable.name,
-      MODEL_CATALOG_TABLE_NAME: modelCatalogTable.name,
-      USER_SETTINGS_TABLE_NAME: userSettingsTable.name,
-      ART_STYLE_TABLE_NAME: artStyleTable.name,
-      PROMPT_TABLE_NAME: promptTable.name,
+      CHANNELS_CHANNEL_TABLE_NAME: channelTable.name,
       EVENT_BUS_NAME: eventBusName,
       STAGE: stage,
     },
     permissions: [
+      // Renaming moves the channel name guard item, which deletes the old one
       {
-        actions: [
-          "dynamodb:GetItem",
-          "dynamodb:PutItem",
-          "dynamodb:UpdateItem",
-          "dynamodb:Query",
-        ],
-        resources: [
-          channelTable.arn,
-          modelSettingTable.arn,
-          modelCatalogTable.arn,
-          userSettingsTable.arn,
-          artStyleTable.arn,
-          promptTable.arn,
-        ],
+        actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"],
+        resources: [channelTable.arn],
       },
-      // Renaming moves the channel name guard item; unused art styles can be removed; resetting a prompt deletes it
-      { actions: ["dynamodb:DeleteItem"], resources: [channelTable.arn, artStyleTable.arn, promptTable.arn] },
-      {
-        actions: ["ssm:GetParameter"],
-        resources: [defaultsParamArn, openRouterKeyArn],
-      },
-      {
-        actions: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"],
-        resources: userSecretArns,
-      },
+      { actions: ["lambda:InvokeFunction"], resources: [openRouterKeyFnArn, aiInternalArn, stylesInternalArn] },
     ],
   });
 
@@ -136,45 +103,27 @@ export function createChannelsLayers(
     ],
   });
 
-  // CloudWatch Errors and Throttles alarms per layer function
-  const alarmActions = alertsTopicArn ? { alarmActions: [alertsTopicArn] } : {};
-  const layerFns = [
-    ["Domain", domainFn],
-    ["Infrastructure", infraFn],
-    ["Application", appFn],
-    ["Api", apiFn],
-  ] as const;
-  for (const [label, fn] of layerFns) {
-    const slug = label.toLowerCase();
-    new aws.cloudwatch.MetricAlarm(`Channels${label}ErrorsAlarm`, {
-      name: `vf-${stage}-channels-${slug}-errors`,
-      comparisonOperator: "GreaterThanThreshold",
-      evaluationPeriods: 1,
-      metricName: "Errors",
-      namespace: "AWS/Lambda",
-      period: 60,
-      statistic: "Sum",
-      threshold: 0,
-      treatMissingData: "notBreaching",
-      dimensions: { FunctionName: fn.name },
-      alarmDescription: `Channels ${label} Lambda errors > 0`,
-      ...alarmActions,
-    });
-    new aws.cloudwatch.MetricAlarm(`Channels${label}ThrottlesAlarm`, {
-      name: `vf-${stage}-channels-${slug}-throttles`,
-      comparisonOperator: "GreaterThanThreshold",
-      evaluationPeriods: 1,
-      metricName: "Throttles",
-      namespace: "AWS/Lambda",
-      period: 60,
-      statistic: "Sum",
-      threshold: 0,
-      treatMissingData: "notBreaching",
-      dimensions: { FunctionName: fn.name },
-      alarmDescription: `Channels ${label} Lambda throttles > 0`,
-      ...alarmActions,
-    });
-  }
-
   return { domainFn, infraFn, appFn, apiFn };
+}
+
+// CloudWatch Errors and Throttles alarms per function
+export function createChannelsAlarms(stage: Stage, functions: Record<string, sst.aws.Function>, alertsTopicArn: string) {
+  for (const [label, fn] of Object.entries(functions)) {
+    for (const metric of ["Errors", "Throttles"]) {
+      new aws.cloudwatch.MetricAlarm(`Channels${label}${metric}Alarm`, {
+        name: `vf-${stage}-channels-${label.toLowerCase()}-${metric.toLowerCase()}`,
+        comparisonOperator: "GreaterThanThreshold",
+        evaluationPeriods: 1,
+        metricName: metric,
+        namespace: "AWS/Lambda",
+        period: 60,
+        statistic: "Sum",
+        threshold: 0,
+        treatMissingData: "notBreaching",
+        dimensions: { FunctionName: fn.name },
+        alarmDescription: `Channels ${label} Lambda ${metric.toLowerCase()} > 0`,
+        alarmActions: [alertsTopicArn],
+      });
+    }
+  }
 }

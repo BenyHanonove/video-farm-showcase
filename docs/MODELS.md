@@ -53,16 +53,16 @@ npm run vf -- login --stage live
 ```
 3. Store the OpenRouter key (typed hidden):
 ```bash
-read -rsp "OpenRouter key: " K && npm run vf -- call PUT /me/openrouter-key "{\"apiKey\":\"$K\"}" --stage live --service channels; unset K
+read -rsp "OpenRouter key: " K && npm run vf -- call PUT /me/openrouter-key "{\"apiKey\":\"$K\"}" --stage live; unset K
 ```
 4. Add the three models and select them:
 ```bash
-for m in anthropic/claude-sonnet-5.6:text bytedance-seed/seedream-5-0-flash:image inworld/inworld-tts-2:speech; do npm run vf -- call POST /models/catalog "{\"modelId\":\"${m%:*}\",\"capability\":\"${m##*:}\"}" --stage live --service channels; done
+for m in anthropic/claude-sonnet-5.6:text bytedance-seed/seedream-5-0-flash:image inworld/inworld-tts-2:speech; do npm run vf -- call POST /models/catalog "{\"modelId\":\"${m%:*}\",\"capability\":\"${m##*:}\"}" --stage live; done
 ```
 ```bash
-npm run vf -- call PUT /me/models '{"textModelId":"anthropic/claude-sonnet-5.6","imageModelId":"bytedance-seed/seedream-5-0-flash","speechModelId":"inworld/inworld-tts-2","speechVoice":"Dennis"}' --stage live --service channels
+npm run vf -- call PUT /me/models '{"textModelId":"anthropic/claude-sonnet-5.6","imageModelId":"bytedance-seed/seedream-5-0-flash","speechModelId":"inworld/inworld-tts-2","speechVoice":"Dennis"}' --stage live
 ```
 To change only the narration voice later:
 ```bash
-npm run vf -- call PUT /me/models '{"speechVoice":"Ashley"}' --stage live --service channels
+npm run vf -- call PUT /me/models '{"speechVoice":"Ashley"}' --stage live
 ```

@@ -52,7 +52,7 @@ const channel = (over: Partial<IChannel> = {}): IChannel => ({
   language: 'en',
   status: 'active',
   bibleStatus: 'approved',
-  youtubeLinked: false,
+  artStyleId: 's1',
   createdAt: 1000,
   timestamp: 1,
   ...over,

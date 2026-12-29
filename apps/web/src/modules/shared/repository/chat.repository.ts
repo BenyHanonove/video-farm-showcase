@@ -1,5 +1,5 @@
 import type { AxiosInstance } from 'axios'
-import { pitchesApi, productionApi } from '@shared/repository/api'
+import { apiClient } from '@shared/repository/api'
 import { BaseRepository } from '@shared/repository/base.repository'
 import type { IApiResponse } from '@shared/types/IApiResponse.types'
 import type { IChatChange, IChatMessage, IChatRequest, IChatThread } from '@shared/types/IChat.types'
@@ -24,6 +24,6 @@ class ChatRepository extends BaseRepository {
 }
 
 export default {
-  pitches: new ChatRepository(pitchesApi),
-  production: new ChatRepository(productionApi),
+  pitches: new ChatRepository(apiClient),
+  production: new ChatRepository(apiClient),
 }
