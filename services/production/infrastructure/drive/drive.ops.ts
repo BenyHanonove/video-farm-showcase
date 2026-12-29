@@ -17,7 +17,7 @@ import {
 } from "@vf/runtime";
 
 // Domain keys and video types
-import { finalVideoKey, isSafeId, thumbKey, workKey } from "@vf/production/domain/keys.domain";
+import { finalVideoKey, isSafeId, thumbKey, videoFileName, workKey } from "@vf/production/domain/keys.domain";
 import type { DriveUpload, VideoRecordContract } from "@vf/production/domain/production.contract";
 import { ARCHIVABLE_STATUSES, type RawScene } from "@vf/production/domain/video.domain";
 
@@ -92,16 +92,24 @@ async function readChunk(deps: DriveDeps, key: string, source: SourceObject, sta
 }
 
 interface ArchiveFile {
+  // Fixed per file, so a renamed video still replaces its own Drive files
   name: string;
+  // What the owner sees in Drive, when it differs
+  driveName?: string;
   key: string;
 }
 
 // Files of one video in upload order: the video first, so its link is saved as early as possible
 async function listArchiveFiles(deps: DriveDeps, video: VideoRecordContract): Promise<ArchiveFile[]> {
   const { channelId, id: videoId } = video;
+  const title = videoFileName(video.package?.title, "");
   const files: ArchiveFile[] = [
-    { name: FINAL_NAME, key: finalVideoKey(channelId, videoId) },
-    { name: "thumb.png", key: video.package?.thumbKey ?? thumbKey(channelId, videoId) },
+    { name: FINAL_NAME, key: finalVideoKey(channelId, videoId), ...(title ? { driveName: `${title}.mp4` } : {}) },
+    {
+      name: "thumb.png",
+      key: video.package?.thumbKey ?? thumbKey(channelId, videoId),
+      ...(title ? { driveName: `${title} - thumbnail.png` } : {}),
+    },
     { name: "script.json", key: workKey(channelId, videoId, "script.json") },
   ];
   const scenesKey = workKey(channelId, videoId, "scenes.json");
@@ -119,7 +127,13 @@ async function listArchiveFiles(deps: DriveDeps, video: VideoRecordContract): Pr
   return files;
 }
 
-// The folder used before while it still exists, otherwise Video Farm/<channel>/<videoId>
+// Title and build date, so two videos with one title stay apart; the id when there is no title
+function folderName(video: VideoRecordContract): string {
+  const title = videoFileName(video.package?.title, "");
+  return title ? `${title} (${new Date(video.createdAt).toISOString().slice(0, 10)})` : video.id;
+}
+
+// The folder used before while it still exists, otherwise Video Farm/<channel>/<title (date)>
 async function resolveFolder(deps: DriveDeps, drive: DriveClient, video: VideoRecordContract): Promise<string> {
   const saved = video.driveUpload?.folderId;
   if (saved && (await drive.folderExists(saved))) return saved;
@@ -127,7 +141,7 @@ async function resolveFolder(deps: DriveDeps, drive: DriveClient, video: VideoRe
   if (!channel.ok) throw new DomainException(channel.error.type, channel.error.message);
   const channelName = channel.data?.name?.replaceAll("/", "-").trim() || video.channelId;
   const root = await drive.findOrCreateFolder(ROOT_FOLDER);
-  return drive.findOrCreateFolder(video.id, await drive.findOrCreateFolder(channelName, root));
+  return drive.findOrCreateFolder(folderName(video), await drive.findOrCreateFolder(channelName, root));
 }
 
 const sleepOf = (deps: DriveDeps) => deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -156,7 +170,7 @@ async function uploadFile(deps: DriveDeps, run: UploadRun, file: ArchiveFile, so
       if (sessions > MAX_SESSIONS_PER_FILE) throw new DomainException("Upstream", "Google Drive keeps dropping the upload");
       const fileId = progress.files[file.name]?.id;
       sessionUri = await drive.startUpload({
-        name: file.name,
+        name: file.driveName ?? file.name,
         folderId: progress.folderId,
         size: source.size,
         contentType: source.contentType,
