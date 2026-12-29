@@ -4,7 +4,7 @@ import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-u
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { createVuetify } from 'vuetify'
 import { h } from 'vue'
-import ScriptReviewView from '@production/views/ScriptReviewView.vue'
+import ScriptStage from '@production/components/ScriptStage.vue'
 import { productionProvider } from '@production/providers/production.provider'
 import { chatProvider } from '@shared/providers/chat.provider'
 
@@ -28,9 +28,9 @@ const button = (text: string) =>
 const render = async () => {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/dashboard/videos/:id/script', component: ScriptReviewView }],
+    routes: [{ path: '/dashboard/channels/:id/videos/:videoId', component: () => h(ScriptStage, { videoId: 'v1' }) }],
   })
-  await router.push('/dashboard/videos/v1/script')
+  await router.push('/dashboard/channels/c1/videos/v1')
   await router.isReady()
   const wrapper = mount({ render: () => h(RouterView) }, {
     attachTo: document.body,
@@ -40,7 +40,7 @@ const render = async () => {
   return wrapper
 }
 
-describe('ScriptReviewView', () => {
+describe('ScriptStage', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.restoreAllMocks()

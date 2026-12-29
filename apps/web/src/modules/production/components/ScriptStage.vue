@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import RerenderAlert from '@production/components/RerenderAlert.vue'
 import { ProductionStore } from '@production/composables/production.store'
 import { MAX_SCENES, ScriptStore } from '@production/composables/script.store'
@@ -10,30 +10,35 @@ import SceneEditorRow from '@production/components/SceneEditorRow.vue'
 import { usePolling } from '@shared/composables/usePolling.composable'
 import { SnackbarStore } from '@shared/composables/snackbar.store'
 
-const route = useRoute()
-const router = useRouter()
+const props = defineProps<{
+  videoId: string
+}>()
+
+const emit = defineEmits<{
+  changed: []
+}>()
+
 const scriptStore = ScriptStore()
 const productionStore = ProductionStore()
 const snackbar = SnackbarStore()
 
-const id = String(route.params.id ?? '')
 const confirming = ref<'approve' | 'rewrite' | 'reject' | null>(null)
 const comment = ref('')
 
-const video = computed(() => (productionStore.selectedVideo?.id === id ? productionStore.selectedVideo : null))
-const script = computed(() => (scriptStore.script?.videoId === id ? scriptStore.script : null))
+const video = computed(() => (productionStore.selectedVideo?.id === props.videoId ? productionStore.selectedVideo : null))
+const script = computed(() => (scriptStore.script?.videoId === props.videoId ? scriptStore.script : null))
 
 // A rewrite runs in the background until the new script waits again
 const isWriting = (status?: string) => ['queued', 'preparing', 'changes_requested'].includes(status ?? '')
 
 // A failed status read is tried again
 const poller = usePolling(async () => {
-  const latest = await scriptStore.refresh(id)
+  const latest = await scriptStore.refresh(props.videoId)
   return !latest || isWriting(latest.status)
 }, 6000)
 
 const load = async () => {
-  if (isWriting((await scriptStore.refresh(id))?.status)) poller.start()
+  if (isWriting((await scriptStore.refresh(props.videoId))?.status)) poller.start()
 }
 
 const canApply = computed(() => CHANGEABLE_VIDEO_STATUSES.has(script.value?.status ?? 'queued'))
@@ -44,7 +49,10 @@ const sendBlocked = computed(() => {
     ? ''
     : 'The script cannot be discussed while the video is being built.'
 })
-const reloadAfterChat = () => scriptStore.refresh(id)
+const reloadAfterChat = async () => {
+  await scriptStore.refresh(props.videoId)
+  emit('changed')
+}
 
 const startsChapter = (index: number) => {
   const chapter = scriptStore.rows[index]?.chapter
@@ -56,21 +64,30 @@ const report = (ok: boolean, message: string) => {
   else if (scriptStore.error) snackbar.error(scriptStore.error)
 }
 
-const handleSave = async () => report(await scriptStore.save(), 'Script saved')
+const handleSave = async () => {
+  const ok = await scriptStore.save()
+  report(ok, 'Script saved')
+  if (ok) emit('changed')
+}
 
 const handleConfirm = async () => {
   const action = confirming.value
   confirming.value = null
   if (action === 'approve') {
-    report(await scriptStore.approve(), 'Script approved, the build continues')
+    const ok = await scriptStore.approve()
+    report(ok, 'Script approved, the build continues')
+    if (ok) emit('changed')
   } else if (action === 'reject') {
-    report(await scriptStore.reject(), 'Video rejected')
+    const ok = await scriptStore.reject()
+    report(ok, 'Video rejected')
+    if (ok) emit('changed')
   } else if (action === 'rewrite') {
     const ok = await scriptStore.rewrite(comment.value)
     report(ok, 'Rewrite started')
     if (ok) {
       comment.value = ''
       poller.start()
+      emit('changed')
     }
   }
 }
@@ -109,6 +126,14 @@ onBeforeRouteLeave(() => {
   return true
 })
 
+watch(
+  () => props.videoId,
+  (next) => {
+    poller.stop()
+    if (next) void load()
+  },
+)
+
 onMounted(() => {
   window.addEventListener('beforeunload', warnOnUnload)
   void load()
@@ -117,13 +142,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload))
 </script>
 
 <template>
-  <PageHeader title="Script review" :subtitle="video?.package?.title || `Video ${id}`">
-    <template #actions>
-      <StatusChip v-if="script" :status="script.status" />
-      <v-btn variant="text" prepend-icon="mdi-arrow-left" @click="router.push({ name: 'videos-list' })">Videos</v-btn>
-    </template>
-  </PageHeader>
-
   <v-progress-linear v-if="scriptStore.loading || poller.active.value" indeterminate color="primary" class="mb-4" />
 
   <v-alert v-if="scriptStore.error" type="error" variant="tonal" class="mb-4">
@@ -206,7 +224,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload))
     <ChatPanel
       class="mt-4"
       api="production"
-      :path="`/videos/${id}`"
+      :path="`/videos/${videoId}`"
       target="script"
       :can-apply="canApply"
       :apply-blocked="scriptStore.dirty ? 'Save or discard your script edits before applying a change.' : ''"

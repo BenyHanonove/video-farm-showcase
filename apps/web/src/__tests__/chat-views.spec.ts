@@ -8,8 +8,6 @@ import VideoChatDialog from '@production/components/VideoChatDialog.vue'
 import RerenderAlert from '@production/components/RerenderAlert.vue'
 import PitchEditorDialog from '@pitches/components/PitchEditorDialog.vue'
 import SceneEditorRow from '@production/components/SceneEditorRow.vue'
-import VideosView from '@production/views/VideosView.vue'
-import { ProductionStore } from '@production/composables/production.store'
 import { chatProvider } from '@shared/providers/chat.provider'
 import { productionProvider } from '@production/providers/production.provider'
 import { PitchesStore } from '@pitches/composables/pitches.store'
@@ -235,27 +233,6 @@ describe('PitchEditorDialog chat', () => {
     await flushPromises()
     await click('Apply')
     expect(store.selectedPitch?.title).toBe('New title')
-  })
-})
-
-describe('VideosView', () => {
-  it('asks for a rerender only on a video in review', () => {
-    const store = ProductionStore()
-    store.videos = [video({ needsRender: true }), video({ id: 'v2', status: 'failed', needsRender: true })]
-    const wrapper = mount(VideosView, {
-      global: {
-        plugins: [createVuetify(), createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: {} }] })],
-        stubs: {
-          PageHeader: true,
-          StatusChip: true,
-          EmptyState: true,
-          MetricCard: true,
-          VideoReviewDialog: true,
-          VideoChatDialog: true,
-        },
-      },
-    })
-    expect(wrapper.text().split('Needs rerender')).toHaveLength(2)
   })
 })
 

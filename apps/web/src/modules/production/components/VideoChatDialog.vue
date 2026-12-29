@@ -55,7 +55,10 @@ const follow = computed(() => {
 
 const openScript = () => {
   model.value = false
-  void router.push({ name: 'video-script', params: { id: id.value } })
+  const channelId = current.value?.channelId
+  if (channelId && id.value) {
+    void router.push({ name: 'video', params: { id: channelId, videoId: id.value } })
+  }
 }
 </script>
 

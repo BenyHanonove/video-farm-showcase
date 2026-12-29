@@ -8,10 +8,17 @@ const productionRoutes: RouteRecordRaw[] = [
     meta: { title: 'Videos' },
   },
   {
-    path: '/dashboard/videos/:id/script',
-    name: 'video-script',
-    component: () => import('@production/views/ScriptReviewView.vue'),
-    meta: { title: 'Script review' },
+    path: '/dashboard/channels/:id/videos/:videoId',
+    name: 'video',
+    component: () => import('@production/views/VideoView.vue'),
+    meta: { title: 'Video' },
+  },
+  {
+    path: '/dashboard/videos/:videoId',
+    name: 'video-legacy',
+    alias: '/dashboard/videos/:videoId/script',
+    component: () => import('@production/views/VideoView.vue'),
+    meta: { title: 'Video' },
   },
   {
     path: '/dashboard/operations',
