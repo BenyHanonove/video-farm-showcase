@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import type { AcceptableValue } from 'reka-ui'
 import { Loader2 } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@ui/alert'
 import { Badge } from '@ui/badge'
@@ -52,7 +53,7 @@ const filteredCatalog = computed(() => {
   return settingsStore.catalog.filter((m) => m.capability === capabilityFilter.value)
 })
 
-const setCatalogCapability = (value: unknown) => {
+const setCatalogCapability = (value: AcceptableValue) => {
   if (typeof value === 'string' && MODEL_CAPABILITIES.includes(value as ModelCapability)) {
     catalogCapability.value = value as ModelCapability
   }

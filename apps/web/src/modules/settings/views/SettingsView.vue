@@ -26,7 +26,7 @@ const activeTab = computed<SettingsTab>(() => {
   return VALID_TABS.includes(raw as SettingsTab) ? (raw as SettingsTab) : 'connections'
 })
 
-const setActiveTab = (value: unknown) => {
+const setActiveTab = (value: string | number) => {
   if (typeof value === 'string' && VALID_TABS.includes(value as SettingsTab)) {
     void router.replace({ name: 'settings', query: { ...route.query, tab: value } })
   }
