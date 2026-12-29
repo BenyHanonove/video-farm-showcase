@@ -112,6 +112,22 @@ describe("permissions boundary per service", () => {
     });
   }
 
+  it("only videos may publish to a topic, and only to core's alerts topics", () => {
+    for (const service of SERVICE_NAMES) {
+      const sns = statementsOf(service).filter((s) => toList(s.Action).some((action) => action.startsWith("sns:")));
+      if (service !== "videos") {
+        assert.deepEqual(sns, [], service);
+        continue;
+      }
+      assert.equal(sns.length, 1);
+      assert.deepEqual(sns[0]?.Action, ["sns:Publish"]);
+      assert.deepEqual(sns[0]?.Resource, [
+        `arn:aws:sns:${REGION}:${ACCOUNT_ID}:vf-dev-alerts`,
+        `arn:aws:sns:${REGION}:${ACCOUNT_ID}:vf-live-alerts`,
+      ]);
+    }
+  });
+
   it("render may pass only its worker role, and only to EC2", () => {
     const pass = statementsOf("render").find((s) => toList(s.Action).includes("iam:PassRole"));
     assert.deepEqual(pass?.Action, ["iam:PassRole"]);

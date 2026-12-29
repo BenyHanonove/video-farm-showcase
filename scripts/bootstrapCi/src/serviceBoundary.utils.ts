@@ -148,6 +148,13 @@ function workflowStatements(arn: ArnBuilder): IamPolicyStatement[] {
       Action: ["states:StartExecution", "states:DescribeExecution"],
       Resource: machines.flatMap((name) => [arn("states", `stateMachine:${name}`), arn("states", `execution:${name}:*`)]),
     },
+    // The "script ready" email goes through core's alerts topic
+    {
+      Sid: "PublishScriptReady",
+      Effect: "Allow",
+      Action: ["sns:Publish"],
+      Resource: STAGES.map((stage) => arn("sns", `vf-${stage}-alerts`)),
+    },
     // CloudWatch log delivery has no resource-level ARNs
     {
       Sid: "DeliverWorkflowLogs",
