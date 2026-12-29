@@ -7,6 +7,13 @@ import { Button } from '@ui/button'
 import { Card } from '@ui/card'
 import { Input } from '@ui/input'
 import { Progress } from '@ui/progress'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@ui/tabs'
 import StageHeader from '@channels/components/StageHeader.vue'
 import { ideaItem } from '@channels/utils/workflow.util'
@@ -137,7 +144,7 @@ watch(
   },
 )
 
-const setActiveControlTab = (value: string | number) => {
+const setActiveControlTab = (value: unknown) => {
   if (value === 'revise' || value === 'note') {
     activeControlTab.value = value
   }
@@ -302,8 +309,23 @@ const handleComment = async () => {
       <!-- Compact Tabbed Controls: AI Revision & Decision Note -->
       <template v-if="canDecide">
         <div class="mb-4 rounded-lg border bg-surface-subtle p-4">
-          <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <Tabs :model-value="activeControlTab" @update:model-value="setActiveControlTab">
+          <div class="@container mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="w-full @sm:hidden">
+              <Select :model-value="activeControlTab" @update:model-value="setActiveControlTab">
+                <SelectTrigger class="w-full" aria-label="Action mode">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="revise">Request AI Revision</SelectItem>
+                  <SelectItem value="note">Decision Note</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Tabs
+              :model-value="activeControlTab"
+              class="hidden @sm:flex"
+              @update:model-value="setActiveControlTab"
+            >
               <TabsList>
                 <TabsTrigger value="revise">Request AI Revision</TabsTrigger>
                 <TabsTrigger value="note" class="gap-1.5">
