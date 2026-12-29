@@ -1,9 +1,13 @@
 // Node built-in test runner, assertions, and filesystem helpers
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// External TypeScript AST parser
+import ts from "typescript";
 
 // Service map, policy builders, and IAM simulation matrix builder
 import { SERVICE_CALLS, SERVICE_NAMES, type ServiceName, type Stage } from "@vf/shared";
@@ -15,6 +19,7 @@ import {
   buildServiceIamSimulations,
   SERVICE_PRIMARY_TABLES,
 } from "@vf/scripts/verifyServiceIam/index";
+import { checkIacIam } from "@vf/testing/pipeline/layerCheck.script";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..", "..", "..");
@@ -83,6 +88,93 @@ function findBoundaryViolations(
       }
     }
   }
+  return violations;
+}
+
+// Check that every serviceFunctionName() target and literal lambda:InvokeFunction ARN in IaC
+// belongs to the owning service or is listed for it in SERVICE_CALLS
+function findUnlistedIaCInvokeTargets(rootDir: string): string[] {
+  const violations: string[] = [];
+
+  for (const service of SERVICE_NAMES) {
+    const serviceDir = join(rootDir, "services", service);
+    if (!existsSync(serviceDir)) continue;
+    const iacFiles = walkTs(serviceDir).filter((file) => {
+      const rel = normalizeRel(relative(rootDir, file));
+      return /^services\/[^/]+\/(sst\.config\.ts|infra\/.+\.ts)$/.test(rel);
+    });
+
+    for (const file of iacFiles) {
+      const rel = normalizeRel(relative(rootDir, file));
+      const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+
+      const isAllowedTarget = (owner: string, fn: string): boolean => {
+        if (owner === service) return true;
+        if (owner === "render" && fn === "request") {
+          return service === "videos" && rel === "services/videos/sst.config.ts";
+        }
+        return SERVICE_CALLS.some(
+          (call) =>
+            call.owner === owner &&
+            call.fn === fn &&
+            call.callers.some((caller) => caller === service),
+        );
+      };
+
+      const visit = (node: ts.Node): void => {
+        // Check every serviceFunctionName(stage, owner, fn) call
+        if (
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === "serviceFunctionName" &&
+          node.arguments.length >= 3
+        ) {
+          const ownerArg = node.arguments[1]!;
+          const fnArg = node.arguments[2]!;
+          if (ts.isStringLiteral(ownerArg) && ts.isStringLiteral(fnArg)) {
+            if (!isAllowedTarget(ownerArg.text, fnArg.text)) {
+              violations.push(`${rel}: unlisted serviceFunctionName target "${ownerArg.text}-${fnArg.text}" for ${service}`);
+            }
+          } else {
+            violations.push(`${rel}: non-literal serviceFunctionName arguments in ${service}`);
+          }
+        }
+
+        // Check Action/actions arrays mentioning lambda:InvokeFunction for wildcard or foreign literal ARNs
+        if (ts.isObjectLiteralExpression(node)) {
+          let actionProp: ts.Expression | undefined;
+          let resourceProp: ts.Expression | undefined;
+          for (const prop of node.properties) {
+            if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name)) continue;
+            if (prop.name.text === "Action" || prop.name.text === "actions") actionProp = prop.initializer;
+            if (prop.name.text === "Resource" || prop.name.text === "resources") resourceProp = prop.initializer;
+          }
+          const invokesLambda =
+            actionProp !== undefined &&
+            ts.isArrayLiteralExpression(actionProp) &&
+            actionProp.elements.some((el) => ts.isStringLiteral(el) && el.text === "lambda:InvokeFunction");
+          if (invokesLambda && resourceProp !== undefined && ts.isArrayLiteralExpression(resourceProp)) {
+            for (const el of resourceProp.elements) {
+              if (!ts.isStringLiteral(el)) continue;
+              if (el.text === "*" || el.text.includes("*")) {
+                violations.push(`${rel}: wildcard lambda:InvokeFunction resource "${el.text}"`);
+                continue;
+              }
+              const match = /:function:vf-(?:dev-)?([a-z]+)-([a-z]+)$/.exec(el.text);
+              if (match && !isAllowedTarget(match[1]!, match[2]!)) {
+                violations.push(`${rel}: unlisted lambda:InvokeFunction ARN "${el.text}" for ${service}`);
+              }
+            }
+          }
+        }
+
+        ts.forEachChild(node, visit);
+      };
+
+      visit(sf);
+    }
+  }
+
   return violations;
 }
 
@@ -176,6 +268,37 @@ describe("service static isolation", () => {
           `${rel} must not reference render-request`,
         );
       }
+    }
+  });
+
+  it("checks every infra/ and sst.config.ts lambda:InvokeFunction target across all services", () => {
+    // Reuse layer-check's AST verification for all sst.aws.Function permissions
+    assert.deepEqual(checkIacIam(REPO_ROOT), []);
+    // Verify all serviceFunctionName() targets and literal IAM policy invoke ARNs across infra/ and sst.config.ts
+    assert.deepEqual(findUnlistedIaCInvokeTargets(REPO_ROOT), []);
+
+    // Confirm the checker rejects unlisted serviceFunctionName targets and wildcard/foreign ARNs
+    const dir = mkdtempSync(join(tmpdir(), "vf-iso-iac-"));
+    try {
+      const infraDir = join(dir, "services", "channels", "infra");
+      mkdirSync(infraDir, { recursive: true });
+      writeFileSync(
+        join(infraDir, "bad.infrastructure.ts"),
+        `const badTarget = serviceFunctionName(stage, "account", "drivetoken");
+const policy = {
+  Action: ["lambda:InvokeFunction"],
+  Resource: ["*", "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-videos-render"],
+};
+export { badTarget, policy };`,
+        "utf8",
+      );
+      const found = findUnlistedIaCInvokeTargets(dir);
+      assert.equal(found.length, 3);
+      assert.ok(found.some((v) => v.includes("account-drivetoken")));
+      assert.ok(found.some((v) => v.includes("wildcard")));
+      assert.ok(found.some((v) => v.includes("vf-dev-videos-render")));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
