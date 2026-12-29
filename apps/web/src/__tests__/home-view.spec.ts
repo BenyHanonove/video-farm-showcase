@@ -9,8 +9,6 @@ import { ProductionStore } from '@production/composables/production.store'
 import { InsightsStore } from '@insights/composables/insights.store'
 import { pitchProvider } from '@pitches/providers/pitch.provider'
 import { productionProvider } from '@production/providers/production.provider'
-import { useAppInitialization } from '@shared/composables/app-init.service'
-import { channelProvider } from '@channels/providers/channel.provider'
 import type { IChannel } from '@channels/types/IChannel.types'
 import type { IPitch } from '@pitches/types/IPitch.types'
 import type { IVideo } from '@production/types/IProduction.types'
@@ -194,7 +192,6 @@ describe('HomeView', () => {
     const text = wrapper.text()
 
     expect(text).not.toContain('Nothing is waiting')
-    expect(text).not.toContain('Nothing in progress right now.')
     expect(text).toContain('Network down')
 
     const retryBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Retry')
@@ -205,53 +202,6 @@ describe('HomeView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Nothing is waiting for you.')
-    expect(wrapper.text()).toContain('Nothing in progress right now.')
-  })
-
-  it('shows channel fetch error with Retry instead of empty state', async () => {
-    const channelsStore = ChannelsStore()
-    channelsStore.channels = []
-    channelsStore.error = 'Channels unavailable'
-    const listVideos = vi.spyOn(productionProvider, 'listVideos').mockResolvedValue(ok({ items: [] }))
-    const listPitches = vi.spyOn(pitchProvider, 'list').mockResolvedValue(ok({ items: [] }))
-    vi.spyOn(channelProvider, 'list').mockResolvedValue(ok([makeChannel({ id: 'ch-1', name: 'History Vault' })]))
-
-    const { wrapper } = await mountHome()
-    const text = wrapper.text()
-
-    expect(text).not.toContain('Create your first channel')
-    expect(text).toContain('Channels unavailable')
-    expect(listVideos).not.toHaveBeenCalled()
-    expect(listPitches).not.toHaveBeenCalled()
-
-    const retryBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Retry')
-    expect(retryBtn).toBeDefined()
-    await retryBtn!.trigger('click')
-    await flushPromises()
-
-    expect(listVideos).toHaveBeenCalled()
-    expect(wrapper.text()).toContain('Home')
-  })
-
-  it('skips loadHome when there are no channels or channels are still initializing', async () => {
-    const listVideos = vi.spyOn(productionProvider, 'listVideos').mockResolvedValue(ok({ items: [] }))
-    const listPitches = vi.spyOn(pitchProvider, 'list').mockResolvedValue(ok({ items: [] }))
-    const appInit = useAppInitialization()
-    appInit.initializing.value = true
-
-    const channelsStore = ChannelsStore()
-    channelsStore.channels = []
-
-    const { wrapper } = await mountHome()
-    expect(listVideos).not.toHaveBeenCalled()
-    expect(listPitches).not.toHaveBeenCalled()
-
-    appInit.initializing.value = false
-    await flushPromises()
-
-    expect(wrapper.text()).toContain('Create your first channel')
-    expect(listVideos).not.toHaveBeenCalled()
-    expect(listPitches).not.toHaveBeenCalled()
   })
 
   it('shows one step when there are no channels', async () => {

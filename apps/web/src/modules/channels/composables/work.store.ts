@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { ChannelsStore } from '@channels/composables/channels.store'
 import { buildWorkItems, type IWorkItem } from '@channels/utils/workflow.util'
 import { pitchProvider } from '@pitches/providers/pitch.provider'
@@ -98,15 +98,11 @@ export const WorkStore = defineStore('work', () => {
   const channelItems = ref<IWorkItem[]>([])
   const channelPitches = ref<IPitch[]>([])
   const channelVideos = ref<IVideo[]>([])
-  const loadedChannelId = ref<string | null>(null)
   const waiting = ref<IWorkItem[]>([])
   const inProgress = ref<IWorkItem[]>([])
-  const loadingHome = ref(false)
-  const loadingChannel = ref(false)
-  const loading = computed(() => loadingHome.value || loadingChannel.value)
+  const loading = ref(false)
   const error = ref<string | null>(null)
 
-  let channelRequestId = 0
   const pitchCache = new Map<string, IPitch>()
 
   const resolveVideoPitches = async (videos: IVideo[], listedPitches: IPitch[]): Promise<Map<string, IPitch>> => {
@@ -149,14 +145,7 @@ export const WorkStore = defineStore('work', () => {
 
   /** Load all pitches and videos for a single channel across all cursor pages. */
   const loadChannel = async (channelId: string): Promise<boolean> => {
-    const reqId = ++channelRequestId
-    if (loadedChannelId.value !== channelId) {
-      channelPitches.value = []
-      channelVideos.value = []
-      channelItems.value = []
-      loadedChannelId.value = null
-    }
-    loadingChannel.value = true
+    loading.value = true
     error.value = null
     try {
       const [pitchesRes, videosRes] = await Promise.all([
@@ -167,8 +156,6 @@ export const WorkStore = defineStore('work', () => {
           productionProvider.listVideos({ channelId, limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) }),
         ),
       ])
-
-      if (reqId !== channelRequestId) return false
 
       if (!pitchesRes.ok) {
         error.value = pitchesRes.error
@@ -183,23 +170,18 @@ export const WorkStore = defineStore('work', () => {
       const videos = dedupeById(videosRes.items)
       const pitchMap = await resolveVideoPitches(videos, pitches)
 
-      if (reqId !== channelRequestId) return false
-
       channelPitches.value = pitches
       channelVideos.value = videos
       channelItems.value = buildWithResolvedTitles(pitches, videos, pitchMap)
-      loadedChannelId.value = channelId
       return true
     } finally {
-      if (reqId === channelRequestId) {
-        loadingChannel.value = false
-      }
+      loading.value = false
     }
   }
 
   /** Load waiting and in-progress work items across all non-archived channels for Home. */
   const loadHome = async (): Promise<boolean> => {
-    loadingHome.value = true
+    loading.value = true
     error.value = null
     try {
       const [waitingVideosRes, inProgressVideosRes, waitingPitchesRes, inProgressPitchesRes] = await Promise.all([
@@ -241,7 +223,7 @@ export const WorkStore = defineStore('work', () => {
       inProgress.value = buildWithResolvedTitles(inProgressPitches, inProgressVideos, pitchMap)
       return true
     } finally {
-      loadingHome.value = false
+      loading.value = false
     }
   }
 
@@ -249,12 +231,9 @@ export const WorkStore = defineStore('work', () => {
     channelItems,
     channelPitches,
     channelVideos,
-    loadedChannelId,
     waiting,
     inProgress,
     loading,
-    loadingHome,
-    loadingChannel,
     error,
     loadChannel,
     loadHome,

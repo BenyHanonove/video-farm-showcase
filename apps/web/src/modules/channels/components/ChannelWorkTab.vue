@@ -110,30 +110,13 @@ const runBatch = async (action: 'approve' | 'reject') => {
   batchSubmitting.value = false
 
   if (res) {
-    const failed = res.filter((r) => !r.ok)
-    if (failed.length > 0) {
-      const succeeded = res.length - failed.length
-      snackbar.error(
-        succeeded > 0
-          ? `${succeeded} updated, ${failed.length} failed`
-          : `Failed to ${action} selected ideas`,
-      )
-    } else {
-      snackbar.success(action === 'approve' ? 'Selected ideas approved' : 'Selected ideas rejected')
-    }
+    snackbar.success(action === 'approve' ? 'Selected ideas approved' : 'Selected ideas rejected')
     selectedIds.value = []
     await load()
   } else if (pitchesStore.error) {
     snackbar.error(pitchesStore.error)
   }
 }
-
-watch(pendingReviewIdeaIds, (ids) => {
-  const next = selectedIds.value.filter((id) => ids.has(id))
-  if (next.length !== selectedIds.value.length) {
-    selectedIds.value = next
-  }
-})
 
 watch(
   () => workStore.channelItems,

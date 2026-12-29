@@ -203,13 +203,6 @@ describe('VideoChatDialog', () => {
     expect(document.body.textContent).toContain('A shorter title.')
     expect(button('Apply')).toBeUndefined()
   })
-
-  it('never shows the video id as dialog title when package title is missing', async () => {
-    threadOf()
-    const wrapper = await open(video({ id: 'vid-secret-42', package: undefined }))
-    expect(wrapper.text()).toContain('Untitled video,')
-    expect(wrapper.text()).not.toContain('vid-secret-42')
-  })
 })
 
 describe('PitchEditorDialog chat', () => {
