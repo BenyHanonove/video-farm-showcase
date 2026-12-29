@@ -17,6 +17,7 @@ import { buildServiceBoundary } from "@vf/scripts/bootstrapCi/src/serviceBoundar
 import type { IamPolicyDocument, IamPolicyStatement } from "@vf/scripts/bootstrapCi/src/ciPolicy.utils";
 import {
   buildServiceIamSimulations,
+  representativeFunctionName,
   SERVICE_PRIMARY_TABLES,
 } from "@vf/scripts/verifyServiceIam/index";
 import { checkIacIam } from "@vf/testing/pipeline/layerCheck.script";
@@ -428,6 +429,14 @@ describe("verifyServiceIam simulation matrix", () => {
   const roleArns = Object.fromEntries(
     SERVICE_NAMES.map((svc) => [svc, `arn:aws:iam::${ACCOUNT_ID}:role/vf-dev-${svc}-infra-role`]),
   ) as Record<ServiceName, string>;
+
+  it("reads a role from every service, core included", () => {
+    assert.equal(representativeFunctionName("dev", "core"), "vf-dev-core-auth-guard");
+    assert.equal(representativeFunctionName("live", "core"), "vf-core-auth-guard");
+    assert.equal(representativeFunctionName("dev", "videos"), "vf-dev-videos-infrastructure");
+    // The name comes from the function's logical name, as core's sst.config.ts derives it
+    assert.match(readFileSync(join(REPO_ROOT, "services/core/infra/auth.infrastructure.ts"), "utf8"), /new sst\.aws\.Function\("AuthGuard"/);
+  });
 
   for (const stage of ["dev", "live"] as const) {
     it(`builds cross-service deny assertions for every service role (${stage})`, () => {

@@ -19,7 +19,7 @@ import { saveScriptCommand } from "@vf/videos/application/commands/video/video.s
 import { applyVideoChatCommand, undoVideoChatCommand } from "@vf/videos/application/commands/videoChat/videoChat.change";
 import { sendVideoChatCommand } from "@vf/videos/application/commands/videoChat/videoChat.send";
 
-// Register all production command handlers
+// Register all videos command handlers
 export function productionCommands(invoker: Invoker): LayerRegistry {
   return {
     "videos.command.startBuild": (payload, ctx) =>

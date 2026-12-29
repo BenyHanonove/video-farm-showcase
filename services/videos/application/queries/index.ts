@@ -8,7 +8,7 @@ import { getVideoScriptQuery } from "@vf/videos/application/queries/video/video.
 import { listVideosQuery } from "@vf/videos/application/queries/video/videos.list";
 import { getVideoChatQuery } from "@vf/videos/application/queries/videoChat/videoChat.get";
 
-// Register all production query handlers
+// Register all videos query handlers
 export function productionQueries(invoker: Invoker): LayerRegistry {
   return {
     "videos.query.list": (payload, ctx) =>

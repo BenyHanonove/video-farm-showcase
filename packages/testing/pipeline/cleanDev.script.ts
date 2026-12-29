@@ -23,11 +23,19 @@ import { EnvKey, logger } from "@vf/shared";
 
 const REGION = process.env[EnvKey.AwsRegion] || "eu-west-1";
 const DEV_TABLE_PREFIX = "VF-Dev-";
-const DEV_BUCKET_PREFIX = "vf-dev-assets-";
+// The core bucket and those of the services that own one
+const DEV_BUCKET_PREFIXES = ["vf-dev-assets-", "vf-dev-pitches-assets-", "vf-dev-videos-assets-", "vf-dev-render-assets-"];
+const DEV_BUCKET_PARAMS = [
+  "/vf/dev/assets/bucket",
+  "/vf/dev/pitches/assets/bucket",
+  "/vf/dev/videos/assets/bucket",
+  "/vf/dev/render/assets/bucket",
+];
+// The published render worker that instances download at boot, and the owner's background music
+const KEPT_PREFIXES = ["worker/", "music/"];
 const BATCH_SIZE = 25;
 const MAX_UNPROCESSED_ATTEMPTS = 10;
 const ACCOUNT_ID_PATTERN = /^\d{12}$/;
-const SSM_ASSETS_BUCKET_PARAM = "/vf/dev/assets/bucket";
 const SSM_USER_POOL_ID_PARAM = "/vf/dev/cognito/user-pool-id";
 const STALE_E2E_USER_AGE_MS = 60 * 60 * 1000;
 
@@ -41,7 +49,7 @@ export function isDevTableName(name: string): boolean {
 
 export function isDevBucketName(name: string, accountId: string): boolean {
   if (!ACCOUNT_ID_PATTERN.test(accountId)) return false;
-  return name === `${DEV_BUCKET_PREFIX}${accountId}`;
+  return DEV_BUCKET_PREFIXES.some((prefix) => name === `${prefix}${accountId}`);
 }
 
 export function isStaleEphemeralE2eUser(
@@ -165,10 +173,9 @@ export async function emptyDevBucket(
     const list = await s3.send(
       new ListObjectsV2Command({ Bucket: bucketName, ContinuationToken: token }),
     );
-    // worker/ holds the published render worker that instances download at boot
     const keys = (list.Contents ?? [])
       .map((o) => o.Key)
-      .filter((k): k is string => k !== undefined && !k.startsWith("worker/"));
+      .filter((k): k is string => k !== undefined && !KEPT_PREFIXES.some((prefix) => k.startsWith(prefix)));
     if (keys.length > 0) {
       await s3.send(
         new DeleteObjectsCommand({
@@ -183,31 +190,23 @@ export async function emptyDevBucket(
   return deleted;
 }
 
-// Discover dev assets bucket and account ID from environment or SSM /vf/dev/assets/bucket
-async function resolveDevBucketAndAccount(
-  ssm: SSMClient,
-): Promise<{ bucket: string; accountId: string } | null> {
-  let bucket = process.env[EnvKey.DevAssetsBucket];
-  let accountId = process.env[EnvKey.AwsAccountId];
-
-  if (!bucket || !accountId) {
+// Read the deployed dev buckets and their account ID from SSM; a missing parameter means the service is not deployed
+export async function resolveDevBuckets(ssm: SSMClient): Promise<Array<{ bucket: string; accountId: string }>> {
+  const buckets: Array<{ bucket: string; accountId: string }> = [];
+  for (const name of DEV_BUCKET_PARAMS) {
     try {
-      const res = await ssm.send(new GetParameterCommand({ Name: SSM_ASSETS_BUCKET_PARAM }));
-      bucket ??= res.Parameter?.Value;
-      accountId ??= extractAccountIdFromArn(res.Parameter?.ARN);
-    } catch (err: unknown) {
-      if (err instanceof Error && err.name === "ParameterNotFound") {
-        return null;
+      const { Parameter } = await ssm.send(new GetParameterCommand({ Name: name }));
+      if (!Parameter?.Value) continue;
+      const accountId = process.env[EnvKey.AwsAccountId] ?? extractAccountIdFromArn(Parameter.ARN);
+      if (!accountId || !ACCOUNT_ID_PATTERN.test(accountId)) {
+        throw new Error("Unable to verify AWS account ID for dev assets bucket cleanup.");
       }
-      throw err;
+      buckets.push({ bucket: Parameter.Value, accountId });
+    } catch (err: unknown) {
+      if (!(err instanceof Error && err.name === "ParameterNotFound")) throw err;
     }
   }
-
-  if (!bucket) return null;
-  if (!accountId || !ACCOUNT_ID_PATTERN.test(accountId)) {
-    throw new Error("Unable to verify AWS account ID for dev assets bucket cleanup.");
-  }
-  return { bucket, accountId };
+  return buckets;
 }
 
 // Delete stale ephemeral E2E Cognito users older than 1 hour from the dev pool
@@ -243,7 +242,7 @@ export async function cleanStaleEphemeralUsers(
   return deleted;
 }
 
-// Empty all VF-Dev-* DynamoDB tables, the exact vf-dev-assets-<accountId> S3 bucket, and stale E2E users
+// Empty all VF-Dev-* DynamoDB tables, the dev S3 buckets of core and the services, and stale E2E users
 export async function cleanDev(stage: string): Promise<void> {
   assertDevStage(stage);
   const dynamo = new DynamoDBClient({ region: REGION });
@@ -261,10 +260,9 @@ export async function cleanDev(stage: string): Promise<void> {
     }
   }
 
-  const resolved = await resolveDevBucketAndAccount(ssm);
-  if (resolved) {
-    const count = await emptyDevBucket(s3, resolved.bucket, resolved.accountId);
-    process.stdout.write(`Cleaned ${count} objects from ${resolved.bucket}\n`);
+  for (const { bucket, accountId } of await resolveDevBuckets(ssm)) {
+    const count = await emptyDevBucket(s3, bucket, accountId);
+    process.stdout.write(`Cleaned ${count} objects from ${bucket}\n`);
   }
 
   try {

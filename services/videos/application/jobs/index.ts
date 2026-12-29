@@ -10,7 +10,7 @@ import { runChatVideoJob } from "@vf/videos/application/jobs/video/video.chat.jo
 import { runChatThumbnailJob } from "@vf/videos/application/jobs/video/video.chatThumbnail.job";
 import { runReviseMetadataJob } from "@vf/videos/application/jobs/video/video.reviseMetadata.job";
 
-// Register all production background job handlers
+// Register all videos background job handlers
 export function productionJobs(invoker: Invoker): LayerRegistry {
   return {
     "videos.job.archive": (payload, ctx) =>

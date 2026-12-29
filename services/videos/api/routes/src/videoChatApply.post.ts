@@ -8,7 +8,7 @@ import { validateOutputDto } from "@vf/shared";
 // Runtime HTTP helpers
 import { layerErrorToHttp, pathId, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
-// Production DTO contracts
+// Videos DTO contracts
 import { VideoChatChangeDtoSchema } from "@vf/videos/domain/videos.contract";
 
 // POST /videos/:id/chat/:messageId/apply — make the proposed change

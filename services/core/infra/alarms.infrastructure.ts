@@ -42,7 +42,7 @@ export function createAlarmsInfrastructure(stage: Stage, accountId: string) {
     });
   }
 
-  // Publish topic ARN to SSM so downstream services (production, alarms) reuse it
+  // Publish topic ARN to SSM so downstream services (videos, render, alarms) reuse it
   new aws.ssm.Parameter("SsmAlertsTopicArn", {
     name: `/vf/${stage}/alerts/topic-arn`,
     type: "String",

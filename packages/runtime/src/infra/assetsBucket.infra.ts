@@ -103,6 +103,7 @@ export function createServiceAssetsBucket(
     name: `/vf/${stage}/${service}/assets/bucket`,
     type: "String",
     value: bucket.bucket,
+    overwrite: true,
   });
 
   return { bucket };

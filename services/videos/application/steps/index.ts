@@ -18,7 +18,7 @@ import { stepResearch } from "@vf/videos/application/steps/research.step";
 import { stepSceneAssets } from "@vf/videos/application/steps/sceneAssets.step";
 import { stepScript } from "@vf/videos/application/steps/script.step";
 
-// Register all production Step Functions task handlers
+// Register all videos Step Functions task handlers
 export function productionSteps(invoker: Invoker): LayerRegistry {
   return {
     "videos.step.loadContext": (payload, ctx) => stepLoadContext(invoker, payload as BuildInput, ctx),

@@ -4,7 +4,7 @@ import { StatusCodes } from "http-status-codes";
 // Runtime HTTP helpers
 import { layerErrorToHttp, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
-// GET /costs — retrieve production costs summary
+// GET /costs — retrieve videos costs summary
 export const costsGetRoute: RouteDefinition = {
   method: "GET",
   path: "/costs",

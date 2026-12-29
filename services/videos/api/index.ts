@@ -18,13 +18,13 @@ import {
   type Stage,
 } from "@vf/shared";
 
-// Production id validation
+// Videos id validation
 import { isSafeId } from "@vf/videos/domain/keys.domain";
 
 // Runtime HTTP router, Lambda invoker, and response helpers
 import { BACKGROUND_ATTEMPT_TIMEOUT_MS, createHttpRouter, LambdaInvoker, parseJobEnvelope, toHttpResponse, UserRole } from "@vf/runtime";
 
-// Registered production HTTP route definitions
+// Registered videos HTTP route definitions
 import { productionRoutes } from "@vf/videos/api/routes/routes";
 
 interface PitchApprovedEvent {
@@ -157,5 +157,5 @@ export function createProductionApiHandler(invoker: Invoker, stage: Stage) {
 const invoker = new LambdaInvoker(undefined, undefined, { attemptTimeoutMs: 28_000 });
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
 
-// Composition root for vf-[dev-]production-api
+// Composition root for vf-[dev-]videos-api
 export const handler = createProductionApiHandler(invoker, stage);

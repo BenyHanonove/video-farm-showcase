@@ -15,7 +15,7 @@ import {
   type RouteDefinition,
 } from "@vf/runtime";
 
-// Production DTO contracts
+// Videos DTO contracts
 import { VideoChatRequestSchema } from "@vf/videos/domain/videos.contract";
 
 // POST /videos/:id/chat — store the owner's message and start answering it

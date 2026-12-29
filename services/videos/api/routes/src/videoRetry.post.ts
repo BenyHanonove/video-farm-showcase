@@ -7,7 +7,7 @@ import { parseInputDto } from "@vf/shared";
 // Runtime HTTP helpers
 import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
-// Production DTO contracts
+// Videos DTO contracts
 import { RetryVideoRequestSchema } from "@vf/videos/domain/videos.contract";
 
 // Validated path id

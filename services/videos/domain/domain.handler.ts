@@ -17,7 +17,7 @@ import {
   type VideoStatus,
 } from "@vf/videos/domain/video.domain";
 
-// Composition root for vf-[dev-]production-domain (no AWS permissions)
+// Composition root for vf-[dev-]videos-domain (no AWS permissions)
 export const handler = createLayerHandler({
   "video.canTransition": async (payload) => {
     const p = payload as { from: VideoStatus; to: VideoStatus };

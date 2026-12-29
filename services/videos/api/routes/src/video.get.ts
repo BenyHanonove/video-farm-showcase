@@ -8,7 +8,7 @@ import { validateOutputDto } from "@vf/shared";
 // Runtime HTTP helpers
 import { layerErrorToHttp, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
-// Production DTO contracts
+// Videos DTO contracts
 import { VideoDtoSchema } from "@vf/videos/domain/videos.contract";
 
 // Validated path id

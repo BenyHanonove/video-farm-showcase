@@ -1,7 +1,7 @@
 // Runtime route definition type
 import type { RouteDefinition } from "@vf/runtime";
 
-// Individual production HTTP routes
+// Individual videos HTTP routes
 import { healthGetRoute } from "@vf/videos/api/routes/src/health.get";
 import { costsGetRoute } from "@vf/videos/api/routes/src/costs.get";
 import { videoGetRoute } from "@vf/videos/api/routes/src/video.get";
@@ -22,7 +22,7 @@ import { videoScriptApprovePostRoute } from "@vf/videos/api/routes/src/videoScri
 import { videoScriptRewritePostRoute } from "@vf/videos/api/routes/src/videoScriptRewrite.post";
 import { videosGetRoute } from "@vf/videos/api/routes/src/videos.get";
 
-// Ordered list of all HTTP routes for the production service
+// Ordered list of all HTTP routes for the videos service
 export const productionRoutes: readonly RouteDefinition[] = [
   healthGetRoute,
   videosGetRoute,

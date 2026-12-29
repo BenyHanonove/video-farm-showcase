@@ -115,7 +115,7 @@ const depsFor = ({ ownerId }: RequestContext): BuildDeps => ({
   ownerId,
 });
 
-// Composition root for vf-[dev-]production-infrastructure
+// Composition root for vf-[dev-]videos-infrastructure
 export const handler = createLayerHandler({
   "videoRepo.createQueued": (payload, ctx) =>
     createQueuedVideo(deps.doc, deps.doc, deps.videoTable, payload as { channelId: string; pitchId: string; visuals?: Visuals }, ctx),

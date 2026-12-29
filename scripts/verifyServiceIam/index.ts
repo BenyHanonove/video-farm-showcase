@@ -81,7 +81,12 @@ export function buildServiceIamSimulations(
   return cases;
 }
 
-// Resolve each service's infrastructure Lambda execution role ARN
+// The function whose role stands for a service; core has only its sign-in guard
+export function representativeFunctionName(stage: Stage, service: ServiceName): string {
+  return serviceFunctionName(stage, service, service === "core" ? "auth-guard" : "infrastructure");
+}
+
+// Resolve the execution role ARN of each service's representative Lambda
 async function resolveServiceRoleArns(
   lambda: LambdaClient,
   stage: Stage,
@@ -90,8 +95,7 @@ async function resolveServiceRoleArns(
   let accountId = "";
 
   for (const service of SERVICE_NAMES) {
-    if (service === "core") continue;
-    const fnName = serviceFunctionName(stage, service, "infrastructure");
+    const fnName = representativeFunctionName(stage, service);
     const res = await lambda.send(new GetFunctionConfigurationCommand({ FunctionName: fnName }));
     if (!res.Role) throw new Error(`Missing role on Lambda function ${fnName}`);
     roleArns[service] = res.Role;
