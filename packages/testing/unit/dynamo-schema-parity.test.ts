@@ -10,7 +10,7 @@ import ts from "typescript";
 // Shared DynamoDB schema types
 import { ModelCatalogTableSchema, PromptTableSchema, UserSettingsTableSchema, type GsiDefinition } from "@vf/shared";
 
-// All 20 declarative DynamoDB table schemas across the 6 services
+// All 21 declarative DynamoDB table schemas across the 7 services
 import { AccountSettingsTableSchema } from "@vf/account/domain/user/user.schema";
 import { AiCatalogTableSchema } from "@vf/ai/domain/catalog/catalog.schema";
 import { AiChannelModelTableSchema } from "@vf/ai/domain/model/model.schema";
@@ -18,7 +18,8 @@ import { AiPromptTableSchema } from "@vf/ai/domain/prompt/prompt.schema";
 import { AiSelectionTableSchema } from "@vf/ai/domain/user/user.schema";
 import { ChannelTableSchema } from "@vf/channels/domain/channel/channel.schema";
 import { ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
-import { ArtStyleTableSchema } from "@vf/channels/domain/artStyle/artStyle.schema";
+import { ArtStyleTableSchema } from "@vf/channels/domain/artStyle/artStyleTable.schema";
+import { ArtStyleTableSchema as StylesStyleTableSchema } from "@vf/styles/domain/artStyle/artStyle.schema";
 import { PitchChatTableSchema, PitchTableSchema } from "@vf/pitches/domain/pitches.contract";
 import {
   RenderJobTableSchema,
@@ -58,6 +59,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const INFRA_FILES = [
   "services/account/infra/tables.infrastructure.ts",
   "services/ai/infra/tables.infrastructure.ts",
+  "services/styles/infra/tables.infrastructure.ts",
   "services/channels/infra/tables.infrastructure.ts",
   "services/pitches/infra/tables.infrastructure.ts",
   "services/production/infra/tables.infrastructure.ts",
@@ -83,6 +85,7 @@ const ALL_TABLE_SCHEMAS: readonly SchemaLike[] = [
   ModelCatalogTableSchema,
   UserSettingsTableSchema,
   ArtStyleTableSchema,
+  StylesStyleTableSchema,
   PromptTableSchema,
   PitchChatTableSchema,
   VideoChatTableSchema,
@@ -322,9 +325,9 @@ function assertSchemaIacParity(
 }
 
 describe("DynamoDB ORM schema vs IaC parity", () => {
-  it("extracts all 20 DynamoDB tables from the 7 infra files", () => {
+  it("extracts all 21 DynamoDB tables from the 8 infra files", () => {
     const iacTables = loadAllIacTables();
-    assert.equal(iacTables.length, 20);
+    assert.equal(iacTables.length, 21);
     assert.deepStrictEqual(
       iacTables.map((t) => t.logicalName).sort(),
       [
@@ -343,6 +346,7 @@ describe("DynamoDB ORM schema vs IaC parity", () => {
         "PitchChat",
         "Prompt",
         "RenderJob",
+        "StylesStyle",
         "UserSettings",
         "Video",
         "VideoChat",

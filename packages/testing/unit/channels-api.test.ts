@@ -401,32 +401,3 @@ describe("channel lifecycle routes", () => {
     assert.deepEqual(calls.map((c) => c.payload), [{ archived: true }, { archived: false }]);
   });
 });
-
-describe("art style routes", () => {
-  const style = { id: VALID_ULID, name: "Woodcut", basePrompt: "bold", createdAt: 1, timestamp: 1 };
-
-  it("routes create, list, update and delete", async () => {
-    const calls: string[] = [];
-    const invoker: Invoker = {
-      async call(_target, op) {
-        calls.push(op);
-        if (op === "channels.query.artStyles") return ok([style]) as never;
-        return ok(op === "channels.command.deleteArtStyle" ? { deleted: true } : style) as never;
-      },
-    };
-    const handler = createChannelsApiHandler(invoker, "dev");
-    const claims = adminClaims;
-    assert.equal((await handler(makeEvent("POST", "/art-styles", { claims, body: { name: "Woodcut", basePrompt: "bold" } }))).statusCode, 201);
-    assert.equal((await handler(makeEvent("GET", "/art-styles", { claims }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("PATCH", `/art-styles/${VALID_ULID}`, { claims, body: { name: "Ink", timestamp: 1 } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("DELETE", `/art-styles/${VALID_ULID}`, { claims }))).statusCode, 200);
-    assert.deepEqual(calls, [
-      "channels.command.createArtStyle",
-      "channels.query.artStyles",
-      "channels.command.updateArtStyle",
-      "channels.command.deleteArtStyle",
-    ]);
-    assert.equal((await handler(makeEvent("POST", "/art-styles", { claims, body: { name: "x" } }))).statusCode, 400);
-    assert.equal((await handler(makeEvent("PATCH", `/art-styles/${VALID_ULID}`, { claims, body: { timestamp: 1 } }))).statusCode, 400);
-  });
-});

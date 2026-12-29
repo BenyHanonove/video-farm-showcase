@@ -2,7 +2,7 @@
 import type { Invoker, LayerResponse, RequestContext } from "@vf/shared";
 
 // Domain types
-import type { ArtStyleDto, CreateArtStyleRequest } from "@vf/channels/domain/artStyle/artStyle.schema";
+import type { ArtStyleDto, CreateArtStyleRequest } from "@vf/styles/domain/artStyle/artStyle.schema";
 
 // Add a style to the caller's library
 export async function createArtStyleCommand(

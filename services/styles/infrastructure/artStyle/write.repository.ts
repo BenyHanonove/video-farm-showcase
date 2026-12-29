@@ -5,14 +5,14 @@ import { err, newId, ok, type LayerResponse, type RequestContext } from "@vf/sha
 import { DynamoWriteModel, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
 
 // Domain types, DTO projection and read access
-import { toArtStyleDto } from "@vf/channels/domain/artStyle/artStyle.rules";
+import { toArtStyleDto } from "@vf/styles/domain/artStyle/artStyle.rules";
 import {
   ArtStyleTableSchema,
   type ArtStyleDto,
   type CreateArtStyleRequest,
   type UpdateArtStyleInput,
-} from "@vf/channels/domain/artStyle/artStyle.schema";
-import { getArtStyleRecord } from "@vf/channels/infrastructure/artStyle/read.repository";
+} from "@vf/styles/domain/artStyle/artStyle.schema";
+import { getArtStyleRecord } from "@vf/styles/infrastructure/artStyle/read.repository";
 
 // Create a style in the caller's library
 export async function putArtStyle(
@@ -24,7 +24,16 @@ export async function putArtStyle(
   const now = Date.now();
   const model = new DynamoWriteModel(writeClient, tableName, ArtStyleTableSchema);
   const res = await model.put(
-    { owner: ctx.ownerId, id: newId(), ...input, createdAt: now, timestamp: now, lastEditor: "api" },
+    {
+      owner: ctx.ownerId,
+      id: newId(),
+      ...input,
+      palette: input.palette ?? [],
+      aspectRatio: input.aspectRatio ?? "16:9",
+      createdAt: now,
+      timestamp: now,
+      lastEditor: "api",
+    },
     { conditionExpression: "attribute_not_exists(id)" },
   );
   if (!res.ok) return res;
@@ -45,10 +54,10 @@ export async function updateArtStyle(
 
   const sets = ["#ts = :now", "lastEditor = :ed"];
   const names: Record<string, string> = { "#ts": "timestamp" };
-  const values: Record<string, string | number> = { ":now": Date.now(), ":ed": "api", ":expectedTs": input.timestamp };
-  for (const field of ["name", "basePrompt", "negativePrompt"] as const) {
+  const values: Record<string, string | number | string[]> = { ":now": Date.now(), ":ed": "api", ":expectedTs": input.timestamp };
+  for (const field of ["name", "basePrompt", "negativePrompt", "palette", "aspectRatio"] as const) {
     const value = input[field];
-    if (typeof value !== "string") continue;
+    if (value === undefined || value === null) continue;
     sets.push(`#${field} = :${field}`);
     names[`#${field}`] = field;
     values[`:${field}`] = value;

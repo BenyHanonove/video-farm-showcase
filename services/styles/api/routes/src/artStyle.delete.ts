@@ -12,7 +12,7 @@ export const deleteArtStyleRoute: RouteDefinition = {
     const id = pathId(params.id);
     if (!id) return toHttpResponse(StatusCodes.BAD_REQUEST, "Invalid id", null);
 
-    const res = await invoker.call("application", "channels.command.deleteArtStyle", { id }, ctx!);
+    const res = await invoker.call("application", "styles.command.deleteArtStyle", { id }, ctx!);
     if (!res.ok) return layerErrorToHttp(res);
 
     return toHttpResponse(StatusCodes.OK, "Art style deleted", null);

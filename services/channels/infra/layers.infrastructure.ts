@@ -2,9 +2,9 @@
 import * as aws from "@pulumi/aws";
 import type { Output } from "@pulumi/pulumi";
 
-// Shared stage type, SSM ARN builder, and OpenRouter secret parameter path
-import { buildSsmParameterArn, type Stage } from "@vf/shared";
-import { openRouterKeyParam } from "@vf/runtime";
+// Shared stage type, ARN builders, and OpenRouter secret parameter path
+import { buildLambdaFunctionArn, buildSsmParameterArn, type Stage } from "@vf/shared";
+import { openRouterKeyParam, serviceFunctionName } from "@vf/runtime";
 
 // Provision the 4 layer Lambdas with strict nested timeouts and least-privilege IAM
 export function createChannelsLayers(
@@ -30,6 +30,10 @@ export function createChannelsLayers(
   // User-owned secrets live outside /vf, so the CI deploy roles cannot read them
   const userSecretArns = ["openrouter-key", "google-drive", "google-drive-pending"].map((name) =>
     region.apply((r) => buildSsmParameterArn(r, accountId, `/vf-secrets/${stage}/users/*/${name}`)),
+  );
+
+  const stylesInternalArn = region.apply((r) =>
+    buildLambdaFunctionArn(r, accountId, serviceFunctionName(stage, "styles", "internal")),
   );
 
   // Pure domain rules: zero IAM permissions beyond CloudWatch logs
@@ -81,6 +85,8 @@ export function createChannelsLayers(
         actions: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"],
         resources: userSecretArns,
       },
+      // A channel's default style is checked with the styles service
+      { actions: ["lambda:InvokeFunction"], resources: [stylesInternalArn] },
     ],
   });
 

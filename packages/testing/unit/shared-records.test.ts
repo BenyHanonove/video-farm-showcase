@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { ChatMessageRecordSchema, PromptRecordSchema, PromptTableSchema, ResearchSchema } from "@vf/shared";
 
 // New table schemas in the owning services
-import { ArtStyleRecordSchema, ArtStyleTableSchema } from "@vf/channels/domain/artStyle/artStyle.schema";
+import { ArtStyleRecordSchema, ArtStyleTableSchema } from "@vf/styles/domain/artStyle/artStyle.schema";
 import { PitchChatRecordSchema, PitchChatTableSchema } from "@vf/pitches/domain/pitches.contract";
 import { VideoChatRecordSchema, VideoChatTableSchema } from "@vf/production/domain/production.contract";
 
@@ -60,7 +60,7 @@ describe("chat message record", () => {
 });
 
 describe("art style and prompt records", () => {
-  const style = { owner: "u", id: ULID, name: "Ink", basePrompt: "ink wash", createdAt: 1, timestamp: 1, lastEditor: "api" };
+  const style = { owner: "u", id: ULID, name: "Ink", basePrompt: "ink wash", createdAt: 1, palette: [], aspectRatio: "16:9", timestamp: 1, lastEditor: "api" };
   const prompt = { owner: "u", promptKey: "script", template: "t", version: 1, timestamp: 1, lastEditor: "api" };
 
   it("enforces art style limits", () => {
@@ -86,7 +86,7 @@ describe("new table keys", () => {
         t.rangeKey,
       ]),
       [
-        ["ArtStyle", "owner", "id"],
+        ["StylesStyle", "owner", "id"],
         ["Prompt", "owner", "promptKey"],
         ["PitchChat", "pitchId", "id"],
         ["VideoChat", "videoId", "id"],

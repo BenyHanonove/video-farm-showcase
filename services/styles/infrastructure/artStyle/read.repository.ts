@@ -5,8 +5,8 @@ import { err, ok, type LayerResponse, type RequestContext } from "@vf/shared";
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 
 // Domain types and DTO projection
-import { toArtStyleDto } from "@vf/channels/domain/artStyle/artStyle.rules";
-import { ArtStyleTableSchema, type ArtStyleDto, type ArtStyleRecord } from "@vf/channels/domain/artStyle/artStyle.schema";
+import { toArtStyleDto } from "@vf/styles/domain/artStyle/artStyle.rules";
+import { ArtStyleTableSchema, type ArtStyleDto, type ArtStyleRecord } from "@vf/styles/domain/artStyle/artStyle.schema";
 
 // One style of the caller; another owner's id reads as NotFound
 export async function getArtStyleRecord(

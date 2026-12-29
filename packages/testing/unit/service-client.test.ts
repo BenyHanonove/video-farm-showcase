@@ -148,6 +148,21 @@ describe("callService logging", () => {
   });
 });
 
+describe("callService wait", () => {
+  it("gives up on each attempt after the target's own wait", async () => {
+    let attempts = 0;
+    const client = {
+      send: (_cmd: object, options: { abortSignal: AbortSignal }) => {
+        attempts += 1;
+        return new Promise((_resolve, reject) => options.abortSignal.addEventListener("abort", () => reject(new Error("aborted"))));
+      },
+    } as object as LambdaSendClient;
+    const res = await callService(client, { ...target, attemptTimeoutMs: 5 }, "style.get", {}, ctx, schema);
+    assert.equal(!res.ok && res.error.type, "Upstream");
+    assert.ok(attempts >= 1);
+  });
+});
+
 describe("callService reply envelope", () => {
   it("rejects a reply without ok true even when its data fits the schema", async () => {
     for (const reply of [{ data: { name: "ink" } }, { ok: "yes", data: { name: "ink" } }]) {

@@ -9,7 +9,7 @@ import { validateOutputDto } from "@vf/shared";
 import { layerErrorToHttp, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Art style DTO contract
-import { ArtStyleDtoSchema } from "@vf/channels/domain/artStyle/artStyle.schema";
+import { ArtStyleDtoSchema } from "@vf/styles/domain/artStyle/artStyle.schema";
 
 const ArtStyleDtoListSchema = z.array(ArtStyleDtoSchema);
 
@@ -18,7 +18,7 @@ export const listArtStylesGetRoute: RouteDefinition = {
   method: "GET",
   path: "/art-styles",
   async handler({ invoker, ctx }) {
-    const res = await invoker.call("application", "channels.query.artStyles", {}, ctx!);
+    const res = await invoker.call("application", "styles.query.artStyles", {}, ctx!);
     if (!res.ok) return layerErrorToHttp(res);
 
     const out = validateOutputDto(

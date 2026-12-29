@@ -21,6 +21,8 @@ export interface ServiceTarget {
   owner: ServiceName;
   fn: string;
   stage: Stage;
+  // Wait per attempt, for callers shorter than the paid-work default
+  attemptTimeoutMs?: number;
 }
 
 // Every listed op is safe to retry except the render request, which starts paid machine work
@@ -46,6 +48,7 @@ export async function callService<T>(
   const invoker = new LambdaInvoker(client, { application: functionName }, {
     idempotentOps: IDEMPOTENT_SERVICE_OPS,
     hideCalleeDetail: true,
+    attemptTimeoutMs: target.attemptTimeoutMs,
   });
   const reply = await invoker.call<T>("application", op, payload, ctx);
 

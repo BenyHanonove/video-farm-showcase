@@ -148,7 +148,7 @@ describe("infra hardcoded region and coupling guards", () => {
   });
 
   it("every sst.config.ts attaches permissionsBoundary to SST Functions", () => {
-    for (const svc of ["core", "account", "ai", "channels", "pitches", "production", "insights"]) {
+    for (const svc of ["core", "account", "ai", "styles", "channels", "pitches", "production", "insights"]) {
       const src = readFileSync(join(REPO_ROOT, "services", svc, "sst.config.ts"), "utf8");
       assert.match(
         src,
@@ -156,14 +156,14 @@ describe("infra hardcoded region and coupling guards", () => {
         `services/${svc}/sst.config.ts must attach permissionsBoundary via $transform`,
       );
       // The split services have their own boundary; the others move to theirs when they are split
-      const policy = ["core", "account", "ai"].includes(svc) ? `vf-boundary-${svc}` : "vf-ci-permissions-boundary";
+      const policy = ["core", "account", "ai", "styles"].includes(svc) ? `vf-boundary-${svc}` : "vf-ci-permissions-boundary";
       assert.ok(src.includes(`:policy/${policy}\``), `services/${svc}/sst.config.ts must reference ${policy}`);
     }
   });
 
   it("no sst.config.ts or deploy.js hard-codes an AWS profile name", () => {
     const paths = [
-      ...["core", "account", "ai", "channels", "pitches", "production", "insights"].map((svc) =>
+      ...["core", "account", "ai", "styles", "channels", "pitches", "production", "insights"].map((svc) =>
         join(REPO_ROOT, "services", svc, "sst.config.ts"),
       ),
       join(REPO_ROOT, "packages/testing/pipeline/deploy.js"),
@@ -207,7 +207,7 @@ describe("infra hardcoded region and coupling guards", () => {
       .map((svc) => join(servicesDir, svc, "sst.config.ts"))
       .filter((p) => existsSync(p))
       .sort();
-    assert.equal(sstFiles.length, 7, "expected seven services/*/sst.config.ts files");
+    assert.equal(sstFiles.length, 8, "expected eight services/*/sst.config.ts files");
 
     for (const file of sstFiles) {
       const rel = file.slice(REPO_ROOT.length + 1);
@@ -226,7 +226,7 @@ describe("infra hardcoded region and coupling guards", () => {
   });
 
   it("every Lambda that reads STAGE has it in its environment", () => {
-    const servicesWithLayers = ["account", "ai", "channels", "pitches", "insights", "production"];
+    const servicesWithLayers = ["account", "ai", "styles", "channels", "pitches", "insights", "production"];
     for (const svc of servicesWithLayers) {
       const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
       const src = readFileSync(file, "utf8");
@@ -594,7 +594,7 @@ describe("art style wiring", () => {
   });
 
   it("every art style route is protected", () => {
-    const api = read("channels/infra/api.infrastructure.ts");
+    const api = read("styles/infra/api.infrastructure.ts");
     for (const route of ["POST /art-styles", "GET /art-styles", "PATCH /art-styles/{id}", "DELETE /art-styles/{id}"]) {
       assert.ok(api.includes(`"${route}"`), route);
     }

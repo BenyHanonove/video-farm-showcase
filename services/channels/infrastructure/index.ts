@@ -19,13 +19,10 @@ import {
 } from "@vf/runtime";
 
 // Domain types
-import type { CreateArtStyleRequest, UpdateArtStyleInput } from "@vf/channels/domain/artStyle/artStyle.schema";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto, ChannelStatusAction, UpdateChannelInput, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
 
 // Infrastructure CQRS read/write repositories and AI operations
-import { getArtStyle, listArtStyles } from "@vf/channels/infrastructure/artStyle/read.repository";
-import { deleteArtStyle, putArtStyle, updateArtStyle } from "@vf/channels/infrastructure/artStyle/write.repository";
 import {
   getChannel,
   listChannels,
@@ -45,6 +42,7 @@ import {
   aiReviseBible,
   publishChannelEvent,
 } from "@vf/channels/infrastructure/ai/ai.ops";
+import { getOwnedStyle } from "@vf/channels/infrastructure/style/style.ops";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -58,7 +56,6 @@ const modelTable = process.env[EnvKey.ModelTableName] ?? "";
 const catalogTable = process.env[EnvKey.ModelCatalogTableName] ?? "";
 const userSettingsTable = process.env[EnvKey.UserSettingsTableName] ?? "";
 const userTables = { settings: userSettingsTable, catalog: catalogTable };
-const artStyleTable = process.env[EnvKey.ArtStyleTableName] ?? "";
 const promptTable = process.env[EnvKey.PromptTableName] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
@@ -107,12 +104,7 @@ export const handler = createLayerHandler({
     approveBible(writeClient, channelTable, payload as { id: string; timestamp: number }, ctx),
   "channelRepo.markBibleFailed": (payload, ctx) =>
     markBibleFailed(writeClient, channelTable, payload as { id: string; message: string }, ctx),
-  "artStyleRead.get": (payload, ctx) => getArtStyle(readClient, artStyleTable, (payload as { id: string }).id, ctx),
-  "artStyleRead.list": (_payload, ctx) => listArtStyles(readClient, artStyleTable, ctx),
-  "artStyleRepo.put": (payload, ctx) => putArtStyle(writeClient, artStyleTable, payload as CreateArtStyleRequest, ctx),
-  "artStyleRepo.update": (payload, ctx) =>
-    updateArtStyle(writeClient, readClient, artStyleTable, payload as UpdateArtStyleInput, ctx),
-  "artStyleRepo.delete": (payload, ctx) => deleteArtStyle(writeClient, artStyleTable, payload as { id: string }, ctx),
+  "styleRead.get": (payload, ctx) => getOwnedStyle(undefined, stage, (payload as { id: string }).id, ctx),
   // Leftover: the bible jobs still resolve their model and prompt here, until they ask the ai service
   "modelRepo.resolveStep": (payload, ctx) => {
     const p = payload as { channelId: string; step: ModelStep };

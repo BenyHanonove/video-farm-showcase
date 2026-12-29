@@ -9,7 +9,7 @@ import { parseInputDto, validateOutputDto } from "@vf/shared";
 import { layerErrorToHttp, parseJsonBody, toHttpResponse, type RouteDefinition } from "@vf/runtime";
 
 // Art style DTO contracts
-import { ArtStyleDtoSchema, CreateArtStyleRequestSchema } from "@vf/channels/domain/artStyle/artStyle.schema";
+import { ArtStyleDtoSchema, CreateArtStyleRequestSchema } from "@vf/styles/domain/artStyle/artStyle.schema";
 
 // POST /art-styles — add a style to the library
 export const createArtStylePostRoute: RouteDefinition = {
@@ -22,7 +22,7 @@ export const createArtStylePostRoute: RouteDefinition = {
     const dto = parseInputDto(CreateArtStyleRequestSchema, parsed.data, "CreateArtStyleRequest");
     if (!dto.ok) return layerErrorToHttp(dto);
 
-    const res = await invoker.call("application", "channels.command.createArtStyle", dto.data, ctx!);
+    const res = await invoker.call("application", "styles.command.createArtStyle", dto.data, ctx!);
     if (!res.ok) return layerErrorToHttp(res);
 
     const out = validateOutputDto(ArtStyleDtoSchema, res.data as z.input<typeof ArtStyleDtoSchema>, "ArtStyleDto");

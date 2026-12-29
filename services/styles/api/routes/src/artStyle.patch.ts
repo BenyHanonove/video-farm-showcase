@@ -16,7 +16,7 @@ import {
 } from "@vf/runtime";
 
 // Art style DTO contracts
-import { ArtStyleDtoSchema, UpdateArtStyleRequestSchema } from "@vf/channels/domain/artStyle/artStyle.schema";
+import { ArtStyleDtoSchema, UpdateArtStyleRequestSchema } from "@vf/styles/domain/artStyle/artStyle.schema";
 
 // PATCH /art-styles/:id — edit a style
 export const updateArtStylePatchRoute: RouteDefinition = {
@@ -34,7 +34,7 @@ export const updateArtStylePatchRoute: RouteDefinition = {
 
     const res = await invoker.call(
       "application",
-      "channels.command.updateArtStyle",
+      "styles.command.updateArtStyle",
       mergePathParams(dto.data as JsonObject, { id }),
       ctx!,
     );
