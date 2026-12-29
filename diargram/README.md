@@ -23,7 +23,7 @@ flowchart LR
   ai --> channels
   styles --> channels
   youtube --> channels
-  pitches -. pitch.approved .-> videos
+  pitches -.->|pitch.approved| videos
 ```
 
 | Service | Responsibility |
