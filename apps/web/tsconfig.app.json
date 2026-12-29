@@ -19,7 +19,10 @@
       "@insights/*": ["./src/modules/insights/*"],
       "@prompts/*": ["./src/modules/prompts/*"],
       "@settings/*": ["./src/modules/settings/*"],
-      "@shared/*": ["./src/modules/shared/*"]
+      "@shared/*": ["./src/modules/shared/*"],
+      "@ui/*": ["./src/components/ui/*"],
+      "@lib/*": ["./src/lib/*"],
+      "@/*": ["./src/*"]
     }
   }
 }

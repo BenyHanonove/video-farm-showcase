@@ -1,6 +1,7 @@
 import { createApp } from 'vue'
 import '@mdi/font/css/materialdesignicons.css'
 import 'vuetify/styles'
+import '@/styles/main.css'
 
 import App from './App.vue'
 import router from '@router'
