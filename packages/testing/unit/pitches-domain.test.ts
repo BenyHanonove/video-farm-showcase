@@ -160,7 +160,7 @@ describe("pitches domain", () => {
   });
 
   it("defines PitchTableSchema with channelId/id keys and byStatus + byId GSIs", () => {
-    assert.equal(PitchTableSchema.logicalName, "Pitch");
+    assert.equal(PitchTableSchema.logicalName, "PitchesPitch");
     assert.equal(PitchTableSchema.hashKey, "channelId");
     assert.equal(PitchTableSchema.rangeKey, "id");
     assert.deepEqual(PitchTableSchema.gsis, [

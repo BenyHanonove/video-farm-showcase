@@ -332,8 +332,8 @@ describe("DynamoDB ORM schema vs IaC parity", () => {
         "ChannelMetricDaily",
         "ChannelsChannel",
         "OAuthState",
-        "Pitch",
-        "PitchChat",
+        "PitchesChat",
+        "PitchesPitch",
         "RenderJob",
         "StylesStyle",
         "Video",
@@ -379,10 +379,10 @@ describe("DynamoDB ORM schema vs IaC parity", () => {
         assertSchemaIacParity(
           iacTables,
           ALL_TABLE_SCHEMAS.map((s) =>
-            s.logicalName === "Pitch" ? { ...s, gsis: [] } : s,
+            s.logicalName === "PitchesPitch" ? { ...s, gsis: [] } : s,
           ),
         ),
-      /Schema mismatch for DynamoDB table "Pitch"/,
+      /Schema mismatch for DynamoDB table "PitchesPitch"/,
     );
 
     assert.throws(

@@ -1,17 +1,16 @@
 // Shared invoker port, async job dispatcher, error helper, and response types
-import { dispatchAsyncJob, err, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
+import { dispatchAsyncJob, err, type ChannelContract, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
-// Domain pitch DTO type and upstream channel shape
+// Domain pitch DTO type
 import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
-import type { UpstreamChannel } from "@vf/pitches/application/types/pitches.types";
 
 // Paid work needs an active channel with an approved bible
 export async function requireActiveChannel(
   invoker: Invoker,
   channelId: string,
   ctx: RequestContext,
-): Promise<LayerResponse<UpstreamChannel>> {
-  const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: channelId }, ctx);
+): Promise<LayerResponse<ChannelContract>> {
+  const channel = await invoker.call<ChannelContract>("infrastructure", "channelRead.get", { id: channelId }, ctx);
   if (channel.ok && (channel.data.status !== "active" || channel.data.bibleStatus !== "approved")) {
     return err("Policy", "Channel must be active with an approved bible");
   }

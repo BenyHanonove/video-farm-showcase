@@ -1,11 +1,11 @@
-// Shared invoker port, response helpers, and config types
-import { ok, type Invoker, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
+// Shared invoker port, contracts and response helpers
+import { ok, type ArtStyleContract, type ChannelContract, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain pitch types
 import type { PitchBrief, PitchDto, PitchTexts } from "@vf/pitches/domain/pitch.domain";
 
 // Internal types
-import type { UpstreamChannel } from "@vf/pitches/application/types/pitches.types";
+import type { PitchStep } from "@vf/pitches/application/types/pitches.types";
 
 // Background job: revise pitch title/brief/thumbnail and return to pending_review (revert revising on failure)
 export async function runRevisePitchJob(
@@ -30,12 +30,14 @@ export async function runRevisePitchJob(
   // Idempotent replay: pitch already left revising state, or a newer request holds it
   if (pitch.data.status !== "revising" || pitch.data.timestamp !== input.timestamp) return ok(pitch.data);
 
-  const setting = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "revision" }, ctx);
-  if (!setting.ok) return fail(setting);
+  const step = await invoker.call<PitchStep>("infrastructure", "aiRead.resolveStep", { channelId: input.channelId, step: "revision", promptKey: "pitchRevision" }, ctx);
+  if (!step.ok) return fail(step);
 
   // The channel bible carries the title and hook rules the revision must keep
-  const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
+  const channel = await invoker.call<ChannelContract>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
   if (!channel.ok) return fail(channel);
+  const style = await invoker.call<ArtStyleContract>("infrastructure", "styleRead.get", { id: channel.data.artStyleId }, ctx);
+  if (!style.ok) return fail(style);
 
   const revised = await invoker.call<{ title: string; brief: PitchBrief } & PitchTexts>("infrastructure", "ai.revisePitch", {
     title: pitch.data.title ?? "",
@@ -44,11 +46,11 @@ export async function runRevisePitchJob(
     productionPrompt: pitch.data.productionPrompt,
     comment: input.text,
     bible: channel.data.bible ?? {},
-    setting: setting.data,
+    ...step.data,
   }, ctx);
   if (!revised.ok) return fail(revised);
 
-  const imageModel = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "image" }, ctx);
+  const imageModel = await invoker.call<PitchStep>("infrastructure", "aiRead.resolveStep", { channelId: input.channelId, step: "image" }, ctx);
   if (!imageModel.ok) return fail(imageModel);
 
   const nextRev = pitch.data.revision + 1;
@@ -56,10 +58,10 @@ export async function runRevisePitchJob(
     channelId: input.channelId,
     pitchId: input.id,
     revision: nextRev,
-    basePrompt: channel.data.bible?.artStyle?.basePrompt,
+    basePrompt: style.data.basePrompt,
     hook: revised.data.brief.hook,
     words: revised.data.thumbText,
-    setting: imageModel.data,
+    setting: imageModel.data.setting,
   }, ctx);
   if (!thumb.ok) return fail(thumb);
 

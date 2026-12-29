@@ -254,7 +254,7 @@ describe("runChatPitchJob", () => {
     "pitchRepo.getById": ok(pitch()),
     "channelRead.get": activeChannel,
     "pitchChat.get": ok({ items: [message()], pending: true }),
-    "modelRead.resolveStep": ok({ provider: "mock", model: "mock", params: {} }),
+    "aiRead.resolveStep": ok({ setting: { provider: "mock", model: "mock", params: {} }, instructions: "MINE" }),
     "ai.chatPitch": ok({ reply: "Try this.", changes: { title: "New title", status: "approved" } }),
   };
   const run = async (replies: Replies = {}) => {
@@ -269,7 +269,8 @@ describe("runChatPitchJob", () => {
     assert.deepEqual([reply.turnId, reply.proposal, reply.before], [TURN, { title: "New title" }, { title: "Old title" }]);
     assert.match(reply.text as string, /status/);
     assert.ok(!ops().includes("pitchRepo.update"));
-    assert.equal(sent("modelRead.resolveStep")!.step, "revision");
+    assert.deepEqual(sent("aiRead.resolveStep"), { channelId: CHANNEL, step: "revision", promptKey: "chat" });
+    assert.equal(sent("ai.chatPitch")!.instructions, "MINE");
   });
 
   it("a retried or outdated job stops before paying", async () => {
@@ -279,7 +280,7 @@ describe("runChatPitchJob", () => {
   });
 
   it("every failure after the claim leaves a failed reply that ends the turn", async () => {
-    for (const op of ["pitchRepo.getById", "channelRead.get", "pitchChat.get", "modelRead.resolveStep", "ai.chatPitch"]) {
+    for (const op of ["pitchRepo.getById", "channelRead.get", "pitchChat.get", "aiRead.resolveStep", "ai.chatPitch"]) {
       const { res, sent } = await run({ [op]: err("Upstream", "boom") });
       assert.equal(res.ok, false, op);
       assert.equal(sent("pitchChat.reply")?.failed, true, op);
@@ -453,7 +454,7 @@ describe("aiChatPitch", () => {
     const run = async (data: string, truncated = false) => {
       let calls = 0;
       const chat = { async complete() { calls += 1; return { data, truncated, usage: {} }; } };
-      const res = await aiChatPitch(input, async () => undefined, () => ({ chat }) as never);
+      const res = await aiChatPitch(input, async () => assert.fail("asked for the key"), () => ({ chat }) as never);
       return [res.ok, calls];
     };
     assert.deepEqual(await run('{"reply":"Hi"}'), [true, 1]);

@@ -1,8 +1,5 @@
 // Shared invoker port, async job dispatcher, and response helpers
-import { dispatchAsyncJob, err, ok, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
-
-// Internal types
-import type { UpstreamChannel } from "@vf/pitches/application/types/pitches.types";
+import { dispatchAsyncJob, err, ok, type ChannelContract, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Validate active channel, create generating placeholders, and dispatch async job
 export async function generatePitchesCommand(
@@ -20,7 +17,7 @@ export async function generatePitchesCommand(
     }
   }
 
-  const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
+  const channel = await invoker.call<ChannelContract>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
   if (!channel.ok) return channel;
   if (channel.data.status !== "active") {
     return err("Policy", "Channel must be active before generating pitches");

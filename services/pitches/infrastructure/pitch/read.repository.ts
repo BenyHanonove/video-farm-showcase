@@ -4,13 +4,13 @@ import { GetObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 // Shared response helpers and request context
-import { err, ok, parseJsonValue, type JsonValue, type LayerResponse, type RequestContext } from "@vf/shared";
+import { err, ok, parseJsonValue, type JsonValue, type LayerResponse, type PitchContract, type RequestContext } from "@vf/shared";
 
 // Runtime CQRS read model enforcing PitchTableSchema validation on reads
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 
 // Domain pitch types, DTO projection, and table schema
-import { toPitchDto, type PitchDto } from "@vf/pitches/domain/pitch.domain";
+import { toPitchContract, toPitchDto, type PitchDto } from "@vf/pitches/domain/pitch.domain";
 import { PitchTableSchema, type PitchRecordContract } from "@vf/pitches/domain/pitches.contract";
 
 const MAX_TOPIC_KEYS = 200;
@@ -133,6 +133,21 @@ export async function getPitchById(
   if (!found.data) return err("NotFound", `Pitch "${id}" not found`);
   const url = await presignThumb(s3, bucket, found.data.conceptThumbKey);
   return ok(toPitchDto(found.data, url));
+}
+
+// The caller's pitch as other services see it; a pitch of another owner reads as missing
+export async function getPitchContract(
+  client: DynamoReadClient,
+  s3: S3Client,
+  tableName: string,
+  bucket: string,
+  input: { channelId: string; pitchId: string },
+  ctx: RequestContext,
+): Promise<LayerResponse<PitchContract>> {
+  const found = await getPitchRecordByKey(client, tableName, input.channelId, input.pitchId);
+  if (!found.ok) return found;
+  if (found.data.owner !== ctx.ownerId) return err("NotFound", `Pitch "${input.pitchId}" not found`);
+  return ok(toPitchContract(found.data, await presignThumb(s3, bucket, found.data.conceptThumbKey)));
 }
 
 // List pitches by status (newest first) with optional channelId filter and opaque cursor pagination

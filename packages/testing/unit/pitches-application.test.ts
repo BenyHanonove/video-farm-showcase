@@ -3,9 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // External AWS SDK client types
-import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { S3Client } from "@aws-sdk/client-s3";
-import type { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared layer contracts and error helpers
 import { err, ok, type Invoker, type RequestContext } from "@vf/shared";
@@ -29,7 +27,7 @@ import { listPitchesQuery } from "@vf/pitches/application/queries/pitches/pitche
 
 // Infrastructure CQRS read repo and AI ops under test
 import { listPitches } from "@vf/pitches/infrastructure/pitch/read.repository";
-import { aiGenerateConceptThumb, resolveModelUpstream } from "@vf/pitches/infrastructure/ai/ai.ops";
+import { aiGenerateConceptThumb } from "@vf/pitches/infrastructure/ai/ai.ops";
 
 const VALID_PITCH_ID = "01J00000000000000000000001";
 const VALID_CHANNEL_ID = "01J00000000000000000000002";
@@ -78,9 +76,10 @@ describe("pitches application commands and queries", () => {
       async call(_target, op, payload) {
         calls.push(op);
         if (op === "pitchRepo.saveGenerated") saved = payload as typeof texts;
-        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible: { bannedTopics: [], artStyle: { basePrompt: "oil" } } }) as never;
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", artStyleId: "s1", bible: { bannedTopics: [] } }) as never;
         if (op === "pitchRepo.listTopics") return ok([]) as never;
-        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "styleRead.get") return ok({ id: "s1", basePrompt: "oil" }) as never;
+        if (op === "aiRead.resolveStep") return ok({ setting: { provider: "mock", model: "mock", params: {} } }) as never;
         if (op === "ai.generatePitches") return ok({ candidates: [{ title: "Why The Galileo Antenna Never Opened Fully", topic: "galileo antenna", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }] }) as never;
         if (op === "pitch.dedupe") return ok([{ title: "Why The Galileo Antenna Never Opened Fully", topicKey: "galileo antenna", brief: { hook: "h", story: "s", angle: "a", ending: "e" }, ...texts }]) as never;
         if (op === "ai.generateConceptThumb") return ok({ key: "pitches/c1/p1/concept-r1.png" }) as never;
@@ -339,27 +338,6 @@ describe("pitches application commands and queries", () => {
     }
   });
 
-  it("resolveModelUpstream rejects a stored mock setting on live with Policy and ignores other owners", async () => {
-    const fakeDoc = {
-      async send() {
-        return { Item: { channelId: VALID_CHANNEL_ID, step: "pitch", owner: "owner-1", provider: "mock", model: "mock", params: {} } };
-      },
-    } as object as DynamoDBDocumentClient;
-    const fakeSsm = {
-      async send() {
-        return { Parameter: { Value: JSON.stringify({ provider: "openrouter", model: "default-live", params: {} }) } };
-      },
-    } as object as SSMClient;
-    const res = await resolveModelUpstream(fakeDoc, fakeSsm, "ModelSetting", "live", VALID_CHANNEL_ID, "pitch", "owner-1");
-    assert.equal(res.ok, false);
-    if (!res.ok) assert.equal(res.error.type, "Policy");
-
-    // Different owner's record is ignored and falls back to SSM default
-    const otherOwner = await resolveModelUpstream(fakeDoc, fakeSsm, "ModelSetting", "live", VALID_CHANNEL_ID, "pitch", "owner-2");
-    assert.equal(otherOwner.ok, true);
-    if (otherOwner.ok) assert.equal(otherOwner.data.model, "default-live");
-  });
-
   it("compensates placeholders and revising state when dispatch fails", async () => {
     const failedIds: string[] = [];
     const genInvoker: Invoker = {
@@ -419,7 +397,8 @@ describe("pitches application commands and queries", () => {
       async call(_target, op, payload) {
         if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible: { bannedTopics: [] } }) as never;
         if (op === "pitchRepo.listTopics") return ok([]) as never;
-        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "styleRead.get") return ok({ id: "s1", basePrompt: "oil" }) as never;
+        if (op === "aiRead.resolveStep") return ok({ setting: { provider: "mock", model: "mock", params: {} } }) as never;
         if (op === "ai.generatePitches") return err("Upstream", "LLM timeout");
         if (op === "pitchRepo.markFailed") {
           failedOnAi.push((payload as { id: string }).id);
@@ -435,9 +414,10 @@ describe("pitches application commands and queries", () => {
     const failedShortfall: string[] = [];
     const shortfallInvoker: Invoker = {
       async call(_target, op, payload) {
-        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible: { bannedTopics: [], artStyle: { basePrompt: "oil" } } }) as never;
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", artStyleId: "s1", bible: { bannedTopics: [] } }) as never;
         if (op === "pitchRepo.listTopics") return ok([]) as never;
-        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "styleRead.get") return ok({ id: "s1", basePrompt: "oil" }) as never;
+        if (op === "aiRead.resolveStep") return ok({ setting: { provider: "mock", model: "mock", params: {} } }) as never;
         if (op === "ai.generatePitches") return ok({ candidates: [{ title: "Only One Candidate Survived Long Enough", topic: "one", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }] }) as never;
         if (op === "pitch.dedupe") return ok([{ title: "Only One Candidate Survived Long Enough", topicKey: "one", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }]) as never;
         if (op === "ai.generateConceptThumb") return ok({ key: "pitches/c1/p1/concept-r1.png" }) as never;
@@ -460,7 +440,8 @@ describe("pitches application commands and queries", () => {
         revCalls.push(op);
         if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible: {} }) as never;
         if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "revising", timestamp: 5, revision: 1, title: "T", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }) as never;
-        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "styleRead.get") return ok({ id: "s1", basePrompt: "oil" }) as never;
+        if (op === "aiRead.resolveStep") return ok({ setting: { provider: "mock", model: "mock", params: {} } }) as never;
         if (op === "ai.revisePitch") return err("Upstream", "LLM failed");
         if (op === "pitchRepo.revertRevising") return ok({ id: "p1", status: "pending_review" }) as never;
         return err("Validation", `unexpected ${op}`);
@@ -477,7 +458,8 @@ describe("pitches application commands and queries", () => {
     const invoker: Invoker = {
       async call(_target, op, payload) {
         if (op === "pitchRepo.getById") return ok({ id: "p1", channelId: "c1", status: "revising", timestamp: 5, revision: 1, title: "T" }) as never;
-        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "styleRead.get") return ok({ id: "s1", basePrompt: "oil" }) as never;
+        if (op === "aiRead.resolveStep") return ok({ setting: { provider: "mock", model: "mock", params: {} } }) as never;
         if (op === "channelRead.get") return ok({ id: "c1", status: "active", bible }) as never;
         if (op === "ai.revisePitch") {
           sent = (payload as { bible?: object }).bible;
@@ -561,9 +543,10 @@ describe("pitches application commands and queries", () => {
     // Replay of runGeneratePitchesJob: Conflict on saveGenerated is counted as saved and does not fail
     const replayInvoker: Invoker = {
       async call(_target, op) {
-        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved", bible: { bannedTopics: [], artStyle: { basePrompt: "oil" } } }) as never;
+        if (op === "channelRead.get") return ok({ id: "c1", status: "active", bibleStatus: "approved", artStyleId: "s1", bible: { bannedTopics: [] } }) as never;
         if (op === "pitchRepo.listTopics") return ok([]) as never;
-        if (op === "modelRead.resolveStep") return ok({ provider: "mock", model: "mock", params: {} }) as never;
+        if (op === "styleRead.get") return ok({ id: "s1", basePrompt: "oil" }) as never;
+        if (op === "aiRead.resolveStep") return ok({ setting: { provider: "mock", model: "mock", params: {} } }) as never;
         if (op === "ai.generatePitches") return ok({ candidates: [{ title: "Why The Galileo Antenna Never Opened Fully", topic: "galileo", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }] }) as never;
         if (op === "pitch.dedupe") return ok([{ title: "Why The Galileo Antenna Never Opened Fully", topicKey: "galileo", brief: { hook: "h", story: "s", angle: "a", ending: "e" } }]) as never;
         if (op === "ai.generateConceptThumb") return ok({ key: "pitches/c1/p1/concept-r1.png" }) as never;
@@ -604,7 +587,8 @@ describe("pitch thumbnail regeneration and owner pitches", () => {
     };
     return { invoker, ops: () => calls.map((c) => c.op), payload: (op: string) => calls.find((c) => c.op === op)?.payload };
   }
-  const active = ok({ id: "c1", status: "active", bibleStatus: "approved", bible: { artStyle: { basePrompt: "oil" } } });
+  const active = ok({ id: "c1", status: "active", bibleStatus: "approved", bible: {}, artStyleId: "s1" });
+  const style = ok({ id: "s1", name: "Oil", basePrompt: "oil", palette: [], aspectRatio: "16:9" });
   const pitch = ok({ id: "p1", channelId: "c1", status: "revising", timestamp: 5, revision: 1, title: "Title", thumbText: "11 DAYS" });
   const regenerate = (invoker: Invoker) => regenerateThumbnailPitchCommand(invoker, { id: "p1", note: "bluer", timestamp: 100 }, ctx);
 
@@ -631,7 +615,7 @@ describe("pitch thumbnail regeneration and owner pitches", () => {
 
   it("draws from a pitch without a brief, with its words, the note and no revision", async () => {
     const w = world({
-      "pitchRepo.getById": pitch, "channelRead.get": active, "modelRead.resolveStep": ok(model),
+      "pitchRepo.getById": pitch, "channelRead.get": active, "styleRead.get": style, "aiRead.resolveStep": ok({ setting: model }),
       "ai.generateConceptThumb": ok({ key: "new" }), "pitchRepo.saveThumbnail": pitch,
     });
     assert.equal((await runThumbnailPitchJob(w.invoker, { id: "p1", channelId: "c1", note: "bluer", timestamp: 5 }, ctx)).ok, true);
@@ -641,9 +625,61 @@ describe("pitch thumbnail regeneration and owner pitches", () => {
     assert.deepEqual(w.payload("pitchRepo.saveThumbnail"), { channelId: "c1", id: "p1", conceptThumbKey: "new", timestamp: 5 });
   });
 
+  it("every job draws in the style of the channel, read from styles", async () => {
+    const candidate = { title: "T", topicKey: "t", brief: { hook: "h", story: "s", angle: "a", ending: "e" } };
+    const replies = {
+      "pitchRepo.getById": pitch, "channelRead.get": active, "styleRead.get": style, "aiRead.resolveStep": ok({ setting: model }),
+      "pitchRepo.listTopics": ok([]), "ai.generatePitches": ok({ candidates: [] }), "pitch.dedupe": ok([candidate]),
+      "ai.revisePitch": ok(candidate), "ai.generateConceptThumb": ok({ key: "k" }),
+      "pitchRepo.saveGenerated": pitch, "pitchRepo.saveRevision": pitch, "pitchRepo.saveThumbnail": pitch,
+    };
+    const generating = ok({ id: "p1", status: "generating" });
+    const jobs: Array<[object, (invoker: Invoker) => Promise<{ ok: boolean }>]> = [
+      [{ "pitchRepo.getById": generating }, (invoker) => runGeneratePitchesJob(invoker, { channelId: "c1", pitchIds: ["p1"], count: 1 }, ctx)],
+      [{}, (invoker) => runRevisePitchJob(invoker, { id: "p1", channelId: "c1", text: "fix", timestamp: 5 }, ctx)],
+      [{}, (invoker) => runThumbnailPitchJob(invoker, { id: "p1", channelId: "c1", timestamp: 5 }, ctx)],
+    ];
+    for (const [over, run] of jobs) {
+      const w = world({ ...replies, ...over });
+      assert.equal((await run(w.invoker)).ok, true);
+      assert.deepEqual(w.payload("styleRead.get"), { id: "s1" });
+      assert.equal((w.payload("ai.generateConceptThumb") as { basePrompt?: string }).basePrompt, "oil");
+    }
+  });
+
+  it("a style that cannot be read stops the job before anything is paid, and frees the pitch", async () => {
+    const missing = err("NotFound", "Art style not found");
+    const base = { "channelRead.get": active, "styleRead.get": missing, "aiRead.resolveStep": ok({ setting: model }), "pitchRepo.listTopics": ok([]), "pitchRepo.markFailed": ok({}), "pitchRepo.revertRevising": pitch };
+    const generate = world({ ...base, "pitchRepo.getById": ok({ id: "p1", status: "generating" }) });
+    assert.deepEqual(await runGeneratePitchesJob(generate.invoker, { channelId: "c1", pitchIds: ["p1"], count: 1 }, ctx), missing);
+    assert.deepEqual(generate.payload("pitchRepo.markFailed"), { channelId: "c1", id: "p1", step: "styleRead.get", message: "Art style not found" });
+    const revise = world({ ...base, "pitchRepo.getById": pitch });
+    assert.deepEqual(await runRevisePitchJob(revise.invoker, { id: "p1", channelId: "c1", text: "fix", timestamp: 5 }, ctx), missing);
+    const thumbnail = world({ ...base, "pitchRepo.getById": pitch });
+    assert.deepEqual(await runThumbnailPitchJob(thumbnail.invoker, { id: "p1", channelId: "c1", timestamp: 5 }, ctx), missing);
+    for (const w of [revise, thumbnail]) assert.equal(w.ops().at(-1), "pitchRepo.revertRevising");
+    for (const w of [generate, revise, thumbnail]) assert.ok(!w.ops().some((op) => op.startsWith("ai.")));
+  });
+
+  it("the text jobs ask for the owner's prompt of their kind and pass it on", async () => {
+    const asked = ok({ setting: model, instructions: "MINE" });
+    const stop = err("Upstream", "stop here");
+    const base = { "channelRead.get": active, "styleRead.get": style, "aiRead.resolveStep": asked, "pitchRepo.listTopics": ok([]), "ai.generatePitches": stop, "ai.revisePitch": stop, "pitchRepo.markFailed": ok({}), "pitchRepo.revertRevising": pitch };
+    const generate = world({ ...base, "pitchRepo.getById": ok({ id: "p1", status: "generating" }) });
+    await runGeneratePitchesJob(generate.invoker, { channelId: "c1", pitchIds: ["p1"], count: 1 }, ctx);
+    assert.deepEqual(generate.payload("aiRead.resolveStep"), { channelId: "c1", step: "pitch", promptKey: "pitch" });
+    const revise = world({ ...base, "pitchRepo.getById": pitch });
+    await runRevisePitchJob(revise.invoker, { id: "p1", channelId: "c1", text: "fix", timestamp: 5 }, ctx);
+    assert.deepEqual(revise.payload("aiRead.resolveStep"), { channelId: "c1", step: "revision", promptKey: "pitchRevision" });
+    for (const [w, op] of [[generate, "ai.generatePitches"], [revise, "ai.revisePitch"]] as const) {
+      const sent = w.payload(op) as { setting: object; instructions?: string };
+      assert.deepEqual([sent.setting, sent.instructions], [model, "MINE"]);
+    }
+  });
+
   it("a failed thumbnail returns the pitch to review, and a replay pays nothing", async () => {
     const failing = world({
-      "pitchRepo.getById": pitch, "channelRead.get": active, "modelRead.resolveStep": ok(model),
+      "pitchRepo.getById": pitch, "channelRead.get": active, "styleRead.get": style, "aiRead.resolveStep": ok({ setting: model }),
       "ai.generateConceptThumb": err("Upstream", "down"), "pitchRepo.revertRevising": pitch,
     });
     assert.equal((await runThumbnailPitchJob(failing.invoker, { id: "p1", channelId: "c1", timestamp: 5 }, ctx)).ok, false);
@@ -677,7 +713,7 @@ describe("pitch thumbnail regeneration and owner pitches", () => {
     const keys: string[] = [];
     const s3 = { async send(cmd: { input: { Key: string } }) { keys.push(cmd.input.Key); } } as object as S3Client;
     for (let i = 0; i < 2; i += 1) {
-      await aiGenerateConceptThumb(s3, "b", { channelId: "c1", pitchId: "p1", hook: "h", setting: { provider: "mock", model: "mock", params: {} } }, async () => undefined);
+      await aiGenerateConceptThumb(s3, "b", { channelId: "c1", pitchId: "p1", hook: "h", setting: { provider: "mock", model: "mock", params: {} } }, async () => assert.fail("asked for the key"));
     }
     assert.match(keys[0]!, /^pitches\/c1\/p1\/concept-[0-9A-Z]{26}\.png$/);
     assert.notEqual(keys[0], keys[1]);
@@ -701,7 +737,7 @@ describe("pitch thumbnail regeneration and owner pitches", () => {
     const text = { summary: "new summary", productionPrompt: "new prompt" };
     const w = world({
       "pitchRepo.getById": ok({ ...(pitch.ok ? pitch.data as object : {}), summary: "old summary", productionPrompt: "old prompt" }),
-      "channelRead.get": active, "modelRead.resolveStep": ok(model),
+      "channelRead.get": active, "styleRead.get": style, "aiRead.resolveStep": ok({ setting: model }),
       "ai.revisePitch": ok({ title: "T", brief: { hook: "h", story: "s", angle: "a", ending: "e" }, ...text }),
       "ai.generateConceptThumb": ok({ key: "k" }), "pitchRepo.saveRevision": pitch,
     });

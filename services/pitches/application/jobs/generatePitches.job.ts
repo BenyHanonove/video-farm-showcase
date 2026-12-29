@@ -1,11 +1,11 @@
-// Shared invoker port, response helpers, and config types
-import { ok, type Invoker, type LayerResponse, type ModelStepConfig, type RequestContext } from "@vf/shared";
+// Shared invoker port, contracts and response helpers
+import { ok, type ArtStyleContract, type ChannelContract, type Invoker, type LayerResponse, type RequestContext } from "@vf/shared";
 
 // Domain pitch types
 import type { AcceptedPitchCandidate, PitchCandidate } from "@vf/pitches/domain/pitch.domain";
 
 // Internal types
-import type { UpstreamChannel } from "@vf/pitches/application/types/pitches.types";
+import type { PitchStep } from "@vf/pitches/application/types/pitches.types";
 
 // Background job: generate candidates, dedupe in domain, render concept thumbs, and save
 export async function runGeneratePitchesJob(
@@ -37,24 +37,27 @@ export async function runGeneratePitchesJob(
     return ok({ saved: 0 });
   };
 
-  const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
+  const channel = await invoker.call<ChannelContract>("infrastructure", "channelRead.get", { id: input.channelId }, ctx);
   if (!channel.ok) return failRemaining("channelRead.get", channel);
+
+  const style = await invoker.call<ArtStyleContract>("infrastructure", "styleRead.get", { id: channel.data.artStyleId }, ctx);
+  if (!style.ok) return failRemaining("styleRead.get", style);
 
   const existingTopics = await invoker.call<string[]>("infrastructure", "pitchRepo.listTopics", { channelId: input.channelId }, ctx);
   if (!existingTopics.ok) return failRemaining("pitchRepo.listTopics", existingTopics);
 
-  const pitchModel = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "pitch" }, ctx);
-  if (!pitchModel.ok) return failRemaining("modelRead.resolveStep", pitchModel);
+  const pitchModel = await invoker.call<PitchStep>("infrastructure", "aiRead.resolveStep", { channelId: input.channelId, step: "pitch", promptKey: "pitch" }, ctx);
+  if (!pitchModel.ok) return failRemaining("aiRead.resolveStep", pitchModel);
 
-  const imageModel = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId: input.channelId, step: "image" }, ctx);
-  if (!imageModel.ok) return failRemaining("modelRead.resolveStep", imageModel);
+  const imageModel = await invoker.call<PitchStep>("infrastructure", "aiRead.resolveStep", { channelId: input.channelId, step: "image" }, ctx);
+  if (!imageModel.ok) return failRemaining("aiRead.resolveStep", imageModel);
 
   const generated = await invoker.call<{ candidates: PitchCandidate[] }>("infrastructure", "ai.generatePitches", {
     bible: channel.data.bible ?? {},
     existingTopics: existingTopics.data,
     count: input.count * 2,
     hint: input.hint,
-    setting: pitchModel.data,
+    ...pitchModel.data,
   }, ctx);
   if (!generated.ok) return failRemaining("ai.generatePitches", generated);
 
@@ -85,10 +88,10 @@ export async function runGeneratePitchesJob(
       channelId: input.channelId,
       pitchId,
       revision: 1,
-      basePrompt: channel.data.bible?.artStyle?.basePrompt,
+      basePrompt: style.data.basePrompt,
       hook: candidate.brief.hook,
       words: candidate.thumbText,
-      setting: imageModel.data,
+      setting: imageModel.data.setting,
     }, ctx);
     if (!thumb.ok) return failRemaining("ai.generateConceptThumb", thumb);
 

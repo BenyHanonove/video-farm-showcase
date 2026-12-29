@@ -88,7 +88,7 @@ describe("new table keys", () => {
       [
         ["StylesStyle", "owner", "id"],
         ["Prompt", "owner", "promptKey"],
-        ["PitchChat", "pitchId", "id"],
+        ["PitchesChat", "pitchId", "id"],
         ["VideoChat", "videoId", "id"],
       ],
     );

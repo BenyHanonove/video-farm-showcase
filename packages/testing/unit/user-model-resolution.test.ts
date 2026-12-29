@@ -16,7 +16,6 @@ import { resolveUserModel, type DynamoReadClient } from "@vf/runtime";
 // Service resolvers under test
 import { ModelSettingDtoSchema } from "@vf/ai/domain/model/model.schema";
 import { listEffectiveModels, resolveModelStep } from "@vf/ai/infrastructure/model/read.repository";
-import { resolveModelUpstream } from "@vf/pitches/infrastructure/ai/ai.ops";
 
 const CHANNEL = "01HZX3K5N8Q2R4T6V8W0Y1Z3A5";
 const VIDEO = "01HZX3K5N8Q2R4T6V8W0Y1Z3B6";
@@ -57,7 +56,6 @@ async function sendSsm(cmd: object): Promise<{ Parameter: { Value: string } }> {
 }
 
 const client = { send: sendDoc } as object as DynamoReadClient;
-const doc = client as object as DynamoDBDocumentClient;
 const ssm = { send: sendSsm } as object as SSMClient;
 
 // Select a model for one owner and put it in that owner's catalog
@@ -131,17 +129,12 @@ describe("resolveUserModel", () => {
   });
 });
 
-// Same order in every resolver: channel override, user selection, stage default
+// Order of the resolver: channel override, user selection, stage default
 const resolvers: Array<{ name: string; step: ModelStep; resolve: () => Promise<LayerResponse<ModelStepConfig>> }> = [
   {
     name: "resolveModelStep (ai)",
     step: "bible",
     resolve: () => resolveModelStep(client, ssm, "models", "dev", CHANNEL, "bible", ctxOf("owner-a"), AI_TABLES),
-  },
-  {
-    name: "resolveModelUpstream (pitches)",
-    step: "pitch",
-    resolve: () => resolveModelUpstream(doc, ssm, "models", "dev", CHANNEL, "pitch", "owner-a", TABLES),
   },
 ];
 
@@ -208,11 +201,10 @@ describe("ai effective model list", () => {
   });
 });
 
-// Real composition roots with faked AWS clients and fetch
+// Real composition root with faked AWS clients and fetch
 describe("selection and key reach the provider", () => {
   type LayerHandler = (event: JsonObject) => Promise<LayerResponse<object | string | number | boolean | null | void | undefined>>;
   const calls: Array<{ model: string; auth: string }> = [];
-  let pitches: LayerHandler;
   let production: LayerHandler;
   const env = {
     [EnvKey.Stage]: "dev",
@@ -238,7 +230,6 @@ describe("selection and key reach the provider", () => {
         headers: { "content-type": "application/json" },
       });
     });
-    pitches = (await import("@vf/pitches/infrastructure/index")).handler as object as LayerHandler;
     production = (await import("@vf/production/infrastructure/index")).handler as object as LayerHandler;
   });
 
@@ -258,41 +249,6 @@ describe("selection and key reach the provider", () => {
   const giveKey = (ownerId: string): void => {
     params.set(`/vf-secrets/dev/users/${ownerId}/openrouter-key`, `${ownerId}-value`);
   };
-
-  const resolveSetting = async (handler: LayerHandler, op: string, step: ModelStep, ownerId: string): Promise<JsonObject> => {
-    const res = await handler({ op, payload: { channelId: CHANNEL, step }, ctx: { ...ctxOf(ownerId) } });
-    assert.equal(res.ok, true);
-    return (res.ok ? res.data : {}) as JsonObject;
-  };
-
-  it("pitches: selection reaches the provider with the user's key", async () => {
-    select("pitch-user", "textModelId", "vendor/text");
-    giveKey("pitch-user");
-    const setting = await resolveSetting(pitches, "modelRead.resolveStep", "pitch", "pitch-user");
-    const cases: Array<[string, JsonObject]> = [
-      ["ai.generatePitches", { bible: {}, existingTopics: [], count: 1, setting }],
-      ["ai.revisePitch", { title: "t", brief: {}, comment: "c", setting }],
-    ];
-    for (const [op, payload] of cases) {
-      calls.length = 0;
-      await pitches({ op, payload, ctx: { ...ctxOf("pitch-user") } });
-      assert.deepEqual(calls[0], { model: "vendor/text", auth: "Bearer pitch-user-value" }, op);
-    }
-  });
-
-  it("pitches: the concept thumbnail uses the selected image model and the user's key", async () => {
-    select("thumb-user", "imageModelId", "vendor/img");
-    giveKey("thumb-user");
-    const setting = await resolveSetting(pitches, "modelRead.resolveStep", "image", "thumb-user");
-    // The fake reply holds no image, so only the outgoing request matters here
-    const res = await pitches({
-      op: "ai.generateConceptThumb",
-      payload: { channelId: CHANNEL, pitchId: VIDEO, revision: 1, hook: "h", setting },
-      ctx: { ...ctxOf("thumb-user") },
-    });
-    assert.ok(res && "ok" in res && !res.ok);
-    assert.deepEqual(calls[0], { model: "vendor/img", auth: "Bearer thumb-user-value" });
-  });
 
   const research = (ownerId: string) => {
     rows.set(`channels|${ownerId}|${CHANNEL}`, { status: "active" });

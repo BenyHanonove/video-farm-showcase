@@ -2,14 +2,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-// External AWS SDK client types
-import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-
 // Shared layer contract
 import type { RequestContext } from "@vf/shared";
-
-// Pitches upstream channel read
-import { readChannelUpstream } from "@vf/pitches/infrastructure/ai/ai.ops";
 
 // Production build steps and fixtures
 import { buildFinalize } from "@vf/production/infrastructure/build/build.ops";
@@ -51,18 +45,5 @@ describe("the channel's default style replaces the bible's", () => {
     const planned = await planAllScenes(w.deps, ctx);
     assert.equal(planned.ok && !planned.data.pending && planned.data.basePrompt, "editorial ink illustration");
     assert.equal(planned.ok && !planned.data.pending && planned.data.negativePrompt, "watermark");
-  });
-
-  it("pitches see the style in the bible they read", async () => {
-    const channel = { status: "active", defaultArtStyleId: STYLE_ID, bible: { artStyle: { basePrompt: "old", negativePrompt: "x" } } };
-    const doc = {
-      async send(cmd: object) {
-        const table = (cmd as { input: { TableName: string } }).input.TableName;
-        return { Item: table === "styles" ? style : channel };
-      },
-    } as object as DynamoDBDocumentClient;
-    const res = await readChannelUpstream(doc, "channels", "styles", CHANNEL, ctx);
-    const bible = res.ok ? (res.data as typeof channel).bible : undefined;
-    assert.deepEqual(bible?.artStyle, { basePrompt: "bold woodcut print", negativePrompt: "" });
   });
 });

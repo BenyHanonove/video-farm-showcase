@@ -5,17 +5,17 @@ import {
   ok,
   type ChatMessageDto,
   type ChatThreadDto,
+  type ChannelContract,
   type ChatTurn,
   type Invoker,
   type LayerResponse,
-  type ModelStepConfig,
   type RequestContext,
 } from "@vf/shared";
 
-// Domain types and upstream channel shape
+// Domain types and the resolved job step
 import type { PitchDto } from "@vf/pitches/domain/pitch.domain";
 import { pitchChatFields } from "@vf/pitches/domain/pitchChat.domain";
-import type { UpstreamChannel } from "@vf/pitches/application/types/pitches.types";
+import type { PitchStep } from "@vf/pitches/application/types/pitches.types";
 
 // Background job: answer one owner message; a change is only proposed, never made
 export async function runChatPitchJob(
@@ -36,13 +36,13 @@ export async function runChatPitchJob(
 
   const found = await invoker.call<PitchDto>("infrastructure", "pitchRepo.getById", { id }, ctx);
   if (!found.ok) return fail(found);
-  const channel = await invoker.call<UpstreamChannel>("infrastructure", "channelRead.get", { id: channelId }, ctx);
+  const channel = await invoker.call<ChannelContract>("infrastructure", "channelRead.get", { id: channelId }, ctx);
   if (!channel.ok) return fail(channel);
   const thread = await invoker.call<ChatThreadDto>("infrastructure", "pitchChat.get", { id }, ctx);
   if (!thread.ok) return fail(thread);
   if (thread.data.items.at(-1)?.id !== turnId) return fail(err("Upstream", "The message to answer was not found"));
-  const setting = await invoker.call<ModelStepConfig>("infrastructure", "modelRead.resolveStep", { channelId, step: "revision" }, ctx);
-  if (!setting.ok) return fail(setting);
+  const step = await invoker.call<PitchStep>("infrastructure", "aiRead.resolveStep", { channelId, step: "revision", promptKey: "chat" }, ctx);
+  if (!step.ok) return fail(step);
 
   // The old values are taken from the pitch the model saw, so a later edit blocks the apply
   const pitch = found.data;
@@ -53,7 +53,7 @@ export async function runChatPitchJob(
     ...(channel.data.bible ? { background: JSON.stringify({ channelBible: channel.data.bible }) } : {}),
     fields: Object.entries(fields).map(([name, { description }]) => ({ name, description })),
     messages: thread.data.items,
-    setting: setting.data,
+    ...step.data,
   }, ctx);
   if (!answer.ok) return fail(answer);
 

@@ -1,12 +1,12 @@
 // Node built-in test runner and assertions
-import { after, before, beforeEach, describe, it, mock } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // External AWS SDK client replaced by an in-memory fake
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 
 // Shared contracts and prompt keys
-import { EnvKey, logger, ok, PROMPT_KEYS, type Invoker, type JsonObject, type LayerResponse, type PromptKey, type RequestContext } from "@vf/shared";
+import { logger, ok, PROMPT_KEYS, type Invoker, type JsonObject, type PromptKey, type RequestContext } from "@vf/shared";
 import { DEFAULT_PROMPTS, type ChatMessage } from "@vf/providers";
 
 // Prompt lookup, repositories, commands and query under test
@@ -156,60 +156,6 @@ describe("prompt repositories", () => {
     await listPromptsQuery(invoker, ctx);
     assert.deepEqual(ops, ["infrastructure:promptRepo.save", "infrastructure:promptRepo.reset", "infrastructure:promptRead.list"]);
   });
-});
-
-// Real composition root with a faked table and fetch
-describe("pitches send the owner's instructions", () => {
-  type LayerHandler = (event: JsonObject) => Promise<LayerResponse<object | string | number | boolean | null | void | undefined>>;
-  const sent: string[] = [];
-  let pitches: LayerHandler;
-  const env = { [EnvKey.Stage]: "dev", [EnvKey.PromptTableName]: TABLE, [EnvKey.UserSettingsTableName]: "settings", [EnvKey.ModelCatalogTableName]: "catalog" };
-  const savedEnv = Object.keys(env).map((key) => [key, process.env[key]] as const);
-
-  before(async () => {
-    Object.assign(process.env, env);
-    mock.method(DynamoDBDocumentClient.prototype, "send", sendDoc);
-    const { MockChatProvider } = await import("@vf/providers");
-    const complete = MockChatProvider.prototype.complete;
-    mock.method(MockChatProvider.prototype, "complete", function (this: InstanceType<typeof MockChatProvider>, req: Parameters<typeof complete>[0]) {
-      sent.push(req.messages[0]!.content);
-      return complete.call(this, req);
-    });
-    pitches = (await import("@vf/pitches/infrastructure/index")).handler as object as LayerHandler;
-  });
-
-  after(() => {
-    mock.restoreAll();
-    for (const [key, value] of savedEnv) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-
-  const setting = { provider: "mock", model: "mock", params: {} };
-  const brief = { hook: "h", story: "s", angle: "a", ending: "e" };
-  const cases: Array<[PromptKey, () => LayerHandler, string, JsonObject]> = [
-    ["pitch", () => pitches, "ai.generatePitches", { bible: {}, existingTopics: [], count: 1, setting }],
-    ["pitchRevision", () => pitches, "ai.revisePitch", { title: "t", brief, comment: "c", setting }],
-    ["chat", () => pitches, "ai.chatPitch", { state: "s", fields: [], messages: [{ id: VIDEO, role: "owner", target: "pitch", text: "Why?", createdAt: 1 }], setting }],
-  ];
-
-  for (const [key, handler, op, payload] of cases) {
-    it(`${op} uses the prompt "${key}"`, async () => {
-      // Every other key is set too, so that a wrong key is seen
-      for (const other of PROMPT_KEYS) rows.set(`owner-1|${other}`, row("owner-1", other, `MINE ${other}.`));
-      sent.length = 0;
-      // Instructions in the payload are not trusted
-      await handler()({ op, payload: { ...payload, instructions: "FORGED" }, ctx: { ...ctx } });
-      assert.ok(sent[0]!.startsWith(`MINE ${key}.\n`), sent[0]);
-
-      rows.clear();
-      sent.length = 0;
-      await handler()({ op, payload: { ...payload, instructions: "FORGED" }, ctx: { ...ctx } });
-      assert.ok(sent[0]!.includes(DEFAULT_PROMPTS[key].split("\n")[0]!.split(". ")[0]!));
-      assert.ok(!sent[0]!.includes("FORGED"));
-    });
-  }
 });
 
 describe("production sends the owner's instructions", () => {

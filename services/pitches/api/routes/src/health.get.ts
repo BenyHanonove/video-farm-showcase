@@ -7,7 +7,7 @@ import { toHttpResponse, type RouteDefinition } from "@vf/runtime";
 // Public health check touches no downstream layers
 export const healthGetRoute: RouteDefinition = {
   method: "GET",
-  path: "/health",
+  path: "/pitches/health",
   auth: false,
   async handler({ stage }) {
     return toHttpResponse(StatusCodes.OK, "ok", { status: "ok", stage });

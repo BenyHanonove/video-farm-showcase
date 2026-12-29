@@ -173,6 +173,9 @@ export const BatchPitchesRequestSchema = z
     }
   });
 
+// What another service sends to read one pitch
+export const GetPitchRequestSchema = z.object({ channelId: UlidSchema, pitchId: UlidSchema }).strict();
+
 // Outbound batch outcome DTO schema
 export const BatchPitchOutcomeSchema = z
   .object({
@@ -219,7 +222,7 @@ export const PitchRecordSchema = PitchDtoSchema.omit({ conceptThumbUrl: true })
 
 // Declarative DynamoDB table schema for pitches
 export const PitchTableSchema = defineDynamoTable({
-  logicalName: "Pitch",
+  logicalName: "PitchesPitch",
   hashKey: "channelId",
   rangeKey: "id",
   recordSchema: PitchRecordSchema,
@@ -240,7 +243,7 @@ export const PitchChatRecordSchema = ChatMessageRecordSchema.extend({
 }).strict();
 
 export const PitchChatTableSchema = defineDynamoTable({
-  logicalName: "PitchChat",
+  logicalName: "PitchesChat",
   hashKey: "pitchId",
   rangeKey: "id",
   recordSchema: PitchChatRecordSchema,

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Shared errors and types
-import { ConfigError, EnvKey, err, ok, type ProviderName } from "@vf/shared";
+import { err, ok, type ProviderName } from "@vf/shared";
 import { createProviders, MockChatProvider, MockImageProvider, MockSpeechProvider, MockVideoProvider, type ProviderBundle } from "@vf/providers";
 
 // Channels and pitches AI ops under test
@@ -69,42 +69,13 @@ describe("AI ops OpenRouter key resolution", () => {
     assert.equal(seenKey, "sk-test");
   });
 
-  it("aiGeneratePitches and aiRevisePitch map ConfigError to Upstream cleanly", async () => {
-    const failingKey = async (): Promise<string | undefined> => {
-      throw new ConfigError("Missing /vf/dev/openrouter/api-key", [EnvKey.OpenRouterApiKey]);
-    };
-
-    const mockBibleRes = await aiGenerateBible(
-      { channel: sampleChannel, setting: { provider: "mock", model: "mock", params: {} } },
-      noKey,
-    );
-    assert.equal(mockBibleRes.ok, true);
-    if (!mockBibleRes.ok) return;
-
-    const genPitches = await aiGeneratePitches(
-      { bible: mockBibleRes.data.bible, existingTopics: [], count: 2, setting: { provider: "openrouter", model: "m", params: {} } },
-      failingKey,
-    );
-    assert.equal(genPitches.ok, false);
-    if (!genPitches.ok) {
-      assert.equal(genPitches.error.type, "Upstream");
-      assert.equal(genPitches.error.message.includes("/vf/"), false);
-    }
-
-    const revPitch = await aiRevisePitch(
-      {
-        title: "The Last Signal From Mars Polar Lander",
-        brief: { hook: "h", story: "s", angle: "a", ending: "e" },
-        comment: "sharper",
-        setting: { provider: "openrouter", model: "m", params: {} },
-      },
-      failingKey,
-    );
-    assert.equal(revPitch.ok, false);
-    if (!revPitch.ok) {
-      assert.equal(revPitch.error.type, "Upstream");
-      assert.equal(revPitch.error.message.includes("/vf/"), false);
-    }
+  it("aiGeneratePitches and aiRevisePitch return the account service's error and call no provider", async () => {
+    const refused = err("Policy", "No OpenRouter key is set. Add one in the dashboard Settings.");
+    const setting = { provider: "openrouter" as const, model: "m", params: {} };
+    const noFactory = (): ProviderBundle => assert.fail("no provider without a key");
+    assert.deepEqual(await aiGeneratePitches({ bible: {}, existingTopics: [], count: 2, setting }, async () => refused, noFactory), refused);
+    const pitch = { title: "The Last Signal From Mars Polar Lander", brief: { hook: "h", story: "s", angle: "a", ending: "e" } };
+    assert.deepEqual(await aiRevisePitch({ ...pitch, comment: "sharper", setting }, async () => refused, noFactory), refused);
   });
 
   it("aiRevisePitch puts the channel bible into the prompt", async () => {
@@ -117,7 +88,7 @@ describe("AI ops OpenRouter key resolution", () => {
         bible: { titleRules: ["P_TITLERULE"] },
         setting: { provider: "mock", model: "mock", params: {} },
       },
-      async () => undefined,
+      noKey,
       () => ({
         ...createProviders("mock"),
         chat: {
@@ -137,7 +108,7 @@ describe("AI ops OpenRouter key resolution", () => {
     const replies = [JSON.stringify(pitch), JSON.stringify(full)];
     const res = await aiRevisePitch(
       { ...pitch, comment: "sharper", setting: { provider: "mock", model: "mock", params: {} } },
-      async () => undefined,
+      noKey,
       () => ({ ...createProviders("mock"), chat: { complete: async () => ({ data: replies.shift()!, usage: {} }) } }),
     );
     assert.deepEqual(res.ok && res.data, full);
