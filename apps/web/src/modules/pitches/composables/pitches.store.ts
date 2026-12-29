@@ -10,6 +10,7 @@ import type {
   IGeneratePitchesRequest,
   IPitch,
   IPitchListFilters,
+  IVisuals,
 } from '@pitches/types/IPitch.types'
 
 export const PitchesStore = defineStore('pitches', () => {
@@ -144,9 +145,9 @@ export const PitchesStore = defineStore('pitches', () => {
     return true
   }
 
-  const approvePitch = async (id: string, timestamp: number, reason?: string) => {
+  const approvePitch = async (id: string, timestamp: number, reason?: string, visuals?: IVisuals) => {
     setError(null)
-    const res = await pitchProvider.approve(id, timestamp, reason)
+    const res = await pitchProvider.approve(id, timestamp, reason, visuals)
     if (!res.success) {
       setError(res.message)
       return false

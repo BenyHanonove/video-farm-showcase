@@ -9,6 +9,8 @@ export const PITCH_STATUSES = [
 
 export type PitchStatus = (typeof PITCH_STATUSES)[number]
 
+export type IVisuals = 'images' | 'mixed' | 'clips'
+
 export interface IPitchBrief {
   hook: string
   story: string
