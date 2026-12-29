@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Worker loop under test
-import { processRenderMessage, type RenderQueueMessage, type WorkerDeps } from "@vf/production/worker/workerLoop.worker";
+import { processRenderMessage, type RenderQueueMessage, type WorkerDeps } from "@vf/videos/worker/workerLoop.worker";
 
 const MSG: RenderQueueMessage = {
   receiptHandle: "rh-1",

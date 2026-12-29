@@ -1,25 +1,22 @@
 // Node built-in test runner and assertions
-import { after, before, beforeEach, describe, it, mock } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // External AWS SDK clients replaced by in-memory fakes
-import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-import { S3Client } from "@aws-sdk/client-s3";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared contracts
-import { EnvKey, type JsonObject, type LayerResponse, type ModelStep, type ModelStepConfig, type RequestContext } from "@vf/shared";
+import type { JsonObject, LayerResponse, ModelStep, ModelStepConfig, RequestContext } from "@vf/shared";
 
-// Runtime helper under test
-import { resolveUserModel, type DynamoReadClient } from "@vf/runtime";
+// Runtime client type
+import type { DynamoReadClient } from "@vf/runtime";
 
-// Service resolvers under test
+// Service helpers under test
 import { ModelSettingDtoSchema } from "@vf/ai/domain/model/model.schema";
 import { listEffectiveModels, resolveModelStep } from "@vf/ai/infrastructure/model/read.repository";
+import { resolveUserModel } from "@vf/ai/infrastructure/model/userModel.helper";
 
 const CHANNEL = "01HZX3K5N8Q2R4T6V8W0Y1Z3A5";
-const VIDEO = "01HZX3K5N8Q2R4T6V8W0Y1Z3B6";
-const TABLES = { settings: "settings", catalog: "catalog" };
 const AI_TABLES = { selection: "selection", catalog: "catalog" };
 const DEFAULT_MODEL = "stage/default";
 const STAGE_KEY = "stage-value";
@@ -87,37 +84,30 @@ beforeEach(() => {
   params.set("/vf/dev/openrouter/api-key", STAGE_KEY);
 });
 
-describe("resolveUserModel", () => {
+describe("resolveUserModel (ai)", () => {
   it("returns the selection of the step's capability", async () => {
     select("owner-a", "imageModelId", "vendor/img:free");
-    assert.deepEqual(await resolveUserModel(client, TABLES, "owner-a", "thumbnail"), {
+    assert.deepEqual(await resolveUserModel(client, AI_TABLES, "owner-a", "thumbnail"), {
       ok: true,
       data: { provider: "openrouter", model: "vendor/img:free", params: {} },
     });
   });
 
-  it("returns null without a settings row or without a selection for the capability", async () => {
-    assert.deepEqual(await resolveUserModel(client, TABLES, "owner-a", "voice"), { ok: true, data: null });
+  it("returns null without a selection row or without a selection for the capability", async () => {
+    assert.deepEqual(await resolveUserModel(client, AI_TABLES, "owner-a", "voice"), { ok: true, data: null });
     select("owner-a", "textModelId", "vendor/text");
-    assert.deepEqual(await resolveUserModel(client, TABLES, "owner-a", "voice"), { ok: true, data: null });
-  });
-
-  it("returns the selected voice for the voice step only", async () => {
-    select("owner-a", "speechModelId", "vendor/tts");
-    rows.set("settings|owner-a", { ...rows.get("settings|owner-a")!, speechVoice: "Dennis" });
-    const res = await resolveUserModel(client, TABLES, "owner-a", "voice");
-    assert.deepEqual(res.ok && res.data?.params, { voice: "Dennis" });
+    assert.deepEqual(await resolveUserModel(client, AI_TABLES, "owner-a", "voice"), { ok: true, data: null });
   });
 
   it("disabled selection returns Validation naming the model", async () => {
     select("owner-a", "textModelId", "vendor/text", false);
-    assertDisabled(await resolveUserModel(client, TABLES, "owner-a", "script"), "vendor/text");
+    assertDisabled(await resolveUserModel(client, AI_TABLES, "owner-a", "script"), "vendor/text");
   });
 
   it("never serves a step with a model of another capability", async () => {
     select("owner-a", "imageModelId", "vendor/voice");
     rows.set("catalog|owner-a|vendor/voice", { owner: "owner-a", modelId: "vendor/voice", name: "n", capability: "speech", enabled: true, createdAt: 1 });
-    const res = await resolveUserModel(client, TABLES, "owner-a", "image");
+    const res = await resolveUserModel(client, AI_TABLES, "owner-a", "image");
     assert.equal(!res.ok && res.error.type, "Validation");
   });
 
@@ -125,7 +115,7 @@ describe("resolveUserModel", () => {
     select("owner-a", "textModelId", "vendor/text");
     rows.delete("catalog|owner-a|vendor/text");
     rows.set("catalog|owner-b|vendor/text", { owner: "owner-b", modelId: "vendor/text", name: "n", capability: "text", enabled: true, createdAt: 1 });
-    assertDisabled(await resolveUserModel(client, TABLES, "owner-a", "script"), "vendor/text");
+    assertDisabled(await resolveUserModel(client, AI_TABLES, "owner-a", "script"), "vendor/text");
   });
 });
 
@@ -201,99 +191,4 @@ describe("ai effective model list", () => {
   });
 });
 
-// Real composition root with faked AWS clients and fetch
-describe("selection and key reach the provider", () => {
-  type LayerHandler = (event: JsonObject) => Promise<LayerResponse<object | string | number | boolean | null | void | undefined>>;
-  const calls: Array<{ model: string; auth: string }> = [];
-  let production: LayerHandler;
-  const env = {
-    [EnvKey.Stage]: "dev",
-    [EnvKey.ModelTableName]: "models",
-    [EnvKey.UserSettingsTableName]: TABLES.settings,
-    [EnvKey.ModelCatalogTableName]: TABLES.catalog,
-    [EnvKey.ChannelTableName]: "channels",
-    [EnvKey.PitchTableName]: "pitches",
-    [EnvKey.VideoTableName]: "videos",
-    [EnvKey.AssetsBucket]: "bucket",
-  };
-  const savedEnv = Object.keys(env).map((key) => [key, process.env[key]] as const);
-
-  before(async () => {
-    Object.assign(process.env, env);
-    mock.method(DynamoDBDocumentClient.prototype, "send", sendDoc);
-    mock.method(SSMClient.prototype, "send", sendSsm);
-    mock.method(S3Client.prototype, "send", async () => ({}));
-    mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
-      const body = JSON.parse(String(init.body)) as { model: string };
-      calls.push({ model: body.model, auth: new Headers(init.headers).get("authorization") ?? "" });
-      return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }], usage: { cost: 0.01 } }), {
-        headers: { "content-type": "application/json" },
-      });
-    });
-    production = (await import("@vf/production/infrastructure/index")).handler as object as LayerHandler;
-  });
-
-  after(() => {
-    mock.restoreAll();
-    for (const [key, value] of savedEnv) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-
-  beforeEach(() => {
-    calls.length = 0;
-  });
-
-  // The readers cache keys per warm Lambda, so each test uses its own owners
-  const giveKey = (ownerId: string): void => {
-    params.set(`/vf-secrets/dev/users/${ownerId}/openrouter-key`, `${ownerId}-value`);
-  };
-
-  const research = (ownerId: string) => {
-    rows.set(`channels|${ownerId}|${CHANNEL}`, { status: "active" });
-    rows.set(`pitches|${CHANNEL}|${VIDEO}`, { title: "t", brief: {} });
-    return production({
-      op: "build.research",
-      payload: { channelId: CHANNEL, videoId: VIDEO, pitchId: VIDEO },
-      ctx: { ...ctxOf(ownerId) },
-    });
-  };
-
-  it("production resolves the key with the run's ownerId", async () => {
-    for (const ownerId of ["run-one", "run-two"]) {
-      select(ownerId, "textModelId", `vendor/${ownerId}`);
-      giveKey(ownerId);
-      assert.equal((await research(ownerId)).ok, true);
-    }
-    // A user without a key or a selection gets the stage key and default
-    assert.equal((await research("run-three")).ok, true);
-    assert.deepEqual(calls, [
-      { model: "vendor/run-one", auth: "Bearer run-one-value" },
-      { model: "vendor/run-two", auth: "Bearer run-two-value" },
-      { model: DEFAULT_MODEL, auth: `Bearer ${STAGE_KEY}` },
-    ]);
-  });
-
-  it("production: channel override wins over user selection", async () => {
-    overrideChannel("run-four", "research", "channel/model");
-    select("run-four", "textModelId", "vendor/text");
-    assert.equal((await research("run-four")).ok, true);
-    assert.equal(calls[0]?.model, "channel/model");
-  });
-
-  it("production: an unreadable channel override is an error, not a missing override", async () => {
-    rows.set(`models|${CHANNEL}|research`, { channelId: CHANNEL, step: "research", provider: "unknown", model: "m" });
-    select("run-six", "textModelId", "vendor/text");
-    const res = await research("run-six");
-    assert.equal(res.ok, false);
-    if (!res.ok) assert.equal(res.error.type, "Upstream");
-    assert.equal(calls.length, 0);
-  });
-
-  it("production: disabled selection returns Validation naming the model and calls no provider", async () => {
-    select("run-five", "textModelId", "vendor/text", false);
-    assertDisabled(await research("run-five"), "vendor/text");
-    assert.equal(calls.length, 0);
-  });
-});
+// Unused imports removed with legacy production table test

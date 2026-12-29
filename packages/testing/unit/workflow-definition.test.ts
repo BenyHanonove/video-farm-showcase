@@ -15,10 +15,10 @@ import {
   type MapStateDefinition,
   type StateDefinition,
   type TaskStateDefinition,
-} from "@vf/production/infra/workflow.infrastructure";
-import { sanitizeFailureMessage, stepMarkFailed } from "@vf/production/application/steps/markFailed.step";
-import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
-import { buildEnqueueRender } from "@vf/production/infrastructure/build/build.ops";
+} from "@vf/videos/infra/workflow.infrastructure";
+import { sanitizeFailureMessage, stepMarkFailed } from "@vf/videos/application/steps/markFailed.step";
+import { retryVideoCommand } from "@vf/videos/application/commands/video/video.retry";
+import { buildEnqueueRender } from "@vf/videos/infrastructure/build/build.ops";
 
 const MACHINE_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:vf-dev-production-rendermachine";
 
@@ -34,7 +34,7 @@ function taskStates(states: Record<string, StateDefinition>): Array<[string, Tas
   );
 }
 
-import { DEFAULT_ACTIVE_MS } from "@vf/production/infrastructure/jobs/reconciler.job";
+import { DEFAULT_ACTIVE_MS } from "@vf/videos/infrastructure/jobs/reconciler.job";
 
 describe("buildStateMachineDefinition", () => {
   const def = buildStateMachineDefinition({
@@ -170,7 +170,7 @@ describe("buildStateMachineDefinition", () => {
 
     const prepare = def.States.PrepareRender as TaskStateDefinition;
     assert.ok(prepare && prepare.Type === "Task", "PrepareRender must be a Task state");
-    assert.equal(prepare.Parameters.op, "production.step.enqueueRender");
+    assert.equal(prepare.Parameters.op, "videos.step.enqueueRender");
     assert.deepEqual(prepare.ResultSelector, {
       "jobId.$": "$.data.jobId",
       "manifestKey.$": "$.data.manifestKey",
@@ -310,7 +310,7 @@ describe("Drive archive after MarkReady", () => {
     assert.equal(markReady.ResultPath, null);
 
     const archive = def.States.Archive as TaskStateDefinition;
-    assert.equal(archive.Parameters.op, "production.step.archive");
+    assert.equal(archive.Parameters.op, "videos.step.archive");
     assert.deepEqual(archive.ResultSelector, { "pending.$": "$.data.pending", "round.$": "$.data.round" });
     assert.equal(archive.ResultPath, "$.archive");
     assert.equal(archive.Next, "ArchiveMore");
@@ -343,7 +343,7 @@ describe("stop for script approval", () => {
 
   it("AwaitScript sets the status, sends the email and ends the execution successfully", () => {
     const wait = def.States.AwaitScript as TaskStateDefinition;
-    assert.equal(wait.Parameters.op, "production.step.awaitScript");
+    assert.equal(wait.Parameters.op, "videos.step.awaitScript");
     assert.equal(wait.ResultPath, null);
     assert.equal(wait.Next, "NotifyScript");
     const notify = def.States.NotifyScript as TaskStateDefinition;

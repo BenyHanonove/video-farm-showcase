@@ -13,13 +13,13 @@ import {
   setExecutionArn,
   setPreparingForRetry,
   updateVideoStatus,
-} from "@vf/production/infrastructure/video/write.repository";
-import { executionArnOf } from "@vf/production/domain/keys.domain";
-import { reconcileStrandedVideos, type ExecutionState } from "@vf/production/infrastructure/jobs/reconciler.job";
-import { RENDERABLE_STATUSES, type VideoStatus } from "@vf/production/domain/video.domain";
-import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
-import { requestChangesCommand } from "@vf/production/application/commands/video/video.requestChanges";
-import { stepLoadContext } from "@vf/production/application/steps/loadContext.step";
+} from "@vf/videos/infrastructure/video/write.repository";
+import { executionArnOf } from "@vf/videos/domain/keys.domain";
+import { reconcileStrandedVideos, type ExecutionState } from "@vf/videos/infrastructure/jobs/reconciler.job";
+import { RENDERABLE_STATUSES, type VideoStatus } from "@vf/videos/domain/video.domain";
+import { retryVideoCommand } from "@vf/videos/application/commands/video/video.retry";
+import { requestChangesCommand } from "@vf/videos/application/commands/video/video.requestChanges";
+import { stepLoadContext } from "@vf/videos/application/steps/loadContext.step";
 
 const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" };
 const MACHINE = "arn:aws:states:eu-west-1:1:stateMachine:build";

@@ -3,14 +3,15 @@ import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Code under test
-import { buildFinalize, buildResearch, resetCostCapCache, type BuildDeps } from "@vf/production/infrastructure/build/build.ops";
-import { buildPlanScenesDraft } from "@vf/production/infrastructure/build/scenes.ops";
-import { buildScript } from "@vf/production/infrastructure/build/script.ops";
-import { buildStateMachineDefinition } from "@vf/production/infra/workflow.infrastructure";
-import { stepPlanScenes } from "@vf/production/application/steps/planScenes.step";
-import { stepScript } from "@vf/production/application/steps/script.step";
-import { mentionedTopics, validateScript } from "@vf/production/domain/video.domain";
-import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
+import { buildFinalize, buildResearch, resetCostCapCache, type BuildDeps } from "@vf/videos/infrastructure/build/build.ops";
+import { buildPlanScenesDraft } from "@vf/videos/infrastructure/build/scenes.ops";
+import { buildScript } from "@vf/videos/infrastructure/build/script.ops";
+import { buildStateMachineDefinition } from "@vf/videos/infra/workflow.infrastructure";
+import { stepPlanScenes } from "@vf/videos/application/steps/planScenes.step";
+import { stepScript } from "@vf/videos/application/steps/script.step";
+import { mentionedTopics, validateScript } from "@vf/videos/domain/video.domain";
+import { sceneAssetKey } from "@vf/videos/infrastructure/build/assetKeys.helper";
+import { InvokeCommand } from "@aws-sdk/client-lambda";
 import { ok, type Invoker, type JsonObject, type RequestContext } from "@vf/shared";
 
 // Shared fixtures
@@ -62,13 +63,21 @@ const costKeys = (w: ReturnType<typeof makeBuildWorld>) => w.updates.flatMap((u)
 
 // Serve every model setting as a real provider, so the mock leniency does not apply
 function useRealSetting(w: ReturnType<typeof makeBuildWorld>): void {
-  const send = w.deps.doc.send.bind(w.deps.doc) as (cmd: object) => Promise<object>;
-  w.deps.doc = {
-    send: async (cmd: object) =>
-      (cmd as { input?: { TableName?: string } }).input?.TableName === "models"
-        ? { Item: { channelId: CHANNEL, step: "script", provider: "openrouter", model: "x/y", params: {} } }
-        : send(cmd),
-  } as never;
+  const send = w.deps.lambda!.send.bind(w.deps.lambda);
+  w.deps.lambda = {
+    send: async (cmd: object) => {
+      if (cmd instanceof InvokeCommand) {
+        const body = JSON.parse(Buffer.from(cmd.input.Payload as Uint8Array).toString("utf8")) as { op: string };
+        if (body.op === "ai.resolve") {
+          return { Payload: Buffer.from(JSON.stringify(ok({ model: { provider: "openrouter", model: "x/y", params: {} } })), "utf8") };
+        }
+        if (body.op === "secret.openRouterKey") {
+          return { Payload: Buffer.from(JSON.stringify(ok({ apiKey: "test-key" })), "utf8") };
+        }
+      }
+      return send(cmd as InvokeCommand);
+    },
+  };
 }
 
 describe("script written in chapters", () => {

@@ -23,7 +23,7 @@ import {
   RenderJobTableSchema,
   VideoChatTableSchema,
   VideoTableSchema,
-} from "@vf/production/domain/production.contract";
+} from "@vf/videos/domain/videos.contract";
 import {
   ChannelMetricDailyTableSchema,
   OAuthStateTableSchema,
@@ -60,8 +60,8 @@ const INFRA_FILES = [
   "services/styles/infra/tables.infrastructure.ts",
   "services/channels/infra/tables.infrastructure.ts",
   "services/pitches/infra/tables.infrastructure.ts",
-  "services/production/infra/tables.infrastructure.ts",
-  "services/production/infra/render.infrastructure.ts",
+  "services/videos/infra/tables.infrastructure.ts",
+  "services/videos/infra/render.infrastructure.ts",
   "services/insights/infra/tables.infrastructure.ts",
 ] as const;
 

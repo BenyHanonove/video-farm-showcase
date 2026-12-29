@@ -3,16 +3,17 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // AWS SDK commands recognised by the in-memory fakes
+import { InvokeCommand } from "@aws-sdk/client-lambda";
 import { GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 
-// Shared JSON types
-import type { JsonObject, JsonValue } from "@vf/shared";
+// Shared JSON types and helpers
+import { err, ok, type JsonObject, type JsonValue } from "@vf/shared";
 
 // Archive operation and helpers under test
-import { toVideoDto, type VideoRecord } from "@vf/production/domain/video.domain";
-import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
-import { archiveVideo, DRIVE_CHUNK_BYTES, type DriveDeps } from "@vf/production/infrastructure/drive/drive.ops";
+import { toVideoDto, type VideoRecord } from "@vf/videos/domain/video.domain";
+import { sceneAssetKey } from "@vf/videos/infrastructure/build/assetKeys.helper";
+import { archiveVideo, DRIVE_CHUNK_BYTES, type DriveDeps } from "@vf/videos/infrastructure/drive/drive.ops";
 
 const CHANNEL = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const VIDEO = "01ARZ3NDEKTSV4RRFFQ69G5FB0";
@@ -20,7 +21,6 @@ const FINAL_KEY = `videos/${CHANNEL}/${VIDEO}/render/final.mp4`;
 const THUMB_KEY = `videos/${CHANNEL}/${VIDEO}/thumb.png`;
 const SCRIPT_KEY = `work/${CHANNEL}/${VIDEO}/script.json`;
 const SCENES_KEY = `work/${CHANNEL}/${VIDEO}/scenes.json`;
-const SECRET = JSON.stringify({ clientId: "client-id", clientSecret: "TOP-SECRET", refreshToken: "REFRESH-TOKEN" });
 const HIDDEN = ["TOP-SECRET", "REFRESH-TOKEN", "ACCESS-TOKEN", "upload_id"];
 
 interface DriveFile {
@@ -168,15 +168,42 @@ function makeWorld(options: { objects?: Record<string, string | Buffer>; channel
     return respond(file ? { status: 200, body: { id: file.id, trashed: file.trashed ?? false } } : { status: 404 });
   };
 
+  const lambda = {
+    async send(cmd: object) {
+      if (!(cmd instanceof InvokeCommand)) throw new Error("unexpected lambda command");
+      const body = JSON.parse(Buffer.from(cmd.input.Payload as Uint8Array).toString("utf8")) as { op: string };
+      const respond = (res: object) => ({ Payload: Buffer.from(JSON.stringify(res), "utf8") });
+      if (body.op === "secret.driveAccessToken") {
+        if ("secret" in options && options.secret === undefined) return respond(ok({ connected: false }));
+        if ("secret" in options && options.secret !== undefined) {
+          return respond(err("Upstream", "Google Drive credentials invalid"));
+        }
+        return respond(ok({ connected: true, accessToken: "ACCESS-TOKEN", expiresAt: clock.now + 3_600_000 }));
+      }
+      if (body.op === "channel.get") {
+        return respond(
+          ok({
+            id: CHANNEL,
+            name: options.channelName ?? "Space",
+            language: "en",
+            status: "active",
+            bibleStatus: "approved",
+            artStyleId: "01HZX3K5N8Q2R4T6V8W0Y1Z3C7",
+          }),
+        );
+      }
+      return respond(err("Upstream", `unexpected op ${body.op}`));
+    },
+  };
+
   const deps: DriveDeps = {
     doc: doc as never,
     s3: s3 as never,
     videoTable: "videos",
-    channelTable: "channels",
     assetsBucket: "bucket",
     fetch: fakeFetch as typeof fetch,
     stage: "dev",
-    read: async () => ("secret" in options ? options.secret : SECRET),
+    lambda,
     now: () => clock.now,
     sleep: async (ms) => void sleeps.push(ms),
   };
@@ -400,12 +427,11 @@ describe("Drive archive folders", () => {
 });
 
 describe("Drive request retries", () => {
-  it("retries the token and the session start after temporary failures", async () => {
+  it("retries the session start after temporary failures", async () => {
     const w = makeWorld();
-    w.script.token.push({ status: 503 });
     w.script.start.push({ status: 429 }, RATE_LIMITED);
     assert.deepEqual(await w.run(), { ok: true, data: { pending: false } });
-    assert.equal(w.sleeps.length, 3);
+    assert.equal(w.sleeps.length, 2);
     assert.equal(w.uploaded().length, 1);
   });
 
@@ -429,28 +455,52 @@ describe("Drive request retries", () => {
 });
 
 describe("Drive credentials", () => {
-  it("are read from the parameter of the video's owner", async () => {
+  it("requests a short-lived access token from account for the video's owner", async () => {
     const w = makeWorld();
-    const names: string[] = [];
-    w.deps.read = async (name) => (names.push(name), SECRET);
+    const calls: Array<{ op: string; ownerId: string }> = [];
+    const orig = w.deps.lambda!.send.bind(w.deps.lambda);
+    w.deps.lambda = {
+      async send(cmd: object) {
+        if (cmd instanceof InvokeCommand) {
+          const body = JSON.parse(Buffer.from(cmd.input.Payload as Uint8Array).toString("utf8")) as { op: string; ctx: { ownerId: string } };
+          calls.push({ op: body.op, ownerId: body.ctx.ownerId });
+        }
+        return orig(cmd as InvokeCommand);
+      },
+    };
     assert.equal((await w.run()).ok, true);
-    assert.deepEqual(names, ["/vf-secrets/dev/users/owner-1/google-drive"]);
+    assert.equal(calls[0]?.op, "secret.driveAccessToken");
+    assert.equal(calls[0]?.ownerId, "owner-1");
   });
 
-  it("a failed read is an error, not an unlinked Drive", async () => {
+  it("a failed token fetch skips archive so the video still succeeds", async () => {
     const w = makeWorld();
-    w.deps.read = async () => {
-      throw Object.assign(new Error("denied"), { name: "AccessDeniedException" });
+    w.deps.lambda = {
+      async send() {
+        return { Payload: Buffer.from(JSON.stringify(err("Upstream", "denied")), "utf8") };
+      },
     };
-    await assert.rejects(w.run(), /denied/);
+    const res = await w.run();
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.data.pending, false);
+      assert.equal(res.data.skipped, true);
+      assert.ok(res.data.reason);
+    }
     assert.equal(w.row.driveLeaseUntil, undefined);
   });
 
-  it("a missing video is skipped without a read", async () => {
+  it("a missing video is skipped without calling account", async () => {
     const w = makeWorld();
-    w.deps.read = async () => assert.fail("no read without an owner");
+    w.deps.lambda = { async send() { assert.fail("no token call without an owner"); } };
     w.deps.doc = { send: async () => ({}) } as never;
-    assert.deepEqual(await w.run(), { ok: true, data: { pending: false, skipped: true } });
+    const res = await w.run();
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.data.pending, false);
+      assert.equal(res.data.skipped, true);
+      assert.ok(res.data.reason);
+    }
   });
 });
 
@@ -458,7 +508,13 @@ describe("Drive archive guards", () => {
   for (const [name, secret] of [["no secret", undefined], ["a non-JSON secret", "raw-token"], ["an incomplete secret", "{}"]] as const) {
     it(`is skipped with ${name}`, async () => {
       const w = makeWorld({ secret });
-      assert.deepEqual(await w.run(), { ok: true, data: { pending: false, skipped: true } });
+      const res = await w.run();
+      assert.equal(res.ok, true);
+      if (res.ok) {
+        assert.equal(res.data.pending, false);
+        assert.equal(res.data.skipped, true);
+        assert.ok(res.data.reason);
+      }
       assert.deepEqual(w.requests, []);
     });
   }
@@ -475,7 +531,13 @@ describe("Drive archive guards", () => {
 
   it("is skipped while the video is being rebuilt", async () => {
     const w = makeWorld({ status: "preparing" });
-    assert.deepEqual(await w.run(), { ok: true, data: { pending: false, skipped: true } });
+    const res = await w.run();
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.data.pending, false);
+      assert.equal(res.data.skipped, true);
+      assert.ok(res.data.reason);
+    }
   });
 
   it("rejects malformed ids and a video without a rendered file", async () => {
@@ -487,18 +549,26 @@ describe("Drive archive guards", () => {
     assert.equal(w.row.driveLeaseUntil, undefined);
   });
 
-  it("tells the owner to link again when the token was revoked, and leaves the video alone", async () => {
+  it("skips archive and leaves the video alone when account reports invalid_grant", async () => {
     const w = makeWorld();
     const before = structuredClone(w.row);
-    w.script.token.push({ status: 400, body: { error: "invalid_grant" } });
+    w.deps.lambda = {
+      async send() {
+        return { Payload: Buffer.from(JSON.stringify(err("Upstream", "Google Drive link expired. Connect it again in the dashboard Settings.")), "utf8") };
+      },
+    };
     const res = await w.run();
-    assert.equal(!res.ok && res.error.message, "Google Drive link expired. Connect it again in the dashboard Settings.");
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.data.pending, false);
+      assert.equal(res.data.skipped, true);
+      assert.ok(res.data.reason?.includes("expired"));
+    }
     assert.deepEqual(w.row, before);
   });
 
   it("never puts a secret or session address in an error", async () => {
     const failures: Array<(w: ReturnType<typeof makeWorld>) => void> = [
-      (w) => w.script.token.push({ status: 400, body: { error: "invalid_client", detail: "TOP-SECRET" } }),
       (w) => w.script.start.push({ status: 403, body: { error: "REFRESH-TOKEN" } }),
       (w) => {
         w.deps.fetch = (async () => {

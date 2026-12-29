@@ -7,7 +7,7 @@ import {
   type ExecutionState,
   type ReconcilerDeps,
   type StrandedVideoRef,
-} from "@vf/production/infrastructure/jobs/reconciler.job";
+} from "@vf/videos/infrastructure/jobs/reconciler.job";
 
 const HOUR = 60 * 60 * 1000;
 const MIN = 60 * 1000;

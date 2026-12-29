@@ -5,9 +5,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 
 // Pure userData builder under test
-import { buildUserData } from "@vf/production/infra/renderUserData.infrastructure";
+import { buildUserData } from "@vf/videos/infra/renderUserData.infrastructure";
 // Restart limit the failed-boot timing must be able to reach
-import { RESTART_LIMIT, RESTART_WINDOW_MS } from "@vf/production/infrastructure/jobs/renderMachine.job";
+import { RESTART_LIMIT, RESTART_WINDOW_MS } from "@vf/videos/infrastructure/jobs/renderMachine.job";
 
 describe("render worker userData (H6 T6)", () => {
   const base = {

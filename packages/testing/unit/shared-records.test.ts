@@ -8,7 +8,7 @@ import { ChatMessageRecordSchema, PromptRecordSchema, PromptTableSchema, Researc
 // New table schemas in the owning services
 import { ArtStyleRecordSchema, ArtStyleTableSchema } from "@vf/styles/domain/artStyle/artStyle.schema";
 import { PitchChatRecordSchema, PitchChatTableSchema } from "@vf/pitches/domain/pitches.contract";
-import { VideoChatRecordSchema, VideoChatTableSchema } from "@vf/production/domain/production.contract";
+import { VideoChatRecordSchema, VideoChatTableSchema } from "@vf/videos/domain/videos.contract";
 
 const ULID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const message = { role: "owner", target: "script", text: "shorter intro", createdAt: 1 };

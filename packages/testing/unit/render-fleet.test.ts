@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 // Worker and fleet helpers under test
 import { TimeoutError } from "@vf/runtime";
 import type { JsonObject, JsonValue } from "@vf/shared/json/index";
-import { buildJoinArgs, buildSegmentArgs } from "@vf/production/worker/ffmpegArgs.helper";
+import { buildJoinArgs, buildSegmentArgs } from "@vf/videos/worker/ffmpegArgs.helper";
 import {
   parseRenderMessage,
   processRenderMessage,
@@ -15,15 +15,15 @@ import {
   type RawQueueMessage,
   type RenderQueueMessage,
   type WorkerDeps,
-} from "@vf/production/worker/workerLoop.worker";
+} from "@vf/videos/worker/workerLoop.worker";
 import {
   DEFAULT_RENDER_MAX_SECONDS,
   createRenderDeadlineSignal,
   markJobRunning,
   releaseJobClaim,
   runFfmpeg,
-} from "@vf/production/worker/worker.handler";
-import { handleDlqMessage } from "@vf/production/infrastructure/dlq/dlq.handler";
+} from "@vf/videos/worker/worker.handler";
+import { handleDlqMessage } from "@vf/videos/infrastructure/dlq/dlq.handler";
 
 describe("render worker FFmpeg args", () => {
   it("builds 1920x1080 30fps H.264/AAC command args", () => {
@@ -752,7 +752,7 @@ describe("render hard deadline", () => {
 describe("render worker IAM policy", () => {
   it("reads work/, music/ and the worker bundle, writes only render output", () => {
     // Read as source: importing the infra file would pull SST globals into type-check
-    const source = readFileSync("services/production/infra/render.infrastructure.ts", "utf8");
+    const source = readFileSync("services/videos/infra/render.infrastructure.ts", "utf8");
     const policy = source.slice(source.indexOf("function buildWorkerPolicy"), source.indexOf("function createRenderFleetInfrastructure"));
     const s3Resources = [...policy.matchAll(/arn:aws:s3:::\$\{bucket\}\/([^`]*)`/g)].map((m) => m[1]);
     assert.deepEqual(s3Resources, ["work/*", "worker/*", "music/*", "videos/*/*/render/*"]);

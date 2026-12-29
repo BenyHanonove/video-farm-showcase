@@ -7,11 +7,11 @@ import { QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 
 // Shared contracts and code under test
 import { type JsonObject, type JsonValue, type RequestContext } from "@vf/shared";
-import { applyScriptEdit, type SavedScript } from "@vf/production/domain/scriptEdit.domain";
-import type { SceneEdit } from "@vf/production/domain/production.contract";
-import { planScenes, type RawScene } from "@vf/production/domain/video.domain";
-import { buildCheckArtifacts, buildSaveScenes, resetCostCapCache } from "@vf/production/infrastructure/build/build.ops";
-import { getScript, saveScript } from "@vf/production/infrastructure/build/scriptEdit.ops";
+import { applyScriptEdit, type SavedScript } from "@vf/videos/domain/scriptEdit.domain";
+import type { SceneEdit } from "@vf/videos/domain/videos.contract";
+import { planScenes, type RawScene } from "@vf/videos/domain/video.domain";
+import { buildCheckArtifacts, buildSaveScenes, resetCostCapCache } from "@vf/videos/infrastructure/build/build.ops";
+import { getScript, saveScript } from "@vf/videos/infrastructure/build/scriptEdit.ops";
 import { CHANNEL, makeBuildWorld, picturesFor, planAllScenes, VIDEO, writeScript } from "@vf/testing/unit/support/buildWorld.helper";
 
 const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" };

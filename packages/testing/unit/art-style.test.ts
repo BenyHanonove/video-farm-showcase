@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { RequestContext } from "@vf/shared";
 
 // Production build steps and fixtures
-import { buildFinalize } from "@vf/production/infrastructure/build/build.ops";
+import { buildFinalize } from "@vf/videos/infrastructure/build/build.ops";
 import { CHANNEL, VIDEO, makeBuildWorld, picturesFor, planAllScenes } from "@vf/testing/unit/support/buildWorld.helper";
 
 const STYLE_ID = "01J00000000000000000000009";

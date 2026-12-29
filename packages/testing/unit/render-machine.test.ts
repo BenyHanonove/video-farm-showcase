@@ -19,7 +19,7 @@ import {
   tagRenderMachine,
   terminateRenderMachine,
   type RenderMachine,
-} from "@vf/production/infrastructure/fleet/fleet.ops";
+} from "@vf/videos/infrastructure/fleet/fleet.ops";
 import {
   ensureRenderMachine,
   onMachineStopped,
@@ -28,7 +28,7 @@ import {
   routeRenderMachineEvent,
   type RenderMachineDeps,
   type RenderMachineSettings,
-} from "@vf/production/infrastructure/jobs/renderMachine.job";
+} from "@vf/videos/infrastructure/jobs/renderMachine.job";
 import { ConfigError } from "@vf/shared";
 
 type Sent =

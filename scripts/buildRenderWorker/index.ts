@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Bundle services/production/worker/worker.handler.ts into dist/render-worker/main.mjs
+// Bundle services/videos/worker/worker.handler.ts into dist/render-worker/main.mjs
 const outDir = join(process.cwd(), "dist", "render-worker");
 const outFile = join(outDir, "main.mjs");
 mkdirSync(outDir, { recursive: true });
@@ -13,7 +13,7 @@ execFileSync(
   "npx",
   [
     "esbuild",
-    "services/production/worker/worker.handler.ts",
+    "services/videos/worker/worker.handler.ts",
     "--bundle",
     "--platform=node",
     "--format=esm",

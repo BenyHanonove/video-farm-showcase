@@ -91,7 +91,6 @@ interface FakeFunction {
 type CreateApi = (stage: "dev" | "live", fn: FakeFunction, pool: string, client: string, bus: string) => object;
 
 const SERVICES = [
-  { svc: "production", exportName: "createProductionApi", logicalName: "ProductionHttpApi" },
   { svc: "insights", exportName: "createInsightsApi", logicalName: "InsightsHttpApi" },
 ];
 const API_TYPE = "aws:apigatewayv2/api:Api";

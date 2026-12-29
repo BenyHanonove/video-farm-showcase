@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // Pause rules under test
-import { limitPauses, PAUSE_SEC } from "@vf/production/domain/sound.domain";
+import { limitPauses, PAUSE_SEC } from "@vf/videos/domain/sound.domain";
 
 // Scenes numbered from 1 that ask for a pause
 const paused = (count: number, at: number[]) =>

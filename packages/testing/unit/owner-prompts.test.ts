@@ -10,7 +10,8 @@ import { logger, ok, PROMPT_KEYS, type Invoker, type JsonObject, type PromptKey,
 import { DEFAULT_PROMPTS, type ChatMessage } from "@vf/providers";
 
 // Prompt lookup, repositories, commands and query under test
-import { resolvePrompt, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
+import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
+import { resolvePrompt } from "@vf/ai/infrastructure/model/prompt.helper";
 import { resetPromptCommand } from "@vf/ai/application/commands/prompt/prompt.reset";
 import { savePromptCommand } from "@vf/ai/application/commands/prompt/prompt.save";
 import { listPromptsQuery } from "@vf/ai/application/queries/prompt/prompt.list";
@@ -18,9 +19,9 @@ import { listPrompts } from "@vf/ai/infrastructure/prompt/read.repository";
 import { resetPrompt, savePrompt } from "@vf/ai/infrastructure/prompt/write.repository";
 
 // Production build steps and fixtures
-import { buildFinalize, buildResearch } from "@vf/production/infrastructure/build/build.ops";
-import { answerVideoChat } from "@vf/production/infrastructure/build/chat.ops";
-import { buildScript } from "@vf/production/infrastructure/build/script.ops";
+import { buildFinalize, buildResearch } from "@vf/videos/infrastructure/build/build.ops";
+import { answerVideoChat } from "@vf/videos/infrastructure/build/chat.ops";
+import { buildScript } from "@vf/videos/infrastructure/build/script.ops";
 import { CHANNEL, VIDEO, makeBuildWorld, picturesFor, planAllScenes, writeScript } from "@vf/testing/unit/support/buildWorld.helper";
 
 const ctx: RequestContext = { requestId: "r", ownerId: "owner-1", stage: "dev" };

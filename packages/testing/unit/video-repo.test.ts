@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { QueryCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
 
 // Repositories under test
-import { findVideoRecord, listCostEntries, listVideos, type VideoScanClient } from "@vf/production/infrastructure/video/read.repository";
-import { encodeCursor } from "@vf/production/infrastructure/video/cursor.helper";
+import { findVideoRecord, listCostEntries, listVideos, type VideoScanClient } from "@vf/videos/infrastructure/video/read.repository";
+import { encodeCursor } from "@vf/videos/infrastructure/video/cursor.helper";
 
 const CTX = { ownerId: "owner-1", role: "admin" as const, requestId: "r" } as never;
 

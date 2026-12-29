@@ -20,20 +20,20 @@ import {
 import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 
 // Chat commands, jobs, domain and repositories under test
-import { approveVideoCommand } from "@vf/production/application/commands/video/video.approve";
-import { rerenderVideoCommand } from "@vf/production/application/commands/video/video.rerender";
-import { retryVideoCommand } from "@vf/production/application/commands/video/video.retry";
-import { applyVideoChatCommand, undoVideoChatCommand } from "@vf/production/application/commands/videoChat/videoChat.change";
-import { sendVideoChatCommand } from "@vf/production/application/commands/videoChat/videoChat.send";
-import { runChatVideoJob } from "@vf/production/application/jobs/video/video.chat.job";
-import { runChatThumbnailJob } from "@vf/production/application/jobs/video/video.chatThumbnail.job";
-import type { ScriptDto } from "@vf/production/domain/production.contract";
-import { toVideoDto, type RawScene, type VideoDto, type VideoRecord } from "@vf/production/domain/video.domain";
-import { chatFieldList, THUMB_RUN_MS, videoChatFields, videoChatState } from "@vf/production/domain/videoChat.domain";
-import { sceneAssetKey } from "@vf/production/infrastructure/build/assetKeys.helper";
-import { buildCheckArtifacts, buildFinalize, buildLoadManifestInputs, resetCostCapCache } from "@vf/production/infrastructure/build/build.ops";
-import { answerVideoChat, buildChatThumbnail } from "@vf/production/infrastructure/build/chat.ops";
-import { saveScript } from "@vf/production/infrastructure/build/scriptEdit.ops";
+import { approveVideoCommand } from "@vf/videos/application/commands/video/video.approve";
+import { rerenderVideoCommand } from "@vf/videos/application/commands/video/video.rerender";
+import { retryVideoCommand } from "@vf/videos/application/commands/video/video.retry";
+import { applyVideoChatCommand, undoVideoChatCommand } from "@vf/videos/application/commands/videoChat/videoChat.change";
+import { sendVideoChatCommand } from "@vf/videos/application/commands/videoChat/videoChat.send";
+import { runChatVideoJob } from "@vf/videos/application/jobs/video/video.chat.job";
+import { runChatThumbnailJob } from "@vf/videos/application/jobs/video/video.chatThumbnail.job";
+import type { ScriptDto } from "@vf/videos/domain/videos.contract";
+import { toVideoDto, type RawScene, type VideoDto, type VideoRecord } from "@vf/videos/domain/video.domain";
+import { chatFieldList, THUMB_RUN_MS, videoChatFields, videoChatState } from "@vf/videos/domain/videoChat.domain";
+import { sceneAssetKey } from "@vf/videos/infrastructure/build/assetKeys.helper";
+import { buildCheckArtifacts, buildFinalize, buildLoadManifestInputs, resetCostCapCache } from "@vf/videos/infrastructure/build/build.ops";
+import { answerVideoChat, buildChatThumbnail } from "@vf/videos/infrastructure/build/chat.ops";
+import { saveScript } from "@vf/videos/infrastructure/build/scriptEdit.ops";
 import {
   addReviewComment,
   claimThumbnail,
@@ -45,9 +45,9 @@ import {
   startThumbnail,
   updateVideoPackage,
   updateVideoStatus,
-} from "@vf/production/infrastructure/video/write.repository";
-import { getChatMessage } from "@vf/production/infrastructure/videoChat/read.repository";
-import { addChatMessage, claimChatTurn, expireThumbnail, saveChatReply, startChatTurn } from "@vf/production/infrastructure/videoChat/write.repository";
+} from "@vf/videos/infrastructure/video/write.repository";
+import { getChatMessage } from "@vf/videos/infrastructure/videoChat/read.repository";
+import { addChatMessage, claimChatTurn, expireThumbnail, saveChatReply, startChatTurn } from "@vf/videos/infrastructure/videoChat/write.repository";
 import { CHANNEL, makeBuildWorld, VIDEO, type BuildWorldOptions } from "@vf/testing/unit/support/buildWorld.helper";
 
 const TURN = "01J00000000000000000000003";
@@ -127,7 +127,7 @@ describe("sendVideoChatCommand", () => {
     assert.deepEqual(ops(), ["videoRepo.getById", "build.loadContext", "videoChat.start", "videoChat.add", "jobs.dispatch"]);
     const { turnId } = sent("videoChat.start")!;
     assert.deepEqual([sent("videoChat.add")!.id, sent("videoChat.add")!.target], [turnId, "video"]);
-    assert.equal(sent("jobs.dispatch")!.op, "production.job.chat");
+    assert.equal(sent("jobs.dispatch")!.op, "videos.job.chat");
     assert.deepEqual(sent("jobs.dispatch")!.payload, { id: VIDEO, channelId: CHANNEL, turnId, target: "video" });
   });
 
@@ -725,7 +725,7 @@ describe("script changes on a rendered video", () => {
   beforeEach(() => resetCostCapCache());
 
   it("one narration change keeps every other asset key, even after the art style changed", async () => {
-    const w = await renderedWorld({ defaultArtStyleId: "s1", style: { basePrompt: "oil", negativePrompt: "" } });
+    const w = await renderedWorld({ defaultArtStyleId: "01HZX3K5N8Q2R4T6V8W0Y1Z3C8", style: { basePrompt: "oil", negativePrompt: "" } });
     assert.equal((await w.save({ 2: { speech: "New words." } })).ok, true);
     const [before, after] = [keysOf(scenes), keysOf(w.saved())];
     assert.notEqual(after[1]![1], before[1]![1]);
@@ -735,7 +735,7 @@ describe("script changes on a rendered video", () => {
   });
 
   it("a new picture keeps the style of the video, and undo restores the key and needs no render", async () => {
-    const w = await renderedWorld({ defaultArtStyleId: "s1", style: { basePrompt: "oil", negativePrompt: "" } });
+    const w = await renderedWorld({ defaultArtStyleId: "01HZX3K5N8Q2R4T6V8W0Y1Z3C8", style: { basePrompt: "oil", negativePrompt: "" } });
     await w.save({ 2: { picture: "a $& door" } });
     assert.equal(w.saved()[1]!.visualPrompt, "ink, a $& door, no text, letters or captions in the picture, Avoid: blur");
     assert.equal(w.row.needsRender, true);

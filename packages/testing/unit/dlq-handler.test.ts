@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 // DLQ handler under test
-import { handleDlqMessage } from "@vf/production/infrastructure/dlq/dlq.handler";
+import { handleDlqMessage } from "@vf/videos/infrastructure/dlq/dlq.handler";
 
 const MSG = {
   receiptHandle: "rh-1",
