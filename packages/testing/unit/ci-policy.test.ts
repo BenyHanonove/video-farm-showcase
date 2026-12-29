@@ -33,8 +33,8 @@ const REPO_ROOT = join(__dirname, "..", "..", "..");
 const ACCOUNT_ID = "123456789012";
 const REGION = "eu-west-1";
 
-// The nine services, plus the two that later tasks rename
-const DEPLOYED_SERVICES = [...SERVICE_NAMES, "production", "insights"];
+// The nine services, plus production until legacy references are retired
+const DEPLOYED_SERVICES = [...SERVICE_NAMES, "production"];
 const ALL_BOUNDARY_ARNS = [
   boundaryArn(ACCOUNT_ID),
   ...SERVICE_NAMES.map((svc) => `arn:aws:iam::${ACCOUNT_ID}:policy/vf-boundary-${svc}`),

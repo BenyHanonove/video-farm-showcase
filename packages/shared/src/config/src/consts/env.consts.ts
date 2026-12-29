@@ -66,6 +66,7 @@ export enum EnvKey {
   FontFile = "VF_FONT_FILE",
 
   // Optional YouTube / logging / CI
+  ApiUrl = "API_URL",
   YoutubeFixture = "YOUTUBE_FIXTURE",
   LogStacks = "LOG_STACKS",
   GithubRepo = "GITHUB_REPO",

@@ -648,8 +648,8 @@ export function checkCqrs(rootDir: string = DEFAULT_ROOT): string[] {
             if (!op.includes(".command.")) continue;
             // OAuth 2.0 browser redirects are required by spec to use HTTP GET (05-api-and-pipelines.md)
             if (
-              (rel === "services/insights/api/routes.ts" || rel === "services/insights/api/insights.routes.ts") &&
-              op === "insights.command.completeLink" &&
+              (rel === "services/youtube/api/routes.ts" || rel === "services/youtube/api/youtube.routes.ts") &&
+              op === "youtube.command.completeLink" &&
               condText.includes("/youtube/oauth/callback")
             ) {
               continue;

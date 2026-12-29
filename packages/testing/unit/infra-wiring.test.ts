@@ -144,22 +144,21 @@ describe("infra hardcoded region and coupling guards", () => {
   });
 
   it("every sst.config.ts attaches permissionsBoundary to SST Functions", () => {
-    for (const svc of ["core", "account", "ai", "styles", "channels", "pitches", "videos", "insights"]) {
+    for (const svc of ["core", "account", "ai", "styles", "channels", "pitches", "videos", "youtube"]) {
       const src = readFileSync(join(REPO_ROOT, "services", svc, "sst.config.ts"), "utf8");
       assert.match(
         src,
         /permissionsBoundary/,
         `services/${svc}/sst.config.ts must attach permissionsBoundary via $transform`,
       );
-      // The split services have their own boundary; insights moves to its own when it is split
-      const policy = ["core", "account", "ai", "styles", "channels", "pitches", "videos"].includes(svc) ? `vf-boundary-${svc}` : "vf-ci-permissions-boundary";
+      const policy = `vf-boundary-${svc}`;
       assert.ok(src.includes(`:policy/${policy}\``), `services/${svc}/sst.config.ts must reference ${policy}`);
     }
   });
 
   it("no sst.config.ts or deploy.js hard-codes an AWS profile name", () => {
     const paths = [
-      ...["core", "account", "ai", "styles", "channels", "pitches", "videos", "insights"].map((svc) =>
+      ...["core", "account", "ai", "styles", "channels", "pitches", "videos", "youtube"].map((svc) =>
         join(REPO_ROOT, "services", svc, "sst.config.ts"),
       ),
       join(REPO_ROOT, "packages/testing/pipeline/deploy.js"),
@@ -222,7 +221,7 @@ describe("infra hardcoded region and coupling guards", () => {
   });
 
   it("every Lambda that reads STAGE has it in its environment", () => {
-    const servicesWithLayers = ["account", "ai", "styles", "channels", "pitches", "insights", "videos"];
+    const servicesWithLayers = ["account", "ai", "styles", "channels", "pitches", "youtube", "videos"];
     for (const svc of servicesWithLayers) {
       const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
       const src = readFileSync(file, "utf8");
@@ -326,8 +325,8 @@ describe("infra hardcoded region and coupling guards", () => {
     }
   });
 
-  it("channels, pitches, and insights infrastructure PutEvents policies restrict events:source", () => {
-    for (const svc of ["channels", "pitches", "insights"]) {
+  it("channels, pitches, and youtube infrastructure PutEvents policies restrict events:source", () => {
+    for (const svc of ["channels", "pitches", "youtube"]) {
       const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
       const src = readFileSync(file, "utf8");
       assert.match(
@@ -338,10 +337,12 @@ describe("infra hardcoded region and coupling guards", () => {
     }
   });
 
-  it("insights layers infra does not grant unused Video table read access (F45)", () => {
-    const file = join(REPO_ROOT, "services/insights/infra/layers.infrastructure.ts");
+  it("youtube layers infra does not grant unused Video or Channel table access (F45)", () => {
+    const file = join(REPO_ROOT, "services/youtube/infra/layers.infrastructure.ts");
     const src = readFileSync(file, "utf8");
-    assert.equal(src.includes("videoTableArn"), false, "services/insights/infra/layers.infrastructure.ts must not reference unused videoTableArn");
+    assert.equal(src.includes("videoTableArn"), false, "services/youtube/infra/layers.infrastructure.ts must not reference unused videoTableArn");
+    assert.equal(src.includes("CHANNEL_TABLE_NAME"), false, "services/youtube/infra/layers.infrastructure.ts must not reference CHANNEL_TABLE_NAME");
+    assert.equal(src.includes("channelTableArn"), false, "services/youtube/infra/layers.infrastructure.ts must not reference channelTableArn");
   });
 });
 

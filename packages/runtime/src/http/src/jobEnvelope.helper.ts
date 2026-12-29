@@ -2,8 +2,7 @@
 import type { JsonObject, JsonValue, RequestContext, ServiceName, Stage } from "@vf/shared";
 
 // Supported service names for EventBridge job envelopes
-// "production" and "insights" stay until those services are renamed to videos and youtube
-export type JobServiceName = Exclude<ServiceName, "core"> | "insights";
+export type JobServiceName = Exclude<ServiceName, "core">;
 
 // Validated job envelope ready for application-layer invocation
 export interface JobEnvelope {

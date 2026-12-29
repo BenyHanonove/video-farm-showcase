@@ -26,7 +26,7 @@ import {
   OAuthStateTableSchema,
   VideoMetricDailyTableSchema,
   YoutubeLinkTableSchema,
-} from "@vf/insights/domain/insights.contract";
+} from "@vf/youtube/domain/insights.contract";
 
 interface NormalizedTableShape {
   readonly logicalName: string;
@@ -59,7 +59,7 @@ const INFRA_FILES = [
   "services/pitches/infra/tables.infrastructure.ts",
   "services/videos/infra/tables.infrastructure.ts",
   "services/render/infra/tables.infrastructure.ts",
-  "services/insights/infra/tables.infrastructure.ts",
+  "services/youtube/infra/tables.infrastructure.ts",
 ] as const;
 
 const ALL_TABLE_SCHEMAS: readonly SchemaLike[] = [

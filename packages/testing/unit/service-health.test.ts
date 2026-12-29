@@ -2,16 +2,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { insightsRoutes } from "@vf/insights/api/routes/routes";
+import { youtubeRoutes } from "@vf/youtube/api/routes/routes";
 import { productionRoutes } from "@vf/videos/api/routes/routes";
 
-// Every service with an API of its own exposes a public health route
+// Every service with an API exposes a public health route on the shared API
 describe("service health endpoints", () => {
-  it("insights registers a public GET /health and exposes it on API Gateway", () => {
-    const route = insightsRoutes.find((r) => r.method === "GET" && r.path === "/health");
+  it("youtube registers a public GET /youtube/health on the shared API", () => {
+    const route = youtubeRoutes.find((r) => r.method === "GET" && r.path === "/youtube/health");
     assert.equal(route?.auth, false);
-    const infra = readFileSync(join(process.cwd(), "services/insights/infra/api.infrastructure.ts"), "utf8");
-    assert.match(infra, /routeKey: "GET \/health"/);
+    const infra = readFileSync(join(process.cwd(), "services/youtube/infra/api.infrastructure.ts"), "utf8");
+    assert.match(infra, /GET \/youtube\/health/);
   });
 
   it("videos registers a public GET /videos/health on the shared API", () => {

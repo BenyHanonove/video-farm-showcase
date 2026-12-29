@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { ConfigError, loadConfig } from "@vf/shared";
 
 // Insights OAuth state creator under test
-import { createOAuthState, type InsightsWriteDeps } from "@vf/insights/infrastructure/insights/write.repository";
+import { createOAuthState, type InsightsWriteDeps } from "@vf/youtube/infrastructure/insights/write.repository";
 
 describe("loadConfig", () => {
   it("throws one ConfigError naming all missing keys", () => {

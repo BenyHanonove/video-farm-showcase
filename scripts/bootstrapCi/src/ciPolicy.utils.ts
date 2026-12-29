@@ -15,8 +15,8 @@ export const BOOTSTRAP_ROLE_NAME = "gha-vf-bootstrap";
 export type CiEnvironment = "dev" | "production";
 export type CiStage = "dev" | "live";
 
-// Every deployed SST app; production and insights stay until they are split and renamed
-const DEPLOYED_SERVICES = [...SERVICE_NAMES, "production", "insights"] as const;
+// Every deployed SST app; production stays until legacy references are retired
+const DEPLOYED_SERVICES = [...SERVICE_NAMES, "production"] as const;
 
 // Strict IAM policy JSON shapes (JsonObject-compatible without unknown/any)
 export type IamConditionMap = {
