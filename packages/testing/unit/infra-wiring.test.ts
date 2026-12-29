@@ -142,22 +142,22 @@ describe("infra hardcoded region and coupling guards", () => {
   });
 
   it("every sst.config.ts attaches permissionsBoundary to SST Functions", () => {
-    for (const svc of ["core", "channels", "pitches", "production", "insights"]) {
+    for (const svc of ["core", "account", "channels", "pitches", "production", "insights"]) {
       const src = readFileSync(join(REPO_ROOT, "services", svc, "sst.config.ts"), "utf8");
       assert.match(
         src,
         /permissionsBoundary/,
         `services/${svc}/sst.config.ts must attach permissionsBoundary via $transform`,
       );
-      // core has its own boundary; the others move to theirs when they are split
-      const policy = svc === "core" ? "vf-boundary-core" : "vf-ci-permissions-boundary";
+      // The split services have their own boundary; the others move to theirs when they are split
+      const policy = ["core", "account"].includes(svc) ? `vf-boundary-${svc}` : "vf-ci-permissions-boundary";
       assert.ok(src.includes(`:policy/${policy}\``), `services/${svc}/sst.config.ts must reference ${policy}`);
     }
   });
 
   it("no sst.config.ts or deploy.js hard-codes an AWS profile name", () => {
     const paths = [
-      ...["core", "channels", "pitches", "production", "insights"].map((svc) =>
+      ...["core", "account", "channels", "pitches", "production", "insights"].map((svc) =>
         join(REPO_ROOT, "services", svc, "sst.config.ts"),
       ),
       join(REPO_ROOT, "packages/testing/pipeline/deploy.js"),
@@ -201,7 +201,7 @@ describe("infra hardcoded region and coupling guards", () => {
       .map((svc) => join(servicesDir, svc, "sst.config.ts"))
       .filter((p) => existsSync(p))
       .sort();
-    assert.equal(sstFiles.length, 5, "expected five services/*/sst.config.ts files");
+    assert.equal(sstFiles.length, 6, "expected six services/*/sst.config.ts files");
 
     for (const file of sstFiles) {
       const rel = file.slice(REPO_ROOT.length + 1);
@@ -220,7 +220,7 @@ describe("infra hardcoded region and coupling guards", () => {
   });
 
   it("every Lambda that reads STAGE has it in its environment", () => {
-    const servicesWithLayers = ["channels", "pitches", "insights", "production"];
+    const servicesWithLayers = ["account", "channels", "pitches", "insights", "production"];
     for (const svc of servicesWithLayers) {
       const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
       const src = readFileSync(file, "utf8");
@@ -252,14 +252,14 @@ describe("infra hardcoded region and coupling guards", () => {
     assert.deepEqual(offenders, [], `Found fail-open STAGE ternary in: ${offenders.join(", ")}`);
   });
 
-  it("channels and pitches infrastructure Lambdas may read only the OpenRouter key parameters, and only channels writes user keys", () => {
+  it("channels and pitches infrastructure Lambdas may read only the OpenRouter key parameters", () => {
     for (const svc of ["channels", "pitches"]) {
       const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
       const src = readFileSync(file, "utf8");
       assert.match(src, /openRouterKeyParam\(/, `services/${svc}/infra/layers.infrastructure.ts must wire openRouterKeyParam`);
     }
 
-    // Channels alone stores user secrets, each named, and only under its own stage prefix
+    // Leftover of the moved key and Drive code; it goes away with the channels split
     const channels = readFileSync(join(REPO_ROOT, "services/channels/infra/layers.infrastructure.ts"), "utf8");
     const ssmStatements = channels.match(/actions: \["ssm:[^}]*\}/g)?.map((s) => s.replace(/\s+/g, " "));
     assert.deepEqual(ssmStatements, [
@@ -271,10 +271,24 @@ describe("infra hardcoded region and coupling guards", () => {
     assert.ok(channels.indexOf("resources: userSecretArns") < channels.indexOf('new sst.aws.Function("ChannelsApplication"'));
   });
 
-  it("every Drive route of the channels API needs a login", () => {
-    const src = readFileSync(join(REPO_ROOT, "services/channels/infra/api.infrastructure.ts"), "utf8");
+  it("the account infrastructure Lambda gets its settings table and the three named user secrets, nothing else", () => {
+    const src = readFileSync(join(REPO_ROOT, "services/account/infra/layers.infrastructure.ts"), "utf8").replace(/\s+/g, " ");
+    assert.deepEqual(src.match(/actions: \[[^\]]*\], resources: [^}]*/g)?.map((s) => s.trim()), [
+      'actions: ["dynamodb:GetItem", "dynamodb:UpdateItem"], resources: [settingsTable.arn]',
+      'actions: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"], resources: userSecretArns',
+      'actions: ["lambda:InvokeFunction"], resources: [infraFn.arn]',
+      'actions: ["lambda:InvokeFunction"], resources: [appFn.arn]',
+    ]);
+    assert.match(src, /userSecretArns = \["openrouter-key", "google-drive", "google-drive-pending"\]\.map\(\(name\) => region\.apply\(\(r\) => buildSsmParameterArn\(r, accountId, `\/vf-secrets\/\$\{stage\}\/users\/\*\/\$\{name\}`\)\)/);
+    assert.ok(src.indexOf("resources: userSecretArns") < src.indexOf('new sst.aws.Function("AccountApplication"'));
+  });
+
+  it("every key and Drive route of the account service needs a login", () => {
+    const src = readFileSync(join(REPO_ROOT, "services/account/infra/api.infrastructure.ts"), "utf8");
     const list = /PROTECTED_ROUTES = \[([^\]]*)\]/.exec(src)?.[1] ?? "";
-    for (const route of ["GET /me/drive", "DELETE /me/drive", "POST /me/drive/authorize", "POST /me/drive/complete"]) {
+    assert.match(src, /publicRoutes: \["GET \/account\/health"\]/);
+    assert.equal(src.split("/me/openrouter-key").length, 4);
+    for (const route of ["GET /me/openrouter-key", "PUT /me/openrouter-key", "DELETE /me/openrouter-key", "GET /me/drive", "DELETE /me/drive", "POST /me/drive/authorize", "POST /me/drive/complete"]) {
       assert.ok(list.includes(`"${route}"`), route);
     }
     assert.equal(src.split("/me/drive").length, 5);

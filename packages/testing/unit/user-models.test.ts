@@ -166,6 +166,12 @@ describe("user model selection", () => {
     const res = await getUserSettings({ send: async () => ({ Item: row }) }, "VF-UserSettings", ctx);
     assert.deepEqual(res.ok && res.data, { textModelId: "vendor/text", hasOpenRouterKey: true, updatedAt: 5 });
   });
+
+  it("the Drive link date stays out of the answer", async () => {
+    const row = { userId: "owner-a", hasOpenRouterKey: false, updatedAt: 1, driveLinkedAt: 5 };
+    const res = await getUserSettings({ send: async () => ({ Item: row }) }, "VF-UserSettings", ctx);
+    assert.deepEqual(res, ok({ hasOpenRouterKey: false, updatedAt: 1 }));
+  });
 });
 
 // Load API composition root with explicit STAGE (fail-closed cold start)

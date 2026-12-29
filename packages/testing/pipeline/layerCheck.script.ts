@@ -44,6 +44,10 @@ export function classifyFile(relPath: string): ServiceLayerInfo | null {
   if (p.startsWith("packages/runtime/")) return { service: null, layer: "runtime" };
   if (p.startsWith("packages/providers/")) return { service: null, layer: "providers" };
 
+  // Functions for other services: internal/ holds composition roots only, anything else stays unclassified
+  const internalMatch = p.match(/^services\/([^/]+)\/internal\/[^/]+\.handler\.ts$/);
+  if (internalMatch) return { service: internalMatch[1]!, layer: "main" };
+
   const svcMatch = p.match(/^services\/([^/]+)\/(domain|application|infrastructure|api)\/(.+)$/);
   if (!svcMatch) return null;
   const service = svcMatch[1]!;

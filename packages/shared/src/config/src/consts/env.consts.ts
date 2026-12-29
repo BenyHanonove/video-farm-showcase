@@ -29,6 +29,7 @@ export enum EnvKey {
   DomainArn = "DOMAIN_ARN",
 
   // Service resource wiring (DynamoDB tables, S3, EventBridge, Step Functions, SQS)
+  AccountSettingsTableName = "ACCOUNT_SETTINGS_TABLE_NAME",
   ChannelTableName = "CHANNEL_TABLE_NAME",
   ArtStyleTableName = "ART_STYLE_TABLE_NAME",
   PromptTableName = "PROMPT_TABLE_NAME",

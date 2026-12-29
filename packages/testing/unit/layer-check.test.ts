@@ -74,6 +74,19 @@ describe("layer-check import rules", () => {
     });
   });
 
+  it("treats internal/*.handler.ts as composition roots and allows nothing else in internal/", () => {
+    withTempRepo((dir) => {
+      writeFixture(dir, "services/account/internal/key.handler.ts", `import { read } from "@vf/account/infrastructure/key/key.ops";\nexport { read };`);
+      assert.deepEqual(checkLayers(dir), []);
+      writeFixture(dir, "services/account/internal/key.ops.ts", `export const x = 1;`);
+      writeFixture(dir, "services/account/application/bad.ts", `import { x } from "@vf/account/internal/key.handler";\nexport { x };`);
+      assert.deepEqual(checkLayers(dir), [
+        "services/account/application/bad.ts -> @vf/account/internal/key.handler",
+        "services/account/internal/key.ops.ts -> <UNCLASSIFIED>",
+      ]);
+    });
+  });
+
   it("allows zod in shared, domain, api, and infrastructure", () => {
     withTempRepo((dir) => {
       writeFixture(dir, "packages/shared/src/dto.ts", `import { z } from "zod";\nexport { z };`);

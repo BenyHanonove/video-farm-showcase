@@ -10,7 +10,8 @@ import ts from "typescript";
 // Shared DynamoDB schema types
 import { ModelCatalogTableSchema, PromptTableSchema, UserSettingsTableSchema, type GsiDefinition } from "@vf/shared";
 
-// All 15 declarative DynamoDB table schemas across the 4 services
+// All 16 declarative DynamoDB table schemas across the 5 services
+import { AccountSettingsTableSchema } from "@vf/account/domain/user/user.schema";
 import { ChannelTableSchema } from "@vf/channels/domain/channel/channel.schema";
 import { ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
 import { ArtStyleTableSchema } from "@vf/channels/domain/artStyle/artStyle.schema";
@@ -51,6 +52,7 @@ interface SchemaLike {
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 
 const INFRA_FILES = [
+  "services/account/infra/tables.infrastructure.ts",
   "services/channels/infra/tables.infrastructure.ts",
   "services/pitches/infra/tables.infrastructure.ts",
   "services/production/infra/tables.infrastructure.ts",
@@ -59,6 +61,7 @@ const INFRA_FILES = [
 ] as const;
 
 const ALL_TABLE_SCHEMAS: readonly SchemaLike[] = [
+  AccountSettingsTableSchema,
   ChannelTableSchema,
   ModelSettingTableSchema,
   PitchTableSchema,
@@ -310,12 +313,13 @@ function assertSchemaIacParity(
 }
 
 describe("DynamoDB ORM schema vs IaC parity", () => {
-  it("extracts all 15 DynamoDB tables from the 5 infra files", () => {
+  it("extracts all 16 DynamoDB tables from the 6 infra files", () => {
     const iacTables = loadAllIacTables();
-    assert.equal(iacTables.length, 15);
+    assert.equal(iacTables.length, 16);
     assert.deepStrictEqual(
       iacTables.map((t) => t.logicalName).sort(),
       [
+        "AccountSettings",
         "ArtStyle",
         "Channel",
         "ChannelMetricDaily",
@@ -335,7 +339,7 @@ describe("DynamoDB ORM schema vs IaC parity", () => {
     );
   });
 
-  it("matches all 15 DynamoTableSchema definitions 1-to-1 with IaC", () => {
+  it("matches all 16 DynamoTableSchema definitions 1-to-1 with IaC", () => {
     const iacTables = loadAllIacTables();
     assertSchemaIacParity(iacTables, ALL_TABLE_SCHEMAS);
   });

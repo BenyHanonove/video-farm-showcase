@@ -72,9 +72,14 @@ export function openRouterKeyParam(stage: Stage): string {
   return `/vf/${stage}/openrouter/api-key`;
 }
 
+// Whether a user id can be part of a parameter name
+export function isSafeUserId(userId: string): boolean {
+  return /^[A-Za-z0-9-]+$/.test(userId);
+}
+
 // Return the SSM SecureString parameter name of one user's own secret (outside /vf, so deploy roles cannot read it)
 export function userSecretParam(stage: Stage, userId: string, name: string): string {
-  if (!/^[A-Za-z0-9-]+$/.test(userId)) {
+  if (!isSafeUserId(userId)) {
     throw new Error("Invalid user id for a user secret parameter");
   }
   return `/vf-secrets/${stage}/users/${userId}/${name}`;

@@ -22,14 +22,3 @@ export async function getUserSettings(
   void _driveLinkedAt;
   return ok(dto);
 }
-
-// When the caller linked Google Drive, if they did
-export async function getDriveLinkedAt(
-  client: DynamoReadClient,
-  tableName: string,
-  ctx: RequestContext,
-): Promise<LayerResponse<{ linkedAt?: number }>> {
-  const res = await new DynamoReadModel(client, tableName, UserSettingsTableSchema).get({ userId: ctx.ownerId });
-  if (!res.ok) return res;
-  return ok(res.data?.driveLinkedAt === undefined ? {} : { linkedAt: res.data.driveLinkedAt });
-}

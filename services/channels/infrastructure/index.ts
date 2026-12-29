@@ -19,7 +19,6 @@ import {
 } from "@vf/runtime";
 
 // Domain types
-import type { AuthorizeDriveInput, CompleteDriveInput } from "@vf/channels/domain/drive/drive.schema";
 import type { SelectModelsInput } from "@vf/channels/domain/user/user.schema";
 import type { ValidatedCatalogModel } from "@vf/channels/domain/catalog/catalog.schema";
 import type { CreateArtStyleRequest, UpdateArtStyleInput } from "@vf/channels/domain/artStyle/artStyle.schema";
@@ -63,10 +62,8 @@ import {
   aiReviseBible,
   publishChannelEvent,
 } from "@vf/channels/infrastructure/ai/ai.ops";
-import { authorizeDrive, completeDrive, disconnectDrive, getDriveLink, type DriveLinkDeps } from "@vf/channels/infrastructure/drive/driveLink.ops";
-import { getUserKeyStatus, deleteUserKey, saveUserKey } from "@vf/channels/infrastructure/key/key.ops";
-import { getDriveLinkedAt, getUserSettings } from "@vf/channels/infrastructure/user/read.repository";
-import { selectUserModels, setDriveLinkedAt, setHasOpenRouterKey } from "@vf/channels/infrastructure/user/write.repository";
+import { getUserSettings } from "@vf/channels/infrastructure/user/read.repository";
+import { selectUserModels } from "@vf/channels/infrastructure/user/write.repository";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -84,9 +81,7 @@ const artStyleTable = process.env[EnvKey.ArtStyleTableName] ?? "";
 const promptTable = process.env[EnvKey.PromptTableName] ?? "";
 const busName = process.env[EnvKey.EventBusName] ?? "";
 const stage: Stage = requireStage(process.env[EnvKey.Stage]);
-const secretReader = createSsmSecureReader(ssm);
-const cachedSecretReader = createCachedReader(secretReader);
-const driveDeps: DriveLinkDeps = { ssm, read: secretReader, stage, fetch: globalThis.fetch };
+const cachedSecretReader = createCachedReader(createSsmSecureReader(ssm));
 // Key resolver for the calling user (own key, else the stage key)
 const keyResolverFor = (ctx: RequestContext) => (provider: ProviderName) =>
   resolveProviderKey(provider, stage, cachedSecretReader, ctx.ownerId);
@@ -157,20 +152,6 @@ export const handler = createLayerHandler({
   "catalogRead.list": (_payload, ctx) => listCatalogModels(readClient, catalogTable, ctx),
   "userRepo.selectModels": (payload, ctx) =>
     selectUserModels(writeClient, userSettingsTable, payload as SelectModelsInput, ctx),
-  "userRepo.setHasOpenRouterKey": (_payload, ctx) => setHasOpenRouterKey(writeClient, userSettingsTable, ctx),
-  "userRepo.clearHasOpenRouterKey": (_payload, ctx) => setHasOpenRouterKey(writeClient, userSettingsTable, ctx, false),
-  "userKey.save": (payload, ctx) => saveUserKey(ssm, stage, (payload as { apiKey: string }).apiKey, ctx),
-  // Uncached, so a key that was just replaced is the one reported
-  "userKey.delete": (_payload, ctx) => deleteUserKey(ssm, stage, ctx),
-  "userKey.status": (_payload, ctx) => getUserKeyStatus(secretReader, stage, ctx),
-  "userRepo.setDriveLinkedAt": (payload, ctx) =>
-    setDriveLinkedAt(writeClient, userSettingsTable, ctx, (payload as { linkedAt: number }).linkedAt),
-  "userRepo.clearDriveLinkedAt": (_payload, ctx) => setDriveLinkedAt(writeClient, userSettingsTable, ctx),
-  "userDrive.authorize": (payload, ctx) => authorizeDrive(driveDeps, payload as AuthorizeDriveInput, ctx),
-  "userDrive.complete": (payload, ctx) => completeDrive(driveDeps, payload as CompleteDriveInput, ctx),
-  "userDrive.disconnect": (_payload, ctx) => disconnectDrive(driveDeps, ctx),
-  "userDrive.status": (_payload, ctx) => getDriveLink(driveDeps, ctx),
-  "userRead.driveLinkedAt": (_payload, ctx) => getDriveLinkedAt(readClient, userSettingsTable, ctx),
   "userRead.get": (_payload, ctx) => getUserSettings(readClient, userSettingsTable, ctx),
   "ai.hasCapability": (payload) => aiHasCapability(payload as { modelId: string; capability: ModelCapability }),
   "ai.generateBible": async (payload, ctx) =>

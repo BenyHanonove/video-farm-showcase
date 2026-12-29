@@ -21,14 +21,9 @@ import { pauseChannelCommand } from "@vf/channels/application/commands/channel/c
 import { resumeChannelCommand } from "@vf/channels/application/commands/channel/channel.resume";
 import { unarchiveChannelCommand } from "@vf/channels/application/commands/channel/channel.unarchive";
 import { updateChannelCommand } from "@vf/channels/application/commands/channel/channel.update";
-import { authorizeDriveCommand } from "@vf/channels/application/commands/drive/drive.authorize";
-import { completeDriveCommand } from "@vf/channels/application/commands/drive/drive.complete";
-import { disconnectDriveCommand } from "@vf/channels/application/commands/drive/drive.disconnect";
 import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
 import { resetPromptCommand } from "@vf/channels/application/commands/prompt/prompt.reset";
 import { savePromptCommand } from "@vf/channels/application/commands/prompt/prompt.save";
-import { deleteKeyCommand } from "@vf/channels/application/commands/user/user.deleteKey";
-import { saveKeyCommand } from "@vf/channels/application/commands/user/user.saveKey";
 import { selectModelsCommand } from "@vf/channels/application/commands/user/user.selectModels";
 
 // Register all channels command handlers
@@ -69,10 +64,5 @@ export function channelsCommands(invoker: Invoker): LayerRegistry {
       saveCatalogModelCommand(invoker, payload as JsonObject, ctx),
     "channels.command.selectModels": (payload, ctx) =>
       selectModelsCommand(invoker, payload as JsonObject, ctx),
-    "channels.command.deleteKey": (_payload, ctx) => deleteKeyCommand(invoker, ctx),
-    "channels.command.saveKey": (payload, ctx) => saveKeyCommand(invoker, payload as JsonObject, ctx),
-    "channels.command.authorizeDrive": (payload, ctx) => authorizeDriveCommand(invoker, payload as JsonObject, ctx),
-    "channels.command.completeDrive": (payload, ctx) => completeDriveCommand(invoker, payload as JsonObject, ctx),
-    "channels.command.disconnectDrive": (_payload, ctx) => disconnectDriveCommand(invoker, ctx),
   };
 }

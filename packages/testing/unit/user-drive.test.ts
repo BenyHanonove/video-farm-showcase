@@ -10,13 +10,13 @@ import { EnvKey, err, ok, type Invoker, type JsonObject, type JsonValue, type Re
 import { parseDriveCredentials, userDriveParam, userDrivePendingParam, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
 
 // Drive link modules under test
-import { authorizeDriveCommand } from "@vf/channels/application/commands/drive/drive.authorize";
-import { completeDriveCommand } from "@vf/channels/application/commands/drive/drive.complete";
-import { disconnectDriveCommand } from "@vf/channels/application/commands/drive/drive.disconnect";
-import { driveStatusQuery } from "@vf/channels/application/queries/drive/drive.status";
-import { authorizeDrive, completeDrive, disconnectDrive, getDriveLink, type DriveLinkDeps } from "@vf/channels/infrastructure/drive/driveLink.ops";
-import { getDriveLinkedAt, getUserSettings } from "@vf/channels/infrastructure/user/read.repository";
-import { setDriveLinkedAt } from "@vf/channels/infrastructure/user/write.repository";
+import { authorizeDriveCommand } from "@vf/account/application/commands/drive/drive.authorize";
+import { completeDriveCommand } from "@vf/account/application/commands/drive/drive.complete";
+import { disconnectDriveCommand } from "@vf/account/application/commands/drive/drive.disconnect";
+import { driveStatusQuery } from "@vf/account/application/queries/drive/drive.status";
+import { authorizeDrive, completeDrive, disconnectDrive, getDriveLink, type DriveLinkDeps } from "@vf/account/infrastructure/drive/driveLink.ops";
+import { getDriveLinkedAt } from "@vf/account/infrastructure/user/read.repository";
+import { setDriveLinkedAt } from "@vf/account/infrastructure/user/write.repository";
 
 const ctx: RequestContext = { requestId: "req-1", ownerId: "owner-a", stage: "dev" };
 const other: RequestContext = { ...ctx, ownerId: "owner-b" };
@@ -88,9 +88,9 @@ function makeWorld(stored: Record<string, string> = {}) {
         "userDrive.disconnect": () => disconnectDrive(deps, c),
         "userDrive.status": () => getDriveLink(deps, c),
         "userRepo.setDriveLinkedAt": () =>
-          setDriveLinkedAt(db as object as DynamoWriteClient, "VF-UserSettings", c, (payload as { linkedAt: number }).linkedAt),
-        "userRepo.clearDriveLinkedAt": () => setDriveLinkedAt(db as object as DynamoWriteClient, "VF-UserSettings", c),
-        "userRead.driveLinkedAt": () => getDriveLinkedAt(db as object as DynamoReadClient, "VF-UserSettings", c),
+          setDriveLinkedAt(db as object as DynamoWriteClient, "VF-Account-Settings", c, (payload as { linkedAt: number }).linkedAt),
+        "userRepo.clearDriveLinkedAt": () => setDriveLinkedAt(db as object as DynamoWriteClient, "VF-Account-Settings", c),
+        "userRead.driveLinkedAt": () => getDriveLinkedAt(db as object as DynamoReadClient, "VF-Account-Settings", c),
       };
       return (await run[op]!()) as never;
     },
@@ -406,19 +406,12 @@ describe("Drive status and disconnect", () => {
     assert.deepEqual(w.ops, ["userDrive.disconnect"]);
     assertClean(res);
   });
-
-  it("the link date stays out of the user models answer", async () => {
-    const w = makeWorld();
-    Object.assign(w.row, { userId: "owner-a", hasOpenRouterKey: false, updatedAt: 1, driveLinkedAt: 5 });
-    const res = await getUserSettings(w.db as object as DynamoReadClient, "VF-UserSettings", ctx);
-    assert.deepEqual(res, ok({ hasOpenRouterKey: false, updatedAt: 1 }));
-  });
 });
 
 // Load API composition root with explicit STAGE (fail-closed cold start)
 const prevStage = process.env[EnvKey.Stage];
 process.env[EnvKey.Stage] = "dev";
-const { createChannelsApiHandler } = await import("@vf/channels/api/index").finally(() => {
+const { createAccountApiHandler } = await import("@vf/account/api/index").finally(() => {
   if (prevStage === undefined) delete process.env[EnvKey.Stage];
   else process.env[EnvKey.Stage] = prevStage;
 });
@@ -436,7 +429,7 @@ describe("Drive routes", () => {
       },
     }) as never;
   const respond = (data: JsonValue, ops: string[] = []) =>
-    createChannelsApiHandler({ call: async (_target, op) => (ops.push(op), ok(data) as never) }, "dev");
+    createAccountApiHandler({ call: async (_target, op) => (ops.push(op), ok(data) as never) }, "dev");
   const authorizeBody = { redirectUri: REDIRECT, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET };
 
   it("serves the four routes", async () => {
@@ -456,7 +449,7 @@ describe("Drive routes", () => {
       assert.equal(leaky.statusCode, 502, `${method} ${path}`);
       assert.equal(leaky.body!.includes(CLIENT_SECRET), false);
     }
-    assert.deepEqual(ops, ["channels.query.driveStatus", "channels.command.authorizeDrive", "channels.command.completeDrive", "channels.command.disconnectDrive"]);
+    assert.deepEqual(ops, ["account.query.driveStatus", "account.command.authorizeDrive", "account.command.completeDrive", "account.command.disconnectDrive"]);
   });
 
   it("answers 400 to a bad body without echoing it", async () => {
@@ -474,7 +467,7 @@ describe("Drive routes", () => {
   });
 
   it("passes a layer error on", async () => {
-    const api = createChannelsApiHandler({ call: async () => err("Validation", "Start again") as never }, "dev");
+    const api = createAccountApiHandler({ call: async () => err("Validation", "Start again") as never }, "dev");
     assert.equal((await api(event("POST", "/me/drive/complete", { code: CODE, state: "s" }))).statusCode, 400);
   });
 });
