@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 // External TypeScript AST parser
 import ts from "typescript";
 
+// The only calls allowed between services
+import { SERVICE_CALLS } from "@vf/shared/config/src/consts/serviceCalls.consts";
+
 export type Layer = "domain" | "application" | "infrastructure" | "api" | "main";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -279,6 +282,36 @@ function getPropertyExpr(obj: ts.ObjectLiteralExpression, propName: string): ts.
   return undefined;
 }
 
+// Whether a resource is a constant holding the ARN of a function that SERVICE_CALLS lets this service invoke
+function isListedServiceTarget(resource: ts.Expression, sf: ts.SourceFile, service: string): boolean {
+  if (!ts.isIdentifier(resource)) return false;
+  const declared: ts.VariableDeclaration[] = [];
+  const collect = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(sf) === resource.text) declared.push(node);
+    ts.forEachChild(node, collect);
+  };
+  collect(sf);
+  if (declared.length !== 1) return false;
+  const text = (declared[0]!.initializer?.getText(sf) ?? "").replace(/\s+/g, "").replace(/,\)/g, ")");
+  const target =
+    /^region\.apply\(\(r\)=>buildLambdaFunctionArn\(r,accountId,serviceFunctionName\(stage,"([a-z]+)","([a-z]+)"\)\)\)$/.exec(text);
+  return SERVICE_CALLS.some(
+    (call) => call.owner === target?.[1] && call.fn === target[2] && call.callers.some((caller) => caller === service),
+  );
+}
+
+// Whether every invoke statement names only listed functions of other services; anything unreadable counts as no
+function invokesOnlyListedServices(perms: ts.Expression, sf: ts.SourceFile, service: string): boolean {
+  if (!ts.isArrayLiteralExpression(perms)) return false;
+  return perms.elements.every((statement) => {
+    if (!statement.getText(sf).includes("lambda:InvokeFunction")) return true;
+    if (!ts.isObjectLiteralExpression(statement)) return false;
+    const resources = getPropertyExpr(statement, "resources");
+    if (!resources || !ts.isArrayLiteralExpression(resources) || resources.elements.length === 0) return false;
+    return resources.elements.every((resource) => isListedServiceTarget(resource, sf, service));
+  });
+}
+
 // Verify IaC Lambda IAM invoke permissions match the allowed call graph
 export function checkIacIam(rootDir: string = DEFAULT_ROOT): string[] {
   const servicesDir = join(rootDir, "services");
@@ -320,7 +353,9 @@ export function checkIacIam(rootDir: string = DEFAULT_ROOT): string[] {
               violations.push(`[IAC-IAM] ${rel}: ${fnName} (domain) must have no permissions or links`);
             }
           } else if (layer === "infrastructure") {
-            if (permsText.includes("lambda:InvokeFunction") || /\b(api|application|domain)Fn\b/i.test(linkText)) {
+            const invokes = permsText.includes("lambda:InvokeFunction");
+            const listedOnly = permsExpr !== undefined && invokesOnlyListedServices(permsExpr, sf, rel.split("/")[1]!);
+            if ((invokes && !listedOnly) || /\b(api|application|domain)Fn\b/i.test(linkText)) {
               violations.push(`[IAC-IAM] ${rel}: ${fnName} (infrastructure) must not invoke other layers`);
             }
           } else if (layer === "application") {

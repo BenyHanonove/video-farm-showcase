@@ -53,15 +53,6 @@ const validBible = {
   length: { minMinutes: 8, maxMinutes: 12 },
 };
 
-const validModelSettingDto = {
-  step: "bible" as const,
-  provider: "mock" as const,
-  model: "mock",
-  params: {},
-  source: "channel" as const,
-  timestamp: 1000,
-};
-
 // Build a mock API Gateway HTTP API v2 event
 function makeEvent(
   method: string,
@@ -204,14 +195,11 @@ describe("channels API layer", () => {
     assert.equal(listed.statusCode, 200);
   });
 
-  it("handles GET /channels/{id}, bible routes, and model routes", async () => {
+  it("handles GET /channels/{id} and bible routes", async () => {
     const ops: string[] = [];
     const invoker: Invoker = {
       async call(_target, op) {
         ops.push(op);
-        if (op === "channels.query.models") return ok([validModelSettingDto]) as never;
-        if (op === "channels.command.setModel") return ok(validModelSettingDto) as never;
-        if (op === "channels.query.listModels") return ok([{ id: "mock" }]) as never;
         return ok(validChannelDto) as never;
       },
     };
@@ -222,9 +210,6 @@ describe("channels API layer", () => {
     assert.equal((await handler(makeEvent("POST", `/channels/${VALID_ULID}/bible/comment`, { claims: adminClaims, body: { text: "shorter", timestamp: 1 } }))).statusCode, 202);
     assert.equal((await handler(makeEvent("PUT", `/channels/${VALID_ULID}/bible`, { claims: adminClaims, body: { bible: validBible, timestamp: 1 } }))).statusCode, 200);
     assert.equal((await handler(makeEvent("POST", `/channels/${VALID_ULID}/bible/approve`, { claims: adminClaims, body: { timestamp: 1 } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("PUT", `/channels/${VALID_ULID}/models/bible`, { claims: adminClaims, body: { provider: "mock", model: "mock" } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("GET", `/channels/${VALID_ULID}/models`, { claims: adminClaims }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("GET", "/models", { claims: adminClaims, query: { output: "text" } }))).statusCode, 200);
 
     assert.deepEqual(ops, [
       "channels.query.get",
@@ -232,9 +217,6 @@ describe("channels API layer", () => {
       "channels.command.reviseBible",
       "channels.command.editBible",
       "channels.command.approveBible",
-      "channels.command.setModel",
-      "channels.query.models",
-      "channels.query.listModels",
     ]);
   });
 
@@ -446,64 +428,5 @@ describe("art style routes", () => {
     ]);
     assert.equal((await handler(makeEvent("POST", "/art-styles", { claims, body: { name: "x" } }))).statusCode, 400);
     assert.equal((await handler(makeEvent("PATCH", `/art-styles/${VALID_ULID}`, { claims, body: { timestamp: 1 } }))).statusCode, 400);
-  });
-});
-
-describe("prompt routes", () => {
-  const claims = adminClaims;
-  const prompt = { key: "chapter", template: "Mine", defaultTemplate: "Built in", custom: true, previous: "Before", version: 2, timestamp: 5 };
-
-  function recorded() {
-    const calls: Array<{ op: string; payload: object }> = [];
-    const invoker: Invoker = {
-      async call(_target, op, payload) {
-        calls.push({ op, payload: payload as object });
-        if (op === "channels.query.prompts") return ok([prompt, { key: "chat", template: "Built in", defaultTemplate: "Built in", custom: false }]) as never;
-        return ok(prompt) as never;
-      },
-    };
-    return { calls, handler: createChannelsApiHandler(invoker, "dev") };
-  }
-
-  it("lists, saves and resets a prompt", async () => {
-    const { calls, handler } = recorded();
-    const listed = await handler(makeEvent("GET", "/prompts", { claims }));
-    assert.equal(listed.statusCode, 200);
-    assert.deepEqual((JSON.parse(listed.body ?? "") as { data: object[] }).data[0], prompt);
-    assert.equal((await handler(makeEvent("PUT", "/prompts/chapter", { claims, body: { template: "  Mine\n" } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("PUT", "/prompts/chapter", { claims, body: { template: "Mine", timestamp: 5 } }))).statusCode, 200);
-    assert.equal((await handler(makeEvent("DELETE", "/prompts/chapter", { claims }))).statusCode, 200);
-    assert.deepEqual(calls, [
-      { op: "channels.query.prompts", payload: {} },
-      { op: "channels.command.savePrompt", payload: { key: "chapter", template: "Mine" } },
-      { op: "channels.command.savePrompt", payload: { key: "chapter", template: "Mine", timestamp: 5 } },
-      { op: "channels.command.resetPrompt", payload: { key: "chapter" } },
-    ]);
-  });
-
-  it("answers 400 to an empty, too long or malformed template and accepts 8000 chars", async () => {
-    const { calls, handler } = recorded();
-    for (const body of [{}, { template: "" }, { template: " \n " }, { template: "x".repeat(8001) }, { template: 1 }, { template: "x", key: "chat" }, { template: "x", timestamp: "5" }]) {
-      assert.equal((await handler(makeEvent("PUT", "/prompts/chapter", { claims, body: body as JsonValue }))).statusCode, 400);
-    }
-    assert.equal(calls.length, 0);
-    assert.equal((await handler(makeEvent("PUT", "/prompts/chapter", { claims, body: { template: "x".repeat(8000) } }))).statusCode, 200);
-  });
-
-  it("answers 404 to an unknown key", async () => {
-    const { calls, handler } = recorded();
-    for (const key of ["script", "thumbnail", "constructor", "Chapter"]) {
-      assert.equal((await handler(makeEvent("PUT", `/prompts/${key}`, { claims, body: { template: "x" } }))).statusCode, 404, key);
-      assert.equal((await handler(makeEvent("DELETE", `/prompts/${key}`, { claims }))).statusCode, 404, key);
-    }
-    assert.equal(calls.length, 0);
-  });
-
-  it("needs a login and never exposes storage fields", async () => {
-    assert.equal((await recorded().handler(makeEvent("GET", "/prompts"))).statusCode, 401);
-    const leaky: Invoker = { async call() { return ok([{ ...prompt, owner: "secret-owner" }]) as never; } };
-    const res = await createChannelsApiHandler(leaky, "dev")(makeEvent("GET", "/prompts", { claims }));
-    assert.equal(res.statusCode, 502);
-    assert.doesNotMatch(res.body ?? "", /secret-owner/);
   });
 });

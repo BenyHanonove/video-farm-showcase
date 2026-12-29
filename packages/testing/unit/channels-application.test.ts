@@ -11,11 +11,9 @@ import { createChannelCommand } from "@vf/channels/application/commands/channel/
 import { editBibleCommand } from "@vf/channels/application/commands/bible/bible.edit";
 import { generateBibleCommand } from "@vf/channels/application/commands/bible/bible.generate";
 import { reviseBibleCommand } from "@vf/channels/application/commands/bible/bible.revise";
-import { setModelCommand } from "@vf/channels/application/commands/model/model.set";
 import { runGenerateBibleJob } from "@vf/channels/application/jobs/bible/bible.generate.job";
 import { runReviseBibleJob } from "@vf/channels/application/jobs/bible/bible.revise.job";
 import { listChannelsQuery } from "@vf/channels/application/queries/channel/channel.list";
-import { getChannelModelsQuery } from "@vf/channels/application/queries/model/model.get";
 
 const ctx: RequestContext = {
   requestId: "req-1",
@@ -139,53 +137,6 @@ describe("channels application CQRS commands & queries", () => {
     const res = await approveBibleCommand(fakeInvoker, { id: sampleChannel.id, timestamp: 200 }, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(calls, ["channelRepo.approveBible", "events.publish"]);
-  });
-
-  it("validates model step and writes ModelSetting", async () => {
-    const calls: string[] = [];
-    const fakeInvoker: Invoker = {
-      async call(_target, op) {
-        calls.push(op);
-        if (op === "channelRepo.get") return ok(sampleChannel) as never;
-        if (op === "channel.validateSetModel") return ok({ step: "bible", provider: "mock", model: "mock", params: {} }) as never;
-        if (op === "modelRepo.isModelValid") return ok({ valid: true }) as never;
-        if (op === "modelRepo.put") return ok({ channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock", params: {}, timestamp: 1 }) as never;
-        return err("Validation", `unexpected ${op}`);
-      },
-    };
-
-    const res = await setModelCommand(fakeInvoker, { channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock" }, ctx);
-    assert.equal(res.ok, true);
-    assert.deepEqual(calls, ["channelRepo.get", "channel.validateSetModel", "modelRepo.isModelValid", "modelRepo.put"]);
-  });
-
-  it("refuses setModel and getChannelModels with NotFound when caller does not own the channel", async () => {
-    const setCalls: string[] = [];
-    const notFoundInvoker: Invoker = {
-      async call(_target, op) {
-        setCalls.push(op);
-        if (op === "channelRepo.get") return err("NotFound", "Channel not found");
-        return err("Validation", `unexpected ${op}`);
-      },
-    };
-
-    const setRes = await setModelCommand(notFoundInvoker, { channelId: sampleChannel.id, step: "bible", provider: "mock", model: "mock" }, ctx);
-    assert.equal(setRes.ok, false);
-    if (!setRes.ok) assert.equal(setRes.error.type, "NotFound");
-    assert.deepEqual(setCalls, ["channelRepo.get"]);
-
-    const getCalls: string[] = [];
-    const getInvoker: Invoker = {
-      async call(_target, op) {
-        getCalls.push(op);
-        if (op === "channelRepo.get") return err("NotFound", "Channel not found");
-        return err("Validation", `unexpected ${op}`);
-      },
-    };
-    const getRes = await getChannelModelsQuery(getInvoker, { channelId: sampleChannel.id }, ctx);
-    assert.equal(getRes.ok, false);
-    if (!getRes.ok) assert.equal(getRes.error.type, "NotFound");
-    assert.deepEqual(getCalls, ["channelRepo.get"]);
   });
 
   it("delegates listChannelsQuery to infrastructure channelRepo.list", async () => {

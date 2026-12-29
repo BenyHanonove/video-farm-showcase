@@ -1,17 +1,14 @@
 // External AWS EventBridge client
 import { EventBridgeClient, PutEventsCommand } from "@aws-sdk/client-eventbridge";
 
-// Shared helpers, provider factory, cache, and prompt templates
-import { ConfigError, err, ok, parseModelJson, type JsonValue, type ModelCapability, type LayerResponse, type ModelStepConfig, type ProviderName } from "@vf/shared";
+// Shared helpers, provider factory, and prompt templates
+import { ConfigError, err, ok, parseModelJson, type JsonValue, type LayerResponse, type ModelStepConfig, type ProviderName } from "@vf/shared";
 import {
   buildBiblePrompt,
   buildBibleRevisionPrompt,
   createProviders,
-  ModelsCache,
   type ChatMessage,
   type ChatTask,
-  type OpenRouterModel,
-  type OutputModality,
   TRUNCATED_REPLY_MESSAGE,
   type ProviderBundle,
 } from "@vf/providers";
@@ -20,11 +17,6 @@ import {
 import { validateBible } from "@vf/channels/domain/bible/bible.rules";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto } from "@vf/channels/domain/channel/channel.types";
-
-const modelsCache = new ModelsCache();
-
-// OpenRouter lists only text-output models unless asked for all modalities (catalog needs image and speech too)
-const catalogModelsCache = new ModelsCache((url, init) => fetch(`${String(url)}?output_modalities=all`, init));
 
 export type ProviderKeyResolver = (provider: ProviderName) => Promise<string | undefined>;
 export type ProviderFactory = (provider: ProviderName, apiKey?: string) => ProviderBundle;
@@ -157,31 +149,6 @@ export async function aiReviseBible(
   );
   if (!validated.ok) return validated;
   return ok({ bible: validated.data });
-}
-
-// Validate a provider/model pair using the 1-hour models cache
-export async function aiIsModelValid(input: {
-  provider: "mock" | "openrouter";
-  model: string;
-}): Promise<LayerResponse<{ valid: boolean }>> {
-  const valid = await modelsCache.isModelValid(input.provider, input.model);
-  return ok({ valid });
-}
-
-// Check that a model exists and produces the output of the given capability
-export async function aiHasCapability(
-  input: { modelId: string; capability: ModelCapability },
-  cache: ModelsCache = catalogModelsCache,
-): Promise<LayerResponse<{ valid: boolean }>> {
-  const models = await cache.list(input.capability);
-  return ok({ valid: models.some((m) => m.id === input.modelId) });
-}
-
-// List models optionally filtered by output modality
-export async function aiListModels(input: { output?: string }): Promise<LayerResponse<OpenRouterModel[]>> {
-  const out = input.output as OutputModality | undefined;
-  const models = await modelsCache.list(out);
-  return ok(models);
 }
 
 // Publish a domain event or async job request onto the shared EventBridge bus

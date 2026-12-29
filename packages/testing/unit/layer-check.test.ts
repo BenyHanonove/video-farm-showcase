@@ -161,6 +161,43 @@ const apiFn = new sst.aws.Function("ChannelsApi", {
       assert.ok(violations.some((v) => v.includes("ChannelsApi")));
     });
   });
+
+  it("lets infrastructure invoke only the functions SERVICE_CALLS lists for its service", () => {
+    const check = (svc: string, statement: string, target: string): string[] => {
+      let found: string[] = [];
+      withTempRepo((dir) => {
+        writeFixture(
+          dir,
+          `services/${svc}/infra/layers.infrastructure.ts`,
+          `const targetArn = region.apply((r) => buildLambdaFunctionArn(r, accountId, ${target}));
+const infraFn = new sst.aws.Function("XInfrastructure", { handler: "infrastructure/index.handler", permissions: [${statement}] });`,
+        );
+        found = checkIacIam(dir);
+      });
+      return found;
+    };
+    const invoke = (resources: string) => `{ actions: ["lambda:InvokeFunction"], resources: ${resources} }`;
+    const listed = 'serviceFunctionName(stage, "channels", "internal")';
+    assert.deepEqual(check("ai", invoke("[targetArn]"), listed), []);
+
+    const rejected: Array<[string, string, string]> = [
+      // Not a listed caller, an unlisted function, or a name that is not built from the list
+      ["core", invoke("[targetArn]"), listed],
+      ["ai", invoke("[targetArn]"), 'serviceFunctionName(stage, "channels", "api")'],
+      ["ai", invoke("[targetArn]"), 'serviceFunctionName(stage, "account", "openrouterkey")'],
+      ["ai", invoke("[targetArn]"), '"vf-channels-*"'],
+      ["ai", invoke("[targetArn]"), `${listed} + "*"`],
+      // Own layers, wildcards and lists that cannot be read
+      ["ai", invoke("[targetArn, appFn.arn]"), listed],
+      ["ai", invoke('["*"]'), listed],
+      ["ai", invoke("[]"), listed],
+      ["ai", invoke("targets"), listed],
+      ["ai", '...[{ actions: ["lambda:InvokeFunction"], resources: [targetArn] }]', listed],
+    ];
+    for (const [svc, statement, target] of rejected) {
+      assert.equal(check(svc, statement, target).length, 1, `${svc} ${statement} ${target}`);
+    }
+  });
 });
 
 describe("layer-check CQRS rules", () => {

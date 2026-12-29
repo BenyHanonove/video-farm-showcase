@@ -11,6 +11,7 @@ import {
   EnvKey,
   buildCognitoIssuer,
   buildDynamoTableArn,
+  buildLambdaFunctionArn,
   buildQueueArn,
   buildQueueUrl,
   buildSsmParameterArn,
@@ -59,6 +60,11 @@ describe("infra ARN and URL builders", () => {
   it("buildDynamoTableArn uses passed region, account, and table name", () => {
     const arn = buildDynamoTableArn("us-east-2", "111122223333", "VF-Dev-RenderJob");
     assert.equal(arn, "arn:aws:dynamodb:us-east-2:111122223333:table/VF-Dev-RenderJob");
+  });
+
+  it("buildLambdaFunctionArn uses passed region, account, and function name", () => {
+    const arn = buildLambdaFunctionArn("us-east-2", "111122223333", "vf-dev-channels-internal");
+    assert.equal(arn, "arn:aws:lambda:us-east-2:111122223333:function:vf-dev-channels-internal");
   });
 
   it("buildSsmParameterArn normalizes leading slash and uses passed region and account", () => {
@@ -142,7 +148,7 @@ describe("infra hardcoded region and coupling guards", () => {
   });
 
   it("every sst.config.ts attaches permissionsBoundary to SST Functions", () => {
-    for (const svc of ["core", "account", "channels", "pitches", "production", "insights"]) {
+    for (const svc of ["core", "account", "ai", "channels", "pitches", "production", "insights"]) {
       const src = readFileSync(join(REPO_ROOT, "services", svc, "sst.config.ts"), "utf8");
       assert.match(
         src,
@@ -150,14 +156,14 @@ describe("infra hardcoded region and coupling guards", () => {
         `services/${svc}/sst.config.ts must attach permissionsBoundary via $transform`,
       );
       // The split services have their own boundary; the others move to theirs when they are split
-      const policy = ["core", "account"].includes(svc) ? `vf-boundary-${svc}` : "vf-ci-permissions-boundary";
+      const policy = ["core", "account", "ai"].includes(svc) ? `vf-boundary-${svc}` : "vf-ci-permissions-boundary";
       assert.ok(src.includes(`:policy/${policy}\``), `services/${svc}/sst.config.ts must reference ${policy}`);
     }
   });
 
   it("no sst.config.ts or deploy.js hard-codes an AWS profile name", () => {
     const paths = [
-      ...["core", "account", "channels", "pitches", "production", "insights"].map((svc) =>
+      ...["core", "account", "ai", "channels", "pitches", "production", "insights"].map((svc) =>
         join(REPO_ROOT, "services", svc, "sst.config.ts"),
       ),
       join(REPO_ROOT, "packages/testing/pipeline/deploy.js"),
@@ -201,7 +207,7 @@ describe("infra hardcoded region and coupling guards", () => {
       .map((svc) => join(servicesDir, svc, "sst.config.ts"))
       .filter((p) => existsSync(p))
       .sort();
-    assert.equal(sstFiles.length, 6, "expected six services/*/sst.config.ts files");
+    assert.equal(sstFiles.length, 7, "expected seven services/*/sst.config.ts files");
 
     for (const file of sstFiles) {
       const rel = file.slice(REPO_ROOT.length + 1);
@@ -220,7 +226,7 @@ describe("infra hardcoded region and coupling guards", () => {
   });
 
   it("every Lambda that reads STAGE has it in its environment", () => {
-    const servicesWithLayers = ["account", "channels", "pitches", "insights", "production"];
+    const servicesWithLayers = ["account", "ai", "channels", "pitches", "insights", "production"];
     for (const svc of servicesWithLayers) {
       const file = join(REPO_ROOT, "services", svc, "infra", "layers.infrastructure.ts");
       const src = readFileSync(file, "utf8");

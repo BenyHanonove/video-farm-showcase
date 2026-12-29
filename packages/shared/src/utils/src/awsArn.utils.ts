@@ -38,6 +38,11 @@ export function buildSsmParameterArn(
   return `arn:aws:ssm:${region}:${accountId}:parameter${normalized}`;
 }
 
+/** Build a Lambda function ARN using passed region, account ID, and function name. */
+export function buildLambdaFunctionArn(region: string, accountId: string, functionName: string): string {
+  return `arn:aws:lambda:${region}:${accountId}:function:${functionName}`;
+}
+
 /** Build a Cognito User Pool JWT issuer URL for the given region and pool ID. */
 export function buildCognitoIssuer(region: string, userPoolId: string): string {
   return `https://cognito-idp.${region}.amazonaws.com/${userPoolId}`;

@@ -20,11 +20,10 @@ import { assertProviderAllowed } from "@vf/providers";
 // Runtime CQRS read model and user model resolution
 import { DynamoReadModel, resolveUserModel, type DynamoReadClient, type UserModelTables } from "@vf/runtime";
 
-// Domain model step list and table schema
-import { MODEL_STEPS } from "@vf/channels/domain/model/model.rules";
-import { ModelSettingTableSchema, type ModelSettingRecordContract } from "@vf/channels/domain/model/model.schema";
+// Table schema
+import { ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
 
-export interface EffectiveModelSetting extends ModelStepConfig {
+interface EffectiveModelSetting extends ModelStepConfig {
   step: ModelStep;
   source: "channel" | "user" | "default";
   timestamp?: number;
@@ -93,58 +92,4 @@ export async function resolveModelStep(
     }
     throw error;
   }
-}
-
-// List effective settings for all 11 model steps (ignoring overrides owned by other users)
-export async function listEffectiveModels(
-  client: DynamoReadClient,
-  ssm: SSMClient,
-  tableName: string,
-  stage: Stage,
-  channelId: string,
-  ctx: RequestContext,
-  userTables?: UserModelTables,
-): Promise<LayerResponse<EffectiveModelSetting[]>> {
-  const model = new DynamoReadModel(client, tableName, ModelSettingTableSchema);
-  const q = await model.query({
-    KeyConditionExpression: "channelId = :cid",
-    ExpressionAttributeValues: { ":cid": channelId },
-  });
-  if (!q.ok) return q;
-
-  const overrides = new Map<ModelStep, ModelSettingRecordContract>();
-  for (const row of q.data.items) {
-    if (row.owner === ctx.ownerId) {
-      overrides.set(row.step, row);
-    }
-  }
-
-  const results: EffectiveModelSetting[] = [];
-  for (const step of MODEL_STEPS) {
-    const hit = overrides.get(step);
-    if (hit) {
-      results.push({
-        step,
-        provider: hit.provider,
-        model: hit.model,
-        params: hit.params as JsonObject,
-        ...(hit.fallbackModel ? { fallbackModel: hit.fallbackModel } : {}),
-        source: "channel",
-        timestamp: hit.timestamp,
-      });
-      continue;
-    }
-    // A broken user selection fails the list; only a missing stage default skips the step
-    if (userTables) {
-      const selected = await resolveUserModel(client, userTables, ctx.ownerId, step);
-      if (!selected.ok) return selected;
-      if (selected.data) {
-        results.push({ step, ...selected.data, source: "user" });
-        continue;
-      }
-    }
-    const resolved = await resolveModelStep(client, ssm, tableName, stage, channelId, step, ctx);
-    if (resolved.ok) results.push(resolved.data);
-  }
-  return ok(results);
 }

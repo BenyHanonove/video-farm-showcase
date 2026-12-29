@@ -30,6 +30,10 @@ export enum EnvKey {
 
   // Service resource wiring (DynamoDB tables, S3, EventBridge, Step Functions, SQS)
   AccountSettingsTableName = "ACCOUNT_SETTINGS_TABLE_NAME",
+  AiSelectionTableName = "AI_SELECTION_TABLE_NAME",
+  AiCatalogTableName = "AI_CATALOG_TABLE_NAME",
+  AiChannelModelTableName = "AI_CHANNEL_MODEL_TABLE_NAME",
+  AiPromptTableName = "AI_PROMPT_TABLE_NAME",
   ChannelTableName = "CHANNEL_TABLE_NAME",
   ArtStyleTableName = "ART_STYLE_TABLE_NAME",
   PromptTableName = "PROMPT_TABLE_NAME",

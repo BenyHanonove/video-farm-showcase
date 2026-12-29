@@ -5,7 +5,7 @@ import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SSMClient } from "@aws-sdk/client-ssm";
 
 // Shared env keys, stage resolver, and types
-import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelCapability, type ModelStep, type ModelStepConfig, type PromptKey, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
+import { EnvKey, requireStage, type JsonValue, type LastEditor, type ModelStep, type ModelStepConfig, type PromptKey, type ProviderName, type RequestContext, type Stage } from "@vf/shared";
 
 // Runtime layer handler wrapper, secrets helper, and CQRS DynamoDB client interfaces
 import {
@@ -19,21 +19,13 @@ import {
 } from "@vf/runtime";
 
 // Domain types
-import type { SelectModelsInput } from "@vf/channels/domain/user/user.schema";
-import type { ValidatedCatalogModel } from "@vf/channels/domain/catalog/catalog.schema";
 import type { CreateArtStyleRequest, UpdateArtStyleInput } from "@vf/channels/domain/artStyle/artStyle.schema";
-import type { SavePromptInput } from "@vf/channels/domain/prompt/prompt.schema";
 import type { ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import type { ChannelDto, ChannelStatusAction, UpdateChannelInput, ValidatedCreateChannel } from "@vf/channels/domain/channel/channel.types";
 
 // Infrastructure CQRS read/write repositories and AI operations
 import { getArtStyle, listArtStyles } from "@vf/channels/infrastructure/artStyle/read.repository";
 import { deleteArtStyle, putArtStyle, updateArtStyle } from "@vf/channels/infrastructure/artStyle/write.repository";
-import {
-  getCatalogModel,
-  listCatalogModels,
-} from "@vf/channels/infrastructure/catalog/read.repository";
-import { putCatalogModel } from "@vf/channels/infrastructure/catalog/write.repository";
 import {
   getChannel,
   listChannels,
@@ -47,23 +39,12 @@ import {
   setChannelStatus,
   updateChannel,
 } from "@vf/channels/infrastructure/channel/write.repository";
-import {
-  listEffectiveModels,
-  resolveModelStep,
-} from "@vf/channels/infrastructure/model/read.repository";
-import { putModelSetting } from "@vf/channels/infrastructure/model/write.repository";
-import { listPrompts } from "@vf/channels/infrastructure/prompt/read.repository";
-import { resetPrompt, savePrompt } from "@vf/channels/infrastructure/prompt/write.repository";
+import { resolveModelStep } from "@vf/channels/infrastructure/model/read.repository";
 import {
   aiGenerateBible,
-  aiHasCapability,
-  aiIsModelValid,
-  aiListModels,
   aiReviseBible,
   publishChannelEvent,
 } from "@vf/channels/infrastructure/ai/ai.ops";
-import { getUserSettings } from "@vf/channels/infrastructure/user/read.repository";
-import { selectUserModels } from "@vf/channels/infrastructure/user/write.repository";
 
 // Shared AWS clients reused across warm invocations
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -132,28 +113,11 @@ export const handler = createLayerHandler({
   "artStyleRepo.update": (payload, ctx) =>
     updateArtStyle(writeClient, readClient, artStyleTable, payload as UpdateArtStyleInput, ctx),
   "artStyleRepo.delete": (payload, ctx) => deleteArtStyle(writeClient, artStyleTable, payload as { id: string }, ctx),
-  "promptRead.list": (_payload, ctx) => listPrompts(readClient, promptTable, ctx),
-  "promptRepo.save": (payload, ctx) => savePrompt(writeClient, promptTable, payload as SavePromptInput, ctx),
-  "promptRepo.reset": (payload, ctx) => resetPrompt(writeClient, promptTable, payload as { key: PromptKey }, ctx),
-  "modelRepo.put": (payload, ctx) =>
-    putModelSetting(writeClient, modelTable, payload as { channelId: string; step: ModelStep } & ModelStepConfig, ctx),
+  // Leftover: the bible jobs still resolve their model and prompt here, until they ask the ai service
   "modelRepo.resolveStep": (payload, ctx) => {
     const p = payload as { channelId: string; step: ModelStep };
     return resolveModelStep(readClient, ssm, modelTable, stage, p.channelId, p.step, ctx, userTables);
   },
-  "modelRepo.listEffective": (payload, ctx) =>
-    listEffectiveModels(readClient, ssm, modelTable, stage, (payload as { channelId: string }).channelId, ctx, userTables),
-  "modelRepo.isModelValid": (payload) =>
-    aiIsModelValid(payload as { provider: "mock" | "openrouter"; model: string }),
-  "catalogRepo.put": (payload, ctx) =>
-    putCatalogModel(writeClient, catalogTable, payload as ValidatedCatalogModel, ctx),
-  "catalogRead.get": (payload, ctx) =>
-    getCatalogModel(readClient, catalogTable, (payload as { modelId: string }).modelId, ctx),
-  "catalogRead.list": (_payload, ctx) => listCatalogModels(readClient, catalogTable, ctx),
-  "userRepo.selectModels": (payload, ctx) =>
-    selectUserModels(writeClient, userSettingsTable, payload as SelectModelsInput, ctx),
-  "userRead.get": (_payload, ctx) => getUserSettings(readClient, userSettingsTable, ctx),
-  "ai.hasCapability": (payload) => aiHasCapability(payload as { modelId: string; capability: ModelCapability }),
   "ai.generateBible": async (payload, ctx) =>
     aiGenerateBible(
       {
@@ -170,7 +134,6 @@ export const handler = createLayerHandler({
       },
       keyResolverFor(ctx),
     ),
-  "ai.listModels": (payload) => aiListModels((payload ?? {}) as { output?: string }),
   "events.publish": (payload) => {
     const p = payload as { detailType: string; detail: JsonValue | object };
     return publishChannelEvent(events, busName, p.detailType, p.detail);

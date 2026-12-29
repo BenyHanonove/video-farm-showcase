@@ -10,12 +10,12 @@ import { ModelsCache } from "@vf/providers";
 import type { DynamoReadClient, DynamoWriteClient } from "@vf/runtime";
 
 // Catalog modules under test
-import { saveCatalogModelCommand } from "@vf/channels/application/commands/catalog/catalog.save";
-import { validateCatalogModel } from "@vf/channels/domain/catalog/catalog.rules";
-import { SaveCatalogModelRequestSchema } from "@vf/channels/domain/catalog/catalog.schema";
-import { aiHasCapability } from "@vf/channels/infrastructure/ai/ai.ops";
-import { getCatalogModel, listCatalogModels } from "@vf/channels/infrastructure/catalog/read.repository";
-import { putCatalogModel } from "@vf/channels/infrastructure/catalog/write.repository";
+import { saveCatalogModelCommand } from "@vf/ai/application/commands/catalog/catalog.save";
+import { validateCatalogModel } from "@vf/ai/domain/catalog/catalog.rules";
+import { SaveCatalogModelRequestSchema } from "@vf/ai/domain/catalog/catalog.schema";
+import { aiHasCapability } from "@vf/ai/infrastructure/ai/ai.ops";
+import { getCatalogModel, listCatalogModels } from "@vf/ai/infrastructure/catalog/read.repository";
+import { putCatalogModel } from "@vf/ai/infrastructure/catalog/write.repository";
 
 const ctx: RequestContext = { requestId: "req-1", ownerId: "owner-a", stage: "dev" };
 
@@ -65,7 +65,7 @@ const input = { modelId: "vendor/model:free", capability: "text" as const, name:
 describe("model catalog repositories", () => {
   it("put stores the record under the caller's owner", async () => {
     const { sent, client } = fakeTable();
-    const res = await putCatalogModel(client, "VF-ModelCatalog", { ...input, owner: "intruder" } as typeof input, ctx);
+    const res = await putCatalogModel(client, "VF-Ai-Catalog", { ...input, owner: "intruder" } as typeof input, ctx);
     assert.equal(res.ok, true);
     assert.deepEqual(sent[0]!.input.Key, { owner: "owner-a", modelId: "vendor/model:free" });
     if (res.ok) assert.equal("owner" in res.data, false);
@@ -73,7 +73,7 @@ describe("model catalog repositories", () => {
 
   it("vendor/model:free is stored unchanged", async () => {
     const { sent, client } = fakeTable();
-    const res = await putCatalogModel(client, "VF-ModelCatalog", input, ctx);
+    const res = await putCatalogModel(client, "VF-Ai-Catalog", input, ctx);
     assert.equal(sent[0]!.input.Key?.modelId, "vendor/model:free");
     if (res.ok) assert.equal(res.data.modelId, "vendor/model:free");
     else assert.fail(res.error.message);
@@ -81,7 +81,7 @@ describe("model catalog repositories", () => {
 
   it("saving an existing model again keeps createdAt and updates enabled", async () => {
     const { sent, client } = fakeTable({ createdAt: 100 });
-    const res = await putCatalogModel(client, "VF-ModelCatalog", { ...input, enabled: false }, ctx);
+    const res = await putCatalogModel(client, "VF-Ai-Catalog", { ...input, enabled: false }, ctx);
     assert.match(sent[0]!.input.UpdateExpression ?? "", /createdAt = if_not_exists\(createdAt, :now\)/);
     if (!res.ok) assert.fail(res.error.message);
     assert.equal(res.data.createdAt, 100);
@@ -90,7 +90,7 @@ describe("model catalog repositories", () => {
 
   it("a saved model's capability can never change", async () => {
     const { sent, client } = fakeTable();
-    await putCatalogModel(client, "VF-ModelCatalog", input, ctx);
+    await putCatalogModel(client, "VF-Ai-Catalog", input, ctx);
     assert.equal(sent[0]!.input.ConditionExpression, "attribute_not_exists(modelId) OR capability = :capability");
 
     const refuse: DynamoWriteClient = {
@@ -98,7 +98,7 @@ describe("model catalog repositories", () => {
         throw Object.assign(new Error("failed"), { name: "ConditionalCheckFailedException" });
       },
     };
-    const res = await putCatalogModel(refuse, "VF-ModelCatalog", input, ctx);
+    const res = await putCatalogModel(refuse, "VF-Ai-Catalog", input, ctx);
     assert.equal(!res.ok && res.error.type, "Conflict");
   });
 
@@ -112,7 +112,7 @@ describe("model catalog repositories", () => {
           : { Items: [{ ...row, modelId: "vendor/other" }] };
       },
     };
-    const res = await listCatalogModels(client, "VF-ModelCatalog", ctx);
+    const res = await listCatalogModels(client, "VF-Ai-Catalog", ctx);
     if (!res.ok) assert.fail(res.error.message);
     assert.equal(sent.length, 2);
     assert.equal(sent[0]!.input.ExpressionAttributeValues?.[":owner"], "owner-a");
@@ -128,8 +128,8 @@ describe("model catalog repositories", () => {
         return sent.length === 1 ? { Item: row } : {};
       },
     };
-    const found = await getCatalogModel(client, "VF-ModelCatalog", row.modelId, ctx);
-    const missing = await getCatalogModel(client, "VF-ModelCatalog", "vendor/none", ctx);
+    const found = await getCatalogModel(client, "VF-Ai-Catalog", row.modelId, ctx);
+    const missing = await getCatalogModel(client, "VF-Ai-Catalog", "vendor/none", ctx);
     assert.deepEqual(sent[0]!.input.Key, { owner: "owner-a", modelId: row.modelId });
     assert.equal(found.ok && found.data?.name, "Free");
     assert.equal(missing.ok && missing.data, null);
@@ -149,7 +149,7 @@ describe("model catalog validation", () => {
     return {
       async call(_target, op, payload) {
         calls.push(op);
-        if (op === "channel.validateCatalogModel") return validateCatalogModel(payload as JsonObject) as never;
+        if (op === "ai.validateCatalogModel") return validateCatalogModel(payload as JsonObject) as never;
         if (op === "ai.hasCapability") {
           return (await aiHasCapability(payload as { modelId: string; capability: "text" }, cache)) as never;
         }
@@ -189,7 +189,7 @@ describe("model catalog validation", () => {
 // Load API composition root with explicit STAGE (fail-closed cold start)
 const prevStage = process.env[EnvKey.Stage];
 process.env[EnvKey.Stage] = "dev";
-const { createChannelsApiHandler } = await import("@vf/channels/api/index").finally(() => {
+const { createAiApiHandler } = await import("@vf/ai/api/index").finally(() => {
   if (prevStage === undefined) delete process.env[EnvKey.Stage];
   else process.env[EnvKey.Stage] = prevStage;
 });
@@ -210,11 +210,11 @@ describe("model catalog routes", () => {
   it("serves GET and POST /models/catalog", async () => {
     const ops: string[] = [];
     const dto = { modelId: "vendor/model:free", name: "Free", capability: "text", enabled: true, createdAt: 100 };
-    const handler = createChannelsApiHandler(
+    const handler = createAiApiHandler(
       {
         async call(_target, op) {
           ops.push(op);
-          return ok(op === "channels.query.catalog" ? [dto] : dto) as never;
+          return ok(op === "ai.query.catalog" ? [dto] : dto) as never;
         },
       },
       "dev",
@@ -222,6 +222,6 @@ describe("model catalog routes", () => {
     assert.equal((await handler(event("GET"))).statusCode, 200);
     assert.equal((await handler(event("POST", { modelId: dto.modelId, capability: "text" }))).statusCode, 200);
     assert.equal((await handler(event("POST", { modelId: dto.modelId, capability: "text", userId: "x" }))).statusCode, 400);
-    assert.deepEqual(ops, ["channels.query.catalog", "channels.command.saveCatalogModel"]);
+    assert.deepEqual(ops, ["ai.query.catalog", "ai.command.saveCatalogModel"]);
   });
 });

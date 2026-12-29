@@ -2,6 +2,7 @@
 import {
   buildCognitoIssuer,
   buildDynamoTableArn,
+  buildLambdaFunctionArn,
   buildQueueArn,
   buildQueueUrl,
   buildSsmParameterArn,
@@ -14,6 +15,7 @@ import { requireNonEmpty } from "@vf/shared/utils/src/strings.utils";
 export {
   buildCognitoIssuer,
   buildDynamoTableArn,
+  buildLambdaFunctionArn,
   buildQueueArn,
   buildQueueUrl,
   buildSsmParameterArn,

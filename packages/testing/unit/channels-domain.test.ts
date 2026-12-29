@@ -4,12 +4,11 @@ import assert from "node:assert/strict";
 
 // Domain functions and schemas under test
 import { appendBibleRevision, validateBible } from "@vf/channels/domain/bible/bible.rules";
-import { isValidModelStep, validateSetModel } from "@vf/channels/domain/model/model.rules";
 import { normalizeChannelNameKey, toChannelDto, validateCreateChannel } from "@vf/channels/domain/channel/channel.rules";
 import { type ChannelBible } from "@vf/channels/domain/bible/bible.types";
 import { type ChannelRecord } from "@vf/channels/domain/channel/channel.types";
 import { ChannelDtoSchema, ChannelTableSchema, CreateChannelRequestSchema } from "@vf/channels/domain/channel/channel.schema";
-import { ModelSettingDtoSchema, ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
+import { ModelSettingTableSchema } from "@vf/channels/domain/model/model.schema";
 import { DynamoReadModel, type DynamoReadClient } from "@vf/runtime";
 import { listChannels } from "@vf/channels/infrastructure/channel/read.repository";
 
@@ -130,32 +129,6 @@ describe("channels domain", () => {
     assert.equal(revisions[9]!.n, 12);
   });
 
-  it("validates model steps and setModel input", () => {
-    assert.equal(isValidModelStep("bible"), true);
-    assert.equal(isValidModelStep("unknownStep"), false);
-
-    assert.equal(validateSetModel("bible", { provider: "mock", model: "mock" }, "dev").ok, true);
-    const mockOnLive = validateSetModel("image", { provider: "mock", model: "mock" }, "live");
-    assert.equal(mockOnLive.ok, false);
-    if (!mockOnLive.ok) assert.ok(mockOnLive.error.type === "Policy" || mockOnLive.error.type === "Validation");
-
-    const badParams = validateSetModel("image", { provider: "openrouter", model: "m", params: { model: "evil" } }, "live");
-    assert.equal(badParams.ok, false);
-    if (!badParams.ok) assert.equal(badParams.error.type, "Validation");
-
-    const longFallback = validateSetModel(
-      "bible",
-      { provider: "openrouter", model: "m", fallbackModel: "x".repeat(201) },
-      "live",
-    );
-    assert.equal(longFallback.ok, false);
-
-    const badProvider = validateSetModel("bible", { provider: "openai", model: "gpt-4" }, "dev");
-    assert.equal(badProvider.ok, false);
-    const badStep = validateSetModel("bad", { provider: "mock", model: "mock" }, "dev");
-    assert.equal(badStep.ok, false);
-  });
-
   it("strips storage-only fields when projecting ChannelDto", () => {
     const record: ChannelRecord = {
       owner: "sub-secret",
@@ -229,19 +202,6 @@ describe("channels contracts & table schemas", () => {
     assert.equal(ChannelDtoSchema.safeParse(base).success, true);
     assert.equal(ChannelDtoSchema.safeParse({ ...base, owner: "leak" }).success, false);
     assert.equal(ChannelDtoSchema.safeParse({ ...base, lastEditor: "api" }).success, false);
-  });
-
-  it("strictly validates ModelSettingDtoSchema", () => {
-    const valid = {
-      step: "bible" as const,
-      provider: "mock" as const,
-      model: "mock-model",
-      params: {},
-      source: "channel" as const,
-      timestamp: 1000,
-    };
-    assert.equal(ModelSettingDtoSchema.safeParse(valid).success, true);
-    assert.equal(ModelSettingDtoSchema.safeParse({ ...valid, extra: true }).success, false);
   });
 
   it("channel-read-repo uses DynamoReadClient + DynamoReadModel and filters out name# guard items", async () => {

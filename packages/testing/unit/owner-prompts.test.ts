@@ -11,11 +11,11 @@ import { DEFAULT_PROMPTS, type ChatMessage } from "@vf/providers";
 
 // Prompt lookup, repositories, commands and query under test
 import { resolvePrompt, type DynamoReadClient, type DynamoWriteClient } from "@vf/runtime";
-import { resetPromptCommand } from "@vf/channels/application/commands/prompt/prompt.reset";
-import { savePromptCommand } from "@vf/channels/application/commands/prompt/prompt.save";
-import { listPromptsQuery } from "@vf/channels/application/queries/prompt/prompt.list";
-import { listPrompts } from "@vf/channels/infrastructure/prompt/read.repository";
-import { resetPrompt, savePrompt } from "@vf/channels/infrastructure/prompt/write.repository";
+import { resetPromptCommand } from "@vf/ai/application/commands/prompt/prompt.reset";
+import { savePromptCommand } from "@vf/ai/application/commands/prompt/prompt.save";
+import { listPromptsQuery } from "@vf/ai/application/queries/prompt/prompt.list";
+import { listPrompts } from "@vf/ai/infrastructure/prompt/read.repository";
+import { resetPrompt, savePrompt } from "@vf/ai/infrastructure/prompt/write.repository";
 
 // Production build steps and fixtures
 import { buildFinalize, buildResearch } from "@vf/production/infrastructure/build/build.ops";

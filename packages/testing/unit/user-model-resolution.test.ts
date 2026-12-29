@@ -14,13 +14,15 @@ import { EnvKey, type JsonObject, type LayerResponse, type ModelStep, type Model
 import { resolveUserModel, type DynamoReadClient } from "@vf/runtime";
 
 // Service resolvers under test
-import { ModelSettingDtoSchema } from "@vf/channels/domain/model/model.schema";
-import { listEffectiveModels, resolveModelStep } from "@vf/channels/infrastructure/model/read.repository";
+import { ModelSettingDtoSchema } from "@vf/ai/domain/model/model.schema";
+import { listEffectiveModels, resolveModelStep as resolveAiModelStep } from "@vf/ai/infrastructure/model/read.repository";
+import { resolveModelStep } from "@vf/channels/infrastructure/model/read.repository";
 import { resolveModelUpstream } from "@vf/pitches/infrastructure/ai/ai.ops";
 
 const CHANNEL = "01HZX3K5N8Q2R4T6V8W0Y1Z3A5";
 const VIDEO = "01HZX3K5N8Q2R4T6V8W0Y1Z3B6";
 const TABLES = { settings: "settings", catalog: "catalog" };
+const AI_TABLES = { selection: "selection", catalog: "catalog" };
 const DEFAULT_MODEL = "stage/default";
 const STAGE_KEY = "stage-value";
 
@@ -62,6 +64,7 @@ const ssm = { send: sendSsm } as object as SSMClient;
 // Select a model for one owner and put it in that owner's catalog
 function select(ownerId: string, field: "textModelId" | "imageModelId" | "speechModelId", modelId: string, enabled = true): void {
   rows.set(`settings|${ownerId}`, { userId: ownerId, hasOpenRouterKey: false, updatedAt: 1, [field]: modelId });
+  rows.set(`selection|${ownerId}`, { userId: ownerId, updatedAt: 1, [field]: modelId });
   const capability = field.replace("ModelId", "");
   rows.set(`catalog|${ownerId}|${modelId}`, { owner: ownerId, modelId, name: "n", capability, enabled, createdAt: 1 });
 }
@@ -129,8 +132,13 @@ describe("resolveUserModel", () => {
   });
 });
 
-// Same order in both resolvers: channel override, user selection, stage default
+// Same order in every resolver: channel override, user selection, stage default
 const resolvers: Array<{ name: string; step: ModelStep; resolve: () => Promise<LayerResponse<ModelStepConfig>> }> = [
+  {
+    name: "resolveModelStep (ai)",
+    step: "bible",
+    resolve: () => resolveAiModelStep(client, ssm, "models", "dev", CHANNEL, "bible", ctxOf("owner-a"), AI_TABLES),
+  },
   {
     name: "resolveModelStep (channels)",
     step: "bible",
@@ -175,10 +183,10 @@ for (const { name, step, resolve } of resolvers) {
   });
 }
 
-describe("channels effective model list", () => {
+describe("ai effective model list", () => {
   it("reports user selections with source user", async () => {
     select("owner-a", "textModelId", "vendor/text");
-    const res = await listEffectiveModels(client, ssm, "models", "dev", CHANNEL, ctxOf("owner-a"), TABLES);
+    const res = await listEffectiveModels(client, ssm, "models", "dev", CHANNEL, ctxOf("owner-a"), AI_TABLES);
     assert.equal(res.ok, true);
     if (!res.ok) return;
     const bible = res.data.find((r) => r.step === "bible");
@@ -189,12 +197,18 @@ describe("channels effective model list", () => {
 
   it("disabled selection makes the list return Validation naming the model", async () => {
     select("owner-a", "textModelId", "vendor/text", false);
-    assertDisabled(await listEffectiveModels(client, ssm, "models", "dev", CHANNEL, ctxOf("owner-a"), TABLES), "vendor/text");
+    assertDisabled(await listEffectiveModels(client, ssm, "models", "dev", CHANNEL, ctxOf("owner-a"), AI_TABLES), "vendor/text");
+  });
+
+  it("a broken stage default fails the list instead of hiding the step", async () => {
+    params.set("/vf/dev/defaults/image", "not json");
+    const res = await listEffectiveModels(client, ssm, "models", "dev", CHANNEL, ctxOf("owner-a"), AI_TABLES);
+    assert.equal(!res.ok && res.error.type, "Upstream");
   });
 
   it("still skips steps that have no stage default", async () => {
     params.delete("/vf/dev/defaults/image");
-    const res = await listEffectiveModels(client, ssm, "models", "dev", CHANNEL, ctxOf("owner-a"), TABLES);
+    const res = await listEffectiveModels(client, ssm, "models", "dev", CHANNEL, ctxOf("owner-a"), AI_TABLES);
     assert.equal(res.ok, true);
     if (res.ok) assert.deepEqual(res.data.map((r) => r.step).sort(), ["bible", "pitch", "research", "script"]);
   });
