@@ -618,7 +618,7 @@ describe("CI deploy policy and permissions boundary", () => {
       {
         Sid: "AllowRuntimeUserSecrets",
         Effect: "Allow",
-        Action: ["ssm:GetParameter", "ssm:PutParameter"],
+        Action: ["ssm:GetParameter", "ssm:PutParameter", "ssm:DeleteParameter"],
         Resource: [`arn:aws:ssm:${REGION}:${ACCOUNT_ID}:parameter/vf-secrets/*`],
       },
     ]);
