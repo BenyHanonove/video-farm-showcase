@@ -65,7 +65,7 @@ The owner links, replaces and unlinks Drive on the dashboard's Settings page (se
 
 ## User Model Catalog and OpenRouter Keys
 
-See [04 Data](superpowers/specs/video-farm/04-data-and-events.md) and [05 API](superpowers/specs/video-farm/05-api-and-pipelines.md) for the tables, routes and resolution order.
+The tables, routes and resolution order are defined in each service's `domain` and `infrastructure` folders.
 
 **Deploy order.** The permissions boundaries must be applied first (the `bootstrap-ci` job does this; before a manual deploy run `scripts/bootstrapCi/index.ts`, see [CI-IAM](CI-IAM.md)). Services deploy in order: `core account ai styles channels pitches videos render youtube` (all share `/vf/<stage>/api/url`).
 
